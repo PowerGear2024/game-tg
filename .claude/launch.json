@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "town-dev",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "set DEV_MODE=1&& set PORT=8090&& set TOWN_DB_PATH=C:/Users/vaz33/AppData/Local/Temp/claude/s/758214164759/scratchpad/dev-town.db&& python 3d-town/backend/server.py"],
+      "port": 8090
+    }
+  ]
+}

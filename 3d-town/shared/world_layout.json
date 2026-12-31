@@ -1,0 +1,8839 @@
+{
+  "version": "2.0.0",
+  "island": {
+    "radius": 64.0,
+    "playableRadius": 60.5,
+    "height": 12.0,
+    "center": [
+      0,
+      0,
+      0
+    ]
+  },
+  "spawn": {
+    "town_main": {
+      "position": [
+        0.0,
+        0,
+        9.2
+      ],
+      "rotationY": 3.1416
+    }
+  },
+  "plaza": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": 10.4,
+    "innerRingRadius": 4.6
+  },
+  "fountain": {
+    "id": "fountain_main",
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "colliderRadius": 2.65,
+    "basinRadius": 2.5
+  },
+  "water": {
+    "level": -0.22,
+    "riverHalfWidth": 2.35,
+    "riverPoints": [
+      [
+        -64.0,
+        15.0
+      ],
+      [
+        -46.0,
+        16.5
+      ],
+      [
+        -28.0,
+        19.2
+      ],
+      [
+        -14.0,
+        21.0
+      ],
+      [
+        0.0,
+        21.5
+      ],
+      [
+        13.5,
+        19.0
+      ],
+      [
+        24.5,
+        16.2
+      ],
+      [
+        38.0,
+        13.5
+      ],
+      [
+        52.0,
+        11.5
+      ],
+      [
+        64.0,
+        10.0
+      ]
+    ],
+    "pond": {
+      "center": [
+        24.5,
+        16.2
+      ],
+      "radiusX": 7.2,
+      "radiusZ": 5.2,
+      "depth": 1.3
+    },
+    "pier": {
+      "id": "pier_main",
+      "position": [
+        19.2,
+        0,
+        11.5
+      ],
+      "rotationY": -0.45,
+      "width": 2.7,
+      "length": 5.0,
+      "boatPosition": [
+        23.8,
+        -0.18,
+        15.0
+      ],
+      "boatRotationY": 1.1
+    }
+  },
+  "bridges": [
+    {
+      "id": "bridge_center",
+      "position": [
+        0.0,
+        0,
+        21.5
+      ],
+      "rotationY": 0.05,
+      "width": 4.0,
+      "length": 7.2
+    },
+    {
+      "id": "bridge_west",
+      "position": [
+        -14.0,
+        0,
+        21.0
+      ],
+      "rotationY": 0.2,
+      "width": 3.6,
+      "length": 7.0
+    },
+    {
+      "id": "bridge_east",
+      "position": [
+        38.0,
+        0,
+        13.5
+      ],
+      "rotationY": -0.18,
+      "width": 3.6,
+      "length": 7.0
+    }
+  ],
+  "paths": [
+    [
+      [
+        0,
+        10.2
+      ],
+      [
+        0,
+        21.5
+      ],
+      [
+        0,
+        38.0
+      ]
+    ],
+    [
+      [
+        -14.0,
+        21.0
+      ],
+      [
+        -11.5,
+        11.0
+      ],
+      [
+        -7.5,
+        6.5
+      ]
+    ],
+    [
+      [
+        -14.0,
+        21.0
+      ],
+      [
+        -16.0,
+        32.0
+      ]
+    ],
+    [
+      [
+        14.0,
+        19.0
+      ],
+      [
+        16.5,
+        29.0
+      ]
+    ],
+    [
+      [
+        0,
+        -10.2
+      ],
+      [
+        0,
+        -34.0
+      ]
+    ],
+    [
+      [
+        -10.2,
+        0
+      ],
+      [
+        -34.0,
+        0
+      ]
+    ],
+    [
+      [
+        10.2,
+        0
+      ],
+      [
+        34.0,
+        0
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        0.0,
+        -12.05
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        9.74,
+        -11.6
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        13.64,
+        -2.41
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        -10.17,
+        5.88
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        -15.02,
+        -2.64
+      ]
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      [
+        -8.83,
+        -10.53
+      ]
+    ]
+  ],
+  "houses": [
+    {
+      "id": "house_01",
+      "name": "Уютный коттедж",
+      "style": "cottage",
+      "roofType": "gable",
+      "facadeType": "half_timber",
+      "centerpiece": "fireplace",
+      "position": [
+        0.0,
+        0,
+        -17.9
+      ],
+      "rotationY": -0.0,
+      "size": [
+        7.6,
+        5.4,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f4ead6",
+        "trim": "#5b3f2a",
+        "roof": "#b85438",
+        "door": "#6e4527",
+        "accent": "#7b9a5b"
+      },
+      "doorWorld": [
+        0.0,
+        0,
+        -14.8
+      ],
+      "doorTrigger": [
+        0.0,
+        0,
+        -13.65
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        0.0,
+        0,
+        -12.05
+      ],
+      "exteriorSpawnRotY": -0.0,
+      "interiorId": "house_01"
+    },
+    {
+      "id": "house_02",
+      "name": "Загородная вилла",
+      "style": "modern",
+      "roofType": "flat_modern",
+      "facadeType": "plaster",
+      "centerpiece": "tv_lounge",
+      "position": [
+        13.56,
+        0,
+        -16.16
+      ],
+      "rotationY": -0.698,
+      "size": [
+        8.2,
+        5.2,
+        6.4
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#e4ece6",
+        "trim": "#445451",
+        "roof": "#3e525c",
+        "door": "#7c5338",
+        "accent": "#5ea38e"
+      },
+      "doorWorld": [
+        11.5,
+        0,
+        -13.71
+      ],
+      "doorTrigger": [
+        10.76,
+        0,
+        -12.83
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        9.74,
+        0,
+        -11.6
+      ],
+      "exteriorSpawnRotY": -0.698,
+      "interiorId": "house_02"
+    },
+    {
+      "id": "house_03",
+      "name": "Рыбацкий домик",
+      "style": "fisherman",
+      "roofType": "gable",
+      "facadeType": "clapboard",
+      "centerpiece": "fish_trophy",
+      "position": [
+        19.2,
+        0,
+        -3.39
+      ],
+      "rotationY": -1.396,
+      "size": [
+        7.0,
+        5.0,
+        5.8
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#c2d6e3",
+        "trim": "#415261",
+        "roof": "#6b5442",
+        "door": "#2b6b80",
+        "accent": "#d96b4a"
+      },
+      "doorWorld": [
+        16.34,
+        0,
+        -2.89
+      ],
+      "doorTrigger": [
+        15.21,
+        0,
+        -2.69
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        13.64,
+        0,
+        -2.41
+      ],
+      "exteriorSpawnRotY": -1.396,
+      "interiorId": "house_03"
+    },
+    {
+      "id": "house_04",
+      "name": "Двухэтажный особняк",
+      "style": "manor",
+      "roofType": "hip",
+      "facadeType": "stone",
+      "centerpiece": "grand_hearth",
+      "position": [
+        -15.5,
+        0,
+        8.95
+      ],
+      "rotationY": 2.094,
+      "size": [
+        8.8,
+        7.6,
+        6.8
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f1dfd2",
+        "trim": "#63463e",
+        "roof": "#6f323c",
+        "door": "#4f2c27",
+        "accent": "#c49b66"
+      },
+      "doorWorld": [
+        -12.55,
+        0,
+        7.25
+      ],
+      "doorTrigger": [
+        -11.56,
+        0,
+        6.68
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -10.17,
+        0,
+        5.88
+      ],
+      "exteriorSpawnRotY": 2.094,
+      "interiorId": "house_04"
+    },
+    {
+      "id": "house_05",
+      "name": "Мастерская ремесленника",
+      "style": "workshop",
+      "roofType": "gambrel",
+      "facadeType": "brick",
+      "centerpiece": "forge",
+      "position": [
+        -20.78,
+        0,
+        -3.66
+      ],
+      "rotationY": 1.396,
+      "size": [
+        7.8,
+        5.6,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#e5c9a8",
+        "trim": "#4e3b2e",
+        "roof": "#3d6e61",
+        "door": "#684329",
+        "accent": "#b8763e"
+      },
+      "doorWorld": [
+        -17.73,
+        0,
+        -3.12
+      ],
+      "doorTrigger": [
+        -16.59,
+        0,
+        -2.92
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -15.02,
+        0,
+        -2.64
+      ],
+      "exteriorSpawnRotY": 1.396,
+      "interiorId": "house_05"
+    },
+    {
+      "id": "house_06",
+      "name": "Пекарня «Тёплый хлеб»",
+      "style": "bakery",
+      "roofType": "gable",
+      "facadeType": "plaster",
+      "centerpiece": "bakery_oven",
+      "position": [
+        -12.53,
+        0,
+        -14.94
+      ],
+      "rotationY": 0.698,
+      "size": [
+        7.4,
+        5.3,
+        6.0
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#fae5c8",
+        "trim": "#6e4528",
+        "roof": "#c95b3c",
+        "door": "#8c4a27",
+        "accent": "#e09f3e"
+      },
+      "doorWorld": [
+        -10.6,
+        0,
+        -12.64
+      ],
+      "doorTrigger": [
+        -9.86,
+        0,
+        -11.76
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -8.83,
+        0,
+        -10.53
+      ],
+      "exteriorSpawnRotY": 0.698,
+      "interiorId": "house_06"
+    },
+    {
+      "id": "house_07",
+      "name": "Цветочная оранжерея",
+      "style": "greenhouse",
+      "roofType": "hip",
+      "facadeType": "plaster",
+      "centerpiece": "garden_room",
+      "position": [
+        7.77,
+        0,
+        -30.42
+      ],
+      "rotationY": -0.25,
+      "size": [
+        7.8,
+        5.2,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#e8f4e4",
+        "trim": "#4f7045",
+        "roof": "#5c946e",
+        "door": "#5b7d4e",
+        "accent": "#e87aa4"
+      },
+      "doorWorld": [
+        7.0,
+        0,
+        -27.42
+      ],
+      "doorTrigger": [
+        6.72,
+        0,
+        -26.3
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        6.32,
+        0,
+        -24.75
+      ],
+      "exteriorSpawnRotY": -0.25,
+      "interiorId": "house_07"
+    },
+    {
+      "id": "house_08",
+      "name": "Башня звездочёта",
+      "style": "observatory",
+      "roofType": "tower",
+      "facadeType": "stone",
+      "centerpiece": "telescope",
+      "position": [
+        21.46,
+        0,
+        -27.14
+      ],
+      "rotationY": -0.669,
+      "size": [
+        6.8,
+        7.2,
+        6.4
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#d5d8ea",
+        "trim": "#3e425e",
+        "roof": "#394375",
+        "door": "#4a3f6b",
+        "accent": "#e8c458"
+      },
+      "doorWorld": [
+        19.48,
+        0,
+        -24.63
+      ],
+      "doorTrigger": [
+        18.76,
+        0,
+        -23.73
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        17.77,
+        0,
+        -22.47
+      ],
+      "exteriorSpawnRotY": -0.669,
+      "interiorId": "house_08"
+    },
+    {
+      "id": "house_09",
+      "name": "Чайный павильон",
+      "style": "teahouse",
+      "roofType": "pagoda",
+      "facadeType": "clapboard",
+      "centerpiece": "tea_table",
+      "position": [
+        29.22,
+        0,
+        -15.33
+      ],
+      "rotationY": -1.088,
+      "size": [
+        7.4,
+        5.2,
+        6.0
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f2e2ce",
+        "trim": "#6b382e",
+        "roof": "#8c3530",
+        "door": "#7d452b",
+        "accent": "#6ba368"
+      },
+      "doorWorld": [
+        26.56,
+        0,
+        -13.94
+      ],
+      "doorTrigger": [
+        25.54,
+        0,
+        -13.4
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        24.13,
+        0,
+        -12.66
+      ],
+      "exteriorSpawnRotY": -1.088,
+      "interiorId": "house_09"
+    },
+    {
+      "id": "house_10",
+      "name": "Художественная студия",
+      "style": "studio",
+      "roofType": "mansard",
+      "facadeType": "plaster",
+      "centerpiece": "easels",
+      "position": [
+        31.34,
+        0,
+        -2.01
+      ],
+      "rotationY": -1.507,
+      "size": [
+        7.6,
+        5.8,
+        6.0
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f5ebd9",
+        "trim": "#5c4a42",
+        "roof": "#596a85",
+        "door": "#7a523b",
+        "accent": "#d97b54"
+      },
+      "doorWorld": [
+        28.35,
+        0,
+        -1.82
+      ],
+      "doorTrigger": [
+        27.2,
+        0,
+        -1.75
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        25.6,
+        0,
+        -1.64
+      ],
+      "exteriorSpawnRotY": -1.507,
+      "interiorId": "house_10"
+    },
+    {
+      "id": "house_11",
+      "name": "Усадьба лесника",
+      "style": "lodge",
+      "roofType": "chalet",
+      "facadeType": "log",
+      "centerpiece": "antler_hearth",
+      "position": [
+        19.19,
+        0,
+        28.79
+      ],
+      "rotationY": -2.554,
+      "size": [
+        8.0,
+        5.5,
+        6.4
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#c99b6d",
+        "trim": "#4a311e",
+        "roof": "#4d6b47",
+        "door": "#5c3b21",
+        "accent": "#8cb369"
+      },
+      "doorWorld": [
+        17.42,
+        0,
+        26.13
+      ],
+      "doorTrigger": [
+        16.78,
+        0,
+        25.17
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        15.89,
+        0,
+        23.84
+      ],
+      "exteriorSpawnRotY": -2.554,
+      "interiorId": "house_11"
+    },
+    {
+      "id": "house_12",
+      "name": "Сырная лавка",
+      "style": "cheeseshop",
+      "roofType": "gable",
+      "facadeType": "half_timber",
+      "centerpiece": "cheese_counter",
+      "position": [
+        5.55,
+        0,
+        32.53
+      ],
+      "rotationY": -2.973,
+      "size": [
+        7.2,
+        5.2,
+        5.8
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#fff1cc",
+        "trim": "#664928",
+        "roof": "#c47435",
+        "door": "#7d4e24",
+        "accent": "#e3b23c"
+      },
+      "doorWorld": [
+        5.06,
+        0,
+        29.67
+      ],
+      "doorTrigger": [
+        4.87,
+        0,
+        28.54
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        4.6,
+        0,
+        26.96
+      ],
+      "exteriorSpawnRotY": -2.973,
+      "interiorId": "house_12"
+    },
+    {
+      "id": "house_13",
+      "name": "Дом часовщика",
+      "style": "clockmaker",
+      "roofType": "mansard",
+      "facadeType": "brick",
+      "centerpiece": "clocks",
+      "position": [
+        -31.34,
+        0,
+        2.01
+      ],
+      "rotationY": 1.635,
+      "size": [
+        7.4,
+        6.0,
+        6.0
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#dfc2a9",
+        "trim": "#3d3330",
+        "roof": "#4b4c5e",
+        "door": "#593d2b",
+        "accent": "#d4a64a"
+      },
+      "doorWorld": [
+        -28.35,
+        0,
+        1.82
+      ],
+      "doorTrigger": [
+        -27.2,
+        0,
+        1.74
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -25.6,
+        0,
+        1.64
+      ],
+      "exteriorSpawnRotY": 1.635,
+      "interiorId": "house_13"
+    },
+    {
+      "id": "house_14",
+      "name": "Музыкальный салон",
+      "style": "music",
+      "roofType": "hip",
+      "facadeType": "plaster",
+      "centerpiece": "grand_piano",
+      "position": [
+        -32.45,
+        0,
+        -12.02
+      ],
+      "rotationY": 1.216,
+      "size": [
+        8.2,
+        5.6,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f4e8f0",
+        "trim": "#593c4f",
+        "roof": "#734263",
+        "door": "#5c364c",
+        "accent": "#d99ac5"
+      },
+      "doorWorld": [
+        -29.54,
+        0,
+        -10.94
+      ],
+      "doorTrigger": [
+        -28.46,
+        0,
+        -10.54
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -26.96,
+        0,
+        -9.99
+      ],
+      "exteriorSpawnRotY": 1.216,
+      "interiorId": "house_14"
+    },
+    {
+      "id": "house_15",
+      "name": "Гончарная мастерская",
+      "style": "pottery",
+      "roofType": "gambrel",
+      "facadeType": "plaster",
+      "centerpiece": "pottery_wheel",
+      "position": [
+        -23.61,
+        0,
+        -23.06
+      ],
+      "rotationY": 0.797,
+      "size": [
+        7.4,
+        5.3,
+        6.0
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#ebd5c3",
+        "trim": "#694636",
+        "roof": "#a85239",
+        "door": "#75462d",
+        "accent": "#58998e"
+      },
+      "doorWorld": [
+        -21.46,
+        0,
+        -20.96
+      ],
+      "doorTrigger": [
+        -20.64,
+        0,
+        -20.16
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -19.5,
+        0,
+        -19.04
+      ],
+      "exteriorSpawnRotY": 0.797,
+      "interiorId": "house_15"
+    },
+    {
+      "id": "house_16",
+      "name": "Книжный дом",
+      "style": "library",
+      "roofType": "mansard",
+      "facadeType": "stone",
+      "centerpiece": "library_wall",
+      "position": [
+        -11.6,
+        0,
+        -29.18
+      ],
+      "rotationY": 0.378,
+      "size": [
+        8.0,
+        6.2,
+        6.4
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#e6dcc8",
+        "trim": "#4e3e32",
+        "roof": "#475c4a",
+        "door": "#5e3f29",
+        "accent": "#c98a4b"
+      },
+      "doorWorld": [
+        -10.42,
+        0,
+        -26.21
+      ],
+      "doorTrigger": [
+        -9.99,
+        0,
+        -25.14
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -9.4,
+        0,
+        -23.65
+      ],
+      "exteriorSpawnRotY": 0.378,
+      "interiorId": "house_16"
+    },
+    {
+      "id": "house_17",
+      "name": "Альпийское шале",
+      "style": "chalet",
+      "roofType": "chalet",
+      "facadeType": "log",
+      "centerpiece": "chalet_hearth",
+      "position": [
+        5.41,
+        0,
+        -44.87
+      ],
+      "rotationY": -0.12,
+      "size": [
+        8.2,
+        5.6,
+        6.4
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#d4aa7d",
+        "trim": "#472f1c",
+        "roof": "#6e4033",
+        "door": "#5e3c23",
+        "accent": "#d9534f"
+      },
+      "doorWorld": [
+        5.03,
+        0,
+        -41.69
+      ],
+      "doorTrigger": [
+        4.89,
+        0,
+        -40.55
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        4.7,
+        0,
+        -38.96
+      ],
+      "exteriorSpawnRotY": -0.12,
+      "interiorId": "house_17"
+    },
+    {
+      "id": "house_18",
+      "name": "Свечной домик",
+      "style": "candle",
+      "roofType": "gable",
+      "facadeType": "plaster",
+      "centerpiece": "candles",
+      "position": [
+        19.7,
+        0,
+        -44.21
+      ],
+      "rotationY": -0.419,
+      "size": [
+        7.0,
+        5.1,
+        5.8
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f7edd4",
+        "trim": "#6e5135",
+        "roof": "#9c623e",
+        "door": "#784c28",
+        "accent": "#f2b749"
+      },
+      "doorWorld": [
+        18.52,
+        0,
+        -41.56
+      ],
+      "doorTrigger": [
+        18.05,
+        0,
+        -40.51
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        17.4,
+        0,
+        -39.05
+      ],
+      "exteriorSpawnRotY": -0.419,
+      "interiorId": "house_18"
+    },
+    {
+      "id": "house_19",
+      "name": "Охотничий терем",
+      "style": "hunter",
+      "roofType": "hip",
+      "facadeType": "log",
+      "centerpiece": "hearth_rug",
+      "position": [
+        30.8,
+        0,
+        -35.23
+      ],
+      "rotationY": -0.718,
+      "size": [
+        7.8,
+        5.8,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#bf9264",
+        "trim": "#452d1a",
+        "roof": "#3d5941",
+        "door": "#5c3920",
+        "accent": "#b86b35"
+      },
+      "doorWorld": [
+        28.76,
+        0,
+        -32.9
+      ],
+      "doorTrigger": [
+        28.0,
+        0,
+        -32.03
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        26.95,
+        0,
+        -30.82
+      ],
+      "exteriorSpawnRotY": -0.718,
+      "interiorId": "house_19"
+    },
+    {
+      "id": "house_20",
+      "name": "Южное бунгало",
+      "style": "bungalow",
+      "roofType": "flat_modern",
+      "facadeType": "clapboard",
+      "centerpiece": "hammock_room",
+      "position": [
+        38.46,
+        0,
+        -23.75
+      ],
+      "rotationY": -1.018,
+      "size": [
+        8.0,
+        4.9,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f7e9d7",
+        "trim": "#7d5c3e",
+        "roof": "#46899e",
+        "door": "#8f5f39",
+        "accent": "#f08a5d"
+      },
+      "doorWorld": [
+        35.82,
+        0,
+        -22.12
+      ],
+      "doorTrigger": [
+        34.84,
+        0,
+        -21.52
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        33.48,
+        0,
+        -20.68
+      ],
+      "exteriorSpawnRotY": -1.018,
+      "interiorId": "house_20"
+    },
+    {
+      "id": "house_21",
+      "name": "Витражный дом",
+      "style": "stained",
+      "roofType": "gable",
+      "facadeType": "stone",
+      "centerpiece": "stained_hall",
+      "position": [
+        46.85,
+        0,
+        -12.16
+      ],
+      "rotationY": -1.317,
+      "size": [
+        7.6,
+        5.8,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#e8e4ec",
+        "trim": "#4b4559",
+        "roof": "#5c4d80",
+        "door": "#4d3c66",
+        "accent": "#7eb8da"
+      },
+      "doorWorld": [
+        43.85,
+        0,
+        -11.38
+      ],
+      "doorTrigger": [
+        42.74,
+        0,
+        -11.09
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        41.19,
+        0,
+        -10.69
+      ],
+      "exteriorSpawnRotY": -1.317,
+      "interiorId": "house_21"
+    },
+    {
+      "id": "house_22",
+      "name": "Кузнечный двор",
+      "style": "smithy",
+      "roofType": "gambrel",
+      "facadeType": "brick",
+      "centerpiece": "anvil_forge",
+      "position": [
+        46.75,
+        0,
+        2.11
+      ],
+      "rotationY": -1.616,
+      "size": [
+        8.0,
+        5.6,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#cfa895",
+        "trim": "#3b3533",
+        "roof": "#38454a",
+        "door": "#523526",
+        "accent": "#e06d38"
+      },
+      "doorWorld": [
+        43.65,
+        0,
+        1.97
+      ],
+      "doorTrigger": [
+        42.5,
+        0,
+        1.92
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        40.91,
+        0,
+        1.85
+      ],
+      "exteriorSpawnRotY": -1.616,
+      "interiorId": "house_22"
+    },
+    {
+      "id": "house_23",
+      "name": "Медовая пасека",
+      "style": "apiary",
+      "roofType": "gable",
+      "facadeType": "clapboard",
+      "centerpiece": "honey_shelves",
+      "position": [
+        38.72,
+        0,
+        29.04
+      ],
+      "rotationY": -2.214,
+      "size": [
+        7.2,
+        5.1,
+        5.8
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#fce8b8",
+        "trim": "#6e5023",
+        "roof": "#c2842b",
+        "door": "#7a5320",
+        "accent": "#f4c430"
+      },
+      "doorWorld": [
+        36.4,
+        0,
+        27.3
+      ],
+      "doorTrigger": [
+        35.48,
+        0,
+        26.61
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        34.2,
+        0,
+        25.65
+      ],
+      "exteriorSpawnRotY": -2.214,
+      "interiorId": "house_23"
+    },
+    {
+      "id": "house_24",
+      "name": "Лавка травницы",
+      "style": "herbalist",
+      "roofType": "mansard",
+      "facadeType": "half_timber",
+      "centerpiece": "alchemy",
+      "position": [
+        27.5,
+        0,
+        37.87
+      ],
+      "rotationY": -2.514,
+      "size": [
+        7.4,
+        5.7,
+        6.0
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#dce8d5",
+        "trim": "#4a593d",
+        "roof": "#456b4d",
+        "door": "#5b422b",
+        "accent": "#96c470"
+      },
+      "doorWorld": [
+        25.74,
+        0,
+        35.44
+      ],
+      "doorTrigger": [
+        25.06,
+        0,
+        34.51
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        24.12,
+        0,
+        33.22
+      ],
+      "exteriorSpawnRotY": -2.514,
+      "interiorId": "house_24"
+    },
+    {
+      "id": "house_25",
+      "name": "Морская хижина",
+      "style": "coastal",
+      "roofType": "gable",
+      "facadeType": "clapboard",
+      "centerpiece": "nautical",
+      "position": [
+        14.6,
+        0,
+        42.78
+      ],
+      "rotationY": -2.813,
+      "size": [
+        7.2,
+        5.0,
+        5.8
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#d4e6f0",
+        "trim": "#3d5a6e",
+        "roof": "#4c6c82",
+        "door": "#2f6b80",
+        "accent": "#e6735a"
+      },
+      "doorWorld": [
+        13.66,
+        0,
+        40.04
+      ],
+      "doorTrigger": [
+        13.29,
+        0,
+        38.95
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        12.78,
+        0,
+        37.43
+      ],
+      "exteriorSpawnRotY": -2.813,
+      "interiorId": "house_25"
+    },
+    {
+      "id": "house_26",
+      "name": "Северный сруб",
+      "style": "nordic",
+      "roofType": "chalet",
+      "facadeType": "log",
+      "centerpiece": "nordic_stove",
+      "position": [
+        1.43,
+        0,
+        48.38
+      ],
+      "rotationY": -3.112,
+      "size": [
+        7.8,
+        5.6,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#d6b58d",
+        "trim": "#4f3622",
+        "roof": "#51616e",
+        "door": "#614228",
+        "accent": "#689ec2"
+      },
+      "doorWorld": [
+        1.34,
+        0,
+        45.28
+      ],
+      "doorTrigger": [
+        1.3,
+        0,
+        44.13
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        1.26,
+        0,
+        42.53
+      ],
+      "exteriorSpawnRotY": -3.112,
+      "interiorId": "house_26"
+    },
+    {
+      "id": "house_27",
+      "name": "Арочный особняк",
+      "style": "arched",
+      "roofType": "hip",
+      "facadeType": "plaster",
+      "centerpiece": "arch_salon",
+      "position": [
+        -12.46,
+        0,
+        45.11
+      ],
+      "rotationY": 2.872,
+      "size": [
+        8.4,
+        6.4,
+        6.4
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f5e3d3",
+        "trim": "#6e4e42",
+        "roof": "#9e4f44",
+        "door": "#6b3e2e",
+        "accent": "#d9a05b"
+      },
+      "doorWorld": [
+        -11.61,
+        0,
+        42.03
+      ],
+      "doorTrigger": [
+        -11.3,
+        0,
+        40.92
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -10.88,
+        0,
+        39.37
+      ],
+      "exteriorSpawnRotY": 2.872,
+      "interiorId": "house_27"
+    },
+    {
+      "id": "house_28",
+      "name": "Садовая вилла",
+      "style": "garden_villa",
+      "roofType": "flat_modern",
+      "facadeType": "plaster",
+      "centerpiece": "sunroom",
+      "position": [
+        -24.35,
+        0,
+        38.08
+      ],
+      "rotationY": 2.573,
+      "size": [
+        8.2,
+        5.2,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#eef2e6",
+        "trim": "#54634b",
+        "roof": "#5c8568",
+        "door": "#73543b",
+        "accent": "#f291a3"
+      },
+      "doorWorld": [
+        -22.68,
+        0,
+        35.47
+      ],
+      "doorTrigger": [
+        -22.06,
+        0,
+        34.5
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -21.2,
+        0,
+        33.15
+      ],
+      "exteriorSpawnRotY": 2.573,
+      "interiorId": "house_28"
+    },
+    {
+      "id": "house_29",
+      "name": "Дом архитектора",
+      "style": "architect",
+      "roofType": "mansard",
+      "facadeType": "plaster",
+      "centerpiece": "drafting_hall",
+      "position": [
+        -36.93,
+        0,
+        31.28
+      ],
+      "rotationY": 2.274,
+      "size": [
+        8.2,
+        5.9,
+        6.2
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#e8eaed",
+        "trim": "#3e4652",
+        "roof": "#475569",
+        "door": "#5c4a38",
+        "accent": "#e89f43"
+      },
+      "doorWorld": [
+        -34.57,
+        0,
+        29.28
+      ],
+      "doorTrigger": [
+        -33.69,
+        0,
+        28.53
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -32.47,
+        0,
+        27.5
+      ],
+      "exteriorSpawnRotY": 2.274,
+      "interiorId": "house_29"
+    },
+    {
+      "id": "house_30",
+      "name": "Уютный приют",
+      "style": "inn",
+      "roofType": "hip",
+      "facadeType": "half_timber",
+      "centerpiece": "tavern_hall",
+      "position": [
+        -44.95,
+        0,
+        4.71
+      ],
+      "rotationY": 1.675,
+      "size": [
+        8.6,
+        6.5,
+        6.6
+      ],
+      "porchDepth": 1.3,
+      "colors": {
+        "wall": "#f2e1c4",
+        "trim": "#5c3d24",
+        "roof": "#8c3d35",
+        "door": "#694124",
+        "accent": "#e3a849"
+      },
+      "doorWorld": [
+        -41.67,
+        0,
+        4.37
+      ],
+      "doorTrigger": [
+        -40.52,
+        0,
+        4.25
+      ],
+      "doorInteractRadius": 2.2,
+      "exteriorSpawn": [
+        -38.93,
+        0,
+        4.08
+      ],
+      "exteriorSpawnRotY": 1.675,
+      "interiorId": "house_30"
+    }
+  ],
+  "benches": [
+    {
+      "id": "bench_01",
+      "position": [
+        0.0,
+        0,
+        -6.6
+      ],
+      "rotationY": 0.0,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          -0.52,
+          0,
+          -6.6
+        ],
+        [
+          0.52,
+          0,
+          -6.6
+        ]
+      ]
+    },
+    {
+      "id": "bench_02",
+      "position": [
+        0.0,
+        0,
+        6.6
+      ],
+      "rotationY": 3.142,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          0.52,
+          0,
+          6.6
+        ],
+        [
+          -0.52,
+          0,
+          6.6
+        ]
+      ]
+    },
+    {
+      "id": "bench_03",
+      "position": [
+        -6.6,
+        0,
+        0.0
+      ],
+      "rotationY": 1.571,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          -6.6,
+          0,
+          0.52
+        ],
+        [
+          -6.6,
+          0,
+          -0.52
+        ]
+      ]
+    },
+    {
+      "id": "bench_04",
+      "position": [
+        6.6,
+        0,
+        0.0
+      ],
+      "rotationY": -1.571,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          6.6,
+          0,
+          -0.52
+        ],
+        [
+          6.6,
+          0,
+          0.52
+        ]
+      ]
+    },
+    {
+      "id": "bench_05",
+      "position": [
+        10.5,
+        0,
+        12.2
+      ],
+      "rotationY": -2.3,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          10.85,
+          0,
+          11.81
+        ],
+        [
+          10.15,
+          0,
+          12.59
+        ]
+      ]
+    },
+    {
+      "id": "bench_06",
+      "position": [
+        -7.5,
+        0,
+        26.5
+      ],
+      "rotationY": 1.2,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          -7.69,
+          0,
+          26.98
+        ],
+        [
+          -7.31,
+          0,
+          26.02
+        ]
+      ]
+    },
+    {
+      "id": "bench_07",
+      "position": [
+        14.0,
+        0,
+        -25.0
+      ],
+      "rotationY": -0.4,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          13.52,
+          0,
+          -25.2
+        ],
+        [
+          14.48,
+          0,
+          -24.8
+        ]
+      ]
+    },
+    {
+      "id": "bench_08",
+      "position": [
+        -18.5,
+        0,
+        -23.0
+      ],
+      "rotationY": 0.7,
+      "seats": 2,
+      "width": 2.2,
+      "seatPositions": [
+        [
+          -18.9,
+          0,
+          -22.67
+        ],
+        [
+          -18.1,
+          0,
+          -23.33
+        ]
+      ]
+    }
+  ],
+  "lamps": [
+    {
+      "id": "lamp_01",
+      "position": [
+        11.2,
+        0,
+        0.0
+      ]
+    },
+    {
+      "id": "lamp_02",
+      "position": [
+        10.35,
+        0,
+        4.29
+      ]
+    },
+    {
+      "id": "lamp_03",
+      "position": [
+        7.92,
+        0,
+        7.92
+      ]
+    },
+    {
+      "id": "lamp_04",
+      "position": [
+        4.29,
+        0,
+        10.35
+      ]
+    },
+    {
+      "id": "lamp_05",
+      "position": [
+        0.0,
+        0,
+        11.2
+      ]
+    },
+    {
+      "id": "lamp_06",
+      "position": [
+        -4.29,
+        0,
+        10.35
+      ]
+    },
+    {
+      "id": "lamp_07",
+      "position": [
+        -7.92,
+        0,
+        7.92
+      ]
+    },
+    {
+      "id": "lamp_08",
+      "position": [
+        -10.35,
+        0,
+        4.29
+      ]
+    },
+    {
+      "id": "lamp_09",
+      "position": [
+        -26.0,
+        0,
+        0.0
+      ]
+    },
+    {
+      "id": "lamp_10",
+      "position": [
+        -24.02,
+        0,
+        -9.95
+      ]
+    },
+    {
+      "id": "lamp_11",
+      "position": [
+        -18.38,
+        0,
+        -18.38
+      ]
+    },
+    {
+      "id": "lamp_12",
+      "position": [
+        -9.95,
+        0,
+        -24.02
+      ]
+    },
+    {
+      "id": "lamp_13",
+      "position": [
+        -0.0,
+        0,
+        -26.0
+      ]
+    },
+    {
+      "id": "lamp_14",
+      "position": [
+        9.95,
+        0,
+        -24.02
+      ]
+    },
+    {
+      "id": "lamp_15",
+      "position": [
+        18.38,
+        0,
+        -18.38
+      ]
+    },
+    {
+      "id": "lamp_16",
+      "position": [
+        24.02,
+        0,
+        -9.95
+      ]
+    }
+  ],
+  "trees": [
+    {
+      "id": "tree_01",
+      "type": "oak",
+      "position": [
+        33.83,
+        0,
+        44.12
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_02",
+      "type": "blossom",
+      "position": [
+        -14.07,
+        0,
+        52.34
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_03",
+      "type": "pine",
+      "position": [
+        10.17,
+        0,
+        -21.74
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_04",
+      "type": "cypress",
+      "position": [
+        -44.47,
+        0,
+        -25.77
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_05",
+      "type": "oak",
+      "position": [
+        -20.88,
+        0,
+        29.7
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_06",
+      "type": "blossom",
+      "position": [
+        -6.43,
+        0,
+        -49.59
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_07",
+      "type": "pine",
+      "position": [
+        -41.58,
+        0,
+        10.96
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_08",
+      "type": "cypress",
+      "position": [
+        30.66,
+        0,
+        -47.69
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_09",
+      "type": "oak",
+      "position": [
+        -32.89,
+        0,
+        -25.47
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_10",
+      "type": "blossom",
+      "position": [
+        55.11,
+        0,
+        -4.57
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_11",
+      "type": "pine",
+      "position": [
+        0.19,
+        0,
+        -40.2
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_12",
+      "type": "cypress",
+      "position": [
+        36.22,
+        0,
+        39.92
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_13",
+      "type": "oak",
+      "position": [
+        30.9,
+        0,
+        -23.46
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_14",
+      "type": "blossom",
+      "position": [
+        -9.39,
+        0,
+        51.65
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_15",
+      "type": "pine",
+      "position": [
+        -45.46,
+        0,
+        23.34
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_16",
+      "type": "cypress",
+      "position": [
+        13.58,
+        0,
+        33.34
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_17",
+      "type": "oak",
+      "position": [
+        -44.91,
+        0,
+        -21.28
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_18",
+      "type": "blossom",
+      "position": [
+        -23.42,
+        0,
+        -51.31
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_19",
+      "type": "pine",
+      "position": [
+        25.81,
+        0,
+        -48.57
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_20",
+      "type": "cypress",
+      "position": [
+        52.87,
+        0,
+        -8.83
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_21",
+      "type": "oak",
+      "position": [
+        38.15,
+        0,
+        35.63
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_22",
+      "type": "blossom",
+      "position": [
+        -4.92,
+        0,
+        50.56
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_23",
+      "type": "pine",
+      "position": [
+        35.09,
+        0,
+        6.55
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_24",
+      "type": "cypress",
+      "position": [
+        -14.23,
+        0,
+        29.66
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_25",
+      "type": "oak",
+      "position": [
+        -13.52,
+        0,
+        -44.59
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_26",
+      "type": "blossom",
+      "position": [
+        15.32,
+        0,
+        9.07
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_27",
+      "type": "pine",
+      "position": [
+        1.6,
+        0,
+        -28.66
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_28",
+      "type": "cypress",
+      "position": [
+        -55.53,
+        0,
+        -8.01
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    },
+    {
+      "id": "tree_29",
+      "type": "oak",
+      "position": [
+        -26.75,
+        0,
+        -47.72
+      ],
+      "scale": 0.95,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_30",
+      "type": "blossom",
+      "position": [
+        -5.89,
+        0,
+        -36.33
+      ],
+      "scale": 1.09,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_31",
+      "type": "pine",
+      "position": [
+        -44.54,
+        0,
+        -12.66
+      ],
+      "scale": 1.23,
+      "colliderRadius": 0.78
+    },
+    {
+      "id": "tree_32",
+      "type": "cypress",
+      "position": [
+        -28.56,
+        0,
+        8.51
+      ],
+      "scale": 1.37,
+      "colliderRadius": 0.55
+    }
+  ],
+  "flowerBeds": [
+    {
+      "id": "bed_01",
+      "position": [
+        -4.5,
+        0,
+        -4.5
+      ],
+      "radius": 1.3,
+      "palette": "spring"
+    },
+    {
+      "id": "bed_02",
+      "position": [
+        4.5,
+        0,
+        -4.5
+      ],
+      "radius": 1.3,
+      "palette": "warm"
+    },
+    {
+      "id": "bed_03",
+      "position": [
+        -4.5,
+        0,
+        4.5
+      ],
+      "radius": 1.3,
+      "palette": "lavender"
+    },
+    {
+      "id": "bed_04",
+      "position": [
+        4.5,
+        0,
+        4.5
+      ],
+      "radius": 1.3,
+      "palette": "spring"
+    },
+    {
+      "id": "bed_05",
+      "position": [
+        -11.5,
+        0,
+        27.5
+      ],
+      "radius": 1.3,
+      "palette": "warm"
+    },
+    {
+      "id": "bed_06",
+      "position": [
+        11.5,
+        0,
+        27.5
+      ],
+      "radius": 1.3,
+      "palette": "lavender"
+    },
+    {
+      "id": "bed_07",
+      "position": [
+        -12.0,
+        0,
+        -24.0
+      ],
+      "radius": 1.3,
+      "palette": "spring"
+    },
+    {
+      "id": "bed_08",
+      "position": [
+        12.0,
+        0,
+        -24.0
+      ],
+      "radius": 1.3,
+      "palette": "warm"
+    }
+  ],
+  "fences": [
+    {
+      "id": "fence_01",
+      "start": [
+        -22.0,
+        14.5
+      ],
+      "end": [
+        -17.5,
+        16.0
+      ],
+      "position": [
+        -19.75,
+        0,
+        15.25
+      ],
+      "rotationY": 1.249,
+      "width": 0.24,
+      "length": 4.74,
+      "posts": 4
+    },
+    {
+      "id": "fence_02",
+      "start": [
+        -9.5,
+        16.5
+      ],
+      "end": [
+        -3.0,
+        17.5
+      ],
+      "position": [
+        -6.25,
+        0,
+        17.0
+      ],
+      "rotationY": 1.418,
+      "width": 0.24,
+      "length": 6.58,
+      "posts": 5
+    },
+    {
+      "id": "fence_03",
+      "start": [
+        3.5,
+        17.2
+      ],
+      "end": [
+        10.0,
+        15.5
+      ],
+      "position": [
+        6.75,
+        0,
+        16.35
+      ],
+      "rotationY": -1.827,
+      "width": 0.24,
+      "length": 6.72,
+      "posts": 5
+    }
+  ],
+  "landmarks": [
+    {
+      "id": "windmill_main",
+      "type": "windmill",
+      "position": [
+        0.0,
+        0,
+        -55.5
+      ],
+      "rotationY": -0.25,
+      "colliderRadius": 2.65
+    },
+    {
+      "id": "flower_cart_01",
+      "type": "cart",
+      "position": [
+        8.4,
+        0,
+        -6.2
+      ],
+      "rotationY": -0.65,
+      "colliderRadius": 1.15
+    }
+  ],
+  "decorProps": [
+    {
+      "id": "sign_01",
+      "type": "signpost",
+      "position": [
+        3.8,
+        0,
+        12.2
+      ],
+      "radius": 0.35
+    },
+    {
+      "id": "well_01",
+      "type": "well",
+      "position": [
+        -24.0,
+        0,
+        -2.0
+      ],
+      "radius": 1.05
+    },
+    {
+      "id": "gazebo_01",
+      "type": "lookout_arch",
+      "position": [
+        0.0,
+        0,
+        38.0
+      ],
+      "radius": 0.0
+    }
+  ],
+  "resourceNodes": [
+    {
+      "id": "res_fish_pier",
+      "kind": "fish",
+      "label": "Ловить рыбу",
+      "position": [
+        20.2,
+        0,
+        13.5
+      ],
+      "radius": 2.8,
+      "yield": "fish"
+    },
+    {
+      "id": "res_fish_bank",
+      "kind": "fish",
+      "label": "Ловить рыбу",
+      "position": [
+        -7.5,
+        0,
+        16.8
+      ],
+      "radius": 2.6,
+      "yield": "fish"
+    },
+    {
+      "id": "res_wood_nw",
+      "kind": "wood",
+      "label": "Рубить дерево",
+      "position": [
+        -28.5,
+        0,
+        -14.0
+      ],
+      "radius": 2.6,
+      "yield": "wood"
+    },
+    {
+      "id": "res_wood_ne",
+      "kind": "wood",
+      "label": "Рубить дерево",
+      "position": [
+        28.0,
+        0,
+        -16.0
+      ],
+      "radius": 2.6,
+      "yield": "wood"
+    },
+    {
+      "id": "res_wood_sw",
+      "kind": "wood",
+      "label": "Рубить дерево",
+      "position": [
+        -25.0,
+        0,
+        31.0
+      ],
+      "radius": 2.6,
+      "yield": "wood"
+    },
+    {
+      "id": "res_stone_w",
+      "kind": "stone",
+      "label": "Добывать камень",
+      "position": [
+        -35.0,
+        0,
+        -2.0
+      ],
+      "radius": 2.5,
+      "yield": "stone"
+    },
+    {
+      "id": "res_stone_se",
+      "kind": "stone",
+      "label": "Добывать камень",
+      "position": [
+        34.0,
+        0,
+        26.0
+      ],
+      "radius": 2.5,
+      "yield": "stone"
+    }
+  ],
+  "interiors": {
+    "house_01": {
+      "id": "house_01",
+      "houseId": "house_01",
+      "name": "Уютный коттедж",
+      "theme": "cottage",
+      "centerpiece": "fireplace",
+      "roomSize": [
+        10.8,
+        6.2,
+        9.7
+      ],
+      "wallColor": "#f4ead6",
+      "floorColor": "#8c6239",
+      "ceilingColor": "#5b3f2a",
+      "accentColor": "#7b9a5b",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_01_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.45,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_01_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_01_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_01_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_01_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_01_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_01_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_01_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_01_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_01_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_01_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_01_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_01_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_02": {
+      "id": "house_02",
+      "houseId": "house_02",
+      "name": "Загородная вилла",
+      "theme": "modern",
+      "centerpiece": "tv_lounge",
+      "roomSize": [
+        11.6,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#efe4d0",
+      "floorColor": "#bfa586",
+      "ceilingColor": "#445451",
+      "accentColor": "#5ea38e",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_02_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.8,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_02_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_02_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_02_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_02_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_02_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_02_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_02_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_02_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_02_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_02_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_02_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_02_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_03": {
+      "id": "house_03",
+      "houseId": "house_03",
+      "name": "Рыбацкий домик",
+      "theme": "fisherman",
+      "centerpiece": "fish_trophy",
+      "roomSize": [
+        12.4,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#e6eee8",
+      "floorColor": "#7c644c",
+      "ceilingColor": "#415261",
+      "accentColor": "#d96b4a",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_03_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.1,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_03_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_03_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_03_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_03_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_03_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_03_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_03_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_03_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_03_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_03_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_03_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_03_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_04": {
+      "id": "house_04",
+      "houseId": "house_04",
+      "name": "Двухэтажный особняк",
+      "theme": "manor",
+      "centerpiece": "grand_hearth",
+      "roomSize": [
+        13.2,
+        6.5,
+        9.7
+      ],
+      "wallColor": "#dce4ec",
+      "floorColor": "#6f553b",
+      "ceilingColor": "#63463e",
+      "accentColor": "#c49b66",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_04_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.45,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_04_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_04_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_04_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_04_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_04_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_04_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_04_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_04_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_04_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_04_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_04_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_04_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_05": {
+      "id": "house_05",
+      "houseId": "house_05",
+      "name": "Мастерская ремесленника",
+      "theme": "workshop",
+      "centerpiece": "forge",
+      "roomSize": [
+        10.8,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#f2e1d5",
+      "floorColor": "#9b7653",
+      "ceilingColor": "#4e3b2e",
+      "accentColor": "#b8763e",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_05_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.8,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_05_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_05_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_05_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_05_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_05_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_05_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_05_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_05_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_05_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_05_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_05_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_05_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_06": {
+      "id": "house_06",
+      "houseId": "house_06",
+      "name": "Пекарня «Тёплый хлеб»",
+      "theme": "bakery",
+      "centerpiece": "bakery_oven",
+      "roomSize": [
+        11.6,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#ede6d6",
+      "floorColor": "#5e4632",
+      "ceilingColor": "#6e4528",
+      "accentColor": "#e09f3e",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_06_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.1,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_06_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_06_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_06_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_06_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_06_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_06_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_06_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_06_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_06_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_06_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_06_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_06_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_07": {
+      "id": "house_07",
+      "houseId": "house_07",
+      "name": "Цветочная оранжерея",
+      "theme": "greenhouse",
+      "centerpiece": "garden_room",
+      "roomSize": [
+        12.4,
+        6.5,
+        9.7
+      ],
+      "wallColor": "#e8f4e4",
+      "floorColor": "#8c6239",
+      "ceilingColor": "#4f7045",
+      "accentColor": "#e87aa4",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_07_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.45,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_07_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_07_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_07_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_07_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_07_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_07_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_07_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_07_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_07_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_07_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_07_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_07_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_08": {
+      "id": "house_08",
+      "houseId": "house_08",
+      "name": "Башня звездочёта",
+      "theme": "observatory",
+      "centerpiece": "telescope",
+      "roomSize": [
+        13.2,
+        6.5,
+        10.4
+      ],
+      "wallColor": "#efe4d0",
+      "floorColor": "#bfa586",
+      "ceilingColor": "#3e425e",
+      "accentColor": "#e8c458",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_08_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.8,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_08_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_08_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_08_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_08_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_08_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_08_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_08_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_08_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_08_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_08_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_08_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_08_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_09": {
+      "id": "house_09",
+      "houseId": "house_09",
+      "name": "Чайный павильон",
+      "theme": "teahouse",
+      "centerpiece": "tea_table",
+      "roomSize": [
+        10.8,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#e6eee8",
+      "floorColor": "#7c644c",
+      "ceilingColor": "#6b382e",
+      "accentColor": "#6ba368",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_09_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.1,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_09_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_09_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_09_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_09_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_09_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_09_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_09_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_09_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_09_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_09_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_09_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_09_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_10": {
+      "id": "house_10",
+      "houseId": "house_10",
+      "name": "Художественная студия",
+      "theme": "studio",
+      "centerpiece": "easels",
+      "roomSize": [
+        11.6,
+        6.5,
+        9.7
+      ],
+      "wallColor": "#dce4ec",
+      "floorColor": "#6f553b",
+      "ceilingColor": "#5c4a42",
+      "accentColor": "#d97b54",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_10_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.45,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_10_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_10_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_10_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_10_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_10_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_10_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_10_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_10_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_10_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_10_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_10_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_10_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_11": {
+      "id": "house_11",
+      "houseId": "house_11",
+      "name": "Усадьба лесника",
+      "theme": "lodge",
+      "centerpiece": "antler_hearth",
+      "roomSize": [
+        12.4,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#f2e1d5",
+      "floorColor": "#9b7653",
+      "ceilingColor": "#4a311e",
+      "accentColor": "#8cb369",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_11_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.8,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_11_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_11_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_11_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_11_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_11_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_11_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_11_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_11_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_11_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_11_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_11_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_11_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_12": {
+      "id": "house_12",
+      "houseId": "house_12",
+      "name": "Сырная лавка",
+      "theme": "cheeseshop",
+      "centerpiece": "cheese_counter",
+      "roomSize": [
+        13.2,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#ede6d6",
+      "floorColor": "#5e4632",
+      "ceilingColor": "#664928",
+      "accentColor": "#e3b23c",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_12_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.1,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_12_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_12_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_12_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_12_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_12_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_12_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_12_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_12_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_12_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_12_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_12_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_12_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_13": {
+      "id": "house_13",
+      "houseId": "house_13",
+      "name": "Дом часовщика",
+      "theme": "clockmaker",
+      "centerpiece": "clocks",
+      "roomSize": [
+        10.8,
+        6.5,
+        9.7
+      ],
+      "wallColor": "#dfc2a9",
+      "floorColor": "#8c6239",
+      "ceilingColor": "#3d3330",
+      "accentColor": "#d4a64a",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_13_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.45,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_13_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_13_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_13_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_13_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_13_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_13_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_13_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_13_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_13_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_13_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_13_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_13_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_14": {
+      "id": "house_14",
+      "houseId": "house_14",
+      "name": "Музыкальный салон",
+      "theme": "music",
+      "centerpiece": "grand_piano",
+      "roomSize": [
+        11.6,
+        6.5,
+        10.4
+      ],
+      "wallColor": "#efe4d0",
+      "floorColor": "#bfa586",
+      "ceilingColor": "#593c4f",
+      "accentColor": "#d99ac5",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_14_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.8,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_14_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_14_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_14_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_14_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_14_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_14_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_14_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_14_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_14_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_14_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_14_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_14_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_15": {
+      "id": "house_15",
+      "houseId": "house_15",
+      "name": "Гончарная мастерская",
+      "theme": "pottery",
+      "centerpiece": "pottery_wheel",
+      "roomSize": [
+        12.4,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#e6eee8",
+      "floorColor": "#7c644c",
+      "ceilingColor": "#694636",
+      "accentColor": "#58998e",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_15_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.1,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_15_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_15_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_15_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_15_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_15_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_15_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_15_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_15_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_15_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_15_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_15_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_15_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_16": {
+      "id": "house_16",
+      "houseId": "house_16",
+      "name": "Книжный дом",
+      "theme": "library",
+      "centerpiece": "library_wall",
+      "roomSize": [
+        13.2,
+        6.5,
+        9.7
+      ],
+      "wallColor": "#dce4ec",
+      "floorColor": "#6f553b",
+      "ceilingColor": "#4e3e32",
+      "accentColor": "#c98a4b",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_16_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.45,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_16_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_16_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_16_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_16_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_16_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_16_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_16_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_16_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_16_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_16_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_16_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_16_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_17": {
+      "id": "house_17",
+      "houseId": "house_17",
+      "name": "Альпийское шале",
+      "theme": "chalet",
+      "centerpiece": "chalet_hearth",
+      "roomSize": [
+        10.8,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#f2e1d5",
+      "floorColor": "#9b7653",
+      "ceilingColor": "#472f1c",
+      "accentColor": "#d9534f",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_17_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.8,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_17_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_17_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_17_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_17_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_17_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_17_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_17_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_17_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_17_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_17_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_17_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_17_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_18": {
+      "id": "house_18",
+      "houseId": "house_18",
+      "name": "Свечной домик",
+      "theme": "candle",
+      "centerpiece": "candles",
+      "roomSize": [
+        11.6,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#ede6d6",
+      "floorColor": "#5e4632",
+      "ceilingColor": "#6e5135",
+      "accentColor": "#f2b749",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_18_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.1,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_18_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_18_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_18_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_18_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_18_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_18_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_18_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_18_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_18_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_18_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_18_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_18_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_19": {
+      "id": "house_19",
+      "houseId": "house_19",
+      "name": "Охотничий терем",
+      "theme": "hunter",
+      "centerpiece": "hearth_rug",
+      "roomSize": [
+        12.4,
+        6.5,
+        9.7
+      ],
+      "wallColor": "#bf9264",
+      "floorColor": "#8c6239",
+      "ceilingColor": "#452d1a",
+      "accentColor": "#b86b35",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_19_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.45,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_19_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_19_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_19_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_19_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_19_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_19_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_19_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_19_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_19_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_19_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_19_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_19_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_20": {
+      "id": "house_20",
+      "houseId": "house_20",
+      "name": "Южное бунгало",
+      "theme": "bungalow",
+      "centerpiece": "hammock_room",
+      "roomSize": [
+        13.2,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#efe4d0",
+      "floorColor": "#bfa586",
+      "ceilingColor": "#7d5c3e",
+      "accentColor": "#f08a5d",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_20_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.8,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_20_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_20_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_20_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_20_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_20_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_20_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_20_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_20_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_20_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_20_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_20_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_20_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_21": {
+      "id": "house_21",
+      "houseId": "house_21",
+      "name": "Витражный дом",
+      "theme": "stained",
+      "centerpiece": "stained_hall",
+      "roomSize": [
+        10.8,
+        6.2,
+        9.0
+      ],
+      "wallColor": "#e6eee8",
+      "floorColor": "#7c644c",
+      "ceilingColor": "#4b4559",
+      "accentColor": "#7eb8da",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_21_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.1,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_21_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_21_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_21_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_21_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_21_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_21_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_21_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_21_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_21_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_21_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_21_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_21_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_22": {
+      "id": "house_22",
+      "houseId": "house_22",
+      "name": "Кузнечный двор",
+      "theme": "smithy",
+      "centerpiece": "anvil_forge",
+      "roomSize": [
+        11.6,
+        6.2,
+        9.7
+      ],
+      "wallColor": "#dce4ec",
+      "floorColor": "#6f553b",
+      "ceilingColor": "#3b3533",
+      "accentColor": "#e06d38",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_22_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.45,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_22_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_22_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_22_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_22_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_22_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_22_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_22_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_22_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_22_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_22_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_22_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_22_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_23": {
+      "id": "house_23",
+      "houseId": "house_23",
+      "name": "Медовая пасека",
+      "theme": "apiary",
+      "centerpiece": "honey_shelves",
+      "roomSize": [
+        12.4,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#f2e1d5",
+      "floorColor": "#9b7653",
+      "ceilingColor": "#6e5023",
+      "accentColor": "#f4c430",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_23_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.8,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_23_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_23_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_23_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_23_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_23_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_23_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_23_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_23_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_23_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_23_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_23_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_23_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_24": {
+      "id": "house_24",
+      "houseId": "house_24",
+      "name": "Лавка травницы",
+      "theme": "herbalist",
+      "centerpiece": "alchemy",
+      "roomSize": [
+        13.2,
+        6.5,
+        9.0
+      ],
+      "wallColor": "#ede6d6",
+      "floorColor": "#5e4632",
+      "ceilingColor": "#4a593d",
+      "accentColor": "#96c470",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_24_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.1,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_24_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_24_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_24_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_24_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_24_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_24_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_24_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_24_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_24_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_24_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_24_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_24_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_25": {
+      "id": "house_25",
+      "houseId": "house_25",
+      "name": "Морская хижина",
+      "theme": "coastal",
+      "centerpiece": "nautical",
+      "roomSize": [
+        10.8,
+        6.2,
+        9.7
+      ],
+      "wallColor": "#d4e6f0",
+      "floorColor": "#8c6239",
+      "ceilingColor": "#3d5a6e",
+      "accentColor": "#e6735a",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_25_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.45,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_25_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_25_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_25_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_25_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_25_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_25_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_25_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_25_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_25_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_25_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_25_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_25_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_26": {
+      "id": "house_26",
+      "houseId": "house_26",
+      "name": "Северный сруб",
+      "theme": "nordic",
+      "centerpiece": "nordic_stove",
+      "roomSize": [
+        11.6,
+        6.2,
+        10.4
+      ],
+      "wallColor": "#efe4d0",
+      "floorColor": "#bfa586",
+      "ceilingColor": "#4f3622",
+      "accentColor": "#689ec2",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_26_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.8,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_26_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_26_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_26_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_26_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_26_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_26_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_26_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_26_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_26_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_26_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_26_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_26_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_27": {
+      "id": "house_27",
+      "houseId": "house_27",
+      "name": "Арочный особняк",
+      "theme": "arched",
+      "centerpiece": "arch_salon",
+      "roomSize": [
+        12.4,
+        6.5,
+        9.0
+      ],
+      "wallColor": "#e6eee8",
+      "floorColor": "#7c644c",
+      "ceilingColor": "#6e4e42",
+      "accentColor": "#d9a05b",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_27_stairs",
+          "x": -5.15,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -5.8,
+          "xMax": -0.2,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.1,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -4.25,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_27_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_27_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_27_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_27_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_27_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_27_up_wardrobe",
+          "floor": 2,
+          "x": -5.15,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_27_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_27_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_27_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_27_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_27_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -3.35,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_27_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -4.3,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_28": {
+      "id": "house_28",
+      "houseId": "house_28",
+      "name": "Садовая вилла",
+      "theme": "garden_villa",
+      "centerpiece": "sunroom",
+      "roomSize": [
+        13.2,
+        6.2,
+        9.7
+      ],
+      "wallColor": "#dce4ec",
+      "floorColor": "#6f553b",
+      "ceilingColor": "#54634b",
+      "accentColor": "#f291a3",
+      "spawn": [
+        0.0,
+        0,
+        3.45
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.7
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.85
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_28_stairs",
+          "x": 5.55,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 2.95
+        }
+      ],
+      "floor2": {
+        "y": 2.95,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 6.2,
+          "zMin": -4.45,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.45,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 4.65,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_28_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -4.2,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_28_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_28_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_28_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -4.15,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_28_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.55,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_28_up_wardrobe",
+          "floor": 2,
+          "x": 5.55,
+          "z": -3.85,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_28_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.35
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_28_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -3.2
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_28_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_28_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_28_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.4,
+            2.95,
+            -3.25
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_28_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            4.7,
+            2.95,
+            -3.85
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_29": {
+      "id": "house_29",
+      "houseId": "house_29",
+      "name": "Дом архитектора",
+      "theme": "architect",
+      "centerpiece": "drafting_hall",
+      "roomSize": [
+        10.8,
+        6.5,
+        10.4
+      ],
+      "wallColor": "#f2e1d5",
+      "floorColor": "#9b7653",
+      "ceilingColor": "#3e4652",
+      "accentColor": "#e89f43",
+      "spawn": [
+        0.0,
+        0,
+        3.8
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          5.05
+        ],
+        "trigger": [
+          0.0,
+          0,
+          4.2
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_29_stairs",
+          "x": -4.35,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.07
+        }
+      ],
+      "floor2": {
+        "y": 3.07,
+        "bounds": {
+          "xMin": -5.0,
+          "xMax": -0.2,
+          "zMin": -4.8,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.2,
+            "z1": -4.8,
+            "x2": -0.2,
+            "z2": -1.45
+          },
+          {
+            "x1": -3.45,
+            "z1": -1.45,
+            "x2": -0.2,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_29_hearth",
+          "floor": 1,
+          "x": 0.2,
+          "z": -4.55,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_29_sofa",
+          "floor": 1,
+          "x": -1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_29_table",
+          "floor": 1,
+          "x": 2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_29_kitchen",
+          "floor": 1,
+          "x": 3.1,
+          "z": -4.5,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_29_up_bed",
+          "floor": 2,
+          "x": -1.55,
+          "z": -3.9,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_29_up_wardrobe",
+          "floor": 2,
+          "x": -4.35,
+          "z": -4.2,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_29_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            0.2,
+            0,
+            -3.7
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_29_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            3.1,
+            0,
+            -3.55
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_29_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_29_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            -1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              -1.85,
+              0,
+              -0.45
+            ],
+            [
+              -0.75,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_29_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            -2.95,
+            3.07,
+            -3.6
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_29_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            -3.5,
+            3.07,
+            -4.2
+          ],
+          "radius": 2.0
+        }
+      ]
+    },
+    "house_30": {
+      "id": "house_30",
+      "houseId": "house_30",
+      "name": "Уютный приют",
+      "theme": "inn",
+      "centerpiece": "tavern_hall",
+      "roomSize": [
+        11.6,
+        6.5,
+        9.0
+      ],
+      "wallColor": "#ede6d6",
+      "floorColor": "#5e4632",
+      "ceilingColor": "#5c3d24",
+      "accentColor": "#e3a849",
+      "spawn": [
+        0.0,
+        0,
+        3.1
+      ],
+      "spawnRotY": 3.1416,
+      "exitDoor": {
+        "position": [
+          0.0,
+          0,
+          4.35
+        ],
+        "trigger": [
+          0.0,
+          0,
+          3.5
+        ],
+        "interactRadius": 2.2
+      },
+      "stairs": [
+        {
+          "id": "house_30_stairs",
+          "x": 4.75,
+          "zStart": 1.65,
+          "zEnd": -1.65,
+          "w": 1.7,
+          "yStart": 0.0,
+          "yEnd": 3.19
+        }
+      ],
+      "floor2": {
+        "y": 3.19,
+        "bounds": {
+          "xMin": -0.1,
+          "xMax": 5.4,
+          "zMin": -4.1,
+          "zMax": -1.45
+        },
+        "railing": [
+          {
+            "x1": -0.1,
+            "z1": -4.1,
+            "x2": -0.1,
+            "z2": -1.45
+          },
+          {
+            "x1": -0.1,
+            "z1": -1.45,
+            "x2": 3.85,
+            "z2": -1.45
+          }
+        ]
+      },
+      "colliders": [
+        {
+          "id": "house_30_hearth",
+          "floor": 1,
+          "x": -0.2,
+          "z": -3.85,
+          "w": 2.6,
+          "d": 1.1
+        },
+        {
+          "id": "house_30_sofa",
+          "floor": 1,
+          "x": 1.3,
+          "z": -0.7,
+          "w": 2.5,
+          "d": 1.05
+        },
+        {
+          "id": "house_30_table",
+          "floor": 1,
+          "x": -2.5,
+          "z": 0.7,
+          "w": 2.3,
+          "d": 1.45
+        },
+        {
+          "id": "house_30_kitchen",
+          "floor": 1,
+          "x": -3.1,
+          "z": -3.8,
+          "w": 3.0,
+          "d": 1.2
+        },
+        {
+          "id": "house_30_up_bed",
+          "floor": 2,
+          "x": 1.25,
+          "z": -3.2,
+          "w": 1.65,
+          "d": 2.2
+        },
+        {
+          "id": "house_30_up_wardrobe",
+          "floor": 2,
+          "x": 4.75,
+          "z": -3.5,
+          "w": 0.9,
+          "d": 1.5
+        }
+      ],
+      "interactions": [
+        {
+          "id": "house_30_fireplace_btn",
+          "floor": 1,
+          "type": "fireplace",
+          "label": "Камин",
+          "position": [
+            -0.2,
+            0,
+            -3.0
+          ],
+          "radius": 2.2,
+          "defaultOn": true
+        },
+        {
+          "id": "house_30_stove_btn",
+          "floor": 1,
+          "type": "stove",
+          "label": "Готовить",
+          "position": [
+            -3.1,
+            0,
+            -2.85
+          ],
+          "radius": 2.1
+        },
+        {
+          "id": "house_30_table_btn",
+          "floor": 1,
+          "type": "table",
+          "label": "Стол",
+          "position": [
+            -2.5,
+            0,
+            1.65
+          ],
+          "radius": 1.9
+        },
+        {
+          "id": "house_30_sofa_seat",
+          "floor": 1,
+          "type": "seat",
+          "label": "Сесть на диван",
+          "position": [
+            1.3,
+            0,
+            -0.7
+          ],
+          "seatPositions": [
+            [
+              0.75,
+              0,
+              -0.45
+            ],
+            [
+              1.85,
+              0,
+              -0.45
+            ]
+          ],
+          "rotationY": 0.0,
+          "seats": 2,
+          "radius": 2.1
+        },
+        {
+          "id": "house_30_up_bed_btn",
+          "floor": 2,
+          "type": "bed",
+          "label": "Отдохнуть в спальне",
+          "position": [
+            3.0,
+            3.19,
+            -2.9
+          ],
+          "radius": 2.2
+        },
+        {
+          "id": "house_30_up_wardrobe_btn",
+          "floor": 2,
+          "type": "wardrobe",
+          "label": "Шкаф",
+          "position": [
+            3.9,
+            3.19,
+            -3.5
+          ],
+          "radius": 2.0
+        }
+      ]
+    }
+  }
+}

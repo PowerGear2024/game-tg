@@ -1,0 +1,397 @@
+"""Run: python tests/test_nav.py [--full]   (--full walks to every interact of shared/world.json)"""
+import json
+import math
+import os
+import random
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_physics import WORLD, Physics, STEP_UP, fixture_world  # noqa: E402
+from world.nav import Nav  # noqa: E402
+
+
+def follow(ph, start, path, speed=0.19, limit=None):
+    """A body with ordinary physics walks along the path, opening the doors it names. -> (reached, position, where stuck)"""
+    x, y, z = start
+    opened = None
+    try:
+        for k, (tx, ty, tz, door) in enumerate(path):
+            slow = 0
+            best = 1e9
+            while True:
+                dx, dz = tx - x, tz - z
+                d = math.hypot(dx, dz)
+                if d < 0.06:
+                    break
+                v = min(1.0, speed / d)
+                x, ny, z, _ = ph.move(x, y, z, dx * v, dz * v)
+                assert abs(ny - y) <= STEP_UP * 2 + 1e-6, ('y jump', y, ny, (x, z))
+                y = ny
+                nd = math.hypot(tx - x, tz - z)
+                if nd < best - 0.005:
+                    best = nd
+                    slow = 0
+                else:
+                    slow += 1
+                    if slow > 12:
+                        return False, (x, y, z), (k, path[k], d)
+            if abs(y - ty) > 0.45:
+                return False, (x, y, z), (k, path[k], 'height', y)
+            if opened and opened != door:
+                o = ph.doors[opened]
+                if math.hypot(o.x - x, o.z - z) > 1.0:
+                    ph.set_door(opened, 0.0)
+                    opened = None
+            if door:
+                if opened:
+                    ph.set_door(opened, 0.0)
+                ph.set_door(door, 1.0)
+                opened = door
+        return True, (x, y, z), None
+    finally:
+        if opened:
+            ph.set_door(opened, 0.0)
+
+
+def w3(ph, bid, x, y, z):
+    a, b, _ = ph.to_world(bid, x, z)
+    return a, y, b
+
+
+def check(ph, nav, a, b, access=None):
+    p = nav.find(a, b, access)
+    assert p, ('no path', a, b, nav.last.reason)
+    ok, pos, why = follow(ph, a, p)
+    assert ok, ('stuck', a, b, why, p)
+    assert math.hypot(pos[0] - b[0], pos[2] - b[2]) < 0.1 and abs(pos[1] - b[1]) < 0.3, (pos, b, p)
+    return p
+
+
+def test_routes(ph, nav):
+    assert not nav.defects, nav.defects
+    bed = w3(ph, 'house_01', 2.0, 3.2, -2.6)
+    p = check(ph, nav, (-40, 0, -30), bed)
+    doors = [q[3] for q in p if q[3]]
+    assert doors == ['house_01/door_entry', 'house_01/door_bed'], doors
+    ys = [q[1] for q in p]
+    assert 1.7 in ys and ys[0] == 0 and abs(ys[-1] - 3.2) < 1e-6
+    # from one bedroom to another, over the river and down/up two stairs
+    p = check(ph, nav, bed, w3(ph, 'house_02', 2.0, 3.2, -2.6))
+    assert p[0][3] or p[1][3]
+    check(ph, nav, bed, w3(ph, 'house_01', 3.0, 0.2, -2.0))
+    check(ph, nav, bed, w3(ph, 'house_01', -2.0, 3.2, 4.6))
+    # start on the stairs
+    st = w3(ph, 'house_01', -3.72, 0.0, -1.5)
+    st = (st[0], ph.ground(st[0], st[2], 1.0), st[2])
+    assert 0.8 < st[1] < 1.1, st
+    check(ph, nav, st, bed)
+    check(ph, nav, st, (0.0, 0.0, 20.0))
+    # goal on the stairs
+    p = nav.find((0, 0, 20), st)
+    assert p and follow(ph, (0, 0, 20), p)[0]
+    # start from the sofa slot, goal inside of the table
+    check(ph, nav, w3(ph, 'house_01', 2.0, 0.2, 3.35), (0.0, 0.0, 20.0))
+    p = nav.find((0, 0, 20), w3(ph, 'house_01', 2.5, 0.2, 1.2))
+    assert p and follow(ph, (0, 0, 20), p)[0]
+
+
+def test_random_pairs(ph, nav, n=150):
+    rng = random.Random(4)
+    nav.rng.seed(4)
+    spots = []
+    for _ in range(80):
+        p = nav.random_point(rng.choice([(0, 0, 20), (0, 0, -20), (30, 0, 25), w3(ph, 'house_01', 2, 3.2, 0),
+                                         w3(ph, 'house_02', 2, .2, 2.0), w3(ph, 'house_02', -2, 3.2, 2.0)]), 25)
+        assert ph.can_stand(p[0], p[2], p[1]) or ph.doors_near(*p, 1.6), p     # a closed leaf may touch it
+        spots.append(p)
+    for _ in range(n):
+        a, b = rng.sample(spots, 2)
+        check(ph, nav, a, b)
+
+
+def test_hierarchy(ph, nav, n=60):
+    """Portals must find a way wherever the plain grid does, at nearly the same price."""
+    def run(g):
+        try:
+            while True:
+                next(g)
+        except StopIteration as e:
+            return e.value
+    rng = random.Random(9)
+    la = nav.layers[0]
+    cells = [i for i in range(len(la.cost)) if la.cost[i]]
+    for _ in range(n):
+        a, b = rng.sample(cells, 2)
+        if la.comp[a] != la.comp[b]:
+            continue
+        c1, g1 = run(nav._outdoor(a, b))
+        c2, g2 = run(nav._astar(0, a, b, frozenset()))
+        assert c1 and c2, ('hierarchy lost the way', la.point(a), la.point(b))
+        assert g1 <= g2 * 1.35 + 3, (g1, g2)
+
+
+def same_grid(a, b, exact=True):
+    """Outdoor grids are equal: surface, clearances, joints and the partition into connected areas.
+    exact=False: narrow passages opened earlier for another state of the town may differ."""
+    a, b = a.layers[0], b.layers[0]
+    assert (a.nx, a.nz) == (b.nx, b.nz)
+    if not exact:
+        skip = set(a.shift) | set(b.shift)
+        for i in range(len(a.cost)):
+            if i not in skip:
+                assert (a.cost[i], a.h[i], a.wide[i]) == (b.cost[i], b.h[i], b.wide[i]), a.point(i)
+        pairs = {(a.comp[i], b.comp[i]) for i in range(len(a.cost)) if i not in skip}
+        odd = len(pairs) - len({p[0] for p in pairs}) + len(pairs) - len({p[1] for p in pairs})
+        assert not odd, (odd, [(p, a.sizes[p[0]], b.sizes[p[1]]) for p in pairs])
+        return
+    for name in ('cost', 'h', 'wide', 'nb'):
+        u, v = getattr(a, name), getattr(b, name)
+        if u != v:
+            i = next(i for i in range(len(u)) if u[i] != v[i])
+            raise AssertionError((name, a.point(i), u[i], v[i], sum(x != y for x, y in zip(u, v))))
+    pairs = set(zip(a.comp, b.comp))
+    assert len(pairs) == len({p[0] for p in pairs}) == len({p[1] for p in pairs}), sorted(pairs)
+    assert [round(c * 20) for c in a.ch] == list(a.cost)
+
+
+def without(world, ids):
+    w = dict(world)
+    w['buildings'] = [{**b, 'initial': 'built'} for b in world['buildings'] if b['id'] not in ids]
+    for k in ('colliders', 'supports', 'forbid'):
+        w[k] = [c for c in world[k] if not any(c.get(t) == 'b:' + i for i in ids for t in ('tag', 'ref'))]
+    return w
+
+
+def test_building(ph, nav):
+    world = fixture_world()
+    # the yard fence belongs to the house; the open gate is closed by another thing, so the yard is a pocket at first
+    for c in world['colliders']:
+        if c['tag'] == 'fence':
+            c['tag'] = 'b:house_01'
+    world['colliders'].append(dict(id='plug', t='b', x=21, z=32, hw=1.2, hd=0.1, rotY=0, y0=0, y1=2, tag='plug'))
+    ph = Physics(world)
+    nav = Nav(world, ph, cache=False, seed=1)
+    bed, lawn, street = w3(ph, 'house_01', 2.0, 3.2, -2.6), (20.0, 0.0, 14.0), (0.0, 0.0, 20.0)
+    assert nav.find(street, lawn) is None
+    job = nav.request(street, lawn)
+    t = time.perf_counter()
+    assert nav.set_building('house_01', False) and not nav.set_building('house_01', False)
+    t = time.perf_counter() - t
+    same_grid(nav, Nav(without(world, ['house_01']), cache=False))
+    while not job.done:
+        nav.tick()
+    assert job.path, 'a queued job must see the new lot'
+    p = check(ph, nav, (16, 0, 12), (16, 0, 30))
+    assert len(p) == 1, ('must walk straight over the lot', p)
+    assert nav.find(street, bed) is None and nav.layer_of(20, 0.2, 20) == 0
+    check(ph, nav, street, w3(ph, 'house_02', 2.0, 3.2, -2.6))
+    test_hierarchy(ph, nav, 30)
+    # back again: everything is as it was, the yard is a pocket, the walls are solid
+    assert nav.set_building('house_01', True)
+    same_grid(nav, Nav(world, cache=False))
+    assert nav.find(street, lawn) is None and nav.find((20, 0, 14), bed)
+    test_hierarchy(ph, nav, 30)
+    # a town that starts with an empty lot, with and without the cache file
+    world['buildings'][1]['initial'] = 'plot'
+    with tempfile.TemporaryDirectory() as tmp:
+        for k in range(2):
+            n = Nav(world, Physics(world), cache=tmp)
+            assert n.from_cache == bool(k) and n.absent == {'house_02'}
+            same_grid(n, Nav(without(world, ['house_02']), cache=False))
+            assert n.set_building('house_02', True) and n.find((0, 0, -20), w3(ph, 'house_02', 2.0, 3.2, -2.6))
+    print(f'  set_building took {t * 1000:.1f} ms')
+
+
+def test_access_and_locks(ph, nav):
+    inside = w3(ph, 'house_01', 2.0, 3.2, -2.6)
+    out = (0.0, 0.0, 20.0)
+    assert nav.find(out, inside, {'house_02'}) is None and nav.last.reason == 'locked'
+    assert nav.find(out, inside, {'house_01'})
+    assert nav.find(inside, out, set()), 'leaving is always allowed'
+    nav.set_locked('house_01/door_entry', hard=True)
+    p = nav.find(out, inside)
+    assert p and 'house_01/door_back' in [q[3] for q in p], 'alternative door is not used'
+    assert follow(ph, out, p)[0]
+    nav.set_locked('house_01/door_back', hard=True)
+    assert nav.find(out, inside) is None and nav.last.reason == 'locked'
+    nav.set_locked('house_01/door_back', False)
+    nav.set_locked('house_01/door_entry', False)
+    nav.set_locked('house_01/door_bed')
+    assert nav.find(out, inside, {'house_01'})
+    nav.set_locked('house_01/door_bed', hard=True)
+    assert nav.find(out, inside, {'house_01'}) is None and nav.last.reason == 'locked'
+    nav.set_locked('house_01/door_bed', False)
+    assert nav.find(out, (500, 0, 500)) is None and nav.last.reason == 'no_path'
+    assert nav.find(out, (30, 0, 0)) is None and nav.last.reason == 'no_path'
+
+
+def test_obstacles(ph, nav):
+    a, b = (0.0, 0.0, 30.0), (0.0, 0.0, 8.0)
+    base = nav.find(a, b)
+    nav.block('crowd', 0, 19, 1.5)
+    p = nav.find(a, b)
+    pts = [a] + [q[:3] for q in p]
+    for u, v in zip(pts, pts[1:]):
+        for k in range(50):
+            x, z = u[0] + (v[0] - u[0]) * k / 50, u[2] + (v[2] - u[2]) * k / 50
+            assert math.hypot(x, z - 19) > 1.4, ('through the obstacle', x, z)
+    assert follow(ph, a, p)[0]
+    # the only bridge is closed: no way, then it opens again
+    nav.block('repair', 0, 0, 1.6)
+    assert nav.find(a, (0, 0, -20)) is None and nav.last.reason == 'no_path'
+    nav.unblock('repair')
+    assert nav.find(a, (0, 0, -20))
+    nav.unblock('crowd')
+    assert nav.find(a, b) == base
+    d = ph.doors['house_01/door_living']
+    nav.block('box', *w3(ph, 'house_01', 1.0, .2, 1.5)[::2], 0.3, y=0.2)
+    goal = w3(ph, 'house_01', 3.6, .2, 2.2)
+    p = nav.find((0, 0, 20), goal)
+    assert p, d.id
+    nav.unblock('box')
+    assert not nav.dyn and not any(nav.dyn_cells.values())
+
+
+def test_points(ph, nav):
+    p = nav.nearest_free(*w3(ph, 'house_01', 2.5, 0.2, 3.3))
+    assert p and ph.can_stand(p[0], p[2], p[1]) and ph.locate(*p)[2] == 'house_01/living'
+    p = nav.nearest_free(0, 0, 5)
+    assert p == (0, ph.ground(0, 5, 0), 5)
+    p = nav.nearest_free(-5, 0, 12)
+    assert math.hypot(p[0] + 5, p[2] - 12) > 1.2
+    assert nav.nearest_free(400, 0, 0) is None
+
+
+def test_jobs(ph, nav):
+    got = []
+    nav.cache.clear()
+    rng = random.Random(8)
+    js = [nav.request((rng.uniform(-10, 10), 0, 25), w3(ph, 'house_02', 2.0, 3.2, -2.6), cb=got.append) for _ in range(30)]
+    gone = nav.request((0, 0, 20), (0, 0, -20))
+    gone.cancel()
+    worst = 0
+    for _ in range(2000):
+        if not nav.jobs:
+            break
+        t = time.perf_counter()
+        nav.tick(0.004)
+        worst = max(worst, time.perf_counter() - t)
+    assert len(got) == 30 and all(j.done and j.path and j.reason is None for j in js) and gone.reason == 'cancelled'
+    print(f'  30 jobs, longest tick {worst * 1000:.1f} ms')
+
+
+def test_cache(world, ph):
+    with tempfile.TemporaryDirectory() as tmp:
+        a = Nav(world, ph, cache=tmp)
+        b = Nav(world, ph, cache=tmp)
+        assert not a.from_cache and b.from_cache
+        q = ((-40, 0, -30), w3(ph, 'house_01', 2.0, 3.2, -2.6))
+        assert a.find(*q) == b.find(*q)
+
+
+# ------------------------------------------------------------------ the real town
+def all_interacts(world, ph):
+    for it in world.get('interact') or ():
+        yield it['id'], None, (it['x'], it.get('y') or 0.0, it['z'])
+    for b in world['buildings']:
+        for it in b.get('interact') or ():
+            x, z, _ = ph.to_world(b['id'], it['x'], it['z'])
+            yield it['id'], b['id'], (x, it.get('y') or 0.0, z)
+
+
+def real_world(full):
+    if not os.path.exists(WORLD):
+        print('shared/world.json is absent, skipped')
+        return
+    with open(WORLD, encoding='utf8') as f:
+        world = json.load(f)
+    ph = Physics(world)
+    nav = Nav(world, ph, cache=False, seed=1)
+    print(f'  nav built in {nav.build_time:.2f} s, {len(nav.layers)} layers, {len(nav.links)} links, '
+          f'{len(nav.edges)} portals; world problems: {len(nav.defects)}')
+    for d in nav.defects[:40]:
+        print('   !', d)
+    test_hierarchy(ph, nav, 25)
+    took = []
+    ids = [b['id'] for b in world['buildings'] if b['id'].startswith('house_')]
+    for bid in ids if full else ids[::6] + ids[-1:]:
+        was = bid not in nav.absent
+        for present in (not was, was):
+            t = time.perf_counter()
+            nav.set_building(bid, present)
+            took.append(time.perf_counter() - t)
+        if bid == ids[-1]:
+            nav.set_building(bid, True)
+            nav.set_building(ids[0], False)
+            test_hierarchy(ph, nav, 15)
+            same_grid(nav, Nav(without(world, nav.absent), cache=False), False)
+            nav.set_building(ids[0], True)
+            nav.set_building(bid, was)
+    took.sort()
+    print(f'  set_building: median {took[len(took) // 2] * 1000:.1f} ms, max {took[-1] * 1000:.1f} ms')
+    s = world['spawn']
+    spawn = (s['x'], s['y'], s['z'])
+    items = list(all_interacts(world, ph))
+    rng = random.Random(2)
+    if not full:
+        items = rng.sample(items, min(250, len(items)))
+    lost, stuck, times = [], [], []
+    items = [q for q in items if q[1] not in nav.absent]
+    here = spawn
+    for iid, bid, p in items:
+        t = time.perf_counter()
+        path = nav.find(here, p)
+        times.append(time.perf_counter() - t)
+        if not path:
+            lost.append((iid, nav.last.reason))
+            continue
+        ok, pos, why = follow(ph, here, path)
+        if not ok:
+            stuck.append((iid, why))
+            here = spawn
+        else:
+            if math.hypot(pos[0] - p[0], pos[2] - p[2]) > 0.3:
+                lost.append((iid, f'ends {math.hypot(pos[0] - p[0], pos[2] - p[2]):.2f} m away'))
+            here = pos
+    times.sort()
+    print(f'  {len(items)} trips: median {times[len(times) // 2] * 1000:.1f} ms, max {times[-1] * 1000:.1f} ms; '
+          f'unreachable {len(lost)}, stuck {len(stuck)}')
+    for x in lost[:30]:
+        print('   lost', x)
+    for x in stuck[:30]:
+        print('   stuck', x)
+    nav.cache.clear()
+    worst = []
+    for _ in range(60):
+        a = nav.random_point(spawn, 120)
+        b = rng.choice(items)[2]
+        nav.request(a, b)
+    ticks = 0
+    while nav.jobs:
+        t = time.perf_counter()
+        nav.tick(0.004)
+        worst.append(time.perf_counter() - t)
+        ticks += 1
+    worst.sort()
+    print(f'  60 jobs in {ticks} ticks, tick p99 {worst[int(len(worst) * .99)] * 1000:.1f} ms, max {worst[-1] * 1000:.1f} ms')
+    assert len(stuck) <= len(items) * 0.01, 'walkers get stuck on their own paths'
+
+
+def main():
+    world = fixture_world()
+    ph = Physics(world)
+    nav = Nav(world, ph, cache=False, seed=1)
+    for name, fn in list(globals().items()):
+        if name.startswith('test_') and name != 'test_cache':
+            fn(ph, nav)
+            print('ok', name)
+    test_cache(world, ph)
+    print('ok test_cache')
+    real_world('--full' in sys.argv)
+    print('ALL OK')
+
+
+if __name__ == '__main__':
+    main()

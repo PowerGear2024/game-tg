@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e2a38" />
+  <title>3D-Городок</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="labels-layer" aria-hidden="true"></div>
+  <div id="transition-curtain"></div>
+
+  <!-- Boot splash -->
+  <div id="boot-splash">
+    <div class="splash-card">
+      <div class="splash-icon">🏡</div>
+      <h1>3D-Городок</h1>
+      <p id="splash-status">Открываем ворота острова...</p>
+      <div class="splash-bar"><div id="splash-progress"></div></div>
+    </div>
+  </div>
+
+  <!-- Main HUD matching reference screenshots -->
+  <div id="hud" class="hidden">
+    <!-- Top bar: Left (Profile) | Center (Weather & Clock / House) | Right (Online, Houses, Family, Settings, Camera) -->
+    <header class="hud-top">
+      <button id="btn-profile-self" class="ref-profile-pill" title="Профиль и внешность">
+        <div class="avatar-dot" id="hud-avatar-badge">Г</div>
+        <div class="profile-meta">
+          <div class="profile-name-row">
+            <span id="hud-nickname">Горожанин</span>
+            <span class="online-dot"></span>
+          </div>
+          <div class="lvl-row">
+            <span class="star-lvl">★ <b id="hud-level">Ур. 1</b></span>
+            <span class="res-inline">🪵<b id="res-wood">0</b> 🪨<b id="res-stone">0</b> 🐟<b id="res-fish">0</b></span>
+          </div>
+          <div class="xp-track"><div class="xp-fill" id="hud-xp-fill"></div></div>
+        </div>
+      </button>
+
+      <button id="btn-weather" class="ref-center-pill" title="Погода и время">
+        <span id="hud-weather-icon">☀️</span>
+        <span id="hud-weather-text">День</span>
+        <span class="pill-sep">|</span>
+        <span id="hud-clock">15:24</span>
+        <span id="hud-room-pill" class="hidden">• <b id="hud-room-name">Дом</b></span>
+      </button>
+
+      <div class="top-pills-right">
+        <div class="ref-pill" id="hud-online-pill" title="Игроков онлайн">
+          <span>👥</span>
+          <b id="hud-online-count">1</b>
+        </div>
+        <button class="ref-icon-btn" id="btn-houses" title="Все дома (30)">🏘️</button>
+        <button class="ref-icon-btn" id="btn-family" title="Семья и очаг">🏡</button>
+        <button class="ref-icon-btn" id="btn-customize" title="Внешность">⚙️</button>
+        <button class="ref-icon-btn" id="btn-audio" title="Звук"><span id="hud-audio-icon">🔊</span></button>
+        <button class="ref-icon-btn" id="btn-camera" title="Обзор камеры"><span id="hud-camera-icon">⛶</span></button>
+      </div>
+    </header>
+
+    <!-- Weather picker popover -->
+    <div id="weather-popover" class="popover hidden">
+      <button data-weather="DAY">☀️ День</button>
+      <button data-weather="SUNSET">🌅 Закат</button>
+      <button data-weather="RAIN">🌧️ Дождь</button>
+      <button data-weather="SNOW">❄️ Снег</button>
+    </div>
+
+    <div id="conn-banner" class="conn-banner hidden">Переподключение...</div>
+    <div id="toast-container"></div>
+
+    <!-- Left side: Virtual Joystick (above chat) -->
+    <div id="joystick-zone">
+      <div id="joystick-base">
+        <div id="joystick-knob"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Left: Always-visible translucent Chat Box (Общий / Личный) -->
+    <section id="chat-dock" class="ref-chat-box">
+      <div class="chat-tabs">
+        <button id="tab-chat-public" class="chat-tab active">Общий <span id="badge-chat" class="badge hidden">0</span></button>
+        <button id="tab-chat-dm" class="chat-tab">Личный <span id="badge-dm" class="badge hidden">0</span></button>
+        <button id="btn-chat-collapse" class="chat-collapse" title="Свернуть/развернуть">—</button>
+      </div>
+
+      <div id="chat-public-pane">
+        <div id="chat-messages" class="ref-chat-messages"></div>
+        <form id="chat-form" class="ref-chat-form">
+          <input id="chat-input" type="text" maxlength="280" placeholder="Написать сообщение..." autocomplete="off" />
+          <button type="button" id="btn-emotes" class="mini-emote-btn" title="Эмоции">☺</button>
+          <button type="submit" class="ref-send-btn">➤</button>
+        </form>
+      </div>
+
+      <div id="chat-dm-pane" class="hidden">
+        <div id="dm-header-row" class="dm-subhead hidden">
+          <button id="btn-dm-back" class="back-btn">←</button>
+          <span id="dm-title">Личные сообщения</span>
+        </div>
+        <div id="dm-conversations" class="ref-chat-messages"></div>
+        <div id="dm-thread" class="ref-chat-messages hidden"></div>
+        <form id="dm-form" class="ref-chat-form hidden">
+          <input id="dm-input" type="text" maxlength="500" placeholder="Личное сообщение..." autocomplete="off" />
+          <button type="submit" class="ref-send-btn">➤</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Emote bar -->
+    <div id="emote-bar" class="emote-bar hidden">
+      <button data-emote="wave" title="Помахать">👋</button>
+      <button data-emote="cheer" title="Ура!">🎉</button>
+      <button data-emote="dance" title="Танец">💃</button>
+      <button data-emote="heart" title="Сердце">❤️</button>
+      <button data-emote="laugh" title="Смех">😂</button>
+    </div>
+
+    <!-- Right side: Contextual Interact Pill + Circular Action Buttons -->
+    <div class="hud-right">
+      <button id="btn-interact" class="ref-interact-pill hidden">
+        <span class="act-icon" id="interact-icon">🏠</span>
+        <span class="act-label" id="interact-label">Войти в дом</span>
+        <span class="act-arrow">›</span>
+      </button>
+      <div class="ref-circle-col">
+        <button id="btn-stand" class="ref-circle-btn hidden" title="Встать">🚶</button>
+        <button id="btn-jump" class="ref-circle-btn" title="Прыжок">🚶</button>
+        <button id="btn-interact-circle" class="ref-circle-btn" title="Действие">🖐️</button>
+      </div>
+    </div>
+
+    <!-- Player Card Modal -->
+    <section id="modal-player" class="modal hidden">
+      <div class="modal-card">
+        <button class="close-btn modal-close" data-close="modal-player">✕</button>
+        <div class="player-card-head">
+          <div class="player-card-avatar" id="pc-avatar"></div>
+          <div>
+            <h3 id="pc-name">Игрок</h3>
+            <div class="pc-sub" id="pc-sub">Уровень 1 • В сети</div>
+          </div>
+        </div>
+        <div id="pc-profile-extra" class="pc-extra hidden"></div>
+        <div class="modal-actions">
+          <button id="pc-btn-dm" class="primary-btn">✉️ Написать</button>
+          <button id="pc-btn-family" class="secondary-btn">🏡 В семью</button>
+          <button id="pc-btn-profile" class="secondary-btn">👤 Профиль</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 30 Houses Directory Modal -->
+    <section id="modal-houses" class="modal hidden">
+      <div class="modal-card">
+        <div class="sheet-header">
+          <h2>🏘️ Все дома городка (30)</h2>
+          <button class="close-btn" data-close="modal-houses">✕</button>
+        </div>
+        <div id="houses-list" class="dm-conv-list" style="max-height:58vh"></div>
+      </div>
+    </section>
+
+    <!-- Family Modal -->
+    <section id="modal-family" class="modal hidden">
+      <div class="modal-card">
+        <div class="sheet-header">
+          <h2>🏡 Семья и очаг</h2>
+          <button class="close-btn" data-close="modal-family">✕</button>
+        </div>
+        <div id="family-create-view" class="hidden">
+          <p class="pc-sub">Создайте семью, пригласите друзей и улучшайте семейный очаг из добытых ресурсов!</p>
+          <label class="field" style="margin-top:10px">
+            <span>Название семьи</span>
+            <input id="fam-name-input" type="text" maxlength="28" placeholder="Например: Семья Соколовых" />
+          </label>
+          <label class="field" style="margin-top:10px">
+            <span>Семейный дом</span>
+            <select id="fam-house-select">
+              <option value="house_01">Уютный коттедж</option>
+              <option value="house_02">Загородная вилла</option>
+              <option value="house_03">Рыбацкий домик</option>
+              <option value="house_04">Двухэтажный особняк</option>
+              <option value="house_05">Мастерская ремесленника</option>
+            </select>
+          </label>
+          <div class="modal-actions">
+            <button id="fam-btn-create" class="primary-btn">Создать семью</button>
+          </div>
+        </div>
+        <div id="family-info-view" class="hidden">
+          <div class="pc-extra">
+            <div>Семья: <strong id="fam-title">—</strong></div>
+            <div>Уровень очага: <strong id="fam-level">1</strong></div>
+            <div>Участники: <strong id="fam-members">—</strong></div>
+            <div style="margin-top:6px;opacity:.85" id="fam-upgrade-cost">Улучшение: 4 🪵, 3 🪨</div>
+          </div>
+          <div class="modal-actions">
+            <button id="fam-btn-upgrade" class="primary-btn">🔨 Улучшить очаг</button>
+            <button id="fam-btn-leave" class="secondary-btn">Выйти</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Family Invite Prompt -->
+    <section id="modal-family-invite" class="modal hidden">
+      <div class="modal-card">
+        <h3 style="margin:0 0 8px">🏡 Приглашение в семью</h3>
+        <p id="fam-invite-text" class="pc-sub"></p>
+        <div class="modal-actions">
+          <button id="fam-invite-accept" class="primary-btn">Принять</button>
+          <button id="fam-invite-decline" class="secondary-btn">Отклонить</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Character Customization Modal with Live 3D Preview -->
+    <section id="modal-customize" class="modal hidden">
+      <div class="modal-card customizer-card">
+        <div class="sheet-header">
+          <h2>Внешность персонажа</h2>
+          <button class="close-btn" data-close="modal-customize">✕</button>
+        </div>
+        <div class="cust-preview-wrap">
+          <canvas id="cust-preview-canvas" width="220" height="200"></canvas>
+          <div class="cust-preview-hint">Покрутите или выберите стиль ниже</div>
+        </div>
+        <div class="customizer-body">
+          <label class="field">
+            <span>Никнейм</span>
+            <input id="cust-nickname" type="text" maxlength="24" />
+          </label>
+          <div class="cust-section">
+            <span>Причёска</span>
+            <div class="chip-row" data-cust-group="hairStyle">
+              <button type="button" class="chip" data-val="short">Короткая</button>
+              <button type="button" class="chip" data-val="bob">Каре</button>
+              <button type="button" class="chip" data-val="ponytail">Хвост</button>
+              <button type="button" class="chip" data-val="curly">Кудри</button>
+              <button type="button" class="chip" data-val="spiky">Ёжик</button>
+            </div>
+            <div class="swatch-row" data-cust-color="hairColor" data-colors="#242126,#4a3222,#8b5a2b,#d4943a,#b8452a,#e6dfd5"></div>
+          </div>
+          <div class="cust-section">
+            <span>Одежда</span>
+            <div class="chip-row" data-cust-group="topStyle">
+              <button type="button" class="chip" data-val="sweater">Свитер</button>
+              <button type="button" class="chip" data-val="hoodie">Худи</button>
+              <button type="button" class="chip" data-val="jacket">Куртка</button>
+              <button type="button" class="chip" data-val="vest">Жилет</button>
+              <button type="button" class="chip" data-val="dress">Платье</button>
+            </div>
+            <div class="swatch-row" data-cust-color="topColor" data-colors="#3b82f6,#8b5cf6,#e05252,#4ba868,#e68a3e,#383f4a"></div>
+          </div>
+          <div class="cust-section">
+            <span>Брюки и обувь</span>
+            <div class="swatch-row" data-cust-color="pantsColor" data-colors="#2b3340,#4a5568,#6b4e35,#3d5a45,#222226"></div>
+            <div class="swatch-row" data-cust-color="shoesColor" data-colors="#4a301d,#242428,#8c4a32,#d6cfc2"></div>
+          </div>
+          <div class="cust-section">
+            <span>Головной убор</span>
+            <div class="chip-row" data-cust-group="hat">
+              <button type="button" class="chip" data-val="none">Нет</button>
+              <button type="button" class="chip" data-val="beanie">Бини</button>
+              <button type="button" class="chip" data-val="straw">Шляпа</button>
+              <button type="button" class="chip" data-val="beret">Берет</button>
+              <button type="button" class="chip" data-val="wizard">Колпак мага</button>
+            </div>
+          </div>
+          <div class="cust-section">
+            <span>Аксессуар</span>
+            <div class="chip-row" data-cust-group="accessory">
+              <button type="button" class="chip" data-val="none">Нет</button>
+              <button type="button" class="chip" data-val="glasses">Очки</button>
+              <button type="button" class="chip" data-val="scarf">Шарф</button>
+              <button type="button" class="chip" data-val="backpack">Рюкзак</button>
+            </div>
+          </div>
+          <div class="cust-section">
+            <span>Тон кожи</span>
+            <div class="swatch-row" data-cust-color="skinColor" data-colors="#fce0cd,#f4cbb0,#e0ac84,#b87d56,#7a4f34"></div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button id="cust-save" class="primary-btn">Сохранить образ</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cooking Modal -->
+    <section id="modal-cook" class="modal hidden">
+      <div class="modal-card">
+        <div class="sheet-header">
+          <h2>🍳 Что приготовить?</h2>
+          <button class="close-btn" data-close="modal-cook">✕</button>
+        </div>
+        <div class="cook-grid">
+          <button class="cook-item" data-dish="soup">
+            <span class="cook-emoji">🍲</span>
+            <strong>Ароматный суп</strong>
+            <small>+10 XP</small>
+          </button>
+          <button class="cook-item" data-dish="pie">
+            <span class="cook-emoji">🥧</span>
+            <strong>Яблочный пирог</strong>
+            <small>+14 XP</small>
+          </button>
+          <button class="cook-item" data-dish="tea">
+            <span class="cook-emoji">🍵</span>
+            <strong>Травяной чай</strong>
+            <small>+8 XP</small>
+          </button>
+          <button class="cook-item" data-dish="stew">
+            <span class="cook-emoji">🥘</span>
+            <strong>Деревенское рагу</strong>
+            <small>+16 XP</small>
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

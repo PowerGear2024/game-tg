@@ -1,0 +1,317 @@
+/**
+ * One damped orbit rig for everything: follow the player, watch a resident, fly over the map.
+ * Interiors never switch rigs: `indoor01` only bends pitch/zoom limits, so crossing a doorway has no jump.
+ */
+import * as THREE from 'three';
+import { clamp, damp, dampAngle, terrainHeight } from './lib/shared.js';
+
+const DEG = Math.PI / 180;
+const EYE = 1.05;                         // focus height above the feet
+const FOLLOW = { min: 3, max: 40, pMin: 14 * DEG, pMax: 80 * DEG };
+const FREE = { min: 4, max: 75, pMin: 24 * DEG, pMax: 85 * DEG };
+const INDOOR_MAX_DIST = 10.5;
+const INDOOR_PITCH = 42 * DEG;
+const LIFTS = [0, 6, 12, 18, 25, 32, 40, 50, 60].map((d) => d * DEG);
+// Chase: the view trails behind the walker. Angles are between "behind the walker" and the present view.
+const CHASE = { hold: 2.5, warm: 0.22, rate: 2, rateIn: 1.25, start: 11 * DEG, startIn: 20 * DEG, stop: 2 * DEG };
+const wrapPi = (a) => { a %= Math.PI * 2; return a > Math.PI ? a - Math.PI * 2 : a < -Math.PI ? a + Math.PI * 2 : a; };
+const fade = (x, a, b) => { const t = clamp((b - x) / (b - a), 0, 1); return t * t * (3 - 2 * t); }; // 1 below a, 0 above b
+const SWINGS0 = [0], SWINGS = [0, 25, -25, 50, -50, 80, -80, 115, -115].map((d) => d * DEG);
+
+/** Coarse solids of a building for the camera: a box up to the eaves plus a sloped roof. */
+function volumeOf(b) {
+  let x0 = -b.w / 2, x1 = b.w / 2, z0 = -b.d / 2, z1 = b.d / 2, eave = 3;
+  for (const L of b.levels || []) {
+    for (const [x, z] of L.outline || []) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+    eave = Math.max(eave, (L.y || 0) + (L.h || 3));
+  }
+  const s = b.style || {}, flat = s.roof === 'flat' || s.roof === 'shed' || s.roof === 'butterfly';
+  const p = s.roofPitch == null ? 0.7 : s.roofPitch > 3 ? s.roofPitch * DEG : s.roofPitch;
+  const alongX = s.roofRidge !== 'z', half = (alongX ? z1 - z0 : x1 - x0) / 2;
+  const roofH = flat ? 1 : clamp(half * Math.tan(Math.min(p, 1.2)), 0.8, 5);
+  return { id: b.id, b, x0, x1, z0, z1, cos: Math.cos(b.rotY), sin: Math.sin(b.rotY), eave, roofH, flat, alongX, half, r: Math.hypot(x1 - x0, z1 - z0) / 2 + 1 };
+}
+
+export class CameraRig {
+  constructor({ world, aspect = 1, reducedMotion = false }) {
+    this.world = world;
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.25, 1500);
+    this.reduced = reducedMotion;
+    this.mode = 'follow';
+    this.volumes = (world.buildings || []).map(volumeOf);
+    this.byId = new Map(this.volumes.map((v) => [v.id, v]));
+    this.edge = world.edge || [];
+
+    this.focus = new THREE.Vector3(); this._look = new THREE.Vector3();
+    this.yaw = this.tYaw = 0.6;
+    this.pitch = this.tPitch = 27 * DEG;    // t* = what the user asked for
+    this.dist = this.tDist = 6.8;
+    this.freeDist = 26; this.free = new THREE.Vector3(); this.freeTarget = new THREE.Vector3();
+    this.observeDist = 9;
+    this.vYaw = 0; this.vPitch = 0; this.vx = 0; this.vz = 0;
+    this.indoor01 = 0;
+    this.lift = 0; this.tLift = 0; this.squeeze = 1; this.tSqueeze = 1; this._clearFor = 0; this._probe = 0; this._swing = 0; this._idle = 9;
+    this.settle = 1;                        // 0 right after a mode switch: slow glide to the new target
+    this.place = null;                      // {buildingId, level} the view is looking into
+    this._place = { buildingId: '', level: 0 };
+    this.levelOverride = null;
+    this.held = false;                      // a finger or button is on the view right now
+    this.chase = true; this.chaseTurn = 0; this._hand = 0; this._walkT = 0; this._om = 0; this._chasing = false; this._covered = 0; this._hx = 0; this._hz = 0;
+    this.effPitch = this.pitch;
+    this.resize(aspect);
+  }
+
+  resize(aspect) {
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect >= 1 ? 42 : 42 + (1 - aspect) * 26; // portrait phones need a taller frustum
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ---- user input ----
+  get userDist() { return this.mode === 'free' ? this.freeDist : this.mode === 'observe' ? this.observeDist : this.tDist; }
+  set userDist(v) {
+    const L = this.mode === 'free' ? FREE : FOLLOW, d = clamp(v, L.min, L.max);
+    if (this.mode === 'free') this.freeDist = d; else if (this.mode === 'observe') this.observeDist = d; else this.tDist = d;
+  }
+  orbit(dx, dy) {
+    this._idle = 0; this._hand = CHASE.hold;
+    this.tYaw -= dx; this.vYaw = 0; this.vPitch = 0;
+    this._setPitch((this.mode === 'free' ? this.tPitch : this._pitchBase()) + dy);
+  }
+  /** Indoors the shown pitch may be above the asked one; dragging must start from what is seen. */
+  _pitchBase() { return this.indoor01 > 0.5 ? Math.max(this.tPitch, this._indoorPitch(this.dist) * this.indoor01) : this.tPitch; }
+  _setPitch(p) { const L = this.mode === 'free' ? FREE : FOLLOW; this.tPitch = clamp(p, L.pMin, L.pMax); }
+  /** Inertia after a drag, radians per second. */
+  fling(vyaw, vpitch) { if (!this.reduced) { this.vYaw = clamp(-vyaw, -5, 5); this.vPitch = clamp(vpitch, -2.5, 2.5); } }
+  zoom(factor) { this.userDist = this.userDist * factor; }
+  rotate(a) { this.tYaw += a; if (a) { this._idle = 0; this._hand = CHASE.hold; } }
+  /** Yaw that movement keys refer to: turns made by the chase itself do not bend a straight walk. */
+  get moveYaw() { return this.tYaw - this.chaseTurn; }
+  setChase(on) { this.chase = Boolean(on); this._hand = 0; }
+  /**
+   * s.vx, s.vz: real ground speed; s.analog: a stick steers relative to the present view (then the error never shrinks by itself,
+   * so a strafe must not turn the view), otherwise the direction is fixed in the world while the view swings round.
+   */
+  _follow(dt, s) {
+    const v = Math.hypot(s.vx || 0, s.vz || 0), walking = v > 0.6;
+    this._walkT = walking ? this._walkT + dt : 0;
+    if (walking) { const k = this._walkT <= dt * 1.5 ? 1 : 1 - Math.exp(-9 * dt); this._hx += (s.vx / v - this._hx) * k; this._hz += (s.vz / v - this._hz) * k; }
+    if (this.held || this.vYaw) this._hand = CHASE.hold; else if (walking && this._hand > 0) this._hand -= dt;
+    let want = 0;
+    if (this.chase && walking && !this.held && this._hand <= 0 && this._walkT > CHASE.warm) {
+      const e = wrapPi(Math.atan2(this._hx, this._hz) + Math.PI - this.tYaw), a = Math.abs(e), inside = this.indoor01 > 0.5;
+      if (a > (inside ? CHASE.startIn : CHASE.start)) this._chasing = true; else if (a < CHASE.stop) this._chasing = false;
+      if (this._chasing) {
+        const max = (inside ? CHASE.rateIn : CHASE.rate) * (this.reduced ? 0.6 : 1) * Math.min(1, v / 1.4);
+        want = Math.sign(e) * Math.min(max, a * (s.analog ? 1.5 : 2.4)) * (s.analog ? fade(a, 40 * DEG, 80 * DEG) : fade(a, 112 * DEG, 138 * DEG));
+      }
+    } else this._chasing = false;
+    this._om = this.held || !walking ? damp(this._om, 0, 14, dt) : damp(this._om, want, 6, dt);
+    if (Math.abs(this._om) < 0.002) { this._om = 0; return; }
+    const d = this._om * dt; this.tYaw += d;
+    if (!s.analog) this.chaseTurn += d;
+  }
+  /** Free mode: drag the ground by screen pixels. */
+  pan(dxPx, dyPx, viewH) {
+    const k = (2 * Math.tan((this.camera.fov * DEG) / 2) * this.dist) / viewH;
+    const f = (dyPx * k) / Math.max(0.45, Math.sin(this.pitch)), r = -dxPx * k;
+    this._shift(r, f); this.vx = this.vz = 0;
+  }
+  flingPan(vxPx, vyPx, viewH) {
+    if (this.reduced) return;
+    const k = (2 * Math.tan((this.camera.fov * DEG) / 2) * this.dist) / viewH;
+    this.vx = -vxPx * k; this.vz = (vyPx * k) / Math.max(0.45, Math.sin(this.pitch));
+  }
+  /** Keyboard/joystick flight, -1..1 each. y > 0 = towards the viewer. */
+  fly(x, y, dt, fast) { const v = (6 + this.dist * 0.75) * (fast ? 2 : 1) * dt; this._shift(x * v, y * v); }
+  _shift(right, back) {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw), t = this.freeTarget;
+    t.x += right * c + back * s; t.z += -right * s + back * c;
+    this._bound(t);
+  }
+  _bound(t) {
+    const e = this.edge;
+    if (e.length < 3) return;
+    let inside = false, best = Infinity, bx = t.x, bz = t.z;
+    for (let i = 0, j = e.length - 1; i < e.length; j = i++) {
+      const [ax, az] = e[j], [cx, cz] = e[i];
+      if ((cz > t.z) !== (az > t.z) && t.x < ((ax - cx) * (t.z - cz)) / (az - cz) + cx) inside = !inside;
+      const dx = cx - ax, dz = cz - az, k = clamp(((t.x - ax) * dx + (t.z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      const px = ax + dx * k, pz = az + dz * k, d = (t.x - px) ** 2 + (t.z - pz) ** 2;
+      if (d < best) { best = d; bx = px; bz = pz; }
+    }
+    if (!inside) { t.x = bx; t.z = bz; }
+  }
+  /** Free mode: look at another storey of the house under the focus. */
+  stepLevel(d) {
+    if (this.mode !== 'free' || !this.place) return;
+    const n = this.byId.get(this.place.buildingId)?.b.levels?.length || 1;
+    this.levelOverride = clamp(this.place.level + d, 0, n - 1);
+  }
+
+  /** An empty plot blocks no view. */
+  setAbsent(id, off) { const v = this.byId.get(id), i = v ? this.volumes.indexOf(v) : -1; if (off && i >= 0) this.volumes.splice(i, 1); else if (!off && v && i < 0) this.volumes.push(v); }
+  setMode(mode, at = null) {
+    if (mode === this.mode && !at) return;
+    if (mode === 'free') {
+      this.freeTarget.copy(at || this.focus);
+      this._bound(this.freeTarget);
+      if (this.mode !== 'free') this.freeDist = clamp(Math.max(this.dist * 1.5, 18), FREE.min, FREE.max);
+      if (this.mode !== 'free') { this._savedPitch = this.tPitch; this.tPitch = Math.max(this.tPitch, 45 * DEG); }
+    } else if (this.mode === 'free' && this._savedPitch) this.tPitch = this._savedPitch;
+    this.mode = mode;
+    this.levelOverride = null;
+    this.vx = this.vz = this.vYaw = this.vPitch = 0;
+    this.settle = 0;
+  }
+
+  /** Put the view on a point at once (first spawn, respawn, reconnect far away). intro = start further out and glide in. */
+  snap(x, y, z, { yaw = null, intro = false } = {}) {
+    this.focus.set(x, y + EYE, z);
+    if (yaw !== null) this.yaw = this.tYaw = yaw;
+    this.chaseTurn = 0; this._om = 0; this._hand = 0;
+    this.pitch = this.tPitch; this.lift = this.tLift = 0; this.squeeze = this.tSqueeze = 1;
+    this.dist = intro && !this.reduced ? 30 : this.userDist;
+    this.settle = intro ? 0 : 1;
+  }
+
+  sane() { const p = this.camera.position, f = this.focus; return Number.isFinite(p.x + p.y + p.z + f.x + f.y + f.z + this.yaw + this.tYaw + this.pitch + this.tPitch + this.dist + this.tDist + this.freeDist + this.lift + this.squeeze + this.indoor01 + this.settle + this.chaseTurn + this._om + this._hx + this._hz + this.freeTarget.x + this.freeTarget.z + this.vYaw + this.vPitch); }
+  /** Forget every damped value. */
+  reset(x, y, z, yaw) {
+    this.yaw = this.tYaw = Number.isFinite(yaw) ? yaw : 0; this.tPitch = 27 * DEG; this.tDist = 6.8; this.freeDist = 26; this.observeDist = 9;
+    this.lift = this.tLift = 0; this.squeeze = this.tSqueeze = 1; this.indoor01 = 0; this.vYaw = this.vPitch = this.vx = this.vz = 0; this._hx = this._hz = 0; this._swing = 0;
+    this.mode = 'follow'; this.freeTarget.set(x, y, z); this.camera.position.set(x, y + 4, z); this.camera.quaternion.identity(); this.snap(x, y, z);
+  }
+
+  // ---- solids ----
+  _inside(v, x, y, z) {
+    if (y > v.eave + v.roofH + 0.6) return false;
+    const dx = x - v.b.x, dz = z - v.b.z, lx = dx * v.cos - dz * v.sin, lz = dx * v.sin + dz * v.cos, m = 0.55;
+    if (lx < v.x0 - m || lx > v.x1 + m || lz < v.z0 - m || lz > v.z1 + m) return false;
+    if (v.flat || y < v.eave + 0.5) return true;
+    const off = v.alongX ? Math.abs(lz - (v.z0 + v.z1) / 2) : Math.abs(lx - (v.x0 + v.x1) / 2);
+    return y < v.eave + 0.6 + v.roofH * (1 - off / (v.half + m));
+  }
+  /** How far the view line stays free of foreign buildings, up to `len`. */
+  _clear(fx, fy, fz, yaw, pitch, len, skip) {
+    const cp = Math.cos(pitch), dx = Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(yaw) * cp;
+    for (const v of this._near) {
+      if (v.id === skip) continue;
+      for (let t = 0.8; t <= len + 0.01; t += 0.5) if (this._inside(v, fx + dx * t, fy + dy * t, fz + dz * t)) { len = t - 0.5; break; }
+    }
+    return len;
+  }
+  _indoorPitch(dist) { return Math.max(INDOOR_PITCH, Math.asin(clamp(2.55 / Math.max(2.6, dist), 0, 0.98))); }
+
+  buildingAt(x, z) {
+    for (const v of this.volumes) {
+      const dx = x - v.b.x, dz = z - v.b.z;
+      if (dx * dx + dz * dz > v.r * v.r) continue;
+      const lx = dx * v.cos - dz * v.sin, lz = dx * v.sin + dz * v.cos;
+      if (lx > v.x0 && lx < v.x1 && lz > v.z0 && lz < v.z1) return v;
+    }
+    return null;
+  }
+
+  // ---- per frame ----
+  /** subject {x,y,z, buildingId|null, level, onStairs} — whom we look at in follow/observe mode. */
+  update(dt, subject) {
+    this.settle = Math.min(1, this.settle + dt / 1.1);
+    this._idle += dt;
+    const ease = this.settle * this.settle;
+    if (this.vYaw || this.vPitch) {
+      this.tYaw += this.vYaw * dt; this._setPitch(this.tPitch + this.vPitch * dt);
+      const k = Math.exp(-4.5 * dt); this.vYaw *= k; this.vPitch *= k;
+      if (Math.abs(this.vYaw) + Math.abs(this.vPitch) < 0.01) this.vYaw = this.vPitch = 0;
+    }
+
+    let tx, ty, tz, bid = null, level = 0, lamXZ = 3 + 12 * ease, lamY = 3 + 5 * ease;
+    if (this.mode === 'free') {
+      if (this.vx || this.vz) {
+        this._shift(this.vx * dt, this.vz * dt);
+        const k = Math.exp(-4 * dt); this.vx *= k; this.vz *= k;
+        if (Math.abs(this.vx) + Math.abs(this.vz) < 0.05) this.vx = this.vz = 0;
+      }
+      tx = this.freeTarget.x; tz = this.freeTarget.z;
+      const v = this.buildingAt(tx, tz), n = v?.b.levels?.length || 0;
+      if (v && n) {
+        if (this._freeB !== v.id) { this._freeB = v.id; this.levelOverride = null; this._freeL = -1; }
+        // Zooming in peels the house floor by floor: roof → top storey → ... → ground floor.
+        const step = 6, h = 0.8, cur = this._freeL; let L = -1;
+        for (let i = 0; i < n; i++) if (this.freeDist < 14 + i * step + (cur >= 0 && cur <= i ? h : -h)) { L = i; break; }
+        this._freeL = L;
+        if (L >= 0) { bid = v.id; level = this.levelOverride ?? L; }
+        ty = L >= 0 ? v.b.levels[level].y : 0;
+      } else { this._freeB = null; ty = terrainHeight(this.world, tx, tz); }
+      lamXZ = 4 + 10 * ease; lamY = 4;
+    } else {
+      tx = subject.x; ty = subject.y; tz = subject.z; bid = subject.buildingId || null; level = subject.level || 0;
+      if (subject.onStairs) lamY = Math.min(lamY, 4.5);
+      if (this.mode === 'follow') this._follow(dt, subject);
+    }
+    // Storey changes are debounced so the ceiling does not flicker on the stairs.
+    if (bid !== (this.place?.buildingId ?? null) || (bid && level !== this.place.level)) {
+      const wait = bid && this.place?.buildingId === bid ? 0.18 : 0.05;
+      this._placeT = (this._placeT || 0) + dt;
+      if (this._placeT > wait) { if (bid) { this._place.buildingId = bid; this._place.level = level; this.place = this._place; } else this.place = null; this._placeT = 0; }
+    } else this._placeT = 0;
+
+    this.focus.x = damp(this.focus.x, tx, lamXZ, dt);
+    this.focus.z = damp(this.focus.z, tz, lamXZ, dt);
+    this.focus.y = damp(this.focus.y, ty + EYE, lamY, dt);
+    this.indoor01 = damp(this.indoor01, this.place ? 1 : 0, this.place ? 3 : 2.2, dt);
+    if (this.indoor01 < 0.002) this.indoor01 = 0;
+    const i01 = this.indoor01 * this.indoor01 * (3 - 2 * this.indoor01);
+
+    this.yaw = dampAngle(this.yaw, this.tYaw, 16, dt);
+    const asked = this.userDist;
+    const wantDist = this.mode === 'free' ? asked : asked + (Math.min(asked, INDOOR_MAX_DIST) - asked) * i01;
+    this.dist = damp(this.dist, wantDist, 2 + 5 * ease, dt);
+
+    let p = this.tPitch;
+    p += Math.max(0, this._indoorPitch(this.dist) - p) * i01;
+    this.pitch = damp(this.pitch, p, 12, dt);
+
+    // Neighbouring houses must never cover the subject or swallow the camera: raise first, then come closer.
+    if ((this._probe -= dt) <= 0) {
+      this._probe = 0.08;
+      this._near = this._near || []; this._near.length = 0;
+      for (const v of this.volumes) if (Math.hypot(v.b.x - this.focus.x, v.b.z - this.focus.z) < v.r + this.dist + 1) this._near.push(v);
+      const skip = this.place?.buildingId || (this.mode === 'free' ? this._freeB : null), { x, y, z } = this.focus;
+      let best = -1, bl = 0, bs = 1, by = 0;
+      if (this._near.length) for (const yo of (this._idle > 1.5 && this.mode !== 'free' && (!(this.chase && this.mode === 'follow') || this._covered > 1) ? SWINGS : SWINGS0)) {
+        for (const l of LIFTS) {
+          const pp = Math.min(this.pitch + l, 82 * DEG), c = this._clear(x, y, z, this.tYaw + yo, pp, this.dist + 0.8, skip) - 0.8;
+          const s = clamp(c / this.dist, 0, 1), score = s - l * 0.5 - (yo ? 0.12 + Math.abs(yo) * 0.2 : 0);
+          if (score > best + 1e-4) { best = score; bl = pp - this.pitch; bs = s; by = yo; }
+          if (pp >= 82 * DEG) break;
+        }
+        if (!yo && best > 0.93) break;
+      }
+      this._swing = by;
+      // Chasing leaves the view alone while standing, unless a wall or porch hides the player for good.
+      const still = this.mode === 'follow' && this._walkT === 0;
+      if (by) this._covered = still ? 2 : 0; else this._covered = still && (bl > 30 * DEG || bs < 0.5) ? this._covered + 0.08 : 0;
+      const relax = bl < this.tLift - 0.01 || bs > this.tSqueeze + 0.02;
+      this._clearFor = relax ? this._clearFor + 0.08 : 0;
+      if (!relax || this._clearFor > 0.45) { this.tLift = bl; this.tSqueeze = Math.max(bs, Math.min(1, 3.6 / this.dist)); }
+    }
+    // Behind a tall house lifting is not enough: drift around it, but never against the user's hand.
+    if (this._swing && this._idle > 1.5) this.tYaw += Math.sign(this._swing) * Math.min(Math.abs(this._swing), 0.9 * dt);
+    this.lift = damp(this.lift, this.tLift, this.tLift > this.lift ? 4.5 : 1.8, dt);
+    this.squeeze = damp(this.squeeze, this.tSqueeze, this.tSqueeze < this.squeeze ? 4.5 : 1.6, dt);
+
+    const pitch = Math.min(this.pitch + this.lift, 84 * DEG), d = this.dist * this.squeeze;
+    const cp = Math.cos(pitch), pos = this.camera.position;
+    pos.set(this.focus.x + Math.sin(this.yaw) * cp * d, this.focus.y + Math.sin(pitch) * d, this.focus.z + Math.cos(this.yaw) * cp * d);
+    const ground = terrainHeight(this.world, pos.x, pos.z) + 0.9;
+    if (pos.y < ground) pos.y = ground;
+    // Look a little above the subject: more street ahead, the figure sits in the lower half as on a stage.
+    this._look.copy(this.focus); if (this.mode !== 'free') this._look.y += d * 0.075 * (1 - i01 * 0.6);
+    this.camera.lookAt(this._look);
+    this.effPitch = pitch; this.effDist = d;
+    const near = clamp(d * 0.06, 0.15, 1.2);
+    if (Math.abs(near - this.camera.near) > 0.05) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
+  }
+}
+

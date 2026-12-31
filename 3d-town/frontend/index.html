@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#1c2838" />
+  <title>3D-Городок</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 11h14v10H5z' fill='%23f0dcb4'/%3E%3Cpath d='M1.500 12L12 3l10.500 9z' fill='%23c9472f'/%3E%3Cpath d='M9.500 21v-5a2.500 2.500 0 0 1 5 0v5z' fill='%236b3a1c'/%3E%3C/svg%3E" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="labels-layer" aria-hidden="true"></div>
+  <div id="ui"></div>
+
+  <div id="boot-splash" class="splash" role="status">
+    <div class="splash__sky"></div>
+    <div class="splash__text">
+      <h1>Городок</h1>
+      <p id="splash-status">Открываем ворота</p>
+    </div>
+    <div class="splash__town" id="splash-town"></div>
+  </div>
+  <noscript>Для игры нужен JavaScript.</noscript>
+
+  <script type="module" src="/js/ui/splash.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

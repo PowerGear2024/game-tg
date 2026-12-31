@@ -1,0 +1,715 @@
+"""Дома: кто где живёт, что кому можно, сундук, гости и сон игроков, вышедших из игры (CONTRACT §8).
+
+Как подключается (Sim создаёт после doors/slots/relations):
+  sim.homes = Homes(sim); каждый тик sim.homes.tick(dt)
+  assign(pid, name) при первом входе · wake_at_home(pid) при каждом входе · go_home_offline(pid) при выходе
+  may_use(who, interact) -> (можно, текст отказа) перед каждым `use` · knock(who, building) · invite_reply(...)
+События: home_assigned(who, building, bed), knocked(who, building, result, host).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from .vitals import abs_hours, add_money, balance, pget, pid_str, player_of, pset, push, shared_json, who_of
+
+GUEST_HOURS = 2.0
+INACTIVE_SECONDS = 30 * 86400
+FADE_RADIUS = 15.0
+WALK_HOME_SPEED = 2.6
+WALK_TIMEOUT = 240.0            # реальных секунд; дольше не бродим — исчезаем до кровати
+INVITE_SECONDS = 60.0
+CHEST_SLOTS = 40
+INN = "pub_inn"
+INN_BEDS = 8
+CONDITION_DECAY = 0.35          # единиц в игровой день
+
+COMFORT_STAR = 6.0             # столько очков уюта стоит одна звезда
+COMFORT_POINTS = {
+    "bed_double": 3, "bed_single": 2, "sofa": 3, "sofa_corner": 4, "armchair": 2, "fireplace": 5, "bookshelf": 2, "rug": 1,
+    "plant_big": 1, "plant_small": 0.5, "picture": 0.7, "floor_lamp": 1, "table_lamp": 0.7, "tv": 2, "piano": 4, "aquarium": 2,
+    "bathtub": 3, "shower": 2, "washing_machine": 2, "dining_table": 2, "round_table": 1.5, "kitchen_island": 2, "fridge": 1.5,
+    "stove": 1.5, "wardrobe": 1, "dresser": 1, "vanity": 1, "chandelier": 1.5, "clock_grandfather": 1.5, "curtains": 0.5,
+    "computer": 1, "desk": 1, "chest": 0.5, "easel": 1, "telescope": 1.5, "wine_rack": 1,
+}
+
+# Родительный падеж имён жителей: «кровать Марии».
+GENITIVE = {
+    "anna": "Анны", "boris": "Бориса", "vera": "Веры", "grigory": "Григория", "darya": "Дарьи", "egor": "Егора",
+    "alexander": "Александра", "mikhail": "Михаила", "zoya": "Зои", "igor": "Игоря", "ksenia": "Ксении", "maria": "Марии",
+    "leonid": "Леонида", "nina": "Нины", "oleg": "Олега", "polina": "Полины", "roman": "Романа", "svetlana": "Светланы",
+    "petr": "Петра", "timur": "Тимура", "ulyana": "Ульяны", "fedor": "Фёдора", "khariton": "Харитона", "tsvetana": "Цветаны",
+    "emma": "Эммы", "yulia": "Юлии", "yakov": "Якова", "kirill": "Кирилла", "lidia": "Лидии", "maxim": "Максима",
+    "sonya": "Сони", "misha": "Миши", "alisa": "Алисы", "danila": "Данилы", "kolya": "Коли", "artem": "Артёма",
+    "liza": "Лизы", "nikita": "Никиты", "varya": "Вари", "tamara": "Тамары",
+}
+
+# (что за предмет, глагол) для отказов по тегу own
+OWN_NOUN = {
+    "bed": ("Это кровать {g}", "Спать можно только в своём доме"),
+    "shower": ("Это душ {g}", "Мыться можно только у себя дома"),
+    "bathtub": ("Это ванна {g}", "Мыться можно только у себя дома"),
+    "wardrobe": ("Это шкаф {g}", "Переодеться можно только у себя дома"),
+    "fridge": ("Это холодильник {g}", "Свои продукты ждут вас дома"),
+    "chest": ("Это сундук {g}", "Ваш сундук стоит у вас дома"),
+    "rest": ("Здесь отдыхает семья {g}", "Прилечь можно только у себя дома"),
+}
+CYR = set("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+
+
+def genitive(name: str) -> Optional[str]:
+    """Родительный падеж для имени игрока; None, если имя не похоже на русское."""
+    low = name.strip().lower()
+    if not low or " " in low or not set(low) <= CYR:
+        return None
+    base, last = name.strip()[:-1], low[-1]
+    if last == "а":
+        return base + ("и" if low[-2:-1] in "гкхжшчщ" else "ы")
+    if last in "яь":
+        return base + ("и" if last == "я" else "я")
+    if last == "й":
+        return base + "я"
+    return None if last in "оеёиуыэюъ" else name.strip() + "а"
+
+
+class Homes:
+    def __init__(self, sim: Any) -> None:
+        self.sim = sim
+        world = getattr(sim, "world", None) or {}
+        self.buildings: Dict[str, Dict[str, Any]] = {b["id"]: b for b in world.get("buildings", [])}
+        self.homes: Dict[str, Dict[str, Any]] = {}          # pid -> {building, bed, name, seen, chest, since, own?}
+        self._condition: Dict[str, float] = {b: float(v.get("condition", 80)) for b, v in self.buildings.items()}
+        self.extra: Dict[str, List[str]] = {}               # купленная игроками мебель: building -> [kind]
+        self.invites: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.walkers: Dict[str, Dict[str, Any]] = {}
+        self.residents = self._load_residents()
+        self.npc_beds: Dict[str, List[str]] = {}
+        self.npc_home: Dict[str, str] = {}
+        self._place_residents()
+        self.player_houses = self._player_houses()
+        self._last_day: Optional[int] = None
+        self._acc = 0.0
+        doors = getattr(sim, "doors", None)
+        if doors is not None and hasattr(doors, "access_rules"):
+            doors.access_rules.append(self.lives_in)
+        sim.bus.on("building_state", self._on_building)
+
+    # ---- справочники
+    def _load_residents(self) -> Dict[str, Dict[str, Any]]:
+        raw = getattr(self.sim, "residents", None) or shared_json("residents.json") or []
+        if isinstance(raw, dict):
+            raw = raw.get("residents", raw)
+        if isinstance(raw, dict):
+            raw = list(raw.values())
+        return {str(pget(r, "id")): r for r in raw if pget(r, "id")}
+
+    def _place_residents(self) -> None:
+        for rid, r in self.residents.items():
+            h = pget(r, "house")
+            if h in (None, ""):
+                continue
+            b = f"house_{int(h):02d}" if str(h).isdigit() else str(h)
+            self.npc_home[rid] = b
+            owner = rid in (pget(self.buildings.get(b), "owners") or []) or not any(v == b for k, v in self.npc_home.items() if k != rid)
+            bed = pget(r, "bed") or f"{b}/{'bed_main' if owner or rid == 'tamara' else 'bed_2'}"
+            self.npc_beds.setdefault(str(bed), []).append(rid)
+
+    def _player_houses(self) -> List[str]:
+        """Дома для новичков. Дальше список ведёт mayor.py: построенные дома добавляются, снесённые уходят."""
+        ids = sorted(b for b, v in self.buildings.items() if v.get("playerHome") and v.get("initial", "built") == "built")
+        return ids or [f"house_{n:02d}" for n in range(31, 43)]
+
+    def name_of(self, who: Any) -> str:
+        s = str(who)
+        if s.startswith("n:") or (":" not in s and s in self.residents):
+            rid = s.split(":")[-1]
+            return str(pget(self.residents.get(rid), "name", rid))
+        p = pid_str(s) or s
+        name = pget(player_of(self.sim, p), "name") or (self.homes.get(p) or {}).get("name")
+        return str(name or "Сосед")
+
+    def genitive_of(self, who: Any) -> Optional[str]:
+        s = str(who)
+        rid = s.split(":")[-1]
+        if not s.startswith("p:") and rid in GENITIVE:
+            return GENITIVE[rid]
+        return genitive(self.name_of(who))
+
+    # ---- назначение дома
+    def beds(self, building: str) -> List[str]:
+        if building == INN:
+            return [f"{INN}/bed_{i}" for i in range(1, INN_BEDS + 1)]
+        return [f"{building}/bed_main", f"{building}/bed_2"]
+
+    def _taken(self) -> Dict[str, List[str]]:
+        out: Dict[str, List[str]] = {}
+        for pid, h in self.homes.items():
+            out.setdefault(h["bed"], []).append(pid)
+        return out
+
+    def _pick_bed(self) -> Tuple[str, str]:
+        taken = self._taken()
+        for h in self.player_houses:                                  # пустые дома
+            if not any(b in taken for b in self.beds(h)):
+                return h, self.beds(h)[0]
+        for h in self.player_houses:                                  # вторые кровати
+            for b in self.beds(h):
+                if b not in taken:
+                    return h, b
+        inn = self.beds(INN)                                          # гостиница; сверх мест — по двое в номере
+        return INN, min(inn, key=lambda b: len(taken.get(b, [])) + len(self.npc_beds.get(b, [])))
+
+    def is_built(self, building: str) -> bool:
+        m = getattr(self.sim, "mayor", None)
+        if m is not None:
+            return m.state_of(building) == "built"
+        return (self.buildings.get(building) or {}).get("initial", "built") == "built"
+
+    def _on_building(self, id: str = "", state: str = "", **_: Any) -> None:
+        if state == "plot":                                           # купленная мебель пропала вместе с домом
+            self.extra.pop(id, None)
+
+    def assign(self, pid: Any, name: Optional[str] = None) -> Dict[str, Any]:
+        """Постоянный дом игрока; повторный вызов возвращает тот же."""
+        p = pid_str(pid) or str(pid)
+        cur = self.homes.get(p)
+        if cur and cur.get("bed"):
+            cur["seen"] = time.time()
+            if name:
+                cur["name"] = name
+            return cur
+        self.release_inactive()
+        building, bed = self._pick_bed()
+        chest = (cur or {}).get("chest") or {"money": 0, "items": {}}
+        self.homes[p] = {"building": building, "bed": bed, "name": name or self.name_of(p), "seen": time.time(),
+                         "since": abs_hours(self.sim), "chest": chest}
+        self._announce(p)
+        return self.homes[p]
+
+    def _announce(self, pid: str) -> None:
+        h = self.homes[pid]
+        self.sim.bus.emit("home_assigned", who=who_of(pid), building=h["building"], bed=h["bed"])
+        self.sim.bus.push("all", {"type": "home_owners", "buildingId": h["building"], "names": self.owner_names(h["building"])})
+        push(self.sim, pid, self.payload(pid))
+
+    def home_of(self, pid: Any) -> Optional[Dict[str, Any]]:
+        h = self.homes.get(pid_str(pid) or "")
+        return h if h and h.get("bed") else None
+
+    def share(self, pid: Any, host: Any) -> Dict[str, Any]:
+        """Переезд к члену семьи: свободная кровать в его доме, иначе второе место на его кровати."""
+        p, hh = pid_str(pid) or str(pid), self.assign(host)
+        mine = self.assign(pid)
+        if mine["building"] == hh["building"]:
+            return mine
+        taken = self._taken()
+        free = [b for b in self.beds(hh["building"]) if b not in taken] if hh["building"] != INN else []
+        if not mine.get("own"):
+            mine["own"] = {"building": mine["building"], "bed": mine["bed"]}
+        mine.update(building=hh["building"], bed=free[0] if free else hh["bed"], family=pid_str(host))
+        self._announce(p)
+        return mine
+
+    def unshare(self, pid: Any) -> Optional[Dict[str, Any]]:
+        """Выход из семьи: вернуться в прежний дом, если он свободен, иначе получить новый."""
+        p = pid_str(pid) or str(pid)
+        h = self.homes.get(p)
+        if not h or not h.get("own"):
+            return h
+        old, own = h["building"], h.pop("own")
+        h.pop("family", None)
+        h["bed"] = None
+        if own["bed"] in self._taken():
+            own["building"], own["bed"] = self._pick_bed()
+        h.update(building=own["building"], bed=own["bed"])
+        self.sim.bus.push("all", {"type": "home_owners", "buildingId": old, "names": self.owner_names(old)})
+        self._announce(p)
+        return h
+
+    def release_inactive(self, now: Optional[float] = None) -> List[str]:
+        """Освободить дома тех, кого не было 30 реальных дней. Сундук ждёт хозяина."""
+        now, out = now or time.time(), []
+        for p, h in self.homes.items():
+            if h.get("bed") and now - h["seen"] > INACTIVE_SECONDS and not self._online(p):
+                old = h["building"]
+                h.update(bed=None, building=None)
+                h.pop("own", None)
+                out.append(p)
+                self._release_slot(p)
+                self.sim.bus.push("all", {"type": "home_owners", "buildingId": old, "names": self.owner_names(old)})
+        return out
+
+    def _online(self, pid: Any) -> bool:
+        p = player_of(self.sim, pid)
+        if p is None:
+            return False
+        flag = pget(p, "online")
+        if flag is None:
+            v = getattr(self.sim, "vitals", None)
+            st = v.state.get(pid_str(pid) or "") if v else None
+            return bool(st["online"]) if st else True
+        return bool(flag)
+
+    # ---- жильцы и подписи
+    def residents_of(self, building: str) -> List[str]:
+        npcs = ["n:" + r for r, b in self.npc_home.items() if b == building]
+        return npcs + ["p:" + p for p, h in self.homes.items() if h.get("building") == building and h.get("bed")]
+
+    def owners_of(self, building: str) -> List[str]:
+        own = ["n:" + o for o in pget(self.buildings.get(building), "owners") or []]
+        return own or self.residents_of(building)
+
+    def lives_in(self, who: Any, building: str) -> bool:
+        s = str(who)
+        if s.startswith("n:"):
+            return self.npc_home.get(s[2:]) == building
+        h = self.home_of(s)
+        return bool(h and h["building"] == building)
+
+    def owner_names(self, building: str) -> List[str]:
+        return [self.name_of(w) for w in self.owners_of(building)]
+
+    def labels(self) -> Dict[str, List[str]]:
+        """Таблички на домах: building -> имена. Гостиница в список не входит."""
+        ids = [b for b in (self.buildings or dict.fromkeys(self.player_houses)) if not b.startswith("pub_")]
+        return {b: self.owner_names(b) for b in ids}
+
+    def plate(self, building: str) -> str:
+        names = self.owner_names(building)
+        if not self.is_built(building):
+            return "Участок под застройку"
+        return "Свободный дом" if not names else ("Дом: " + ", ".join(names))
+
+    def payload(self, pid: Any) -> Dict[str, Any]:
+        h = self.assign(pid)
+        b = self.buildings.get(h["building"]) or {}
+        return {"type": "home", "buildingId": h["building"], "bed": h["bed"], "x": b.get("x", 0.0), "z": b.get("z", 0.0),
+                "address": b.get("address", ""), "owners": self.labels(), "chest": h["chest"]}
+
+    # ---- состояние и уют
+    @property
+    def condition(self) -> Dict[str, float]:
+        """Состояние домов ведёт Economy (износ, ремонт); своё хранится, только если её нет."""
+        return getattr(getattr(self.sim, "economy", None), "condition", None) or self._condition
+
+    def furniture_of(self, building: str) -> List[str]:
+        return [f["kind"] for f in (self.buildings.get(building) or {}).get("furniture", [])] + self.extra.get(building, [])
+
+    @staticmethod
+    def _cosiness(furn: List[str], condition: float) -> float:
+        score, seen = 0.0, {}
+        for k in furn:
+            score += COMFORT_POINTS.get(k, 0.2) * 0.5 ** seen.get(k, 0)
+            seen[k] = seen.get(k, 0) + 1
+        return score * (0.5 + 0.5 * condition / 100)
+
+    def comfort(self, building: str) -> int:
+        """1..5 звёзд: оценка дома из world.json, плюс новая мебель и ремонт, минус износ."""
+        b = self.buildings.get(building) or {}
+        base = int(pget(b, "comfort", 3) or 3)
+        start = [f["kind"] for f in b.get("furniture", [])]
+        was = self._cosiness(start, float(pget(b, "condition", 80) or 80))
+        now = self._cosiness(start + self.extra.get(building, []), self.condition.get(building, 80))
+        return max(1, min(5, base + round((now - was) / COMFORT_STAR)))
+
+    def add_furniture(self, building: str, kind: str) -> None:
+        self.extra.setdefault(building, []).append(kind)
+
+    def repair(self, building: str, amount: float = 12.0) -> float:
+        self.condition[building] = min(100.0, self.condition.get(building, 80.0) + amount)
+        return self.condition[building]
+
+    def card(self, building: str, viewer: Any = None) -> Optional[Dict[str, Any]]:
+        b = self.buildings.get(building)
+        if b is None:
+            return None
+        return {"type": "house", "id": building, "address": b.get("address", ""), "name": b.get("name", ""), "kind": b.get("kind", "house"),
+                "plate": self.plate(building) if not building.startswith("pub_") else b.get("name", ""),
+                "owners": [{"id": w, "name": self.name_of(w)} for w in self.owners_of(building)],
+                "residents": [{"id": w, "name": self.name_of(w)} for w in self.residents_of(building)],
+                "rooms": b.get("rooms_count") or sum(len(lv.get("rooms", [])) for lv in b.get("levels", [])),
+                "floors": b.get("floors_count") or len(b.get("levels", [])) or 2,
+                "condition": round(self.condition.get(building, 80)), "comfort": self.comfort(building),
+                "furniture": len(self.furniture_of(building)), "own": bool(viewer) and self.lives_in(viewer, building),
+                "canEnter": self.can_enter(viewer, building) if viewer else None, "x": b.get("x"), "z": b.get("z")}
+
+    # ---- правила доступа
+    def can_enter(self, who: Any, building: str) -> bool:
+        w = str(who)
+        doors = getattr(self.sim, "doors", None)
+        if self.lives_in(w, building):
+            return True
+        if doors is not None:
+            return bool(doors.can_enter(w, building))
+        return building.startswith("pub_")
+
+    def enter_refusal(self, who: Any, building: str) -> str:
+        """Пустая строка — входить можно."""
+        if self.can_enter(who, building):
+            return ""
+        b = self.buildings.get(building) or {}
+        if building.startswith("pub_"):
+            return f"{b.get('name') or 'Здание'}: сейчас закрыто"
+        owners = self.owners_of(building)
+        if not owners:
+            return "Дом пока ничей. Ключ получит новый житель"
+        g = self.genitive_of(owners[0])
+        return f"Это дом {g}. Постучите — если хозяева дома, вам откроют" if g else f"Здесь живёт {self.name_of(owners[0])}. Сначала постучите"
+
+    def _interact(self, interact: Any) -> Optional[Dict[str, Any]]:
+        if isinstance(interact, dict):
+            return interact
+        slots = getattr(self.sim, "slots", None)
+        if slots is not None and hasattr(slots, "interact"):
+            it = slots.interact(str(interact))
+            if it:
+                return it
+        for b in self.buildings.values():
+            for it in b.get("interact", []):
+                if it["id"] == interact:
+                    return {**it, "b": b["id"]}
+        return None
+
+    @staticmethod
+    def _own_kind(it: Dict[str, Any]) -> str:
+        text = f"{it.get('kind', '')} {it.get('id', '')} {it.get('ref') or ''}"
+        for key, marks in (("bed", ("bed", "sleep")), ("shower", ("shower",)), ("bathtub", ("bath",)), ("wardrobe", ("wardrobe", "outfit", "dress")),
+                           ("fridge", ("fridge",)), ("chest", ("chest",))):
+            if any(m in text for m in marks):
+                return key
+        return "rest"
+
+    def bed_owners(self, it: Dict[str, Any]) -> List[str]:
+        ids = {it.get("id"), it.get("ref")} - {None}
+        out = ["n:" + r for bed in ids for r in self.npc_beds.get(str(bed), [])]
+        return out + ["p:" + p for p, h in self.homes.items() if h.get("bed") in ids]
+
+    def may_use(self, who: Any, interact: Any) -> Tuple[bool, str]:
+        """Можно ли пользоваться предметом. Ограничены только интерактивы с тегом own."""
+        it, w = self._interact(interact), str(who)
+        if it is None:
+            return False, "Этого предмета больше нет"
+        if "own" not in (it.get("tags") or []):
+            return True, ""
+        building = it.get("b") or it.get("building") or str(it.get("id", "")).split("/")[0]
+        kind = self._own_kind(it)
+        what, rule = OWN_NOUN[kind]
+        mine = self.lives_in(w, building)
+        if kind == "bed":
+            owners = self.bed_owners(it)
+            if w in owners:
+                return True, ""
+            if mine and not owners:
+                return True, ""
+            if mine and self._same_family(w, owners):
+                return True, ""
+            if mine:
+                g = self.genitive_of(owners[0])
+                head = what.format(g=g) if g else f"Здесь спит {self.name_of(owners[0])}"
+                return False, f"{head}. Ваша кровать — другая, ищите золотой значок"
+            if owners:
+                return False, self._refusal(what, rule, owners[0])
+        elif mine:
+            return True, ""
+        owners = self.owners_of(building)
+        if building.startswith("pub_") or not owners:
+            return False, ("Этот номер для постояльцев. " if building == INN else "Это не ваше. ") + rule
+        return False, self._refusal(what, rule, owners[0])
+
+    def _refusal(self, what: str, rule: str, owner: str) -> str:
+        g = self.genitive_of(owner)
+        return f"{what.format(g=g)}. {rule}" if g else f"Здесь живёт {self.name_of(owner)}. {rule}"
+
+    def _same_family(self, who: str, owners: List[str]) -> bool:
+        me = self.home_of(who)
+        for o in owners:
+            other = self.home_of(o) if o.startswith("p:") else None
+            if me and other and (me.get("family") == pid_str(o) or other.get("family") == pid_str(who)
+                                 or (me.get("family") and me.get("family") == other.get("family"))):
+                return True
+        return False
+
+    # ---- стук и гости
+    def _npc(self, rid: str) -> Any:
+        npcs = getattr(self.sim, "npcs", None) or {}
+        if isinstance(npcs, dict):
+            return npcs.get(rid) or npcs.get("n:" + rid)
+        return next((n for n in npcs if str(pget(n, "id")).split(":")[-1] == rid), None)
+
+    def _building_at(self, body: Any) -> Optional[str]:
+        phys = getattr(self.sim, "physics", None)
+        if phys is not None and hasattr(phys, "locate"):
+            return phys.locate(pget(body, "x", 0.0), pget(body, "y", 0.0), pget(body, "z", 0.0))[0]
+        loc = pget(body, "location")
+        if isinstance(loc, dict):
+            return loc.get("building") or loc.get("buildingId")
+        if isinstance(loc, (list, tuple)):
+            return loc[0] if loc else None
+        return str(loc).split("/")[0] if loc else None
+
+    def grant(self, who: Any, building: str, by: Optional[str] = None, hours: float = GUEST_HOURS) -> None:
+        doors = getattr(self.sim, "doors", None)
+        if doors is not None:
+            doors.grant_guest(str(who), building, abs_hours(self.sim) + hours, by)
+            entry = next((d["id"] for d in (self.buildings.get(building) or {}).get("doors", []) if d.get("kind") == "entry"), None)
+            if entry:
+                doors.open(entry, by or str(who))
+
+    def knock(self, who: Any, building: str) -> Dict[str, Any]:
+        """→ {result:'open'|'asleep'|'closed'|'refused'|'invited'|'public'|'own', text, host?}. Право входа и дверь — сразу здесь."""
+        w = who_of(who)
+        out: Dict[str, Any] = {"result": "closed", "text": "Никто не открывает. Похоже, никого нет дома", "host": None}
+        if self.lives_in(w, building):
+            out.update(result="own", text="Вы у себя дома, дверь открыта")
+        elif building.startswith("pub_"):
+            closed = self.enter_refusal(w, building)
+            out.update(result="closed" if closed else "public", text=closed or "Здесь не заперто, входите")
+        else:
+            self._knock_private(w, building, out)
+        self.sim.bus.emit("knocked", who=w, building=building, result=out["result"], host=out["host"])
+        return out
+
+    def _knock_private(self, w: str, building: str, out: Dict[str, Any]) -> None:
+        asleep = None
+        for r in self.residents_of(building):
+            if r.startswith("p:"):
+                if self._online(r):
+                    self.invites[(w, pid_str(r) or "")] = {"building": building, "until": time.time() + INVITE_SECONDS}
+                    push(self.sim, r, {"type": "invite", "from": w, "name": self.name_of(w), "buildingId": building})
+                    out.update(result="invited", host=r, text=f"{self.name_of(r)} слышит стук. Подождите ответа")
+                    return
+                out["text"] = f"{self.name_of(r)} спит и не слышит стука. Загляните позже"
+                continue
+            npc = self._npc(r[2:])
+            if npc is None or self._building_at(npc) != building:
+                continue
+            if pget(npc, "anim") == "sleep":
+                asleep = r
+                continue
+            if self._stage(w, r) == "enemy":
+                out.update(result="refused", host=r, text=f"{self.name_of(r)}: «Нам не о чем говорить». Сначала помиритесь")
+                return
+            self.grant(w, building, by=r)
+            out.update(result="open", host=r, text=f"{self.name_of(r)} открывает: «Проходите!»")
+            return
+        if asleep:
+            out.update(result="asleep", host=asleep, text="В доме спят. Лучше зайти днём")
+
+    def _stage(self, a: str, b: str) -> str:
+        rel = getattr(self.sim, "relations", None)
+        for x in (b, b[2:]):
+            try:
+                st = pget(rel.get(a, x), "stage")
+                if st:
+                    return str(st)
+            except Exception:
+                continue
+        return "stranger"
+
+    def invite_reply(self, pid: Any, guest: Any, accept: bool) -> Dict[str, Any]:
+        """Хозяин отвечает на стук другого игрока."""
+        g, p = who_of(guest), pid_str(pid) or str(pid)
+        inv = self.invites.pop((g, p), None)
+        if not inv or inv["until"] < time.time():
+            return {"ok": False, "text": "Гость уже ушёл"}
+        name = self.name_of(who_of(p))
+        if not accept:
+            push(self.sim, g, {"type": "toast", "text": f"{name} сейчас не принимает гостей", "kind": "info"})
+            return {"ok": True, "text": "Вы не открыли"}
+        self.grant(g, inv["building"], by=who_of(p))
+        push(self.sim, g, {"type": "toast", "text": f"{name} открывает дверь. Проходите!", "kind": "good"})
+        self.sim.bus.emit("knocked", who=g, building=inv["building"], result="open", host=who_of(p))
+        return {"ok": True, "text": f"{self.name_of(g)} теперь ваш гость"}
+
+    # ---- сундук
+    def chest(self, pid: Any, action: str, money: int = 0, item: Optional[str] = None, qty: int = 1) -> Dict[str, Any]:
+        """put/take. Расстояние до сундука проверяет сервер, дом — здесь."""
+        h, body = self.assign(pid), player_of(self.sim, pid)
+        box, items = h["chest"], pget(body, "items")
+        if body is None or action not in ("put", "take"):
+            return {"ok": False, "text": "Сундук не открылся"}
+        if self._building_at(body) not in (None, h["building"]):
+            return {"ok": False, "text": "Сундук стоит у вас дома"}
+        try:
+            money, qty = max(0, int(money or 0)), max(1, int(qty or 1))
+        except (TypeError, ValueError):
+            return {"ok": False, "text": "Сундук не открылся"}
+        if money:
+            if action == "put":
+                if balance(self.sim, pid) < money:
+                    return {"ok": False, "text": "Столько денег у вас нет"}
+                add_money(self.sim, pid, -money, "в домашний сундук", "world")
+                box["money"] += money
+            else:
+                if box["money"] < money:
+                    return {"ok": False, "text": "В сундуке меньше денег"}
+                box["money"] -= money
+                add_money(self.sim, pid, money, "из домашнего сундука", "world")
+        if item:
+            if not isinstance(items, dict):
+                return {"ok": False, "text": "Сундук не открылся"}
+            src, dst = (items, box["items"]) if action == "put" else (box["items"], items)
+            if src.get(item, 0) < qty:
+                return {"ok": False, "text": "Такой вещи здесь нет"}
+            if dst is box["items"] and item not in dst and len(dst) >= CHEST_SLOTS:
+                return {"ok": False, "text": "Сундук полон"}
+            src[item] -= qty
+            if src[item] <= 0:
+                del src[item]
+            dst[item] = dst.get(item, 0) + qty
+        return {"ok": True, "text": "Убрано в сундук" if action == "put" else "Взято из сундука", "chest": {"money": box["money"], "items": dict(box["items"])}}
+
+    # ---- сон дома, когда игрок не в сети
+    def bed_place(self, bed: str, who: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Мировые координаты: место на кровати (pos, rot), подход (stand, standRot), id интерактива и номер места."""
+        slots = getattr(self.sim, "slots", None)
+        it = slots.interact(bed) if slots is not None else None
+        if it is None and slots is not None:
+            it = next((i for i in slots.items.values() if i.get("ref") == bed and any(s["pose"] == "lie" for s in i["slots"])), None)
+        if it is None:
+            return None
+        held = slots.of(who) if who else None
+        if held and held[0] == it["id"]:
+            i = held[1]
+        else:
+            free = [n for n in slots.free(it["id"]) if it["slots"][n]["pose"] == "lie"] or slots.free(it["id"])
+            i = free[0] if free else None
+        s = it["slots"][i or 0]
+        return {"id": it["id"], "slot": i, "pos": (s["x"], s["y"], s["z"]), "rot": s["rotY"], "stand": (s["ax"], s["ay"], s["az"]), "standRot": s["arot"]}
+
+    def _release_slot(self, pid: str) -> None:
+        slots = getattr(self.sim, "slots", None)
+        if slots is not None:
+            slots.release(who_of(pid))
+        body = player_of(self.sim, pid)
+        if body is not None:
+            pset(body, "slot", None)
+
+    @staticmethod
+    def _move(body: Any, pos: Tuple[float, float, float], rot: float, anim: str) -> None:
+        for k, v in zip(("x", "y", "z", "rot", "anim"), (*pos, rot, anim)):
+            pset(body, k, v)
+
+    def _watched(self, pid: str, body: Any) -> bool:
+        x, z = pget(body, "x", 0.0), pget(body, "z", 0.0)
+        for key, o in (getattr(self.sim, "players", None) or {}).items():
+            if pid_str(key) != pid and self._online(key) and math.hypot(pget(o, "x", 0.0) - x, pget(o, "z", 0.0) - z) <= FADE_RADIUS:
+                return True
+        return False
+
+    def go_home_offline(self, pid: Any) -> str:
+        """Игрок вышел: тело уходит спать домой. → 'bed' (перенесено сразу) | 'walk' (идёт само, см. tick) | 'hidden' (места нет)."""
+        p = pid_str(pid) or str(pid)
+        h, body = self.assign(p), player_of(self.sim, p)
+        h["seen"] = time.time()
+        if body is None:
+            return "hidden"
+        self._release_slot(p)
+        pset(body, "carry", None)
+        place = self.bed_place(h["bed"], who_of(p))
+        nav = getattr(self.sim, "nav", None)
+        if place and nav is not None and self._watched(p, body):
+            job = nav.request((pget(body, "x"), pget(body, "y"), pget(body, "z")), place["stand"], access={h["building"]})
+            self.walkers[p] = {"job": job, "i": 0, "t": 0.0}
+            return "walk"
+        return self._lay(p)
+
+    def _lay(self, pid: str) -> str:
+        self.walkers.pop(pid, None)
+        body, h = player_of(self.sim, pid), self.home_of(pid)
+        place = self.bed_place(h["bed"], who_of(pid)) if h else None
+        if body is None or place is None:
+            return "hidden"
+        if place["slot"] is None or not self.sim.slots.take(place["id"], place["slot"], who_of(pid)):
+            self._move(body, place["stand"], place["standRot"], "idle")
+            pset(body, "hidden", True)
+            return "hidden"
+        self._move(body, place["pos"], place["rot"], "sleep")
+        pset(body, "slot", (place["id"], place["slot"]))
+        pset(body, "hidden", False)
+        pset(body, "emo", "sleepy")
+        return "bed"
+
+    def wake_at_home(self, pid: Any) -> Dict[str, Any]:
+        """Вход в игру или новая жизнь: встать у своей кровати."""
+        p = pid_str(pid) or str(pid)
+        h, body = self.assign(p), player_of(self.sim, p)
+        self.walkers.pop(p, None)
+        self._release_slot(p)
+        place = self.bed_place(h["bed"], who_of(p))
+        if place is None:
+            sp = (getattr(self.sim, "world", None) or {}).get("spawn", {})
+            pos, rot = (sp.get("x", 0.0), sp.get("y", 0.0), sp.get("z", 0.0)), sp.get("rotY", 0.0)
+        else:
+            pos, rot = place["stand"], place["standRot"]
+        if body is not None:
+            self._move(body, pos, rot, "wake")
+            pset(body, "hidden", False)
+            pset(body, "emo", "neutral")
+        return {"pos": [round(v, 3) for v in pos], "rot": round(rot, 3), "buildingId": h["building"], "bed": h["bed"]}
+
+    def tick(self, dt: float) -> None:
+        for p in list(self.walkers):
+            self._walk(p, self.walkers[p], dt)
+        self._acc += dt
+        if self._acc < 30:
+            return
+        self._acc = 0.0
+        now = time.time()
+        self.invites = {k: v for k, v in self.invites.items() if v["until"] > now}
+        day = int(abs_hours(self.sim) // 24)
+        if self._last_day is not None and day > self._last_day:
+            if self.condition is self._condition:
+                for b in self._condition:
+                    self._condition[b] = max(20.0, self._condition[b] - CONDITION_DECAY * (day - self._last_day))
+            self.release_inactive()
+        self._last_day = day
+
+    def _walk(self, pid: str, w: Dict[str, Any], dt: float) -> None:
+        body, job = player_of(self.sim, pid), w["job"]
+        w["t"] += dt
+        if body is None:
+            self.walkers.pop(pid, None)
+            return
+        path = pget(job, "path")
+        if w["t"] > WALK_TIMEOUT or (pget(job, "done") and not path) or not self._watched(pid, body):
+            self._lay(pid)
+            return
+        if not pget(job, "done"):
+            pset(body, "anim", "idle")
+            return
+        left = WALK_HOME_SPEED * dt
+        doors = getattr(self.sim, "doors", None)
+        while left > 0:
+            if w["i"] >= len(path):
+                self._lay(pid)
+                return
+            x, y, z, door = (*path[w["i"]], None)[:4]
+            bx, by, bz = pget(body, "x"), pget(body, "y"), pget(body, "z")
+            d = math.hypot(x - bx, z - bz)
+            if door and doors is not None and d < 1.4 and not doors.is_open(door):
+                doors.open(door, who_of(pid))
+                if not doors.is_open(door):
+                    pset(body, "anim", "idle")
+                    return
+            step = min(left, d)
+            k = step / d if d > 1e-6 else 1.0
+            rot = math.atan2(x - bx, z - bz) if d > 1e-3 else pget(body, "rot", 0.0)
+            self._move(body, (bx + (x - bx) * k, by + (y - by) * k, bz + (z - bz) * k), rot, "fastwalk")
+            left -= max(step, 1e-3)
+            if step >= d - 1e-6:
+                w["i"] += 1
+
+    # ---- сохранение
+    def to_state(self) -> Dict[str, Any]:
+        return {"homes": self.homes, "condition": {k: round(v, 2) for k, v in self._condition.items()}, "extra": self.extra}
+
+    def load_state(self, data: Optional[Dict[str, Any]]) -> None:
+        data = data or {}
+        self.homes = {str(k): dict(v) for k, v in (data.get("homes") or {}).items()}
+        for h in self.homes.values():
+            h.setdefault("chest", {"money": 0, "items": {}})
+        self._condition.update(data.get("condition") or {})
+        self.extra = {k: list(v) for k, v in (data.get("extra") or {}).items()}

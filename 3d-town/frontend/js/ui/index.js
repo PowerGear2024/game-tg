@@ -1,0 +1,151 @@
+/**
+ * UI facade (CONTRACT §10). Setters only store data and repaint what is visible;
+ * dialog/card/house/shop/chest/cook/invite/death open something. Screens can be opened with ui.open(name).
+ */
+import { mountSprite } from './icons.js';
+import { mountArt } from './art.js';
+import { splashProgress, hideSplash } from './splash.js';
+import { setText, h } from './dom.js';
+import { loadItems, loadResidents, resident } from './data.js';
+import { normalizeLook } from './look.js';
+import { Hud } from './hud.js';
+import { Chat } from './chat.js';
+import { Windows } from './windows.js';
+import { SCREENS, WIDE } from './screens.js';
+import { TownMap } from './map.js';
+import { showDialog, closeDialog, showDay, showKnock, showEvent, showDeath } from './talk.js';
+import { eye } from './labels.js';
+import { setBuilder } from './studio.js';
+import { Wardrobe } from './wardrobe.js';
+
+export class UI {
+  constructor(handlers = {}) {
+    this.h = handlers; mountSprite(); mountArt();
+    this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
+    this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
+    this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = 0; this.items = {}; this.online = 1; this.season = 'summer'; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
+    this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this);
+    loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
+    this._timer = setInterval(() => { if (document.hidden) return; this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
+    addEventListener('resize', () => { this.mapUI.mw = 0; });
+    document.addEventListener('pointerdown', () => {}, { passive: true }); // iOS :active
+  }
+  send(type, payload = {}) { this.h.haptic?.('light'); return this.h.send?.(type, payload); }
+
+  // ── splash, connection ──
+  setSplash(p, text) { splashProgress(p, text && text.replace(/(…|\.\.\.)$/, '')); }
+  hideSplash() { hideSplash(); setTimeout(() => this.win.flush(), 900); }
+  setConnected(b) { this.hud.off.hidden = Boolean(b); }
+  toast(text, kind) { this.hud.toast(text, { good: 'success', ok: 'success', warning: 'warn', error: 'danger' }[kind] || kind || 'info'); }
+
+  // ── town hall: windows live in ./mayor.js (MAYOR), loaded on first use ──
+  mayor(m) { this.hud.cdot.textContent = String((m.applications || []).filter((a) => a.status === 'pending').length); this.hud.cdot.hidden = this.hud.cdot.textContent === '0'; this._office('mayor', m); }
+  application(m) { this._office('application', m); }
+  board(m) { this._office('board', m); }
+  openMayor() { this._office('open'); }
+  /** mayor.js exports mountMayor(ui) → { open(), mayor(m), application(m), board(m) } */
+  _office(fn, m) {
+    this._officeP ||= import('./mayor.js').then((x) => (this.officeUI = x.mountMayor(this))).catch((e) => { console.warn('ui: town hall not available', e.message); return null; }).then((o) => { this._roleUI(); return o; });
+    this._officeP.then((o) => o?.[fn]?.(m));
+  }
+  /** The crest is there only for the mayor, and only when it has something to open. */
+  _roleUI() { this.hud.crest.hidden = !(this.self.mayor && this.officeUI); }
+
+  // ── state ──
+  setSelf(p = {}) {
+    Object.assign(this.self, p); this.selfId = p.id || (p.telegramId != null ? `p:${p.telegramId}` : this.selfId);
+    const raw = p.look || p.avatar; if (raw && Object.keys(raw).length) this.look = normalizeLook(raw);
+    if (p.items && !Array.isArray(p.items)) this.items = p.items; if (p.money != null) this.money = p.money;
+    this.hud.setSelf(this.self); this.win.refresh('me'); if (this.self.mayor && !this._officeP) this._office('ready'); this._roleUI();
+  }
+  setClock(c) { if (!c) return; const s = c.season || this.season; if (s !== this.season || !document.documentElement.dataset.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); } this.hud.setClock(c); }
+  setWeather(w) { this.hud.setWeather(w); }
+  setVitals(v) { this.hud.setVitals(v); if (v.dead === undefined ? v.health > 0 : !v.dead) this._alive(); }
+  _alive() { if (this.death_) { this.death_.remove(); this.death_ = null; this.syncOpen(); this.win.flush(); } }
+  setMoney(n) { this.money = Number(n) || 0; this.hud.setMoney(this.money); this.win.refresh('shop'); }
+  setPrompt(p) { this.hud.setPrompt(p); }
+  setSitting(b) { this.hud.setSitting(b); }
+  setPlace(n) { this.hud.setPlace(n); }
+  setOnline(n) { this.online = Number(n?.total ?? n) || 1; setText(this.hud.online, this.online); this.win.refresh('online'); }
+  setCameraMode(m) { this.cam = m; this.hud.cam.classList.toggle('on', m !== 'follow'); }
+  setQuality(q) { this.quality = q; }
+
+  // ── chat ──
+  chat(m) { this.chatUI.add(m); }
+  resetChat(l) { this.chatUI.reset(l); }
+  dm(m) { this.chatUI.dm(m); }
+
+  // ── talking, cards ──
+  dialog(d) { if (d?.text != null) { if (d.close) { this.closeDialog(); return; } if (d.shop && this.win.name === 'shop') return; /* the reply that came with the opened shop */ showDialog(this, d); } }
+  closeDialog() { return closeDialog(this); }
+  card(d) { const same = this.cardData && String(this.cardData.id) === String(d.id) && this.win.name === 'card'; this.cardData = d; if (same) this.win.refresh('card'); else this.open('card'); }
+  house(d) { this.houseData = d; if (this.win.name === 'house') this.win.refresh('house'); else this.open('house'); }
+  playerCard(p) {
+    const id = p.id || `p:${p.telegramId}`, base = { kind: 'player', id, telegramId: p.telegramId, name: p.name, look: p.look || this.lookOf(id) };
+    this.card(base); Promise.resolve(this.h.fetchProfile?.(p.telegramId)).then((r) => { if (r && this.win.name === 'card' && this.cardData === base) this.card({ ...base, ...r, name: r.nickname || p.name }); }).catch(() => {});
+  }
+
+  // ── quests and story ──
+  quests(q) {
+    const was = this.q; this.q = { active: q.active || [], available: q.available || [], done: q.done ?? was.done };
+    if (this.pinned && !this.q.active.some((x) => x.id === this.pinned)) this.pinned = null;
+    const n = this.q.active.length; this.hud.qdot.hidden = !n; setText(this.hud.qdot, n); this._track(); this.win.refresh('journal'); if (q.open) this.open('journal', 'offers');
+  }
+  campaign(c) {
+    const prev = this.camp; this.camp = c; this.hud.setDay(c.day, c.total);
+    if (prev && prev.day === c.day) for (const t of c.tasks || []) if (t.done && !prev.tasks?.find((x) => x.id === t.id)?.done) { this.hud.setTrack({ text: t.text, sub: 'Готово', done: true }); clearTimeout(this._tt); this._tt = setTimeout(() => { this._tt = 0; this._track(); }, 2600); }
+    this._track(); this.win.refresh('journal'); if (this.win.name === 'day') this.win.refresh('day');
+    let seen = null; try { seen = localStorage.getItem('town.day'); } catch { /* private mode */ }
+    const mark = c.finished ? 'end' : String(c.day);
+    if (c.title && mark !== seen) { try { localStorage.setItem('town.day', mark); } catch { /* private mode */ } this.win.whenFree(() => showDay(this, prev && (prev.day < c.day || (c.finished && !prev.finished)) ? prev : null)); }
+  }
+  pin(id) { this.pinned = id; this._track(); }
+  _track() {
+    if (this._tt) return; const step = (q) => (q.steps || []).find((s) => s.active && !s.done) || (q.steps || []).find((s) => !s.done), Q = this.q.active, c = this.camp, pq = Q.find((q) => q.id === this.pinned);
+    const T = (c?.tasks || []).filter((t) => !t.done), main = T.find((t) => t.main) || null, t = pq ? null : main || T.find((x) => x.target) || T[0];
+    if (!pq && c?.canSleep) { const b = this.houseOf(this.homeId), n = T.length; this.hud.setTrack({ text: 'Можно ложиться спать', sub: n ? `Можно успеть ещё: ${n}` : 'Утром начнётся новый день', target: b ? { x: b.x, z: b.z, label: 'Мой дом' } : null }); }
+    else if (t) { const p = Array.isArray(t.progress) ? `${t.progress[0]} из ${t.progress[1]}` : ''; this.hud.setTrack({ text: t.text, target: t.target, note: p, sub: p || `День ${c.day}` }); }
+    else if (pq || Q.length) { const q = pq || Q[0], s = step(q); this.hud.setTrack({ text: s?.text || q.title, target: s?.target, sub: q.title }); }
+    else this.hud.setTrack(this.q.available.length ? { text: 'Жителям нужна помощь', sub: `Просьб: ${this.q.available.length}` } : null);
+  }
+  /** Every open goal with coordinates, for the map */
+  targets() { const o = []; for (const t of this.camp?.tasks || []) if (!t.done && t.target) o.push({ ...t.target, text: t.text }); for (const q of this.q.active) for (const s of q.steps || []) if (!s.done && s.target) o.push({ ...s.target, text: s.text }); return o; }
+  event(e) { if (e?.id) showEvent(this, e); }
+  eventEnd(id) { this.events.delete(id); for (const el of this.el.querySelectorAll('.event')) if (el.dataset.id === String(id)) el.remove(); }
+
+  // ── things ──
+  shop(s) { this.shopData = s; if (this.win.name === 'shop') this.win.refresh('shop'); else { closeDialog(this, true); this.open('shop'); } }
+  inventory(i) { if (i.items) this.items = i.items; Object.assign(this.self, { xp: i.xp ?? this.self.xp, level: i.level ?? this.self.level, rep: i.rep ?? this.self.rep }); if (i.money != null) this.setMoney(i.money); this.hud.setSelf({ ...this.self, money: undefined }); for (const n of ['bag', 'chest', 'family', 'me']) this.win.refresh(n); }
+  chest(c) { this.chestData = c; if (this.win.name === 'chest') this.win.refresh('chest'); else this.open('chest'); }
+  cook(c) { this.cookData = c; if (this.win.name === 'cook') this.win.refresh('cook'); else this.open('cook'); }
+
+  // ── home, family, visitors ──
+  houses(list, homeId) { this.list = list || []; if (homeId !== undefined && homeId !== this.homeId) { this.homeId = homeId; this.mapUI.setHome(); } this._track(); this.win.refresh('houses'); }
+  homeOwners(m) { const b = this.list.find((x) => x.id === m.buildingId); if (b) b.owners = m.names || []; this.win.refresh('houses'); if (this.win.name === 'house' && this.houseData?.id === m.buildingId) { this.houseData.owners = (m.names || []).map((name) => ({ name })); this.win.refresh('house'); } }
+  goHome() { const b = this.houseOf(this.homeId); if (b) this.locate({ x: b.x, z: b.z, label: 'Мой дом' }); }
+  houseOf(id) { return id ? this.list.find((b) => b.id === id) || this.building(id) : null; }
+  building(id) { return this.mapUI.P?.byId.get(id) || null; }
+  family(f) { this.self.family = f || null; this.win.refresh('family'); this.win.refresh('me'); }
+  familyInvite(i) { const r = (accept) => this.send('family_respond', { familyId: i.familyId, accept }); showKnock(this, { title: `Семья «${i.familyName}»`, text: `${i.fromName} зовёт вас жить вместе`, look: this.lookOf(`p:${i.fromId}`), ic: 'family', sec: 60, yes: 'Вступить', no: 'Не сейчас', onYes: () => r(true), onNo: () => r(false) }); }
+  invite(i) { const r = (accept) => this.send('invite_reply', { from: i.from, accept }); showKnock(this, { title: `${i.name} стучится к вам`, text: 'Впустить в дом на два часа?', look: this.lookOf(i.from), sec: 25, yes: 'Впустить', no: 'Не сейчас', onYes: () => r(true), onNo: () => r(false) }); }
+  death(d) { showDeath(this, d); this.syncOpen(); }
+
+  // ── map and character ──
+  map(world, getEntities) { this.getEntities = getEntities; if (world) this.mapUI.setWorld(world); }
+  ents() { const e = this.getEntities?.(); return !e ? [] : e instanceof Map ? [...e.values()] : e; }
+  view() {
+    let me = null; for (const e of this.ents()) if (e.self || e.id === this.selfId) { me = e; break; }
+    if (!me) return null; return { x: me.x ?? me.pos?.[0] ?? 0, z: me.z ?? me.pos?.[2] ?? 0, rot: me.rot || 0, heading: eye.heading ?? me.rot ?? 0 };
+  }
+  lookOf(id) { const l = this.h.getLook?.(id); if (l) return l; for (const e of this.ents()) if (e.id === id && e.look) return e.look; return resident(id)?.look || null; }
+  openCustomizer(look, build) { if (this.studio) return; this.win._drop(); if (build) setBuilder(build); this.studio = new Wardrobe(this, look || this.self.look || this.self.avatar || this.look, build); this.syncOpen(); }
+
+  // ── windows ──
+  open(name, arg) { if (name === 'map') return this.mapUI.open(); if (name === 'day') return this.camp && showDay(this); const s = SCREENS[name]; if (s) this.win.open(name, (w, a) => s(this, w, a), arg, { wide: WIDE.has(name) }); }
+  locate(t) { this.win.close(); this.h.onLocate?.(t); }
+  busy() { return Boolean(this.win.cur || this.talk || this.studio || this.death_ || document.getElementById('boot-splash')?.classList.contains('gone') === false); }
+  isOpen() { return this.busy(); }
+  /** Escape / Telegram back: closes the topmost thing, returns whether there was one. */
+  escape() { if (this.studio) { this.studio.close(); return true; } if (this.win.close()) return true; if (this.closeDialog()) return true; if (this.hud.emoBox) { this.hud.toggleEmotes(false); return true; } return false; }
+  syncOpen() { const n = this.death_ ? 'death' : this.studio ? 'studio' : this.win.name || (this.talk ? 'talk' : ''); if (n) this.el.dataset.open = n; else delete this.el.dataset.open; this.h.setBack?.(n && n !== 'death' ? () => this.escape() : null); }
+}

@@ -1,0 +1,1893 @@
+{
+ "version": 1,
+ "items": {
+  "bread": {
+   "id": "bread",
+   "name": "Хлеб",
+   "icon": "🍞",
+   "kind": "food",
+   "price": 10,
+   "restores": {
+    "hunger": 25
+   },
+   "prop": "basket",
+   "shop": [
+    "pub_shop",
+    "pub_bakery"
+   ]
+  },
+  "bun": {
+   "id": "bun",
+   "name": "Булочка с корицей",
+   "icon": "🥐",
+   "kind": "food",
+   "price": 9,
+   "restores": {
+    "hunger": 16,
+    "energy": 3
+   },
+   "shop": [
+    "pub_bakery"
+   ]
+  },
+  "croissant": {
+   "id": "croissant",
+   "name": "Круассан",
+   "icon": "🥐",
+   "kind": "food",
+   "price": 13,
+   "restores": {
+    "hunger": 18,
+    "energy": 4
+   },
+   "shop": [
+    "pub_bakery"
+   ]
+  },
+  "cookies": {
+   "id": "cookies",
+   "name": "Печенье",
+   "icon": "🍪",
+   "kind": "food",
+   "price": 12,
+   "restores": {
+    "hunger": 14,
+    "thirst": -2,
+    "energy": 4
+   },
+   "shop": [
+    "pub_shop",
+    "pub_bakery"
+   ]
+  },
+  "apple": {
+   "id": "apple",
+   "name": "Яблоко",
+   "icon": "🍎",
+   "kind": "food",
+   "price": 4,
+   "restores": {
+    "hunger": 9,
+    "thirst": 6,
+    "energy": 1,
+    "health": 1
+   },
+   "shop": [
+    "pub_shop",
+    "pub_farm",
+    "market"
+   ]
+  },
+  "berries": {
+   "id": "berries",
+   "name": "Лесные ягоды",
+   "icon": "🫐",
+   "kind": "food",
+   "price": 7,
+   "restores": {
+    "hunger": 8,
+    "thirst": 6,
+    "energy": 2,
+    "health": 2
+   },
+   "shop": [
+    "market"
+   ]
+  },
+  "carrot": {
+   "id": "carrot",
+   "name": "Морковь",
+   "icon": "🥕",
+   "kind": "food",
+   "price": 3,
+   "restores": {
+    "hunger": 7,
+    "thirst": 3,
+    "health": 1
+   },
+   "veg": true,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "tomato": {
+   "id": "tomato",
+   "name": "Помидор",
+   "icon": "🍅",
+   "kind": "food",
+   "price": 5,
+   "restores": {
+    "hunger": 7,
+    "thirst": 7
+   },
+   "veg": true,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "cheese": {
+   "id": "cheese",
+   "name": "Сыр",
+   "icon": "🧀",
+   "kind": "food",
+   "price": 22,
+   "restores": {
+    "hunger": 24,
+    "thirst": -3,
+    "energy": 2
+   },
+   "shop": [
+    "pub_shop",
+    "pub_farm",
+    "market"
+   ]
+  },
+  "sausage": {
+   "id": "sausage",
+   "name": "Домашняя колбаса",
+   "icon": "🥓",
+   "kind": "food",
+   "price": 28,
+   "restores": {
+    "hunger": 32,
+    "thirst": -6,
+    "energy": 3
+   },
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "honey": {
+   "id": "honey",
+   "name": "Банка мёда",
+   "icon": "🍯",
+   "kind": "food",
+   "price": 30,
+   "restores": {
+    "hunger": 14,
+    "energy": 10,
+    "health": 5,
+    "warmth": 3
+   },
+   "shop": [
+    "pub_farm",
+    "market"
+   ]
+  },
+  "chocolate": {
+   "id": "chocolate",
+   "name": "Шоколадка",
+   "icon": "🍫",
+   "kind": "food",
+   "price": 15,
+   "restores": {
+    "hunger": 12,
+    "thirst": -2,
+    "energy": 10
+   },
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "ice_cream": {
+   "id": "ice_cream",
+   "name": "Мороженое",
+   "icon": "🍨",
+   "kind": "food",
+   "price": 14,
+   "restores": {
+    "hunger": 12,
+    "thirst": 6,
+    "energy": 4,
+    "warmth": -8
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "sandwich": {
+   "id": "sandwich",
+   "name": "Бутерброд",
+   "icon": "🥪",
+   "kind": "food",
+   "price": 20,
+   "restores": {
+    "hunger": 34,
+    "energy": 3
+   },
+   "cook": {
+    "ingredients": {
+     "bread": 1,
+     "cheese": 1
+    },
+    "station": "table",
+    "minutes": 3,
+    "yield": 2
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "salad": {
+   "id": "salad",
+   "name": "Овощной салат",
+   "icon": "🥗",
+   "kind": "food",
+   "price": 18,
+   "restores": {
+    "hunger": 26,
+    "thirst": 10,
+    "energy": 2,
+    "health": 3
+   },
+   "cook": {
+    "ingredients": {
+     "tomato": 2,
+     "carrot": 1,
+     "onion": 1
+    },
+    "station": "table",
+    "minutes": 5,
+    "yield": 2
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "omelette": {
+   "id": "omelette",
+   "name": "Омлет",
+   "icon": "🍳",
+   "kind": "food",
+   "price": 22,
+   "restores": {
+    "hunger": 38,
+    "thirst": 2,
+    "energy": 6
+   },
+   "cook": {
+    "ingredients": {
+     "egg": 3,
+     "milk": 1
+    },
+    "station": "stove",
+    "minutes": 8,
+    "yield": 2
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "porridge": {
+   "id": "porridge",
+   "name": "Каша с маслом",
+   "icon": "🥣",
+   "kind": "food",
+   "price": 16,
+   "restores": {
+    "hunger": 36,
+    "thirst": 4,
+    "energy": 6,
+    "warmth": 8
+   },
+   "cook": {
+    "ingredients": {
+     "oats": 1,
+     "milk": 1,
+     "butter": 1
+    },
+    "station": "stove",
+    "minutes": 10,
+    "yield": 3
+   }
+  },
+  "pancakes": {
+   "id": "pancakes",
+   "name": "Блины с мёдом",
+   "icon": "🥞",
+   "kind": "food",
+   "price": 26,
+   "restores": {
+    "hunger": 42,
+    "energy": 8,
+    "warmth": 6
+   },
+   "cook": {
+    "ingredients": {
+     "flour": 1,
+     "egg": 2,
+     "milk": 1
+    },
+    "station": "stove",
+    "minutes": 15,
+    "yield": 3
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "fried_fish": {
+   "id": "fried_fish",
+   "name": "Жареная рыба",
+   "icon": "🐟",
+   "kind": "food",
+   "price": 30,
+   "restores": {
+    "hunger": 46,
+    "energy": 5,
+    "health": 2,
+    "warmth": 6
+   },
+   "cook": {
+    "ingredients": {
+     "fish_raw": 1,
+     "butter": 1
+    },
+    "station": "stove",
+    "minutes": 12,
+    "yield": 1
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "fish_soup": {
+   "id": "fish_soup",
+   "name": "Уха",
+   "icon": "🍲",
+   "kind": "food",
+   "price": 34,
+   "restores": {
+    "hunger": 48,
+    "thirst": 18,
+    "energy": 8,
+    "health": 5,
+    "warmth": 20
+   },
+   "cook": {
+    "ingredients": {
+     "fish_raw": 2,
+     "potato": 2,
+     "onion": 1
+    },
+    "station": "stove",
+    "minutes": 25,
+    "yield": 3
+   }
+  },
+  "borsch": {
+   "id": "borsch",
+   "name": "Борщ",
+   "icon": "🍲",
+   "kind": "food",
+   "price": 32,
+   "restores": {
+    "hunger": 52,
+    "thirst": 16,
+    "energy": 8,
+    "health": 4,
+    "warmth": 22
+   },
+   "cook": {
+    "ingredients": {
+     "beet": 1,
+     "cabbage": 1,
+     "potato": 2,
+     "meat": 1
+    },
+    "station": "stove",
+    "minutes": 35,
+    "yield": 4
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "mushroom_soup": {
+   "id": "mushroom_soup",
+   "name": "Грибной суп",
+   "icon": "🍲",
+   "kind": "food",
+   "price": 30,
+   "restores": {
+    "hunger": 44,
+    "thirst": 16,
+    "energy": 6,
+    "health": 3,
+    "warmth": 20
+   },
+   "cook": {
+    "ingredients": {
+     "mushroom": 3,
+     "potato": 1,
+     "onion": 1
+    },
+    "station": "stove",
+    "minutes": 25,
+    "yield": 3
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "stew": {
+   "id": "stew",
+   "name": "Овощное рагу",
+   "icon": "🥘",
+   "kind": "food",
+   "price": 28,
+   "restores": {
+    "hunger": 46,
+    "thirst": 8,
+    "energy": 6,
+    "health": 3,
+    "warmth": 16
+   },
+   "cook": {
+    "ingredients": {
+     "potato": 2,
+     "carrot": 2,
+     "tomato": 1,
+     "cabbage": 1
+    },
+    "station": "stove",
+    "minutes": 25,
+    "yield": 3
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "baked_potato": {
+   "id": "baked_potato",
+   "name": "Печёный картофель",
+   "icon": "🥔",
+   "kind": "food",
+   "price": 14,
+   "restores": {
+    "hunger": 32,
+    "energy": 4,
+    "warmth": 10
+   },
+   "cook": {
+    "ingredients": {
+     "potato": 2,
+     "butter": 1
+    },
+    "station": "oven",
+    "minutes": 20,
+    "yield": 2
+   }
+  },
+  "pie_apple": {
+   "id": "pie_apple",
+   "name": "Яблочный пирог",
+   "icon": "🥧",
+   "kind": "food",
+   "price": 44,
+   "restores": {
+    "hunger": 58,
+    "thirst": 2,
+    "energy": 12,
+    "warmth": 5
+   },
+   "cook": {
+    "ingredients": {
+     "apple": 3,
+     "flour": 1,
+     "butter": 1,
+     "sugar": 1
+    },
+    "station": "oven",
+    "minutes": 40,
+    "yield": 3
+   },
+   "shop": [
+    "pub_cafe",
+    "pub_bakery",
+    "market"
+   ]
+  },
+  "cake": {
+   "id": "cake",
+   "name": "Праздничный торт",
+   "icon": "🎂",
+   "kind": "food",
+   "price": 75,
+   "restores": {
+    "hunger": 70,
+    "thirst": -4,
+    "energy": 18
+   },
+   "cook": {
+    "ingredients": {
+     "flour": 2,
+     "egg": 3,
+     "butter": 1,
+     "sugar": 2,
+     "berries": 2
+    },
+    "station": "oven",
+    "minutes": 55,
+    "yield": 1
+   },
+   "unlock": "recipe_cake",
+   "shop": [
+    "pub_bakery"
+   ]
+  },
+  "vitamins": {
+   "id": "vitamins",
+   "name": "Витамины",
+   "icon": "💊",
+   "kind": "food",
+   "price": 24,
+   "restores": {
+    "energy": 8,
+    "health": 18
+   },
+   "medicine": true,
+   "shop": [
+    "pub_clinic"
+   ]
+  },
+  "bandage": {
+   "id": "bandage",
+   "name": "Аптечка первой помощи",
+   "icon": "🩹",
+   "kind": "food",
+   "price": 40,
+   "restores": {
+    "health": 35
+   },
+   "medicine": true,
+   "shop": [
+    "pub_clinic"
+   ]
+  },
+  "water": {
+   "id": "water",
+   "name": "Бутылка воды",
+   "icon": "💧",
+   "kind": "drink",
+   "price": 4,
+   "restores": {
+    "thirst": 35
+   },
+   "prop": "cup",
+   "shop": [
+    "pub_shop",
+    "pub_cafe"
+   ]
+  },
+  "milk": {
+   "id": "milk",
+   "name": "Молоко",
+   "icon": "🥛",
+   "kind": "drink",
+   "price": 9,
+   "restores": {
+    "hunger": 8,
+    "thirst": 26
+   },
+   "shop": [
+    "pub_shop",
+    "pub_bakery",
+    "pub_farm"
+   ]
+  },
+  "juice": {
+   "id": "juice",
+   "name": "Яблочный сок",
+   "icon": "🧃",
+   "kind": "drink",
+   "price": 12,
+   "restores": {
+    "hunger": 5,
+    "thirst": 34,
+    "energy": 4,
+    "health": 1
+   },
+   "shop": [
+    "pub_shop",
+    "pub_cafe"
+   ]
+  },
+  "lemonade": {
+   "id": "lemonade",
+   "name": "Лимонад",
+   "icon": "🍋",
+   "kind": "drink",
+   "price": 13,
+   "restores": {
+    "hunger": 3,
+    "thirst": 34,
+    "energy": 6,
+    "warmth": -4
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "kvass": {
+   "id": "kvass",
+   "name": "Квас",
+   "icon": "🍺",
+   "kind": "drink",
+   "price": 11,
+   "restores": {
+    "hunger": 6,
+    "thirst": 36,
+    "energy": 4
+   },
+   "shop": [
+    "pub_bakery",
+    "market"
+   ]
+  },
+  "tea": {
+   "id": "tea",
+   "name": "Горячий чай",
+   "icon": "🍵",
+   "kind": "drink",
+   "price": 8,
+   "restores": {
+    "hunger": 2,
+    "thirst": 28,
+    "energy": 6,
+    "health": 1,
+    "warmth": 18
+   },
+   "prop": "cup",
+   "cook": {
+    "ingredients": {
+     "tea_leaves": 1
+    },
+    "station": "stove",
+    "minutes": 4,
+    "yield": 3
+   },
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "coffee": {
+   "id": "coffee",
+   "name": "Кофе",
+   "icon": "☕",
+   "kind": "drink",
+   "price": 14,
+   "restores": {
+    "hunger": 2,
+    "thirst": 18,
+    "energy": 22,
+    "warmth": 14
+   },
+   "prop": "cup",
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "cocoa": {
+   "id": "cocoa",
+   "name": "Какао",
+   "icon": "☕",
+   "kind": "drink",
+   "price": 15,
+   "restores": {
+    "hunger": 8,
+    "thirst": 22,
+    "energy": 10,
+    "warmth": 22
+   },
+   "prop": "cup",
+   "shop": [
+    "pub_cafe"
+   ]
+  },
+  "herbal_tea": {
+   "id": "herbal_tea",
+   "name": "Травяной отвар",
+   "icon": "🫖",
+   "kind": "drink",
+   "price": 20,
+   "restores": {
+    "thirst": 24,
+    "energy": 4,
+    "health": 14,
+    "warmth": 20
+   },
+   "medicine": true,
+   "cook": {
+    "ingredients": {
+     "herbs": 2,
+     "honey": 1
+    },
+    "station": "stove",
+    "minutes": 8,
+    "yield": 2
+   },
+   "shop": [
+    "pub_clinic"
+   ]
+  },
+  "syrup": {
+   "id": "syrup",
+   "name": "Сироп от простуды",
+   "icon": "🧴",
+   "kind": "drink",
+   "price": 32,
+   "restores": {
+    "thirst": 4,
+    "health": 28,
+    "warmth": 6
+   },
+   "medicine": true,
+   "shop": [
+    "pub_clinic"
+   ]
+  },
+  "flour": {
+   "id": "flour",
+   "name": "Мука",
+   "icon": "🌾",
+   "kind": "ingredient",
+   "price": 8,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "egg": {
+   "id": "egg",
+   "name": "Яйцо",
+   "icon": "🥚",
+   "kind": "ingredient",
+   "price": 3,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "butter": {
+   "id": "butter",
+   "name": "Сливочное масло",
+   "icon": "🧈",
+   "kind": "ingredient",
+   "price": 12,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "sugar": {
+   "id": "sugar",
+   "name": "Сахар",
+   "icon": "🍚",
+   "kind": "ingredient",
+   "price": 6,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "oats": {
+   "id": "oats",
+   "name": "Овсянка",
+   "icon": "🌾",
+   "kind": "ingredient",
+   "price": 7,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "tea_leaves": {
+   "id": "tea_leaves",
+   "name": "Чай листовой",
+   "icon": "🍃",
+   "kind": "ingredient",
+   "price": 10,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "potato": {
+   "id": "potato",
+   "name": "Картофель",
+   "icon": "🥔",
+   "kind": "ingredient",
+   "price": 3,
+   "veg": true,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "onion": {
+   "id": "onion",
+   "name": "Лук",
+   "icon": "🧅",
+   "kind": "ingredient",
+   "price": 3,
+   "veg": true,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "cabbage": {
+   "id": "cabbage",
+   "name": "Капуста",
+   "icon": "🥬",
+   "kind": "ingredient",
+   "price": 6,
+   "veg": true,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "beet": {
+   "id": "beet",
+   "name": "Свёкла",
+   "icon": "🍠",
+   "kind": "ingredient",
+   "price": 4,
+   "veg": true,
+   "shop": [
+    "pub_shop",
+    "pub_farm"
+   ]
+  },
+  "pumpkin": {
+   "id": "pumpkin",
+   "name": "Тыква",
+   "icon": "🎃",
+   "kind": "ingredient",
+   "price": 12,
+   "veg": true,
+   "shop": [
+    "pub_farm",
+    "market"
+   ]
+  },
+  "meat": {
+   "id": "meat",
+   "name": "Мясо",
+   "icon": "🥩",
+   "kind": "ingredient",
+   "price": 30,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "fish_raw": {
+   "id": "fish_raw",
+   "name": "Свежая рыба",
+   "icon": "🐟",
+   "kind": "ingredient",
+   "price": 16,
+   "shop": [
+    "market"
+   ]
+  },
+  "mushroom": {
+   "id": "mushroom",
+   "name": "Лесной гриб",
+   "icon": "🍄",
+   "kind": "ingredient",
+   "price": 6,
+   "shop": [
+    "market"
+   ]
+  },
+  "herbs": {
+   "id": "herbs",
+   "name": "Лечебные травы",
+   "icon": "🌿",
+   "kind": "ingredient",
+   "price": 6,
+   "shop": [
+    "pub_farm"
+   ]
+  },
+  "hammer": {
+   "id": "hammer",
+   "name": "Молоток",
+   "icon": "🔨",
+   "kind": "tool",
+   "price": 35,
+   "prop": "hammer",
+   "shop": [
+    "pub_shop",
+    "pub_garage"
+   ]
+  },
+  "wrench": {
+   "id": "wrench",
+   "name": "Гаечный ключ",
+   "icon": "🔧",
+   "kind": "tool",
+   "price": 38,
+   "prop": "wrench",
+   "shop": [
+    "pub_garage"
+   ]
+  },
+  "wateringcan": {
+   "id": "wateringcan",
+   "name": "Лейка",
+   "icon": "🚿",
+   "kind": "tool",
+   "price": 28,
+   "prop": "wateringcan",
+   "shop": [
+    "pub_flowers"
+   ]
+  },
+  "rod": {
+   "id": "rod",
+   "name": "Удочка",
+   "icon": "🎣",
+   "kind": "tool",
+   "price": 60,
+   "prop": "rod",
+   "shop": [
+    "pub_farm"
+   ]
+  },
+  "broom": {
+   "id": "broom",
+   "name": "Метла",
+   "icon": "🧹",
+   "kind": "tool",
+   "price": 22,
+   "prop": "broom",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "umbrella": {
+   "id": "umbrella",
+   "name": "Зонт",
+   "icon": "☂️",
+   "kind": "tool",
+   "price": 45,
+   "prop": "umbrella",
+   "rain": 1.0,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "toolbox": {
+   "id": "toolbox",
+   "name": "Ящик с инструментами",
+   "icon": "🧰",
+   "kind": "tool",
+   "price": 95,
+   "prop": "box",
+   "shop": [
+    "pub_garage"
+   ]
+  },
+  "plank": {
+   "id": "plank",
+   "name": "Доска",
+   "icon": "🪵",
+   "kind": "resource",
+   "price": 8,
+   "prop": "box",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "nails": {
+   "id": "nails",
+   "name": "Гвозди",
+   "icon": "📌",
+   "kind": "resource",
+   "price": 4,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "brick": {
+   "id": "brick",
+   "name": "Кирпич",
+   "icon": "🧱",
+   "kind": "resource",
+   "price": 5
+  },
+  "paint": {
+   "id": "paint",
+   "name": "Банка краски",
+   "icon": "🎨",
+   "kind": "resource",
+   "price": 16,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "bulb": {
+   "id": "bulb",
+   "name": "Лампочка",
+   "icon": "💡",
+   "kind": "resource",
+   "price": 9,
+   "shop": [
+    "pub_shop",
+    "pub_garage"
+   ]
+  },
+  "pipe": {
+   "id": "pipe",
+   "name": "Отрезок трубы",
+   "icon": "🔩",
+   "kind": "resource",
+   "price": 18,
+   "shop": [
+    "pub_shop",
+    "pub_garage"
+   ]
+  },
+  "car_part": {
+   "id": "car_part",
+   "name": "Автозапчасть",
+   "icon": "⚙️",
+   "kind": "resource",
+   "price": 34,
+   "shop": [
+    "pub_garage"
+   ]
+  },
+  "fuse": {
+   "id": "fuse",
+   "name": "Предохранитель",
+   "icon": "🔌",
+   "kind": "resource",
+   "price": 12,
+   "shop": [
+    "pub_shop",
+    "pub_garage"
+   ]
+  },
+  "seeds": {
+   "id": "seeds",
+   "name": "Семена овощей",
+   "icon": "🌱",
+   "kind": "resource",
+   "price": 5,
+   "shop": [
+    "pub_flowers",
+    "pub_farm"
+   ]
+  },
+  "fertilizer": {
+   "id": "fertilizer",
+   "name": "Удобрение",
+   "icon": "🪴",
+   "kind": "resource",
+   "price": 10,
+   "shop": [
+    "pub_flowers"
+   ]
+  },
+  "wood": {
+   "id": "wood",
+   "name": "Дрова",
+   "icon": "🪵",
+   "kind": "resource",
+   "price": 5,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "bouquet": {
+   "id": "bouquet",
+   "name": "Букет цветов",
+   "icon": "💐",
+   "kind": "gift",
+   "price": 32,
+   "prop": "flowers",
+   "joy": 9,
+   "shop": [
+    "pub_flowers",
+    "market"
+   ]
+  },
+  "rose": {
+   "id": "rose",
+   "name": "Роза",
+   "icon": "🌹",
+   "kind": "gift",
+   "price": 12,
+   "prop": "flowers",
+   "joy": 5,
+   "shop": [
+    "pub_flowers"
+   ]
+  },
+  "toy_bear": {
+   "id": "toy_bear",
+   "name": "Плюшевый мишка",
+   "icon": "🧸",
+   "kind": "gift",
+   "price": 34,
+   "joy": 9,
+   "shop": [
+    "pub_shop",
+    "market"
+   ]
+  },
+  "book": {
+   "id": "book",
+   "name": "Интересная книга",
+   "icon": "📖",
+   "kind": "gift",
+   "price": 26,
+   "prop": "book",
+   "joy": 7,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "postcard": {
+   "id": "postcard",
+   "name": "Открытка",
+   "icon": "💌",
+   "kind": "gift",
+   "price": 6,
+   "joy": 3,
+   "shop": [
+    "pub_shop",
+    "pub_flowers"
+   ]
+  },
+  "candy_box": {
+   "id": "candy_box",
+   "name": "Коробка конфет",
+   "icon": "🍬",
+   "kind": "gift",
+   "price": 36,
+   "prop": "box",
+   "joy": 9,
+   "shop": [
+    "pub_bakery",
+    "market"
+   ]
+  },
+  "ball": {
+   "id": "ball",
+   "name": "Мяч",
+   "icon": "⚽",
+   "kind": "gift",
+   "price": 20,
+   "prop": "ball",
+   "joy": 6,
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "f_chair": {
+   "id": "f_chair",
+   "name": "Стул",
+   "icon": "🪑",
+   "kind": "furniture",
+   "price": 55,
+   "model": "chair",
+   "prop": "box",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "f_lamp": {
+   "id": "f_lamp",
+   "name": "Торшер",
+   "icon": "💡",
+   "kind": "furniture",
+   "price": 80,
+   "model": "floor_lamp",
+   "prop": "box",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "f_picture": {
+   "id": "f_picture",
+   "name": "Картина",
+   "icon": "🖼️",
+   "kind": "furniture",
+   "price": 65,
+   "model": "picture",
+   "prop": "box",
+   "shop": [
+    "pub_shop",
+    "market"
+   ]
+  },
+  "f_plant": {
+   "id": "f_plant",
+   "name": "Комнатное растение",
+   "icon": "🪴",
+   "kind": "furniture",
+   "price": 48,
+   "model": "plant_big",
+   "prop": "box",
+   "shop": [
+    "pub_flowers"
+   ]
+  },
+  "f_armchair": {
+   "id": "f_armchair",
+   "name": "Кресло",
+   "icon": "🛋️",
+   "kind": "furniture",
+   "price": 160,
+   "model": "armchair",
+   "prop": "box",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "f_table": {
+   "id": "f_table",
+   "name": "Столик",
+   "icon": "🪵",
+   "kind": "furniture",
+   "price": 110,
+   "model": "coffee_table",
+   "prop": "box",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "scarf": {
+   "id": "scarf",
+   "name": "Тёплый шарф",
+   "icon": "🧣",
+   "kind": "clothes",
+   "price": 40,
+   "warm": 0.25,
+   "slot": "scarf",
+   "shop": [
+    "pub_shop",
+    "market"
+   ]
+  },
+  "jacket_warm": {
+   "id": "jacket_warm",
+   "name": "Тёплая куртка",
+   "icon": "🧥",
+   "kind": "clothes",
+   "price": 140,
+   "warm": 0.6,
+   "rain": 0.4,
+   "slot": "top",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "raincoat": {
+   "id": "raincoat",
+   "name": "Дождевик",
+   "icon": "🧥",
+   "kind": "clothes",
+   "price": 85,
+   "warm": 0.2,
+   "rain": 1.0,
+   "slot": "top",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "boots": {
+   "id": "boots",
+   "name": "Непромокаемые сапоги",
+   "icon": "🥾",
+   "kind": "clothes",
+   "price": 70,
+   "warm": 0.25,
+   "rain": 0.4,
+   "slot": "shoes",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "hat_warm": {
+   "id": "hat_warm",
+   "name": "Вязаная шапка",
+   "icon": "🧶",
+   "kind": "clothes",
+   "price": 36,
+   "warm": 0.25,
+   "slot": "hat",
+   "shop": [
+    "pub_shop"
+   ]
+  },
+  "hat_straw": {
+   "id": "hat_straw",
+   "name": "Соломенная шляпа",
+   "icon": "👒",
+   "kind": "clothes",
+   "price": 30,
+   "slot": "hat",
+   "shop": [
+    "pub_shop",
+    "market"
+   ]
+  },
+  "parcel": {
+   "id": "parcel",
+   "name": "Посылка",
+   "icon": "📦",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "letter": {
+   "id": "letter",
+   "name": "Письмо",
+   "icon": "✉️",
+   "kind": "quest",
+   "price": 0
+  },
+  "wallet": {
+   "id": "wallet",
+   "name": "Чужой кошелёк",
+   "icon": "👛",
+   "kind": "quest",
+   "price": 0
+  },
+  "keys": {
+   "id": "keys",
+   "name": "Чужие ключи",
+   "icon": "🔑",
+   "kind": "quest",
+   "price": 0
+  },
+  "grocery_bag": {
+   "id": "grocery_bag",
+   "name": "Пакет с продуктами",
+   "icon": "🛍️",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "goods_crate": {
+   "id": "goods_crate",
+   "name": "Ящик с товаром",
+   "icon": "📦",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "borrowed_tools": {
+   "id": "borrowed_tools",
+   "name": "Инструменты в ремонт",
+   "icon": "🧰",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "invitation": {
+   "id": "invitation",
+   "name": "Приглашение",
+   "icon": "💌",
+   "kind": "quest",
+   "price": 0
+  },
+  "library_book": {
+   "id": "library_book",
+   "name": "Библиотечная книга",
+   "icon": "📕",
+   "kind": "quest",
+   "price": 0,
+   "prop": "book"
+  },
+  "litter": {
+   "id": "litter",
+   "name": "Мусор",
+   "icon": "🗑️",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "laundry": {
+   "id": "laundry",
+   "name": "Бельё с верёвки",
+   "icon": "👕",
+   "kind": "quest",
+   "price": 0,
+   "prop": "basket"
+  },
+  "luggage": {
+   "id": "luggage",
+   "name": "Чемодан гостя",
+   "icon": "🧳",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "moving_chair": {
+   "id": "moving_chair",
+   "name": "Стул для переезда",
+   "icon": "🪑",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "moving_box": {
+   "id": "moving_box",
+   "name": "Коробка с вещами",
+   "icon": "📦",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "moving_lamp": {
+   "id": "moving_lamp",
+   "name": "Торшер для переезда",
+   "icon": "💡",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  }
+ },
+ "recipes": [
+  {
+   "id": "sandwich",
+   "name": "Бутерброд",
+   "icon": "🥪",
+   "result": "sandwich",
+   "qty": 2,
+   "ingredients": {
+    "bread": 1,
+    "cheese": 1
+   },
+   "station": "table",
+   "minutes": 3
+  },
+  {
+   "id": "salad",
+   "name": "Овощной салат",
+   "icon": "🥗",
+   "result": "salad",
+   "qty": 2,
+   "ingredients": {
+    "tomato": 2,
+    "carrot": 1,
+    "onion": 1
+   },
+   "station": "table",
+   "minutes": 5
+  },
+  {
+   "id": "omelette",
+   "name": "Омлет",
+   "icon": "🍳",
+   "result": "omelette",
+   "qty": 2,
+   "ingredients": {
+    "egg": 3,
+    "milk": 1
+   },
+   "station": "stove",
+   "minutes": 8
+  },
+  {
+   "id": "porridge",
+   "name": "Каша с маслом",
+   "icon": "🥣",
+   "result": "porridge",
+   "qty": 3,
+   "ingredients": {
+    "oats": 1,
+    "milk": 1,
+    "butter": 1
+   },
+   "station": "stove",
+   "minutes": 10
+  },
+  {
+   "id": "pancakes",
+   "name": "Блины с мёдом",
+   "icon": "🥞",
+   "result": "pancakes",
+   "qty": 3,
+   "ingredients": {
+    "flour": 1,
+    "egg": 2,
+    "milk": 1
+   },
+   "station": "stove",
+   "minutes": 15
+  },
+  {
+   "id": "fried_fish",
+   "name": "Жареная рыба",
+   "icon": "🐟",
+   "result": "fried_fish",
+   "qty": 1,
+   "ingredients": {
+    "fish_raw": 1,
+    "butter": 1
+   },
+   "station": "stove",
+   "minutes": 12
+  },
+  {
+   "id": "fish_soup",
+   "name": "Уха",
+   "icon": "🍲",
+   "result": "fish_soup",
+   "qty": 3,
+   "ingredients": {
+    "fish_raw": 2,
+    "potato": 2,
+    "onion": 1
+   },
+   "station": "stove",
+   "minutes": 25
+  },
+  {
+   "id": "borsch",
+   "name": "Борщ",
+   "icon": "🍲",
+   "result": "borsch",
+   "qty": 4,
+   "ingredients": {
+    "beet": 1,
+    "cabbage": 1,
+    "potato": 2,
+    "meat": 1
+   },
+   "station": "stove",
+   "minutes": 35
+  },
+  {
+   "id": "mushroom_soup",
+   "name": "Грибной суп",
+   "icon": "🍲",
+   "result": "mushroom_soup",
+   "qty": 3,
+   "ingredients": {
+    "mushroom": 3,
+    "potato": 1,
+    "onion": 1
+   },
+   "station": "stove",
+   "minutes": 25
+  },
+  {
+   "id": "stew",
+   "name": "Овощное рагу",
+   "icon": "🥘",
+   "result": "stew",
+   "qty": 3,
+   "ingredients": {
+    "potato": 2,
+    "carrot": 2,
+    "tomato": 1,
+    "cabbage": 1
+   },
+   "station": "stove",
+   "minutes": 25
+  },
+  {
+   "id": "baked_potato",
+   "name": "Печёный картофель",
+   "icon": "🥔",
+   "result": "baked_potato",
+   "qty": 2,
+   "ingredients": {
+    "potato": 2,
+    "butter": 1
+   },
+   "station": "oven",
+   "minutes": 20
+  },
+  {
+   "id": "pie_apple",
+   "name": "Яблочный пирог",
+   "icon": "🥧",
+   "result": "pie_apple",
+   "qty": 3,
+   "ingredients": {
+    "apple": 3,
+    "flour": 1,
+    "butter": 1,
+    "sugar": 1
+   },
+   "station": "oven",
+   "minutes": 40
+  },
+  {
+   "id": "cake",
+   "name": "Праздничный торт",
+   "icon": "🎂",
+   "result": "cake",
+   "qty": 1,
+   "ingredients": {
+    "flour": 2,
+    "egg": 3,
+    "butter": 1,
+    "sugar": 2,
+    "berries": 2
+   },
+   "station": "oven",
+   "minutes": 55,
+   "unlock": "recipe_cake"
+  },
+  {
+   "id": "tea",
+   "name": "Горячий чай",
+   "icon": "🍵",
+   "result": "tea",
+   "qty": 3,
+   "ingredients": {
+    "tea_leaves": 1
+   },
+   "station": "stove",
+   "minutes": 4
+  },
+  {
+   "id": "herbal_tea",
+   "name": "Травяной отвар",
+   "icon": "🫖",
+   "result": "herbal_tea",
+   "qty": 2,
+   "ingredients": {
+    "herbs": 2,
+    "honey": 1
+   },
+   "station": "stove",
+   "minutes": 8
+  }
+ ],
+ "shops": {
+  "pub_shop": {
+   "name": "Магазин «У Марии»",
+   "open": [
+    8,
+    21
+   ],
+   "assort": {
+    "bread": 16,
+    "water": 30,
+    "milk": 20,
+    "juice": 14,
+    "cheese": 12,
+    "sausage": 10,
+    "apple": 30,
+    "carrot": 24,
+    "tomato": 20,
+    "potato": 40,
+    "onion": 24,
+    "cabbage": 14,
+    "beet": 14,
+    "egg": 40,
+    "flour": 20,
+    "butter": 16,
+    "sugar": 16,
+    "oats": 14,
+    "tea_leaves": 14,
+    "meat": 14,
+    "chocolate": 14,
+    "cookies": 14,
+    "umbrella": 6,
+    "broom": 5,
+    "hammer": 5,
+    "nails": 30,
+    "bulb": 14,
+    "fuse": 10,
+    "plank": 24,
+    "paint": 8,
+    "wood": 24,
+    "pipe": 8,
+    "book": 6,
+    "postcard": 14,
+    "ball": 5,
+    "toy_bear": 5,
+    "scarf": 6,
+    "hat_warm": 6,
+    "boots": 4,
+    "raincoat": 4,
+    "jacket_warm": 3,
+    "hat_straw": 5,
+    "f_chair": 3,
+    "f_lamp": 2,
+    "f_picture": 3,
+    "f_armchair": 1,
+    "f_table": 2
+   },
+   "suppliers": {
+    "bread": "pub_bakery",
+    "milk": "pub_farm",
+    "cheese": "pub_farm",
+    "apple": "pub_farm",
+    "carrot": "pub_farm",
+    "tomato": "pub_farm",
+    "potato": "pub_farm",
+    "onion": "pub_farm",
+    "cabbage": "pub_farm",
+    "beet": "pub_farm",
+    "egg": "pub_farm",
+    "cookies": "pub_bakery"
+   }
+  },
+  "pub_cafe": {
+   "name": "Кафе «Тёплый очаг»",
+   "open": [
+    8,
+    22
+   ],
+   "assort": {
+    "coffee": 40,
+    "tea": 40,
+    "cocoa": 24,
+    "lemonade": 20,
+    "juice": 16,
+    "water": 20,
+    "borsch": 16,
+    "mushroom_soup": 10,
+    "stew": 12,
+    "salad": 16,
+    "omelette": 14,
+    "pancakes": 16,
+    "sandwich": 18,
+    "fried_fish": 8,
+    "pie_apple": 6,
+    "ice_cream": 14
+   },
+   "suppliers": {
+    "pie_apple": "pub_bakery"
+   }
+  },
+  "pub_bakery": {
+   "name": "Пекарня «Золотая корочка»",
+   "open": [
+    7,
+    19
+   ],
+   "assort": {
+    "bread": 36,
+    "bun": 30,
+    "croissant": 24,
+    "cookies": 24,
+    "pie_apple": 10,
+    "cake": 4,
+    "kvass": 16,
+    "milk": 10,
+    "candy_box": 6
+   },
+   "suppliers": {
+    "milk": "pub_farm"
+   }
+  },
+  "pub_flowers": {
+   "name": "Цветочная лавка",
+   "open": [
+    9,
+    19
+   ],
+   "assort": {
+    "bouquet": 10,
+    "rose": 24,
+    "f_plant": 5,
+    "seeds": 30,
+    "fertilizer": 14,
+    "wateringcan": 5,
+    "postcard": 12
+   },
+   "suppliers": {}
+  },
+  "pub_garage": {
+   "name": "Автомастерская",
+   "open": [
+    8,
+    19
+   ],
+   "assort": {
+    "wrench": 5,
+    "toolbox": 3,
+    "car_part": 8,
+    "fuse": 10,
+    "pipe": 8,
+    "bulb": 8,
+    "hammer": 3
+   },
+   "suppliers": {}
+  },
+  "pub_farm": {
+   "name": "Лавка фермера",
+   "open": [
+    7,
+    18
+   ],
+   "assort": {
+    "milk": 24,
+    "egg": 50,
+    "honey": 10,
+    "carrot": 40,
+    "potato": 60,
+    "cabbage": 24,
+    "beet": 24,
+    "tomato": 30,
+    "onion": 36,
+    "pumpkin": 10,
+    "apple": 40,
+    "seeds": 24,
+    "rod": 4,
+    "herbs": 10,
+    "cheese": 12
+   },
+   "suppliers": {}
+  },
+  "pub_clinic": {
+   "name": "Аптека при клинике",
+   "open": [
+    0,
+    24
+   ],
+   "assort": {
+    "vitamins": 14,
+    "syrup": 10,
+    "bandage": 8,
+    "herbal_tea": 8
+   },
+   "suppliers": {}
+  },
+  "market": {
+   "name": "Ярмарочные ряды",
+   "open": [
+    9,
+    18
+   ],
+   "event": "market_day",
+   "assort": {
+    "honey": 14,
+    "berries": 20,
+    "apple": 30,
+    "pie_apple": 8,
+    "kvass": 16,
+    "cheese": 12,
+    "pumpkin": 12,
+    "scarf": 8,
+    "toy_bear": 6,
+    "candy_box": 8,
+    "bouquet": 8,
+    "hat_straw": 8,
+    "f_picture": 3,
+    "fish_raw": 8,
+    "mushroom": 16
+   },
+   "suppliers": {
+    "honey": "pub_farm",
+    "apple": "pub_farm",
+    "pie_apple": "pub_bakery",
+    "cheese": "pub_farm",
+    "pumpkin": "pub_farm"
+   }
+  }
+ }
+}

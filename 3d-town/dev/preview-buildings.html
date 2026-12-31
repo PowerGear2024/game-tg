@@ -1,0 +1,36 @@
+<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><title>Дома</title>
+<!-- ?mode=grid|town  ?id=house_03 (one house)  ?level=0|1 (cutaway)  ?hour=15.4  ?weather=snow  ?season=winter  ?q=low|medium|high  ?view=street|34|back|top|in  ?row=0..n  ?far=1 -->
+<style>body{margin:0;overflow:hidden;font:13px system-ui;color:#fff}#ui{position:fixed;left:8px;top:8px;background:#0009;padding:8px 10px;border-radius:8px;white-space:pre}select,input{font:inherit}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<div id="ui"><select id="id"></select> уровень <select id="lv"><option value="-1">весь дом<option value="0">1 этаж<option value="1">2 этаж</select> час <input id="hr" type="range" min="0" max="24" step=".25"><div id="st"></div></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { G, weatherize, tint, rng } from '/js/lib/shared.js';
+import { Buildings } from '/js/buildings/index.js';
+import { Environment } from '/js/env/index.js';
+const P = new URLSearchParams(location.search), $ = (i) => document.getElementById(i), mode = P.get('mode') || 'grid';
+const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null), catalog = await get('/shared/catalog.json');
+let src = await get(P.get('src') || '/shared/world.json'); if (!src?.buildings?.length) src = await get('/dev/sample-buildings.json');
+let list = src.buildings; if (P.get('id')) list = list.filter((b) => P.get('id').split(',').includes(b.id));
+const cols = +(P.get('cols') || 9); if (mode !== 'town') list = list.map((b, i) => ({ ...b, x: (i % cols - (Math.min(cols, list.length) - 1) / 2) * 25, z: Math.floor(i / cols) * 34, rotY: 0 }));
+const world = mode === 'town' ? src : { ...src, buildings: list, hills: [] };
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(+(P.get('fov') || 45), innerWidth / innerHeight, 0.1, 900), focus = new THREE.Vector3(), quality = P.get('q') || 'high';
+const ctx = { THREE, scene, camera, renderer, world, catalog, physics: null, quality, focus }; const env = (ctx.env = new Environment(ctx));
+const gr = new THREE.Mesh(tint(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2), '#7a9a4a'), weatherize(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }))); gr.receiveShadow = true; gr.position.y = -0.01; scene.add(gr);
+const t0 = performance.now(), B = new Buildings(ctx); scene.add(B.group); window.initMs = performance.now() - t0; await B.ready;
+const oc = new OrbitControls(camera, renderer.domElement); Object.assign(window, { B, G, THREE, env, camera, focus, oc, renderer, list });
+const V = { street: [[4.5, 2.2, 15], [0, 3, 0]], '34': [[13, 10, 17], [0, 3, 0]], back: [[-12, 8, -17], [0, 3, 0]], left: [[-18, 7, 8], [0, 3, 0]], top: [[2, 26, 12], [0, 0, 0]], in: [[7, 13, 13], [0, 1, 0]], in2: [[13, 13, -7], [0, 1, 0]], in3: [[-7, 13, -13], [0, 1, 0]], in4: [[-13, 13, 7], [0, 1, 0]], near: [[3, 1.9, 9.5], [0.5, 2, 0]] };
+window.look = (id, view, level = -1) => { const b = B.houses.get(id).b, [c, t] = V[view] || V['34'], k = Math.cos(b.rotY), s = Math.sin(b.rotY), w = (p) => [b.x + p[0] * k + p[2] * s, p[1], b.z - p[0] * s + p[2] * k]; camera.position.set(...w(c)); oc.target.set(...w(t)); focus.set(...w([0, level === 1 ? 3.2 : 0.2, 0])); window.F = level < 0 ? null : { buildingId: id, level }; oc.update(); B.setFocus(F, camera.position); B.flush(); return B.stats(); };
+window.at = (x, y, z, tx, ty, tz) => { camera.position.set(x, y, z); oc.target.set(tx, ty, tz); focus.set(tx, 0, tz); F = null; oc.update(); B.flush(); return 1; };
+window.info = () => { const o = {}, fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); B.group.traverse((m) => { if (!m.isMesh || !m.geometry.index) return; let v = true; for (let p = m; p; p = p.parent) v = v && p.visible; if (!v || !fr.intersectsObject(m)) return; const k = (o[m.name] ||= [0, 0]); k[0]++; k[1] += m.geometry.index.count / 3; }); return JSON.stringify({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, seen: o }); };
+window.row = (r = 0, h = 9, back = 30) => { const z = r * 34; camera.position.set(0, h, z + back); oc.target.set(0, 3, z); focus.set(0, 0, z); F = null; oc.update(); B.flush(); return B.stats(); };
+window.F = null; const st = { hour: +(P.get('hour') ?? 15.4), season: P.get('season') || 'summer', weather: P.get('weather') || 'sunny' };
+window.go = (o = {}) => { Object.assign(st, o); env.autoTime = false; env.clockInit = false; env.setClock({ hour: st.hour, absHours: 72 + st.hour, day: 3, season: st.season, hourSeconds: 1e6 }); env.setWeather({ kind: st.weather, snow: st.weather === 'snow' ? 0.9 : 0, wet: st.weather === 'rain' ? 1 : 0 }); }; go();
+for (const b of world.buildings) $('id').add(new Option(`${b.id} — ${b.name}`, b.id)); const cur = () => $('id').value; $('id').onchange = $('lv').onchange = () => look(cur(), 'in', +$('lv').value); $('hr').value = st.hour; $('hr').oninput = () => go({ hour: +$('hr').value });
+if (P.has('row')) row(+P.get('row'), +(P.get('h') || 9), +(P.get('back') || 30)); else look(P.get('focus') || world.buildings[0].id, P.get('view') || '34', +(P.get('level') ?? -1));
+env.resize(innerWidth, innerHeight); addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); env.resize(innerWidth, innerHeight); });
+let last = performance.now(), n = 0; window.worst = 0; renderer.setAnimationLoop((t) => { const dt = Math.min(0.1, (t - last) / 1000); last = t; oc.update(); if (!F) focus.set(oc.target.x, 0, oc.target.z); B.setFocus(F, camera.position); const c0 = performance.now(); B.update(dt); window.cpuB = performance.now() - c0; worst = Math.max(worst, cpuB); env.update(dt); env.render(); if (++n % 20 === 0) { const s = B.stats(); $('st').textContent = `дома: вызовов ${s.draws}, треугольников ${(s.tris / 1000) | 0}k, ближних ${s.shells}, с черепицей ${s.tiles}, интерьеров ${s.inner}\nкадр: вызовов ${renderer.info.render.calls}, тр. ${(renderer.info.render.triangles / 1000) | 0}k`; } });
+window.ready = 1;
+</script></html>

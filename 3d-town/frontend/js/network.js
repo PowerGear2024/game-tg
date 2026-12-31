@@ -1,0 +1,249 @@
+/** WebSocket client (reconnect with backoff, queue, clock offset), REST helpers and the snapshot interpolation buffer. */
+
+const QUEUE_TTL_MS = 8000;
+const QUEUE_MAX = 40;
+const NEVER_QUEUE = new Set(['move', 'ping']);
+
+export class NetworkClient {
+  constructor({ WebSocketImpl } = {}) {
+    this.WS = WebSocketImpl || window.WebSocket;
+    this.token = null;
+    this.ws = null;
+    this.handlers = new Map();
+    this.queue = [];
+    this.attempts = 0;
+    this.connected = false;
+    this.wanted = false;
+    this.rtt = 0;
+    this._cred = null;
+    this._offset = null;      // localNow - serverT, smallest recent value = least delayed packet
+    this._winMin = Infinity;
+    this._winAt = 0;
+    this._lastRx = 0;
+    window.addEventListener('online', () => this._wake());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this._wake(); });
+  }
+
+  on(type, fn) {
+    if (!this.handlers.has(type)) this.handlers.set(type, []);
+    this.handlers.get(type).push(fn);
+    return this;
+  }
+
+  emit(type, msg) {
+    const list = this.handlers.get(type);
+    if (!list) return false;
+    for (const fn of list) {
+      try { fn(msg); } catch (e) { console.error(`[net] обработчик ${type}:`, e); }
+    }
+    return true;
+  }
+
+  // ---- REST ----
+  async authenticate(initData, devKey) {
+    this._cred = { initData, devKey };
+    const res = await fetch('/api/auth/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this._cred),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.token) {
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    this.token = data.token;
+    return data;
+  }
+
+  async _get(url, fallback) {
+    try {
+      const res = await fetch(url, { headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      if (fallback === undefined) throw e;
+      return fallback;
+    }
+  }
+
+  fetchProfile(tgId) { return this._get(`/api/profile/${encodeURIComponent(tgId)}`); }
+  async fetchDmConversations() { return (await this._get('/api/dm', {})).conversations || []; }
+  async fetchDmHistory(peerId) { return (await this._get(`/api/dm/${encodeURIComponent(peerId)}`, {})).messages || []; }
+
+  // ---- socket ----
+  connect() {
+    this.wanted = true;
+    clearTimeout(this._retry); this._retry = null;
+    if (!this.token || (this.ws && this.ws.readyState <= 1)) return;
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    let ws;
+    try { ws = new this.WS(`${proto}://${location.host}/ws?token=${encodeURIComponent(this.token)}`); } catch { return this._schedule(); }
+    this.ws = ws;
+    let opened = false;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      opened = true;
+      this.connected = true;
+      this.attempts = 0;
+      this._lastRx = performance.now();
+      this._offset = null; this._winMin = Infinity;
+      this.emit('connection', { connected: true });
+      this._startPing();
+      this._flush();
+    };
+    ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
+      this._lastRx = performance.now();
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (!msg || !msg.type) return;
+      if (msg.type === 'pong') { if (msg.t) { const r = Date.now() - msg.t; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; } return; }
+      if (msg.type === 'snap') this._syncClock(msg.t);
+      this.emit(msg.type, msg);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      clearInterval(this._ping);
+      const was = this.connected;
+      this.connected = false;
+      if (was || !this._saidOffline) { this._saidOffline = true; this.emit('connection', { connected: false }); }
+      if (this.wanted) this._schedule(!opened);
+    };
+    ws.onerror = () => {};
+  }
+
+  _startPing() {
+    this._saidOffline = false;
+    clearInterval(this._ping);
+    this.send('ping', { t: Date.now() });
+    this._ping = setInterval(() => {
+      // A dead mobile connection often never fires "close".
+      if (performance.now() - this._lastRx > 25000) { const w = this.ws; try { w?.close(); } catch { /* already gone */ } w?.onclose?.(); return; }
+      this.send('ping', { t: Date.now() });
+    }, 7000);
+  }
+
+  _schedule(reauth = false) {
+    if (this._retry || !this.wanted) return;
+    const delay = Math.min(12000, 600 * 1.8 ** Math.min(this.attempts, 6)) * (0.8 + Math.random() * 0.4);
+    this.attempts += 1;
+    this._retry = setTimeout(async () => {
+      this._retry = null;
+      // The socket was refused outright: the session secret may have changed after a server restart.
+      if (reauth && this._cred) { try { await this.authenticate(this._cred.initData, this._cred.devKey); } catch { return this._schedule(true); } }
+      this.connect();
+    }, delay);
+  }
+
+  _wake() {
+    if (this.wanted && !this.connected && this._retry) { this.attempts = 0; this.connect(); }
+  }
+
+  /** send('move', {...}) or send({type:'move', ...}) */
+  send(type, payload) {
+    const msg = typeof type === 'string' ? { ...payload, type } : type;
+    if (this.ws && this.ws.readyState === 1) { this.ws.send(JSON.stringify(msg)); return true; }
+    if (!NEVER_QUEUE.has(msg.type)) {
+      this.queue.push({ msg, at: performance.now() });
+      if (this.queue.length > QUEUE_MAX) this.queue.shift();
+    }
+    return false;
+  }
+
+  _flush() {
+    const now = performance.now(), q = this.queue;
+    this.queue = [];
+    for (const { msg, at } of q) if (now - at < QUEUE_TTL_MS) this.send(msg);
+  }
+
+  _syncClock(t) {
+    if (!Number.isFinite(t)) return;
+    const now = performance.now(), d = now - t;
+    if (this._offset === null || Math.abs(d - this._offset) > 5000) { this._offset = d; this._winMin = d; this._winAt = now; return; }
+    this._winMin = Math.min(this._winMin, d);
+    if (d < this._offset) this._offset += (d - this._offset) * 0.5;
+    if (now - this._winAt > 8000) { this._offset += (this._winMin - this._offset) * 0.5; this._winMin = d; this._winAt = now; }
+  }
+
+  /** Server time (ms) that corresponds to this instant. */
+  serverNow() { return performance.now() - (this._offset ?? 0); }
+  get synced() { return this._offset !== null; }
+
+  disconnect() {
+    this.wanted = false;
+    clearTimeout(this._retry); this._retry = null;
+    clearInterval(this._ping);
+    const w = this.ws; this.ws = null; this.connected = false;
+    try { w?.close(); } catch { /* already closed */ }
+  }
+}
+
+const RING = 8;
+const wrapPi = (d) => { d %= Math.PI * 2; return d > Math.PI ? d - Math.PI * 2 : d < -Math.PI ? d + Math.PI * 2 : d; };
+
+/** Position history of one remote entity: interpolates ~250 ms in the past, extrapolates briefly when packets are late. */
+export class InterpBuffer {
+  constructor(x, y, z, rot) {
+    this.buf = Array.from({ length: RING }, () => ({ t: 0, x: 0, y: 0, z: 0, r: 0 }));
+    this.n = 0;           // samples stored
+    this.head = -1;       // newest
+    this.interval = 200;  // measured packet spacing
+    this.delay = 250;
+    this.moving = false;
+    this.x = x; this.y = y; this.z = z; this.rot = rot;
+  }
+
+  _at(back) { return this.buf[(this.head - back + RING * 2) % RING]; }
+
+  _put(t, x, y, z, r) {
+    this.head = (this.head + 1) % RING;
+    const s = this.buf[this.head];
+    s.t = t; s.x = x; s.y = y; s.z = z; s.r = r;
+    if (this.n < RING) this.n++;
+  }
+
+  reset(t, x, y, z, r) { this.n = 0; this.head = -1; this._put(t, x, y, z, r); this.x = x; this.y = y; this.z = z; this.rot = r; }
+
+  push(t, x, y, z, r) {
+    if (!Number.isFinite(t + x + y + z + r)) return;
+    if (!this.n) return this.reset(t, x, y, z, r);
+    const last = this._at(0);
+    if (t <= last.t) return;
+    const gap = t - last.t, dist = Math.hypot(x - last.x, z - last.z) + Math.abs(y - last.y);
+    if (dist > Math.max(6, gap * 0.02)) return this.reset(t, x, y, z, r); // teleport
+    if (gap < 1600) this.interval += (gap - this.interval) * 0.25;
+    // "changed only": a long silence means it stood still, so pretend the old pose was repeated just now.
+    else { const li = Math.min(this.interval, 1000); this._put(t - li, last.x, last.y, last.z, last.r); }
+    this._put(t, x, y, z, r);
+  }
+
+  /** Writes this.x/y/z/rot for server time `now`. */
+  sample(now, dt) {
+    if (!this.n) return;
+    const want = Math.min(1300, Math.max(250, this.interval * 1.25));
+    this.delay += Math.max(-dt * 120, Math.min(dt * 400, want - this.delay));
+    const t = now - this.delay, newest = this._at(0);
+    if (t >= newest.t || this.n === 1) {
+      const p = this.n > 1 ? this._at(1) : newest, span = newest.t - p.t;
+      const ex = span > 0 ? Math.min(t - newest.t, 220) / span : 0;
+      const k = Math.max(0, ex);
+      this.x = newest.x + (newest.x - p.x) * k; this.z = newest.z + (newest.z - p.z) * k; this.y = newest.y;
+      // Overshoot is pulled back once the entity is known to be silent.
+      if (t - newest.t > 220) { const b = Math.min(1, (t - newest.t - 220) / 250); this.x += (newest.x - this.x) * b; this.z += (newest.z - this.z) * b; }
+      this.rot = newest.r;
+      return;
+    }
+    for (let i = 0; i < this.n - 1; i++) {
+      const b = this._at(i), a = this._at(i + 1);
+      if (t >= a.t) {
+        const k = (t - a.t) / Math.max(1, b.t - a.t);
+        this.x = a.x + (b.x - a.x) * k; this.y = a.y + (b.y - a.y) * k; this.z = a.z + (b.z - a.z) * k;
+        this.rot = a.r + wrapPi(b.r - a.r) * k;
+        return;
+      }
+    }
+    const o = this._at(this.n - 1);
+    this.x = o.x; this.y = o.y; this.z = o.z; this.rot = o.r;
+  }
+}

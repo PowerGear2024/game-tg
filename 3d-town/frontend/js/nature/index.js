@@ -1,0 +1,69 @@
+/** Nature: trees, bushes, hedges, beds, rocks, forest floor, ground cover. One multi-draw batch + two instanced meshes. */
+import * as THREE from 'three';
+import { rng, terrainHeight } from '../lib/shared.js';
+import { VARIANTS, makePlant, isTree, palOf } from './trees.js';
+import { clump, CLUMPS, bed, bedPlan, hedge, rock, fern, mushrooms } from './plants.js';
+import { foliageMaterial, foliageDepth, updateSeason, U } from './material.js';
+import { PlantBatch } from './batch.js';
+import { Mask, GroundCover, FOREST } from './ground.js';
+import { PAL } from './geo.js';
+
+const DIST = { tree: [15, 42], bush: [10, 26, 110], hedge: [10, 26], clump: [9.5], bed: [9.5, 26, 120], rock: [13, 34], fern: [11, 34], mush: [15] };
+const SCALE = { high: 1, medium: 0.72, low: 0.42 };
+
+export class Nature {
+  constructor(ctx) {
+    this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'nature'; this.quality = ctx.quality || 'high';
+    updateSeason(); this.material = foliageMaterial(this.quality); this.material.alphaToCoverage = this.quality !== 'low';
+    const t0 = performance.now(); this.mask = new Mask(ctx.world, ctx.catalog); const t1 = performance.now(); this._build(ctx.world); const t2 = performance.now();
+    this.cover = new GroundCover(ctx.world, this.mask, this.quality); this.group.add(this.cover.group); this.setQuality(this.quality); Object.assign(this.info, { tMask: t1 - t0 | 0, tGeo: t2 - t1 | 0 });
+  }
+  _build(W) {
+    const geoms = [], cache = new Map(), objs = [], q = (x, z) => terrainHeight(W, x, z);
+    const reg = (key, make) => { if (!cache.has(key)) cache.set(key, make().map((g) => geoms.push(g) - 1)); return cache.get(key); };
+    const tint = (r, k = 0.14) => [r.range(1 - k, 1 + k), r() ** 2 * 0.8, r()];
+    for (const t of W.trees || []) {
+      const r = rng('tree' + t.id), v = r.int(0, VARIANTS[t.species] - 1), l = reg(t.species + v, () => makePlant(t.species, v)), s = t.scale || 1;
+      objs.push({ x: t.x, y: q(t.x, t.z), z: t.z, rot: t.rotY || r() * 6.28, sx: s, sy: s * r.range(0.94, 1.07), sz: s, tint: tint(r), lods: l, dist: DIST.tree, shadow: [l[1], l[2]], pal: palOf(t.species, v) });
+    }
+    for (const b of W.bushes || []) {
+      const r = rng('bush' + b.id), kind = isTree(b.kind) || !VARIANTS[b.kind] ? 'round' : b.kind, v = r.int(0, VARIANTS[kind] - 1), l = reg(kind + v, () => makePlant(kind, v)), s = b.scale || 1;
+      objs.push({ x: b.x, y: q(b.x, b.z), z: b.z, rot: r() * 6.28, sx: s, sy: s * r.range(0.92, 1.1), sz: s, tint: tint(r), lods: l, dist: DIST.bush, shadow: [l[1], l[2]], pal: palOf(kind, v) });
+    }
+    for (const f of W.fences || []) if (f.kind === 'hedge') {
+      const dx = f.bx - f.ax, dz = f.bz - f.az, len = Math.hypot(dx, dz), n = Math.max(1, Math.round(len / 1.05)), r = rng('hedge' + f.id);
+      for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, v = i % 2, l = reg('hedge' + v, () => hedge(v)), x = f.ax + dx * t, z = f.az + dz * t; objs.push({ x, y: q(x, z), z, rot: Math.atan2(-dz, dx) + (r.chance(0.5) ? Math.PI : 0), sx: len / n * 1.04, sy: (f.h || 1) * 1.02, sz: 1, tint: [r.range(0.94, 1.06), 0.2, r.range(0.2, 0.7)], lods: l, dist: DIST.hedge, shadow: [l[2], l[2]], pal: PAL.box }); }
+    }
+    for (const b of W.beds || []) {
+      const plan = bedPlan(b), y = q(b.x, b.z), rot = b.rotY || 0, c = Math.cos(rot), s = Math.sin(rot), l = reg('bed' + b.id, () => bed(b, plan)), r = rng('bt' + b.id), t = tint(r, 0.06);
+      objs.push({ x: b.x, y, z: b.z, rot, sx: 1, sy: 1, sz: 1, tint: t, lods: l, dist: DIST.bed, shadow: null, pal: -1 });
+      for (const p of plan) { const g = reg('clump' + p.t + p.c, () => [clump(p.t, p.c, 0).build()]); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: rot + p.rot, sx: p.s, sy: p.s, sz: p.s, tint: t, lods: g, dist: DIST.clump, shadow: null, pal: -1, cx: b.x, cz: b.z }); }
+    }
+    for (const k of W.rocks || []) {
+      const r = rng('rock' + k.id), v = r.int(0, 5), l = reg('rock' + v, () => rock(v)), s = k.r ? k.r / 0.88 : 0.7 * (k.scale || 1);
+      objs.push({ x: k.x, y: q(k.x, k.z) - 0.04, z: k.z, rot: k.rotY || 0, sx: s, sy: s * r.range(0.9, 1.15), sz: s, tint: [r.range(0.92, 1.08), 0, 0], lods: l, dist: DIST.rock, shadow: [l[1], l[2]], pal: -1 });
+    }
+    this._forestFloor(W, objs, reg, q);
+    this.batch = new PlantBatch(geoms, objs, this.material); this.batch.name = 'nature-plants'; this.batch.castShadow = this.batch.receiveShadow = true; this.batch.customDepthMaterial = foliageDepth(); this.group.add(this.batch);
+    this.info = { objects: objs.length, geometries: geoms.length, vertices: this.batch.geometry.attributes.position.count };
+    geoms.forEach((g) => g.dispose());
+  }
+  _forestFloor(W, objs, reg, q) {
+    const r = rng('floor'), M = this.mask; let left = 700;
+    for (const z of W.zones || []) if (z.type === 'forest') {
+      const xs = z.poly.map((p) => p[0]), zs = z.poly.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), n = Math.min(left, Math.round((x1 - x0) * (z1 - z0) / 4.5)); left -= n;
+      for (let i = 0; i < n; i++) {
+        const x = r.range(x0, x1), zz = r.range(z0, z1); if (M.at(x, zz) !== FOREST || M.at(x + 0.35, zz) !== FOREST || M.at(x, zz + 0.35) !== FOREST) continue;
+        const mush = r.chance(0.24), v = r.int(0, 2), l = mush ? reg('mush' + v, () => mushrooms(v)) : reg('fern' + v, () => fern(v)), s = r.range(0.75, 1.3);
+        objs.push({ x, y: q(x, zz), z: zz, rot: r() * 6.28, sx: s, sy: s, sz: s, tint: [r.range(0.85, 1.1), r() * 0.5, r()], lods: l, dist: mush ? DIST.mush : DIST.fern, shadow: null, pal: mush ? PAL.shrub : PAL.fern });
+      }
+    }
+  }
+  setQuality(q) {
+    this.quality = q; this.batch.lodScale = SCALE[q] ?? 1; this.batch.shadowRange = q === 'high' ? 45 : q === 'medium' ? 30 : 0;
+    if (this.material.alphaToCoverage !== (q !== 'low')) { this.material.alphaToCoverage = q !== 'low'; this.material.needsUpdate = true; }
+    if (this.cover.q && this._cq !== q) this.cover.setQuality(q); this._cq = q;
+  }
+  update() { updateSeason(); this.cover.update(this.ctx.focus); }
+  dispose() { this.batch.dispose(); this.batch.customDepthMaterial.dispose(); this.material.dispose(); this.cover.dispose(); U.natAtlas.value?.dispose(); this.group.removeFromParent(); }
+}

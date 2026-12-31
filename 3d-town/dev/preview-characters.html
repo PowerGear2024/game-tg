@@ -1,0 +1,19 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Персонажи</title><style>body{margin:0;overflow:hidden;font:13px system-ui;background:#9ecbe8}#h{position:fixed;left:10px;top:8px;color:#fff;text-shadow:0 1px 3px #0008;white-space:pre}</style><div id="h"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three'; import { G } from '/js/lib/shared.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+const Q=new URLSearchParams(location.search), view=Q.get('view')||'lineup';
+const r=new THREE.WebGLRenderer({antialias:true}); r.setSize(innerWidth,innerHeight); r.setPixelRatio(1); r.shadowMap.enabled=true; r.shadowMap.type=THREE.PCFSoftShadowMap; r.toneMapping=THREE.ACESFilmicToneMapping; r.toneMappingExposure=1.02; document.body.append(r.domElement);
+const s=new THREE.Scene(); s.background=new THREE.Color('#a9cfe6'); const pm=new THREE.PMREMGenerator(r); s.environment=pm.fromScene(new RoomEnvironment(),.04).texture; s.environmentIntensity=.35;
+const c=new THREE.PerspectiveCamera(30,innerWidth/innerHeight,.1,300);
+s.add(new THREE.HemisphereLight('#dfeeff','#9c8262',.85)); const sun=new THREE.DirectionalLight('#ffe2b8',2.4); sun.position.set(4,8,6); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-14,right:14,top:10,bottom:-10}); sun.shadow.bias=-.0004; sun.shadow.normalBias=.012; s.add(sun);
+const fl=new THREE.Mesh(new THREE.CircleGeometry(60,48).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({color:'#b9a68e',roughness:1})); fl.receiveShadow=true; s.add(fl);
+let env=null; if(Q.get('env')){ const {Environment}=await import('/js/env/index.js'); s.environment=null; for(const l of s.children.filter(o=>o.isLight)) s.remove(l); const focus=new THREE.Vector3(); env=new Environment({THREE,scene:s,camera:c,renderer:r,world:{buildings:[]},quality:Q.get('q')||'high',focus,physics:{ground:()=>0}}); env.autoTime=false; const hr=+Q.get('env'); env.setClock({hour:hr,absHours:72+hr,day:3,season:Q.get('season')||'summer',hourSeconds:1e6}); env.setWeather({kind:Q.get('weather')||'sunny',snow:0,wet:0}); env.resize?.(innerWidth,innerHeight); window.env=env }
+const hud=document.getElementById('h'); window.THREE=THREE; window.S={scene:s,cam:c,renderer:r,G};
+const look=(px,py,pz,tx,ty,tz)=>{c.position.set(px,py,pz);c.lookAt(tx,ty,tz)}; window.cam=look;
+hud.textContent='Загрузка…'; if(!env)r.render(s,c);
+const mod=await import('/js/characters/preview.js');
+const tick=await mod.run({THREE,scene:s,camera:c,renderer:r,Q,view,hud,look,sun,G}); let last=performance.now(); window.ready=true; if(hud.textContent==='Загрузка…')hud.textContent='';
+r.setAnimationLoop((t)=>{const dt=Math.min(.1,(t-last)/1000);last=t;G.time.value=t/1000; if(!window.pause) tick&&tick(dt); if(env){env.update(dt);env.render()}else r.render(s,c)});
+</script>

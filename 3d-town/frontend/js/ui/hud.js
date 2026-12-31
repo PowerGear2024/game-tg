@@ -1,0 +1,130 @@
+/** Everything that floats over the world: identity, clock, vitals, tracker, actions, joystick, toasts, streamers. */
+import { h, icon, setIcon, setText, clear, round, bar, fmt, clamp } from './dom.js';
+import { SEASON, VITALS, EMOTES, clockText, distText, nick, xpLevel } from './data.js';
+import { putFace } from './studio.js';
+import { normalizeLook, outfitOf } from './look.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+function ring(r, size, cls = 'ring') {
+  const s = document.createElementNS(NS, 'svg'); s.setAttribute('class', cls); s.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  const mk = () => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', size / 2); c.setAttribute('cy', size / 2); c.setAttribute('r', r); return c; };
+  const a = mk(), b = mk(), len = 2 * Math.PI * r; b.setAttribute('stroke-dasharray', len); b.setAttribute('stroke-dashoffset', len); s.append(a, b);
+  s.set = (k) => { const v = (len * (1 - clamp(k, 0, 1))).toFixed(1); if (s._v !== v) { s._v = v; b.style.strokeDashoffset = v; } };
+  return s;
+}
+
+export class Hud {
+  constructor(ui) {
+    this.ui = ui; const H = ui.h;
+    // identity
+    this.xp = ring(26, 56); this.xp.style.setProperty('--c', '#3fa2ff');
+    this.face = h('span.face'); this.lvl = h('span.me__lvl', '1'); this.name = h('span.me__name'); this.cash = h('b', '0'); this.cashRow = h('span.me__cash', icon('coin'), this.cash);
+    this.me = h('button.me', { click: () => ui.open('me'), 'aria-label': 'Мой персонаж' }, h('span.me__pic', this.xp, this.face, this.lvl), h('span', h('span.me__name', { cls: 'nm' }), this.cashRow));
+    this.name = this.me.querySelector('.nm'); this.name.style.display = 'block';
+    // sky
+    this.wIcon = icon('sunny'); this.sIcon = icon('summer'); this.clock = h('span', '12:00'); this.season = h('span', 'Лето'); this.day = h('span', 'День 1/30');
+    this.place = h('span.sky__place'); this.placePill = h('div.pill.pill--place', { hidden: true }, icon('home'), this.place);
+    this.sky = h('div.sky', h('button.pill', { click: () => ui.open('journal'), 'aria-label': 'Время, погода и день истории' }, this.wIcon, this.season, this.clock, h('span.sky__sep'), h('span.sky__day', this.day)), this.placePill);
+    // corner
+    this.online = h('span', '1');
+    this.corner = h('div.corner', h('button.pill', { click: () => ui.open('online'), 'aria-label': 'Кто в городе' }, icon('users'), this.online), this.cam = round('camera', 'Сменить камеру', () => H.onToggleCamera?.(), 'round--cam'), round('gear', 'Настройки', () => ui.open('settings')));
+    this.qdot = h('span.dot', { hidden: true });
+    this.miniBtn = h('button.mini', { click: () => ui.open('map'), 'aria-label': 'Карта города' });
+    this.jbtn = round('book', 'Журнал', () => ui.open('journal')); this.jbtn.append(this.qdot);
+    this.rail = h('div.rail', this.miniBtn, round('bag', 'Сумка', () => ui.open('bag')), this.jbtn, round('home', 'Дома', () => ui.open('houses')), this.crest = round('crest', 'Кабинет мэра', () => ui.openMayor(), 'round--crest'));
+    this.crest.hidden = true; this.cdot = h('span.dot', { hidden: true }); this.crest.append(this.cdot);
+    // vitals
+    this.vals = {}; this.vit = {};
+    this.vitBar = h('button.vit', { click: () => this.toggleVit(), 'aria-label': 'Самочувствие' });
+    for (const [k, name, c] of VITALS) { const r = ring(14, 32), el = h('span.vit__i', { style: { '--c': c }, title: name }, r, icon(k)); this.vit[k] = { el, r }; this.vitBar.append(el); r.set(1); }
+    // tracker
+    this.arrow = icon('arrow'); this.tText = h('span.track__txt'); this.tSub = h('span.track__sub');
+    this.track = h('button.track', { hidden: true, click: () => ui.open('journal') }, h('span.track__dial', this.arrow), h('span.grow', this.tText, this.tSub));
+    // actions
+    this.main = h('button.act.act--main', { click: () => H.onInteract?.(), 'aria-label': 'Действие' }, icon('hand'));
+    this.jump = h('button.act.act--jump', { click: () => (this.sitting ? H.onStand?.() : H.onJump?.()), 'aria-label': 'Прыжок' }, icon('jump'));
+    this.emo = h('button.act.act--emote', { click: () => this.toggleEmotes(), 'aria-label': 'Эмоции' }, icon('smile'));
+    this.acts = h('div.acts', this.main, this.jump, this.emo);
+    this.pIcon = icon('hand'); this.pLabel = h('span'); this.pHint = h('small'); this.prompt = h('button.prompt', { hidden: true, click: () => H.onInteract?.() }, this.pIcon, h('span', this.pLabel, this.pHint), ui.fine ? h('kbd', 'E') : null);
+    this.toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); this.off = h('div.offline', { hidden: true, role: 'alert' }, icon('offline'), 'Связь пропала, подключаемся');
+    this.el = h('div.hud', this.me, this.sky, this.corner, this.rail, this.vitBar, this.track, this._joystick(), this.acts, this.prompt);
+    ui.el.append(this.el, this.toasts, this.off);
+    document.addEventListener('pointerdown', (e) => {
+      if (this.card && !this.card.contains(e.target) && !this.vitBar.contains(e.target)) this.toggleVit(false);
+      if (this.emoBox && !this.emoBox.contains(e.target) && !this.emo.contains(e.target)) this.toggleEmotes(false);
+    }, true);
+  }
+
+  _joystick() {
+    const k = h('div.joy__k'), el = this.joy = h('div.joy', icon('up'), icon('up'), icon('up'), icon('up'), k), H = this.ui.h; let id = null, cx = 0, cy = 0, R = 40;
+    const send = (x, y) => H.onJoystick?.(x, y);
+    const move = (e) => {
+      const dx = e.clientX - cx, dy = e.clientY - cy, d = Math.hypot(dx, dy), m = Math.min(1, d / R), a = d ? 1 / d : 0;
+      k.style.transform = `translate(${(dx * a * m * R).toFixed(1)}px,${(dy * a * m * R).toFixed(1)}px)`;
+      el.classList.toggle('run', m > 0.92); send(dx * a * m, dy * a * m);
+    };
+    const end = (e) => { if (e.pointerId !== id) return; id = null; el.classList.remove('on', 'run'); k.style.transform = ''; send(0, 0); };
+    el.addEventListener('pointerdown', (e) => { if (id !== null) return; e.preventDefault(); id = e.pointerId; try { el.setPointerCapture(id); } catch { /* synthetic */ } const b = el.getBoundingClientRect(); cx = b.left + b.width / 2; cy = b.top + b.height / 2; R = b.width * 0.36; el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e); });
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
+    this.stopJoy = () => { if (id !== null) end({ pointerId: id }); };
+    return el;
+  }
+
+  setSelf(p) {
+    setText(this.name, nick(p)); const x = xpLevel(p); setText(this.lvl, x.level); this.xp.set(x.frac);
+    const L = this.ui.look; putFace(this.face, L, outfitOf(L, this.ui.season));
+    if (p.money != null) this.setMoney(p.money);
+  }
+  setMoney(n) { const t = fmt(n); if (this.cash._t !== undefined && this.cash._t !== t) { this.cashRow.classList.remove('bump'); void this.cashRow.offsetWidth; this.cashRow.classList.add('bump'); } setText(this.cash, t); }
+  setClock(c) { setText(this.clock, clockText(c)); if (c.season) { setText(this.season, SEASON[c.season] || c.season); } this._sky(c.hour); }
+  setWeather(w) { this.w = w?.kind || w || 'sunny'; this._sky(this.hour); }
+  _sky(hour) { this.hour = hour ?? 12; const night = this.hour < 6 || this.hour >= 21; setIcon(this.wIcon, night && (this.w === 'sunny' || !this.w) ? 'night' : this.w || 'sunny'); }
+  setPlace(n) { this.placePill.hidden = !n; setText(this.place, n || ''); }
+  setDay(d, total) { setText(this.day, `День ${d}/${total || 60}`); }
+
+  setVitals(v) {
+    this.vals = { ...this.vals, ...v };
+    for (const [k] of VITALS) { const n = this.vals[k]; if (n == null) continue; const q = this.vit[k]; q.r.set(n / 100); q.el.classList.toggle('crit', n <= 12); q.el.classList.toggle('low', n > 12 && n <= 30); }
+    if (this.card) this._card();
+  }
+  toggleVit(on = !this.card) { if (!on) { this.card?.remove(); this.card = null; return; } this.card = h('div.vitcard'); this._card(); this.el.append(this.card); }
+  _card() {
+    const v = this.vals, worst = VITALS.filter(([k]) => (v[k] ?? 100) <= 30).sort((a, b) => v[a[0]] - v[b[0]])[0];
+    clear(this.card, VITALS.map(([k, name, c]) => { const n = Math.round(v[k] ?? 100); return h('div.vitcard__r', { style: { '--c': n <= 12 ? '#ff5a50' : c } }, icon(k), h('span', name), bar(n / 100, n <= 12 ? '#ff5a50' : c), h('b', n)); }),
+      ((L) => (L.length ? h('div.chips', L.map((s) => h('span.chip', s))) : null))([...(v.status || []), v.canRun === false ? 'нет сил бежать' : null, v.speed < 0.97 ? `шаг медленнее на ${Math.round((1 - v.speed) * 100)}%` : null, v.reward < 0.97 ? `заработок меньше на ${Math.round((1 - v.reward) * 100)}%` : null].filter(Boolean)), h('p.vitcard__tip', worst ? worst[3] : 'Самочувствие хорошее'));
+  }
+
+  setTrack(t) {
+    this.t = t; this.track.hidden = !t; if (!t) return;
+    setText(this.tText, t.text); this.track.classList.toggle('done', Boolean(t.done)); setIcon(this.arrow, t.done ? 'check' : t.target ? 'arrow' : 'scroll'); if (!t.target || t.done) { this.arrow.style.transform = ''; setText(this.tSub, t.sub || ''); } else this.compass();
+  }
+  /** 5 Hz: arrow and distance only */
+  compass() {
+    const t = this.t, v = this.ui.view(); if (!t?.target || t.done || !v) return;
+    const dx = t.target.x - v.x, dz = t.target.z - v.z, d = Math.hypot(dx, dz), f = v.heading, fx = Math.sin(f), fz = Math.cos(f);
+    const a = Math.round(Math.atan2(-dx * fz + dz * fx, dx * fx + dz * fz) * 57.3);
+    if (this._a !== a) { this._a = a; this.arrow.style.transform = `rotate(${a}deg)`; }
+    setText(this.tSub, `${t.note ? t.note + ', ' : ''}${d < 3 ? 'вы на месте' : `${t.target.label && !t.note ? t.target.label + ', ' : ''}${distText(d)}`}`);
+  }
+
+  setPrompt(p) {
+    this.prompt.hidden = !p; this.main.classList.toggle('live', Boolean(p)); setIcon(this.main.firstChild, p?.icon || 'hand');
+    if (p) { setIcon(this.pIcon, p.icon); setText(this.pLabel, p.label || ''); setText(this.pHint, p.hint || ''); this.pHint.hidden = !p.hint; }
+  }
+  setSitting(b) { this.sitting = Boolean(b); setIcon(this.jump.firstChild, b ? 'stand' : 'jump'); this.jump.setAttribute('aria-label', b ? 'Встать' : 'Прыжок'); this.jump.classList.toggle('up', this.sitting); }
+
+  toggleEmotes(on = !this.emoBox) {
+    if (!on) { this.emoBox?.remove(); this.emoBox = null; return; }
+    this.emoBox = h('div.emotes', EMOTES.map(([id, label, ic]) => h('button', { click: () => { this.ui.send('emote', { emote: id }); this.toggleEmotes(false); } }, icon(ic), label)));
+    this.el.append(this.emoBox);
+  }
+
+  toast(text, kind = 'info') {
+    if (!text) return;
+    if (this.lastToast?.isConnected && this.lastToast._k === text) return;
+    const el = this.lastToast = h('div.toast', { cls: `toast--${kind}` }, icon({ success: 'check', warn: 'alert', warning: 'alert', danger: 'alert', error: 'alert', mail: 'mail', money: 'coin' }[kind] || 'info'), h('span', text)); el._k = text;
+    this.toasts.append(el); while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 2600 + Math.min(3200, text.length * 34));
+  }
+}

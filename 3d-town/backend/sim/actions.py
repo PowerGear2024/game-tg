@@ -1,0 +1,1659 @@
+"""Everything a player can do, validated on the server: distance, walls, access, ownership, cooldowns, rate limits.
+
+The transport calls: join / after_welcome / handle / disconnected / leave / tick, plus entities()/row()/full() for snapshots.
+Player ids are ints in sessions, 'p:<id>' as entity ids.
+
+Timed actions (`Act`) play an animation for some seconds, then run `done`. Walking away cancels them.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import re
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import database
+from auth import DEV_MODE
+from database import OUTFIT_KEYS, clean_text, sanitize_look, sanitize_outfit
+
+log = logging.getLogger("actions")
+
+REACH = 1.8
+REACH_Y = 1.3
+TALK_REACH = 2.8
+PLAYER_WALK, PLAYER_RUN = 3.0, 5.2
+SPEED_SLACK = 1.18            # network jitter + frame rounding
+BUDGET_MAX = 1.6              # seconds of running that may arrive in one burst after a network stall
+SETTLE = 0.6                  # after sitting down / standing up late `move` packets are ignored
+MOVE_ANIMS = {"idle", "walk", "fastwalk", "run", "jump", "umbrella_walk", "carry", "carry_walk"}
+EMOTES = {"wave": ("wave", 2.6, "happy"), "cheer": ("cheer", 2.8, "happy"), "dance": ("dance", 7.0, "happy"),
+          "heart": ("wave", 2.4, "love"), "laugh": ("laugh", 2.6, "laugh"), "hug": ("hug", 2.6, "love"),
+          "cry": ("talk", 2.6, "sad"), "angry": ("argue", 2.6, "angry"), "sit": ("rest", 6.0, "neutral"),
+          "interact": ("gesture", 2.0, "neutral")}
+SEASON_NAMES = ("spring", "summer", "autumn", "winter")
+
+# worldgen vocabulary -> what `use` does
+KIND = {
+    "lie": "bed", "sit": "sit", "bench": "sit", "log": "sit", "picnic": "sit", "cafe": "sit", "busstop": "sit", "swing": "swing", "chess": "chess",
+    "fridge": "fridge", "chest": "chest", "stove": "cook", "grill": "cook", "campfire": "campfire", "fireplace": "fire",
+    "sink": "drink", "well": "well", "shower": "shower", "toilet": "toilet", "washing": "laundry", "laundry": "laundry",
+    "tv": "tv", "computer": "computer", "wardrobe": "wardrobe", "light": "light",
+    "bookshelf": "read", "piano": "piano", "guitar": "music", "stage": "music", "easel": "paint", "telescope": "look", "scope": "look",
+    "statue": "look", "flowers": "smell", "sew": "sew", "treadmill": "train", "weights": "train",
+    "slide": "slide", "seesaw": "play", "sandbox": "play", "carousel": "play", "climber": "play", "trampoline": "play", "toys": "play",
+    "aquarium": "feed", "bird_cage": "feed", "pet_bowl": "feed", "vending": "vending", "fish": "fish", "pick": "gather", "wood": "gather", "coop": "gather",
+    "garden": "garden", "stall": "shop", "kiosk": "shop", "shop": "shop", "mail": "mail", "board": "board", "memorial": "memorial",
+    "work": "work", "field": "work", "site": "site",
+}
+RULES = [(re.compile(a), b) for a, b in (
+    (r"^bed|bunk|crib|sleep", "bed"), (r"sofa|chair|stool|bench|seat", "sit"), (r"oven|cook|bbq", "cook"), (r"bath", "shower"),
+    (r"dresser|mirror|vanity", "wardrobe"), (r"book|library|read", "read"), (r"clinic|doctor|reception|patient|exam", "treat"),
+    (r"berry|apple|mushroom|gather|herb", "gather"), (r"garden|plant|flower|crop|water", "garden"), (r"cash|counter|display|buy|sell", "shop"))]
+
+# action: (anim standing, anim sitting, seconds, prop)
+SIMPLE = {
+    "slide": ("slide", "slide", 3.0, None), "play": ("play", "swing", 6.0, None), "music": ("guitar", "guitar", 8.0, "guitar"),
+    "piano": ("type", "type", 8.0, None), "sew": ("repair", "repair", 8.0, None), "smell": ("examine", "examine", 2.0, None),
+    "read": ("read", "sit_read", 8.0, "book"), "paint": ("paint", "paint", 9.0, "brush"), "look": ("examine", "examine", 4.0, None),
+    "train": ("stretch", "stretch", 8.0, None), "dance": ("dance", "dance", 8.0, None), "memorial": ("examine", "examine", 3.0, None),
+    "toilet": ("rest", "sit", 5.0, None), "laundry": ("wash", "wash", 4.0, None), "feed": ("pet", "pet", 2.5, None),
+    "examine": ("examine", "examine", 2.0, None), "mail": ("examine", "examine", 1.8, None),
+}
+GATHER = [(r"wood|дров", "wood", 2, "saw"), (r"mushroom|гриб", "mushroom", 2, "pickup"), (r"herb|трав", "herbs", 2, "pickup"),
+          (r"coop|яйц", "egg", 2, "pickup"), (r"apple|яблок", "apple", 3, "pickup"), (r"", "berries", 3, "pickup")]
+GATHER_REGROW_H = 12.0
+GROW_H = 20.0                  # own garden bed: seeds -> vegetables, watered at least once
+FISH_SEC = (6.0, 13.0)
+
+
+def classify(it: Optional[dict]) -> str:
+    if not it:
+        return "examine"
+    kind, tags = it.get("kind") or "", it.get("tags") or ()
+    if "patient" in tags:
+        return "treat"
+    if kind == "sink" and "wash" in tags:
+        return "washface"
+    if kind == "fountain":
+        return "sit" if it["slots"][0]["pose"] == "sit" else "well"
+    if kind in KIND:
+        return KIND[kind]
+    if it.get("slots") and it["slots"][0]["pose"] == "sit":
+        return "sit"
+    for t, what in (("shop", "shop"), ("buy", "shop"), ("clinic", "treat"), ("work", "work")):
+        if t in tags:
+            return what
+    return next((what for rx, what in RULES if rx.search(kind)), "examine")
+
+
+class Bucket:
+    """Token bucket; `take()` False = too often."""
+    __slots__ = ("rate", "cap", "v", "t")
+
+    def __init__(self, rate: float, cap: float) -> None:
+        self.rate, self.cap, self.v, self.t = rate, cap, cap, time.monotonic()
+
+    def take(self, n: float = 1.0) -> bool:
+        now = time.monotonic()
+        self.v = min(self.cap, self.v + (now - self.t) * self.rate)
+        self.t = now
+        if self.v < n:
+            return False
+        self.v -= n
+        return True
+
+
+LIMITS = {"move": (18.0, 30.0), "chat": (0.8, 3.0), "dm": (1.2, 4.0), "emote": (0.7, 3.0), "update_avatar": (0.5, 3.0),
+          "knock": (0.4, 2.0), "light": (3.0, 6.0), "door": (3.0, 6.0), "family_invite": (0.3, 3.0), "family_create": (0.1, 2.0)}
+DEFAULT_LIMIT = (5.0, 12.0)
+
+
+class Act:
+    __slots__ = ("kind", "until", "done", "anim", "prop", "loop", "on_cancel")
+
+    def __init__(self, kind: str, until: float, anim: str, prop: Optional[str], done: Optional[Callable[[], None]],
+                 loop: bool, on_cancel: Optional[Callable[[], None]]) -> None:
+        self.kind, self.until, self.anim, self.prop, self.done, self.loop, self.on_cancel = kind, until, anim, prop, done, loop, on_cancel
+
+
+class Ctl:
+    """Per-player control state that is not part of the saved body."""
+
+    def __init__(self) -> None:
+        now = time.monotonic()
+        self.budget, self.budget_t = PLAYER_RUN * BUDGET_MAX, now
+        self.settle = 0.0
+        self.act: Optional[Act] = None
+        self.emote_until = 0.0
+        self.limits: Dict[str, Bucket] = {}
+        self.invites: Dict[int, float] = {}      # family id -> valid until
+        self.warned = 0.0
+        self.wrong = 0
+        self.last_use = 0.0
+        self.trespass = 0.0
+
+    def allow(self, kind: str) -> bool:
+        b = self.limits.get(kind)
+        if b is None:
+            b = self.limits[kind] = Bucket(*LIMITS.get(kind, DEFAULT_LIMIT))
+        return b.take()
+
+
+class Actions:
+    def __init__(self, server: Any) -> None:
+        self.server, self.sim, self.db = server, server.sim, server.db
+        s = self.sim
+        self.bus, self.physics, self.nav, self.slots, self.doors, self.objects = s.bus, s.physics, s.nav, s.slots, s.doors, s.objects
+        self.vitals, self.homes, self.campaign, self.economy = s.vitals, s.homes, s.campaign, s.economy
+        self.items: Dict[str, dict] = s.economy.items
+        database.HAIR_STYLES = set((server.residents or {}).get("hairStyles", ())) if isinstance(server.residents, dict) else set()
+        self.ctl: Dict[int, Ctl] = {}
+        self.offline_users: Dict[int, dict] = {}
+        self.buildings = {b["id"]: b for b in server.world.get("buildings", ())}
+        self.rooms = self.objects.rooms
+        self._room_center = self._index_rooms()
+        self._season = s.clock.season
+        self._mayors: Dict[int, bool] = {}
+        self.db.is_mayor = self.is_mayor
+        self._auto_t = 0.0
+        self._weather_t = 0.0
+        self.bus.on("died", self._on_died)
+        self.bus.on("worked", self._on_worked)
+        self.handlers: Dict[str, Callable[[Any, Ctl, Any, dict], None]] = {
+            "move": self.on_move, "use": self.on_use, "stand": self.on_stand, "door": self.on_door, "knock": self.on_knock,
+            "light": self.on_light, "talk": self.on_talk, "say": self.on_say, "buy": self.on_buy, "sell": self.on_sell,
+            "quest": self.on_quest, "ask": self.on_ask, "give": self.on_give, "drop": self.on_drop, "pickup": self.on_pickup,
+            "eat": self.on_eat, "chest": self.on_chest, "respawn": self.on_respawn, "invite_reply": self.on_invite_reply,
+            "outfit": self.on_outfit, "cook": self.on_cook, "work": self.on_work, "umbrella": self.on_umbrella,
+            "chat": self.on_chat, "dm": self.on_dm, "emote": self.on_emote, "update_avatar": self.on_update_avatar,
+            "family_create": self.on_family_create, "family_invite": self.on_family_invite, "family_respond": self.on_family_respond,
+            "family_leave": self.on_family_leave, "family_upgrade": self.on_family_upgrade, "dev": self.on_dev,
+            "apply": self.on_mayor, "mayor": self.on_mayor,
+        }
+        self.uses: Dict[str, Callable[[Any, Ctl, Any, dict, int], None]] = {
+            "bed": self.use_bed, "sit": self.use_seat, "chess": self.use_seat, "swing": self.use_seat, "computer": self.use_computer,
+            "treat": self.use_treat, "fridge": self.use_storage, "chest": self.use_storage, "cook": self.use_cook,
+            "coffee": self.use_coffee, "drink": self.use_water, "well": self.use_water, "washface": self.use_water,
+            "shower": self.use_water, "vending": self.use_vending, "campfire": self.use_campfire, "tv": self.use_toggle, "fire": self.use_toggle, "light": self.use_light,
+            "wardrobe": self.use_wardrobe, "fish": self.use_fish, "gather": self.use_gather, "garden": self.use_garden,
+            "shop": self.use_shop, "board": self.use_board, "work": self.use_work, "site": self.use_site,
+        }
+
+    # ------------------------------------------------------------------ helpers
+    def body(self, pid: Any) -> Any:
+        return self.sim.players.get(pid)
+
+    def _index_rooms(self) -> Dict[str, Tuple[float, float, float]]:
+        out = {}
+        for b in self.buildings.values():
+            for lv in b.get("levels", ()):
+                for r in lv.get("rooms", ()):
+                    x0, z0, x1, z1 = r["rects"][0]
+                    x, z, _ = self.physics.to_world(b["id"], (x0 + x1) / 2, (z0 + z1) / 2)
+                    out[r["id"]] = (x, lv["y"], z)
+        return out
+
+    def toast(self, pid: int, text: str, kind: str = "info") -> None:
+        if text:
+            self.server.send_to(pid, {"type": "toast", "text": text, "kind": kind})
+
+    def _entity_body(self, who: str) -> Any:
+        return self.sim.body_of(who)
+
+    def _anybody_near(self, x: float, y: float, z: float, r: float) -> bool:
+        return any(abs(b.y - y) < 1.6 and (b.x - x) ** 2 + (b.z - z) ** 2 <= r * r for b in self.sim.bodies_near(x, z))
+
+    def bodies_near(self, b: Any, r: float) -> List[Tuple[float, float, float, float]]:
+        """Lag: the client walks around the full radius, the server insists only on the core. Pets give way themselves."""
+        return [(o.x, o.y, o.z, 0.12 if hasattr(o, "anim") else o.r * 0.7) for o in self.sim.bodies_near(b.x, b.z)
+                if o is not b and getattr(o, "species", None) is None and abs(o.y - b.y) < 1.2 and (o.x - b.x) ** 2 + (o.z - b.z) ** 2 <= r * r]
+
+    def _set_pos(self, b: Any, x: float, y: float, z: float, rot: Optional[float] = None) -> None:
+        b.x, b.y, b.z = float(x), float(y), float(z)
+        if rot is not None:
+            b.rot = float(rot)
+        b.location = self._loc(b)
+
+    def _loc(self, b: Any) -> Any:
+        return self.physics.locate(b.x, b.y, b.z)
+
+    def correct(self, pid: int, b: Any) -> None:
+        self.server.send_to(pid, {"type": "correct", "pos": [round(b.x, 3), round(b.y, 3), round(b.z, 3)], "rot": round(b.rot, 3)})
+
+    def _dist(self, b: Any, x: float, z: float) -> float:
+        return math.hypot(b.x - x, b.z - z)
+
+    def _reach(self, b: Any, it: dict, slot: Optional[int]) -> bool:
+        """Close enough to the approach point or the slot, on the same storey, in the same building, no wall between."""
+        pts = [(it["x"], it["y"], it["z"])]
+        for i, s in enumerate(it["slots"]):
+            if slot is None or i == slot:
+                pts += [(s["ax"], s["ay"], s["az"]), (s["x"], s["ay"], s["z"])]
+        ok = [p for p in pts if self._dist(b, p[0], p[2]) <= REACH and abs(p[1] - b.y) <= REACH_Y]
+        if not ok:
+            return False
+        if self._indoors(it) and self.physics.locate(b.x, b.y, b.z)[0] != it["b"]:
+            return False
+        return any(self._dist(b, p[0], p[2]) < 0.5 or self.physics.line_clear(b.x, b.y + 1.25, b.z, p[0], p[1] + 1.25, p[2]) for p in ok)
+
+    def no_house(self, bid: Optional[str]) -> bool:
+        """An empty plot or a building site: nothing of the house in world.json exists there now."""
+        return bid in self.buildings and self.sim.mayor is not None and not self.sim.mayor.is_present(bid)
+
+    def is_mayor(self, pid: int) -> bool:
+        """By the id of the authenticated session only; nothing a client sends gets here."""
+        if pid not in self._mayors:
+            self._mayors[pid] = self.sim.mayor is not None and self.sim.mayor.is_mayor(pid)
+        return self._mayors[pid]
+
+    def guard_look(self, pid: int, look: dict) -> dict:
+        """The mayor's office strips exclusive things from everybody else and gives the mayor the preset once (§11.1)."""
+        fn = getattr(self.sim.mayor, "sanitize_look", None)
+        return fn(pid, look) if fn else look
+
+    def leave_site(self, pid: int) -> None:
+        """Any other action ends the help on a building site (walking away does it in mayor.tick)."""
+        m = self.sim.mayor
+        if m is not None and pid in m.work:
+            m._work_stop(pid)
+
+    def on_mayor(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        """`apply` and `mayor`: the office itself checks the role, the distance and every field."""
+        if self.sim.mayor is None:
+            return
+        if d["type"] == "apply" and d.get("kind") == "work":
+            if self.busy(ctl):
+                return
+            self.cancel(ctl, b)
+        self.sim.mayor.handle(s.pid, d)
+
+    def use_site(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        self.cancel(ctl, b)
+        self._emit_used(s.who, it, "site")          # mayor.py answers: application form on a plot, a shift on a building site
+
+    def _indoors(self, it: dict) -> bool:
+        """`b` is also set for things in the yard of a house; those are open to everybody."""
+        return bool(it["b"]) and it["b"] in self.buildings and self.physics.locate(it["x"], it["y"] + 0.05, it["z"])[0] == it["b"]
+
+    def _emit_used(self, who: str, it: dict, action: str) -> None:
+        self.bus.emit("interacted", who=who, id=it["id"], kind=it["kind"], action=action)
+
+    def busy(self, ctl: Ctl) -> bool:
+        return ctl.act is not None and not ctl.act.loop
+
+    def start(self, pid: int, ctl: Ctl, b: Any, kind: str, anim: str, sec: float, done: Optional[Callable[[], None]] = None,
+              prop: Optional[str] = None, loop: bool = False, label: str = "", on_cancel: Optional[Callable[[], None]] = None) -> None:
+        """loop=True: `done` runs once after `sec`, the animation goes on until the player moves."""
+        self.cancel(ctl, b)
+        ctl.act = Act(kind, time.monotonic() + sec, anim, prop, done, loop, on_cancel)
+        b.anim = anim
+        b.prop = prop
+        self.server.send_to(pid, {"type": "act", "anim": anim, "prop": prop, "sec": round(sec, 1), "loop": loop, "label": label})
+
+    def cancel(self, ctl: Ctl, b: Any) -> None:
+        a, ctl.act = ctl.act, None
+        if a is not None:
+            b.prop = None
+            if a.on_cancel:
+                a.on_cancel()
+
+    def rest_anim(self, b: Any) -> str:
+        if b.slot:
+            it = self.slots.interact(b.slot[0])
+            pose = it["slots"][b.slot[1]]["pose"] if it else "stand"
+            if pose == "lie":
+                return "sleep" if classify(it) == "bed" else "rest"
+            if pose == "sit":
+                return {"swing": "swing", "chess": "chess"}.get(classify(it), "sit")
+        return "idle"
+
+    # ------------------------------------------------------------------ session life
+    def _user_to_body(self, b: Any, user: dict) -> None:
+        b.name = user["nickname"]
+        b.look = user["avatar"]
+
+    def join(self, s: Any, resumed: bool) -> dict:
+        pid, user = s.pid, s.user
+        look = self.guard_look(pid, json.loads(json.dumps(user["avatar"])))
+        if look != user["avatar"]:
+            user = s.user = self.db.update_profile(pid, avatar=look) or user
+        b = self.body(pid)
+        if b is None:
+            b = self.new_body(pid, user)
+            resumed = False
+        self._user_to_body(b, user)
+        b.online = True
+        b.hidden = False
+        ctl = self.ctl.get(pid)
+        if ctl is None or not resumed:
+            ctl = self.ctl[pid] = Ctl()
+        ctl.budget, ctl.budget_t = PLAYER_RUN * BUDGET_MAX, time.monotonic()
+        self.homes.assign(pid, user["nickname"])
+        if not resumed:
+            self.vitals.join(pid)
+            self.homes.wake_at_home(pid)
+            b.slot = None
+            b.location = self._loc(b)
+            self._wear(b, b.outfitKey, silent=True)
+            ctl.emote_until = time.monotonic() + 2.0
+        self.campaign.join(pid)
+        q = getattr(self.sim, "quests", None)
+        ev = getattr(self.sim, "events", None)
+        me = self.public(pid)
+        me.update(money=self.economy.balance(f"p:{pid}"), rep=int(b.rep or 0), items=dict(self.economy.items_of(f"p:{pid}")))
+        return {"type": "welcome", "self": me, "entities": [], "clock": self.clock_msg(), "weather": self.weather_msg(),
+                "doors": self.doors.snapshot(), "objects": self.objects.snapshot(), "slots": self.slots.snapshot(),
+                "quests": self.quests_msg(pid) if q else {"active": [], "available": [], "done": 0},
+                "events": self.events_list(ev), "recentChat": self.db.get_recent_chat(40), "online": self.server.online(),
+                "vitals": self.vitals.payload(pid), "home": self.homes.payload(pid), "campaign": self.campaign.payload(pid),
+                **self.town_state(), "resumed": resumed, "devMode": DEV_MODE}
+
+    def town_state(self) -> dict:
+        m, h, out = self.sim.mayor, self.sim.holiday, {}
+        if m is not None:
+            out.update(buildingStates=m.building_msgs(), board=m.board_msg())
+        if h is not None:
+            out["holiday"] = h.payload()
+        return out
+
+    def after_welcome(self, s: Any) -> None:
+        if self.sim.mayor is not None:
+            for m in self.sim.mayor.login_messages(s.pid):
+                s.send(m)
+        st = self.vitals.ensure(s.pid)
+        if st["dead"] and st["summary"]:
+            s.send({"type": "death", "summary": st["summary"]})
+        if s.user.get("family"):
+            s.send({"type": "family_update", "family": s.user["family"]})
+
+    def new_body(self, pid: int, user: dict, saved: Optional[dict] = None) -> Any:
+        from .sim import PlayerBody
+        sp = self.server.world["spawn"]
+        b = PlayerBody(pid=pid, x=sp["x"], y=sp.get("y", 0.0), z=sp["z"], rot=sp.get("rotY", 0.0))
+        b.xp, b.level = int(user.get("xp", 0)), int(user.get("level", 1))
+        b.money, b.items = 60, {}
+        b.online, b.hidden, b.prop, b.outfitKey = False, False, None, None
+        b.anim, b.emo, b.carry, b.slot, b.rep = "idle", "neutral", None, None, 0
+        self._user_to_body(b, user)
+        if saved:
+            for k in ("x", "y", "z", "rot", "money", "rep"):
+                if isinstance(saved.get(k), (int, float)):
+                    setattr(b, k, saved[k])
+            b.items = {i: int(n) for i, n in (saved.get("items") or {}).items() if i in self.items and int(n) > 0}
+            b.carry = saved.get("carry")
+            b.outfitKey = saved.get("outfitKey")
+            b.xp, b.level = int(saved.get("xp", b.xp)), int(saved.get("level", b.level))
+        else:
+            inv = user.get("inventory") or {}          # v2 resources become v3 things
+            for old, new in (("wood", "wood"), ("stone", "brick"), ("fish", "fish_raw")):
+                if inv.get(old) and new in self.items:
+                    b.items[new] = int(inv[old])
+        self._wear(b, b.outfitKey, silent=True)
+        self.sim.players[pid] = b
+        return b
+
+    def players_state(self) -> Dict[int, dict]:
+        return {pid: {"x": round(b.x, 3), "y": round(b.y, 3), "z": round(b.z, 3), "rot": round(b.rot, 3), "money": int(b.money or 0),
+                      "xp": int(b.xp or 0), "level": int(b.level or 1), "rep": int(b.rep or 0), "items": dict(b.items or {}),
+                      "carry": b.carry, "outfitKey": getattr(b, "outfitKey", None)} for pid, b in self.sim.players.items()}
+
+    def restore(self, saved: Dict[int, dict], away_seconds: float, max_hours: float) -> None:
+        """After a restart: everybody who ever played sleeps at home again, then the town catches up."""
+        self.sim.players.clear()
+        for pid, st in saved.items():
+            user = self.db.get_user(pid)
+            if user:
+                self.new_body(pid, user, st)
+                if self.homes.home_of(pid):
+                    self.homes.go_home_offline(pid)
+        for pid, b in self.sim.players.items():
+            b.location = self._loc(b)
+        if away_seconds > 0:
+            hours = min(max_hours, away_seconds / self.sim.clock.hour_seconds)
+            self.catch_up(hours)
+
+    def catch_up(self, hours: float) -> None:
+        self.sim.advance(hours)
+
+    def disconnected(self, pid: int) -> None:
+        ctl, b = self.ctl.get(pid), self.body(pid)
+        if ctl and b is not None:
+            self.cancel(ctl, b)
+            self.economy.stop_work(pid)
+            b.anim = self.rest_anim(b)
+
+    def leave(self, pid: int) -> None:
+        """Grace period is over: the body goes home to sleep (§8)."""
+        b = self.body(pid)
+        if b is None:
+            return
+        b.online = False
+        self.ctl.pop(pid, None)
+        self._save_progress(pid, b)
+        self.vitals.leave(pid)
+        self._wear(b, "sleep")
+        self.homes.go_home_offline(pid)
+        b.location = self._loc(b)
+
+    def _save_progress(self, pid: int, b: Any) -> None:
+        try:
+            self.db.set_progress(pid, int(b.xp or 0), int(b.level or 1))
+        except Exception:
+            log.exception("progress of %s not saved", pid)
+
+    # ------------------------------------------------------------------ public data
+    def public(self, pid: int) -> dict:
+        s = self.server.sessions.get(pid)
+        user = s.user if s else self.offline_users.get(pid)
+        if user is None:
+            user = self.offline_users[pid] = self.db.get_user(pid) or {"nickname": "Житель", "username": "", "photoUrl": "", "avatar": sanitize_look(None)}
+        b = self.body(pid)
+        fam = user.get("family")
+        home = self.homes.home_of(pid)
+        out = {"mayor": True, "title": getattr(self.sim.mayor, "title", None) or "Мэр"} if self.is_mayor(pid) else {}
+        return {**out, "id": f"p:{pid}", "kind": "player", "telegramId": pid, "name": b.name, "nickname": b.name, "username": user["username"],
+                "photoUrl": user["photoUrl"], "avatar": b.look, "look": b.look, "outfit": b.outfit, "level": int(b.level or 1), "xp": int(b.xp or 0),
+                "family": {"id": fam["id"], "name": fam["name"]} if fam and not s else fam,
+                "pos": [round(b.x, 3), round(b.y, 3), round(b.z, 3)], "rot": round(b.rot, 3), "anim": b.anim, "emo": b.emo or "neutral",
+                "prop": b.prop, "online": bool(b.online), "homeId": home["building"] if home else None}
+
+    def profile(self, user: dict) -> dict:
+        pid = user["telegramId"]
+        b = self.body(pid)
+        home = self.homes.home_of(pid)
+        online = pid in self.server.sessions
+        return {"telegramId": pid, "mayor": self.is_mayor(pid), "nickname": user["nickname"], "username": user["username"], "photoUrl": user["photoUrl"], "avatar": user["avatar"],
+                "level": int(b.level) if b else user["level"], "xp": int(b.xp) if b else user["xp"], "rep": int(b.rep or 0) if b else 0,
+                "family": user.get("family"), "online": online, "roomId": (b.location[0] or "town") if b is not None and online and b.location else None,
+                "home": {"buildingId": home["building"], "address": self.buildings.get(home["building"], {}).get("address", "")} if home else None,
+                "campaignDay": self.campaign.day_of(pid) if b is not None else None}
+
+    def clock_msg(self) -> dict:
+        m = self.sim.clock.payload()
+        if self.server.speed != 1.0:
+            m["hourSeconds"] = round(m["hourSeconds"] / self.server.speed, 3)
+        return m
+
+    def weather_msg(self) -> dict:
+        return self.sim.weather.payload()
+
+    def quests_msg(self, pid: int) -> dict:
+        m = dict(self.sim.quests.log(pid))
+        m["type"] = "quests"
+        return m
+
+    def events_list(self, ev: Any) -> list:
+        return ev.list() if ev is not None else []
+
+    # ------------------------------------------------------------------ snapshots
+    def entities(self) -> List[dict]:
+        out = self.sim.entity_list()
+        have = {e["id"] for e in out}
+        for pid, b in self.sim.players.items():
+            if f"p:{pid}" not in have and not getattr(b, "hidden", False):
+                e = self.public(pid)
+                if b.carry == "umbrella" and not e["prop"]:
+                    e["prop"] = "umbrella"
+                e.update(flags=(2 if b.location and b.location[0] else 0) | (4 if b.carry == "umbrella" else 0), lookAt=None)
+                out.append(e)
+        return out
+
+    def full(self, e: dict) -> dict:
+        return e
+
+    def row(self, e: dict) -> Tuple[str, float, float]:
+        x, y, z = e["pos"]
+        row = [e["id"], round(x, 2), round(y, 2), round(z, 2), round(e["rot"], 2), e["anim"], e["emo"], e.get("flags", 0), e.get("prop"), e.get("lookAt")]
+        return json.dumps(row, ensure_ascii=False, separators=(",", ":")), x, z
+
+    # ------------------------------------------------------------------ tick
+    def tick(self, dt: float) -> None:
+        now = time.monotonic()
+        for pid, ctl in list(self.ctl.items()):
+            b = self.body(pid)
+            if b is None:
+                continue
+            a = ctl.act
+            if a is not None and a.done is not None and now >= a.until:
+                done, a.done = a.done, None
+                if not a.loop:
+                    ctl.act = None
+                    b.prop = None
+                    b.anim = self.rest_anim(b)
+                try:
+                    done()
+                except Exception:
+                    log.exception("action %s of %s failed", a.kind, pid)
+            elif a is not None and not a.loop and now >= a.until:
+                self.cancel(ctl, b)
+                b.anim = self.rest_anim(b)
+            if ctl.emote_until and now >= ctl.emote_until:
+                ctl.emote_until = 0.0
+                b.emo = "neutral"
+                if ctl.act is None and b.anim not in MOVE_ANIMS:
+                    b.anim = self.rest_anim(b)
+        self._auto_t += dt
+        if self._auto_t >= 1.0:
+            self._auto_t = 0.0
+            for pid, b in self.sim.players.items():
+                if b.carry == "umbrella" and self.economy.count(f"p:{pid}", "umbrella") < 1:
+                    b.carry = None                      # sold or given away while open
+            if self.sim.clock.season != self._season:
+                self._season = self.sim.clock.season
+                for b in self.sim.players.values():
+                    if b.online and b.anim != "sleep" and (b.outfitKey is None or b.outfitKey in SEASON_NAMES):
+                        self._wear(b, None)
+
+    # ------------------------------------------------------------------ dispatch
+    def handle_passive(self, s: Any, raw: str) -> None:
+        d = self._parse(raw)
+        if d and d.get("type") == "ping":
+            s.send({"type": "pong", "t": d.get("t", 0)})
+
+    @staticmethod
+    def _parse(raw: Any) -> Optional[dict]:
+        try:
+            d = json.loads(raw)
+        except (ValueError, TypeError, RecursionError):
+            return None
+        return d if isinstance(d, dict) and isinstance(d.get("type"), str) else None
+
+    def handle(self, s: Any, raw: str) -> None:
+        d = self._parse(raw)
+        if d is None:
+            return
+        kind = d["type"]
+        if kind == "ping":
+            t = d.get("t", 0)
+            s.send({"type": "pong", "t": t if isinstance(t, (int, float)) else 0})
+            return
+        fn = self.handlers.get(kind)
+        ctl, b = self.ctl.get(s.pid), self.body(s.pid)
+        if fn is None or ctl is None or b is None:
+            return
+        if not ctl.allow(kind):
+            now = time.monotonic()
+            if kind != "move" and now - ctl.warned > 2:
+                ctl.warned = now
+                self.toast(s.pid, "Не так быстро", "warn")
+            return
+        if self.vitals.ensure(s.pid)["dead"] and kind not in ("respawn", "chat", "dm", "ask", "dev", "family_leave", "family_respond"):
+            if kind != "move":
+                self.toast(s.pid, "Сначала начните новую жизнь", "warn")
+            return
+        fn(s, ctl, b, d)
+
+    # ------------------------------------------------------------------ movement
+    def max_speed(self, pid: int) -> float:
+        """Hungry, frozen, ill or exhausted people are slower; the client gets the same numbers in `vitals` (speed, canRun)."""
+        return (PLAYER_RUN if self.vitals.can_run(pid) else PLAYER_WALK) * self.vitals.speed_mult(pid)
+
+    def on_move(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        p = d.get("p")
+        if not isinstance(p, list) or len(p) != 3 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in p):
+            return
+        r = d.get("r", b.rot)
+        rot = math.remainder(float(r), 2 * math.pi) if isinstance(r, (int, float)) and math.isfinite(r) else b.rot
+        x, z = float(p[0]), float(p[2])
+        now = time.monotonic()
+        if now < ctl.settle:
+            return
+        dx, dz = x - b.x, z - b.z
+        dist = math.hypot(dx, dz)
+        if b.slot:
+            if dist < 0.35:
+                return
+            self.stand_up(s.pid, ctl, b)          # walking away always frees the seat (v2: stuck on the bench)
+            return
+        speed = self.max_speed(s.pid) * SPEED_SLACK
+        ctl.budget = min(speed * BUDGET_MAX, ctl.budget + (now - ctl.budget_t) * speed)
+        ctl.budget_t = now
+        anim = d.get("a")
+        anim = anim if anim in MOVE_ANIMS else "idle"
+        if dist < 0.004:
+            b.rot = rot
+            self._move_anim(ctl, b, "idle" if anim != "jump" else anim, False)
+            return
+        if dist > ctl.budget + 0.3:
+            ctl.wrong += 1
+            self.correct(s.pid, b)
+            return
+        near = self.bodies_near(b, dist + 1.5)
+        nx, ny, nz, _ = self.physics.move(b.x, b.y, b.z, dx, dz, bodies=near)
+        err = math.hypot(nx - x, nz - z)
+        if err > 0.02 and err < 0.4 and self._may_accept(b, ny, x, z):
+            nx, nz, err = x, z, 0.0
+            ny = self.physics.ground(x, z, ny)
+        inside = self.physics.locate(nx, ny, nz)
+        was = b.location[0] if b.location else None
+        if inside[0] and inside[0] != was and not self.doors.can_enter(s.who, inside[0]):
+            if now - ctl.trespass > 3:
+                ctl.trespass = now
+                self.toast(s.pid, self.homes.enter_refusal(s.who, inside[0]), "warn")
+            self.correct(s.pid, b)
+            return
+        moved = math.hypot(nx - b.x, nz - b.z)
+        ctl.budget -= moved                      # may go down to -0.3: the slack is a debt, not a gift with every packet
+        b.x, b.y, b.z, b.rot, b.location = nx, ny, nz, rot, inside
+        self._move_anim(ctl, b, anim if anim != "idle" or moved < 0.05 else "walk", moved > 0.03)
+        if err > 0.4:
+            ctl.wrong += 1
+            self.correct(s.pid, b)
+
+    def _may_accept(self, b: Any, y: float, x: float, z: float) -> bool:
+        """The client slid a little differently: fine, unless the point is inside something or behind a thin wall."""
+        g = self.physics.ground(x, z, y)
+        return g is not None and abs(g - y) < 0.45 and self.physics.can_stand(x, z, y, 0.22) \
+            and self.physics.line_clear(b.x, b.y + 0.5, b.z, x, g + 0.5, z)
+
+    def _move_anim(self, ctl: Ctl, b: Any, anim: str, moved: bool) -> None:
+        if moved and ctl.act is not None:
+            self.cancel(ctl, b)
+        if moved:
+            ctl.emote_until = 0.0
+            b.emo = "neutral" if b.emo in ("happy", "laugh", "love", "angry", "sad") else b.emo
+        if ctl.act is None and not ctl.emote_until:
+            if anim in ("walk", "fastwalk") and b.carry == "umbrella":
+                anim = "umbrella_walk"
+            elif b.carry and b.carry != "umbrella" and anim in ("idle", "walk", "fastwalk"):
+                anim = "carry" if anim == "idle" else "carry_walk"
+            b.anim = anim
+
+    # ------------------------------------------------------------------ slots
+    def take_slot(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> bool:
+        if not self.slots.take(it["id"], slot, s.who):
+            self.toast(s.pid, "Здесь уже занято")
+            return False
+        q = it["slots"][slot]
+        b.slot = (it["id"], slot)
+        self._set_pos(b, q["x"], q["y"], q["z"], q["rotY"])
+        ctl.settle = time.monotonic() + SETTLE
+        return True
+
+    def stand_up(self, pid: int, ctl: Ctl, b: Any) -> None:
+        """Always back to the approach point; if somebody or something is there, to the nearest free spot."""
+        self.cancel(ctl, b)
+        was_bed = b.slot and classify(self.slots.interact(b.slot[0])) == "bed"
+        rel = self.slots.release(f"p:{pid}")
+        b.slot = None
+        if rel is not None:
+            x, y, z = rel["pos"]
+            g = self.physics.ground(x, z, y + 0.2)
+            y = y if g is None else g
+            if not self.physics.can_stand(x, z, y):
+                free = self.nav.nearest_free(x, y, z)
+                if free:
+                    x, y, z = free[:3]
+            self._set_pos(b, x, y, z, rel["rot"])
+        b.anim, b.prop, b.emo = "idle", None, "neutral"
+        ctl.settle = time.monotonic() + SETTLE
+        ctl.budget = PLAYER_RUN * BUDGET_MAX
+        self.correct(pid, b)
+        if was_bed:
+            self._wear(b, b.outfitKey)
+
+    def _on_worked(self, who: str = "", final: bool = False, **_: Any) -> None:
+        """The economy closed the shift itself (tired, closing time): stop the work animation too."""
+        if not final or not str(who).startswith("p:"):
+            return
+        pid = int(who[2:])
+        ctl, b = self.ctl.get(pid), self.body(pid)
+        if ctl and b is not None and ctl.act and ctl.act.kind == "work":
+            ctl.act = None
+            b.anim, b.prop = self.rest_anim(b), None
+            self.server.send_to(pid, {"type": "act", "anim": b.anim, "prop": None, "sec": 0, "loop": False, "label": ""})
+
+    def on_stand(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        self.economy.stop_work(s.pid)
+        self.leave_site(s.pid)
+        if b.slot:
+            self.stand_up(s.pid, ctl, b)
+        elif ctl.act:
+            self.cancel(ctl, b)
+            b.anim = "idle"
+            self.server.send_to(s.pid, {"type": "act", "anim": "idle", "prop": None, "sec": 0, "loop": False, "label": ""})
+
+    # ------------------------------------------------------------------ use
+    def on_use(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        iid = d.get("id")
+        if not isinstance(iid, str):
+            return
+        if iid.startswith("a:"):
+            return self.use_pet(s, ctl, b, iid)
+        if iid.startswith("q:"):
+            return self.use_quest(s, ctl, b, iid)
+        it = self.slots.interact(iid)
+        if it is None:
+            return self.toast(s.pid, "Здесь ничего нет")
+        if self.no_house(it["b"]):
+            return self.toast(s.pid, "Здесь сейчас нет дома", "warn")
+        slot = d.get("slot")
+        slot = slot if isinstance(slot, int) and not isinstance(slot, bool) and 0 <= slot < len(it["slots"]) else None
+        if b.slot and b.slot[0] == iid and slot in (None, b.slot[1]):
+            return self.use_again(s, ctl, b, it)
+        if self.busy(ctl):
+            return
+        if not self._reach(b, it, slot):
+            return self.toast(s.pid, "Подойдите ближе", "warn")
+        if it["kind"] != "site":
+            self.leave_site(s.pid)
+        if self._indoors(it) and not self.doors.can_enter(s.who, it["b"]):
+            return self.toast(s.pid, self.homes.enter_refusal(s.who, it["b"]), "warn")
+        ok, why = self.homes.may_use(s.who, it)
+        if not ok:
+            return self.toast(s.pid, why, "warn")
+        if slot is None or self.slots.holder(iid, slot) not in (None, s.who):
+            free = self.slots.free(iid)
+            if not free:
+                return self.toast(s.pid, "Здесь уже занято")
+            slot = min(free, key=lambda i: self._dist(b, it["slots"][i]["ax"], it["slots"][i]["az"]))
+        if b.slot:
+            self.stand_up(s.pid, ctl, b)
+        broken = next((r for r in (it.get("ref"), iid) if r and self.objects.get(r).get("broken")), None)
+        if broken:
+            return self.use_repair(s, ctl, b, it, broken)
+        what = classify(it)
+        fn = self.uses.get(what)
+        if fn:
+            fn(s, ctl, b, it, slot)
+        else:
+            self.use_simple(s, ctl, b, it, slot, what)
+
+    def use_again(self, s: Any, ctl: Ctl, b: Any, it: dict) -> None:
+        """`use` on the thing the player already occupies: toggle it, or do nothing for plain seats."""
+        what = classify(it)
+        if what in ("tv", "computer"):
+            self._toggle(s.who, it)
+
+    def use_seat(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if not self.take_slot(s, ctl, b, it, slot):
+            return
+        b.anim = self.rest_anim(b)
+        self._emit_used(s.who, it, {"chess": "play", "swing": "swing"}.get(classify(it), "sit"))
+
+    def use_bed(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        # a bed without the `own` tag (or with a forgotten one) is still nobody else's bed
+        building = it["b"]
+        if not building or not self.homes.lives_in(s.who, building):
+            return self.toast(s.pid, self.homes.may_use(s.who, {**it, "tags": ["own"]})[1] or "Спать можно только в своём доме", "warn")
+        if not self.take_slot(s, ctl, b, it, slot):
+            return
+        b.anim, b.emo = "sleep", "sleepy"
+        self._wear(b, "sleep", keep=True)
+        self._emit_used(s.who, it, "sleep")
+
+    def use_simple(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int, what: str) -> None:
+        stand, sit, sec, prop = SIMPLE.get(what, SIMPLE["examine"])
+        pose = it["slots"][slot]["pose"]
+        if pose != "stand" or it.get("slots") and what in ("toilet", "slide", "play"):
+            if not self.take_slot(s, ctl, b, it, slot):
+                return
+        else:
+            b.rot = it["rotY"]
+        long = what in ("music", "piano", "sew", "read", "paint", "dance", "look", "train")
+        seated = b.slot is not None and not long
+
+        def done() -> None:
+            self._emit_used(s.who, it, what)
+            if what == "feed":
+                self.objects.set(it.get("ref") or it["id"], filled=round(self.sim.clock.abs_hours, 2))
+            elif what == "laundry":
+                self.objects.set(it.get("ref") or it["id"], on=not self.objects.get(it.get("ref") or it["id"]).get("on", False))
+            elif what == "memorial":
+                self.toast(s.pid, self._memorial_text())
+            elif what == "mail":
+                self._mail(s, it)
+            if seated and b.slot:
+                self.stand_up(s.pid, ctl, b)
+        self.start(s.pid, ctl, b, what, sit if pose == "sit" else stand, sec, done, prop, loop=long, label=it.get("label") or "")
+
+    def _memorial_text(self) -> str:
+        stones = self.vitals.memorial
+        return f"{stones[-1]['name']}: {stones[-1]['epitaph']}" if stones else "Здесь тихо. Пока ни одного камня"
+
+    def _mail(self, s: Any, it: dict) -> None:
+        unread = sum(c["unread"] for c in self.db.get_dm_conversations(s.pid))
+        self.toast(s.pid, f"Непрочитанных писем: {unread}" if unread else "Новых писем нет")
+
+    def _toggle(self, who: str, it: dict, key: str = "on") -> bool:
+        oid = it.get("ref") or it["id"]
+        on = not self.objects.get(oid).get(key, False)
+        self.objects.set(oid, **{key: on})
+        if oid != it["id"]:
+            self.objects.set(it["id"], **{key: on})
+        self._emit_used(who, it, "on" if on else "off")
+        return on
+
+    def use_toggle(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it["slots"][slot]["pose"] == "sit":
+            if not self.take_slot(s, ctl, b, it, slot):
+                return
+            b.anim = "sit"
+            if self.objects.get(it.get("ref") or it["id"]).get("on"):
+                return
+        self._toggle(s.who, it)
+
+    def use_computer(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if self.economy.station(it["id"]) and self.economy.station(it["id"])["building"] != "pub_inn":
+            return self.use_work(s, ctl, b, it, slot)
+        if it["slots"][slot]["pose"] == "sit" and not self.take_slot(s, ctl, b, it, slot):
+            return
+        on = self._toggle(s.who, it)
+        if on and b.slot:
+            self.start(s.pid, ctl, b, "computer", "type", 8.0, lambda: self._emit_used(s.who, it, "computer"), loop=True, label=it.get("label") or "")
+
+    def use_light(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        room = it.get("ref") if it.get("ref") in self.rooms else self.physics.locate(it["x"], it["y"], it["z"])[2]
+        if room:
+            self.objects.set_light(room, not self.objects.light(room))
+            self._emit_used(s.who, it, "light")
+
+    def use_water(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        what = classify(it)
+        source = {"drink": "sink", "well": "well", "washface": "wash", "shower": "bathtub" if "bath" in it["id"] else "shower"}[what]
+        sec, anim = {"shower": (7.0, "wash"), "washface": (2.5, "wash")}.get(what, (2.0, "drink"))
+        if what in ("drink", "well") and self.vitals.ensure(s.pid)["thirst"] >= 97:
+            return self.toast(s.pid, "Пить пока не хочется")
+        if what == "shower":
+            if not self.take_slot(s, ctl, b, it, slot):
+                return
+            self.objects.set(it.get("ref") or it["id"], on=True)
+        else:
+            b.rot = it["rotY"]
+
+        def stop() -> None:
+            if what == "shower":
+                self.objects.set(it.get("ref") or it["id"], on=False)
+
+        def done() -> None:
+            stop()
+            r = self.vitals.use_object(s.pid, source)
+            self.toast(s.pid, r["text"], "good" if r["ok"] else "info")
+            self._emit_used(s.who, it, "drink" if what in ("drink", "well") else "wash")
+            if b.slot:
+                self.stand_up(s.pid, ctl, b)
+        self.start(s.pid, ctl, b, what, anim, sec, done, "cup" if anim == "drink" else None, label=it.get("label") or "", on_cancel=stop)
+
+    def use_wardrobe(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if not it["b"] or not self.homes.lives_in(s.who, it["b"]):
+            return self.toast(s.pid, "Переодеться можно только у себя дома", "warn")
+        s.send({"type": "wardrobe", "id": it["id"], "outfits": list(b.look["outfits"]), "current": b.outfitKey or self.sim.clock.season})
+        self._emit_used(s.who, it, "wardrobe")
+
+    def use_storage(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if not it["b"] or not self.homes.lives_in(s.who, it["b"]):
+            return self.toast(s.pid, "Свои вещи ждут вас дома", "warn")
+        self._emit_used(s.who, it, "open")
+        self.send_chest(s, "fridge" if classify(it) == "fridge" else "chest")
+
+    def send_chest(self, s: Any, at: str = "chest") -> None:
+        h = self.homes.assign(s.pid)
+        s.send({"type": "chest", "at": at, "money": h["chest"]["money"], "items": dict(h["chest"]["items"])})
+
+    def use_board(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it.get("ref") == "board_hall" and self.sim.mayor is not None:
+            self.sim.mayor.open_board(s.pid)
+            return self._emit_used(s.who, it, "read")
+        s.send({**self.quests_msg(s.pid), "open": True, "news": self.sim.events.board()})
+        self._emit_used(s.who, it, "read")
+
+    def use_treat(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it["b"] != "pub_clinic":
+            if self.economy.station(it["id"]):
+                return self.use_work(s, ctl, b, it, slot)
+            return self.use_simple(s, ctl, b, it, slot, "examine")
+        if it["slots"][slot]["pose"] in ("lie", "sit") and not self.take_slot(s, ctl, b, it, slot):
+            return
+
+        def done() -> None:
+            r = self.vitals.clinic(s.pid)
+            self.toast(s.pid, r["text"], "good" if r["ok"] else "info")
+            self._emit_used(s.who, it, "treat")
+            if b.slot:
+                self.stand_up(s.pid, ctl, b)
+        self.start(s.pid, ctl, b, "treat", "rest" if b.slot else "talk", 4.0, done, label="Лечение")
+
+    # -- cooking, water, garden, gathering
+    def use_cook(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it["b"] and it["b"].startswith("pub_"):
+            return self.use_work(s, ctl, b, it, slot)
+        if self._indoors(it) and not self.homes.lives_in(s.who, it["b"]):
+            return self.toast(s.pid, "Готовить можно на своей кухне или у костра", "warn")
+        station = "oven" if "oven" in it["id"] else "stove"
+        s.send({"type": "cook", "id": it["id"], "station": station, "recipes": self._recipes(s.who, it)})
+
+    def _recipes(self, who: str, it: dict) -> list:
+        return [{"id": r["id"], "name": r["name"], "icon": r["icon"], "minutes": r["minutes"], "qty": r["qty"], "can": r["can"], "locked": r["locked"],
+                 "ingredients": [{"id": i, "name": self.items[i]["name"], "icon": self.items[i]["icon"], "need": n, "have": self.economy.count(who, i)}
+                                 for i, n in r["ingredients"].items()]} for r in self.economy.cookable(who)]
+
+    def on_cook(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        it = self.slots.interact(d.get("id")) if isinstance(d.get("id"), str) else None
+        if it is None or self.no_house(it["b"]) or classify(it) not in ("cook", "campfire") or self.busy(ctl):
+            return
+        if not self._reach(b, it, None):
+            return self.toast(s.pid, "Подойдите к плите", "warn")
+        if self._indoors(it) and not self.homes.lives_in(s.who, it["b"]):
+            return self.toast(s.pid, "Готовить можно на своей кухне или у костра", "warn")
+        rec = next((r for r in self.economy.cookable(s.who) if r["id"] == d.get("recipe")), None)
+        if rec is None:
+            return self.toast(s.pid, "Неизвестный рецепт", "warn")
+        if not rec["can"]:
+            return self.toast(s.pid, "Вы ещё не знаете этот рецепт" if rec["locked"] else
+                              "Не хватает: " + ", ".join(self.items[i]["name"] for i in rec["missing"]).lower(), "warn")
+        if not self.slots.take(it["id"], 0, s.who):
+            return self.toast(s.pid, "Плита занята")
+        oid = it.get("ref") or it["id"]
+        self.objects.set(oid, on=True)
+        b.rot = it["rotY"]
+        sec = max(4.0, min(20.0, rec["minutes"] / 60 * self.sim.clock.hour_seconds))
+
+        def stop() -> None:
+            self.objects.set(oid, on=False)
+            if self.slots.holder(it["id"], 0) == s.who:
+                self.slots._drop(s.who)          # no `unslot`: the cook never left the approach point
+
+        def done() -> None:
+            stop()
+            r = self.economy.cook(s.who, rec["id"], it["id"])
+            self.toast(s.pid, f"Готово: {rec['name']} × {rec['qty']}" if r else r["error"], "good" if r else "warn")
+            self._emit_used(s.who, it, "cook")
+        self.start(s.pid, ctl, b, "cook", "cook", sec, done, label=f"Готовим: {rec['name']}", on_cancel=stop)
+
+    def use_coffee(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it["b"] and it["b"].startswith("pub_"):
+            return self.use_shop(s, ctl, b, it, slot) if it["b"] in self.economy.shops else self.use_simple(s, ctl, b, it, slot, "examine")
+        if it["b"] and not self.homes.lives_in(s.who, it["b"]):
+            return self.toast(s.pid, "Это кухня хозяев", "warn")
+
+        def done() -> None:
+            self.vitals.apply(s.pid, {"energy": 8, "warmth": 8, "thirst": 12})
+            self.bus.emit("drank", who=s.who, item="coffee", source="coffee")
+            self.toast(s.pid, "Чашка домашнего кофе бодрит", "good")
+            self._emit_used(s.who, it, "drink")
+        self.start(s.pid, ctl, b, "coffee", "drink", 4.0, done, "cup", label="Кофе")
+
+    def use_garden(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it["b"] and it["b"].startswith("house_") and self.homes.lives_in(s.who, it["b"]):
+            return self.own_bed(s, ctl, b, it)
+        if self.economy.station(it["id"]) and "work" in it["tags"]:
+            return self.use_work(s, ctl, b, it, slot)
+        oid = it["id"]
+        now = self.sim.clock.abs_hours
+        if now - self.objects.get(oid).get("watered", -99) < 4:
+            return self.toast(s.pid, "Земля ещё влажная, поливать рано")
+
+        def done() -> None:
+            self.objects.set(oid, watered=round(self.sim.clock.abs_hours, 2))
+            self.economy.reward(s.who, xp=3)
+            self.bus.emit("watered", who=s.who, id=oid, building=it["b"])
+            self._emit_used(s.who, it, "water")
+            self.toast(s.pid, "Растения политы (+3 XP)", "good")
+        self.start(s.pid, ctl, b, "water", "water", 4.0, done, "wateringcan", label="Поливаем")
+
+    def own_bed(self, s: Any, ctl: Ctl, b: Any, it: dict) -> None:
+        """Garden bed at home: seeds -> watering -> vegetables."""
+        oid, now = it["id"], self.sim.clock.abs_hours
+        st = self.objects.get(oid)
+        b.rot = it["rotY"]
+        if not st.get("planted"):
+            if self.economy.count(s.who, "seeds") < 1:
+                return self.toast(s.pid, "Грядка пуста. Нужны семена: их продаёт лавка фермера")
+
+            def plant() -> None:
+                if self.economy.take(s.who, "seeds", 1, "посадка"):
+                    crop = ("carrot", "tomato", "potato", "cabbage", "beet")[int(now) % 5]
+                    self.objects.set(oid, planted=crop, at=round(self.sim.clock.abs_hours, 2), watered=-99.0)
+                    self._emit_used(s.who, it, "plant")
+                    self.toast(s.pid, "Посажено! Теперь полейте грядку", "good")
+            return self.start(s.pid, ctl, b, "plant", "dig", 4.0, plant, label="Сажаем")
+        if st.get("watered", -99) < st["at"]:
+            def water() -> None:
+                t = round(self.sim.clock.abs_hours, 2)
+                self.objects.set(oid, watered=t, at=t)
+                self.bus.emit("watered", who=s.who, id=oid, building=it["b"])
+                self._emit_used(s.who, it, "water")
+                self.toast(s.pid, f"Полито. Урожай поспеет через {GROW_H:.0f} ч", "good")
+            return self.start(s.pid, ctl, b, "water", "water", 4.0, water, "wateringcan", label="Поливаем")
+        left = st["at"] + GROW_H - now
+        if left > 0:
+            return self.toast(s.pid, f"Ещё зреет: около {math.ceil(left)} ч")
+
+        def harvest() -> None:
+            crop = st["planted"]
+            self.objects.set(oid, planted=None, at=0)
+            self.economy.give(s.who, crop, 4, "урожай")
+            self.economy.reward(s.who, xp=10)
+            self.bus.emit("gathered", who=s.who, item=crop, qty=4)
+            self._emit_used(s.who, it, "harvest")
+            self.toast(s.pid, f"Урожай: {self.items[crop]['name']} × 4 (+10 XP)", "good")
+        self.start(s.pid, ctl, b, "harvest", "pickup", 4.0, harvest, "basket", label="Собираем урожай")
+
+    def use_gather(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        now, oid = self.sim.clock.abs_hours, it["id"]
+        if self.objects.get(oid).get("until", -1) > now:
+            return self.toast(s.pid, "Здесь уже всё собрано, загляните позже")
+        text = f"{it['kind']} {it['id']} {it.get('ref') or ''}"
+        _, item, n, anim = next((g for g in GATHER if re.search(g[0], text)), GATHER[-1])
+        if item in ("berries", "mushroom", "apple", "herbs") and self.sim.clock.season == "winter":
+            return self.toast(s.pid, "Зимой здесь ничего не растёт")
+
+        def done() -> None:
+            if self.objects.get(oid).get("until", -1) > self.sim.clock.abs_hours:
+                return self.toast(s.pid, "Кто-то успел раньше")
+            self.objects.set(oid, until=round(self.sim.clock.abs_hours + GATHER_REGROW_H, 2))
+            self.economy.give(s.who, item, n, "сбор")
+            self.economy.reward(s.who, xp=4)
+            self.bus.emit("gathered", who=s.who, item=item, qty=n, id=oid)
+            self._emit_used(s.who, it, "gather")
+            self.toast(s.pid, f"{self.items[item]['name']} × {n} (+4 XP)", "good")
+        self.start(s.pid, ctl, b, "gather", anim, 4.0, done, label="Собираем")
+
+    def use_fish(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if self.economy.count(s.who, "rod") < 1:
+            return self.toast(s.pid, "Нужна удочка. Её продают в магазине и у фермера")
+        rng = self.sim.rng
+        if not self.take_slot(s, ctl, b, it, slot):
+            return
+
+        def bite() -> None:
+            good = rng.random() < (0.8 if 5 <= self.sim.clock.hour < 10 or 17 <= self.sim.clock.hour < 21 else 0.6)
+            if good:
+                self.economy.give(s.who, "fish_raw", 1, "рыбалка")
+                self.economy.reward(s.who, xp=6)
+                self.bus.emit("gathered", who=s.who, item="fish_raw", qty=1, id=it["id"])
+            self._emit_used(s.who, it, "fish")
+            self.toast(s.pid, "Поймали рыбу! (+6 XP)" if good else "Сорвалась…", "good" if good else "info")
+            if ctl.act and ctl.act.kind == "fish":          # keeps fishing until the player stands up
+                ctl.act.until, ctl.act.done = time.monotonic() + rng.uniform(*FISH_SEC), bite
+        self.start(s.pid, ctl, b, "fish", "fish", rng.uniform(*FISH_SEC), bite, "rod", loop=True, label="Рыбалка")
+
+    def use_repair(self, s: Any, ctl: Ctl, b: Any, it: dict, oid: str) -> None:
+        b.rot = it["rotY"]
+
+        def done() -> None:
+            if not self.objects.get(oid).get("broken"):
+                return
+            kind = (self.sim.events.broken.get(oid) or {}).get("kind") or it["kind"]
+            if not self.sim.events.repair(oid, s.who):
+                self.objects.set(oid, broken=False, repaired=True)
+            self.economy.reward(s.who, xp=8, rep=1)
+            self.bus.emit("repaired", who=s.who, id=oid, kind=kind, building=it["b"])
+            self._emit_used(s.who, it, "repair")
+            self.toast(s.pid, "Починено! (+8 XP)", "good")
+        self.start(s.pid, ctl, b, "repair", "repair", 6.0, done, "wrench", label="Чиним")
+
+    def use_quest(self, s: Any, ctl: Ctl, b: Any, oid: str) -> None:
+        if self.busy(ctl):
+            return
+        if b.slot:
+            self.stand_up(s.pid, ctl, b)
+        self.cancel(ctl, b)
+        r = self.sim.quests.use(s.pid, oid)
+        if not r:
+            return self.toast(s.pid, (r or {}).get("error") or "Здесь ничего нет", "warn")
+        s.send({"type": "act", "anim": r["anim"], "prop": None, "sec": r["sec"], "loop": False, "label": r["text"]})
+
+    def use_vending(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        price = 8
+
+        def done() -> None:
+            if self.economy.transfer(s.who, "treasury", price, "автомат"):
+                self.economy.give(s.who, "lemonade", 1, "автомат")
+                self.toast(s.pid, f"Лимонад · {price} монет", "good")
+                self._emit_used(s.who, it, "buy")
+        if self.economy.balance(s.who) < price:
+            return self.toast(s.pid, f"Лимонад стоит {price} монет", "warn")
+        self.start(s.pid, ctl, b, "vending", "examine", 1.5, done, label="Автомат")
+
+    def use_campfire(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if not self.objects.get(it.get("ref") or it["id"]).get("on"):
+            self._toggle(s.who, it)
+            return self.toast(s.pid, "Костёр горит: можно греться и готовить", "good")
+        self.use_cook(s, ctl, b, it, slot)
+
+    def use_pet(self, s: Any, ctl: Ctl, b: Any, pet_id: str) -> None:
+        pet = self._entity_body(pet_id)
+        if pet is None or self.busy(ctl) or b.slot:
+            return
+        if self._dist(b, pet.x, pet.z) > TALK_REACH or abs(pet.y - b.y) > REACH_Y:
+            return self.toast(s.pid, "Подойдите ближе", "warn")
+        b.rot = math.atan2(pet.x - b.x, pet.z - b.z)
+
+        def done() -> None:
+            self.sim.pets.petted(pet.id, s.who)
+            self.vitals.apply(s.pid, {"energy": 1})
+            self.bus.emit("interacted", who=s.who, id=pet_id, kind="pet", action="pet")
+        self.start(s.pid, ctl, b, "pet", "pet", 2.5, done, label=f"Гладим: {pet.name}")
+
+    # -- shops and work
+    def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        shop = it["b"] if it["b"] in self.economy.shops else {"stall": "market", "kiosk": "pub_shop"}.get(it["kind"])
+        job = self.economy.station(it["id"])
+        if shop is None:
+            return self.use_work(s, ctl, b, it, slot) if job else self.use_simple(s, ctl, b, it, slot, "examine")
+        if not self.economy.is_open(shop) and shop == "market":
+            return self.toast(s.pid, "Прилавок пуст. Ярмарка бывает по особым дням")
+        m = self.economy.shop_view(shop)
+        m["job"] = {"id": it["id"], "title": job["title"], "wage": job["wage"]} if job else None
+        s.send(m)
+        self._emit_used(s.who, it, "shop")
+
+    def on_work(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        it = self.slots.interact(d.get("id")) if isinstance(d.get("id"), str) else None
+        if it and not self.busy(ctl) and not self.no_house(it["b"]):
+            if not self._reach(b, it, None):
+                return self.toast(s.pid, "Подойдите ближе к рабочему месту", "warn")
+            self.use_work(s, ctl, b, it, 0)
+
+    def use_work(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if self.sim.mayor is not None and (it["id"] == "pub_hall/reception_desk_1" or it["id"] == "pub_hall/mayor_desk" and self.is_mayor(s.pid)):
+            self.sim.mayor.open_board(s.pid)         # the desk where applications are taken
+            return self._emit_used(s.who, it, "read")
+        if not self.economy.station(it["id"]):
+            return self.use_simple(s, ctl, b, it, slot, "examine")
+        r = self.economy.start_work(s.pid, it["id"])
+        if not r:
+            return self.toast(s.pid, r["error"], "warn")
+        if it["slots"][slot]["pose"] == "sit":
+            self.take_slot(s, ctl, b, it, slot)
+        else:
+            b.rot = it["rotY"]
+        self.toast(s.pid, f"Смена началась: {r['title'].lower()}, {r['wage']} монет в час. Отойдите, чтобы закончить", "good")
+        self._emit_used(s.who, it, "work")
+        prop = {"water": "wateringcan", "sweep": "broom", "hammer": "hammer", "repair": "wrench", "carry": "box", "examine": "clipboard"}.get(r["anim"])
+        self.start(s.pid, ctl, b, "work", r["anim"], 1.0, None, prop, loop=True, label=r["title"], on_cancel=lambda: self.economy.stop_work(s.pid))
+
+    def _near_shop(self, b: Any, shop: str) -> bool:
+        if b.location and b.location[0] == shop:
+            return True
+        kind = {"market": "stall", "pub_shop": "kiosk"}.get(shop)
+        return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.items.values() if i["kind"] == kind)
+
+    def on_buy(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        self._trade(s, b, d, self.economy.buy)
+
+    def on_sell(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        self._trade(s, b, d, self.economy.sell)
+
+    def _trade(self, s: Any, b: Any, d: dict, fn: Callable[..., Any]) -> None:
+        shop, item, qty = d.get("shop"), d.get("item"), d.get("qty", 1)
+        if not isinstance(shop, str) or shop not in self.economy.shops or not isinstance(item, str) or item not in self.items:
+            return self.toast(s.pid, "Здесь такого не продают", "warn")
+        if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= 99:
+            return self.toast(s.pid, "Неверное количество", "warn")
+        if not self._near_shop(b, shop):
+            return self.toast(s.pid, "Подойдите к прилавку", "warn")
+        r = fn(s.who, shop, item, qty)
+        if not r:
+            return self.toast(s.pid, r["error"], "warn")
+        name = self.items[item]["name"]
+        self.toast(s.pid, f"{'Куплено' if fn == self.economy.buy else 'Продано'}: {name}{f' × {qty}' if qty > 1 else ''} · {r['price']} монет", "good")
+        s.send(self.economy.shop_view(shop))
+
+    # -- eating, chest, outfit
+    def on_eat(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        item = d.get("item")
+        if not isinstance(item, str) or self.economy.count(s.who, item) < 1:
+            return self.toast(s.pid, "Этого у вас нет", "warn")
+        if self.busy(ctl):
+            return
+        if not self.vitals.effect_of(item) and not self.items[item].get("medicine"):
+            return self.toast(s.pid, "Это нельзя съесть", "warn")
+        drink = self.vitals.is_drink(item)
+
+        def done() -> None:
+            # Paid for first: whoever sees the new vitals (client, bus handlers) already sees the item gone.
+            if not self.economy.take(s.who, item, 1, "еда"):
+                return
+            r = self.vitals.eat(s.pid, item)
+            if not r["ok"]:
+                self.economy.give(s.who, item, 1, "еда")
+            s.send(self.economy.inventory_msg(s.who))      # goes out before the queued `vitals`
+            self.toast(s.pid, r["text"], "good" if r["ok"] else "info")
+        anim = "drink" if drink else "sit_eat" if b.slot and self.rest_anim(b) == "sit" else "eat"
+        self.start(s.pid, ctl, b, "eat", anim, 2.6, done, "cup" if drink else "plate", label=self.items[item]["name"])
+
+    def _at_storage(self, s: Any, b: Any) -> Optional[str]:
+        home = self.homes.home_of(s.pid)
+        if not home or not b.location or b.location[0] != home["building"]:
+            return None
+        for i in self.slots.items.values():
+            if i["b"] == home["building"] and classify(i) in ("chest", "fridge") and self._dist(b, i["x"], i["z"]) <= REACH + 0.6 and abs(i["y"] - b.y) < REACH_Y:
+                return classify(i)
+        return None
+
+    def on_chest(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        at = self._at_storage(s, b)
+        if at is None:
+            return self.toast(s.pid, "Подойдите к своему сундуку или холодильнику", "warn")
+        money, item, qty = d.get("money", 0), d.get("item"), d.get("qty", 1)
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (money or 0, qty)) or item is not None and item not in self.items:
+            return
+        r = self.homes.chest(s.pid, d.get("action"), money or 0, item, qty)
+        if not r["ok"]:
+            return self.toast(s.pid, r["text"], "warn")
+        s.send(self.economy.inventory_msg(s.who))
+        self.send_chest(s, at)
+
+    def _wear(self, b: Any, key: Optional[str], silent: bool = False, keep: bool = False) -> None:
+        """key None = by season. keep=True: temporary change, the chosen outfit is remembered."""
+        look = b.look or {}
+        outfits = look.get("outfits") or {}
+        if not keep and key != "sleep":
+            b.outfitKey = key if key in outfits else None
+        use = key or b.outfitKey or self.sim.clock.season
+        o = outfits.get(use) or outfits.get("spring")
+        if o != getattr(b, "outfit", None):
+            b.outfit = o
+            if not silent:
+                self.bus.push("all", {"type": "outfit", "id": f"p:{b.pid}", "outfit": o})
+
+    def on_outfit(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        o = d.get("outfit")
+        home = self.homes.home_of(s.pid)
+        if not home or not b.location or b.location[0] != home["building"]:
+            return self.toast(s.pid, "Переодеться можно только у себя дома", "warn")
+        if isinstance(o, str) and (o == "auto" or o in b.look["outfits"]):
+            self._wear(b, None if o == "auto" else o)
+        elif isinstance(o, dict):
+            key = o.get("key") if o.get("key") in OUTFIT_KEYS else self.sim.clock.season
+            look = sanitize_look({"outfits": {key: o}}, b.look, s.pid, self.is_mayor(s.pid))
+            user = self.db.update_profile(s.pid, avatar=self.guard_look(s.pid, look))
+            if user:
+                s.user = user
+                b.look = user["avatar"]
+                b.outfit = None
+                self._wear(b, key if key not in SEASON_NAMES else None)
+        else:
+            return
+        self.bus.emit("interacted", who=s.who, id=home["building"] + "/wardrobe", kind="wardrobe", action="wear")
+
+    def on_umbrella(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        """Opens or folds it ({on} optional). An open one is `carry`: vitals keeps its owner dry, others see prop + flag bit2."""
+        on = d["on"] if isinstance(d.get("on"), bool) else b.carry != "umbrella"
+        if not on:
+            b.carry = None if b.carry == "umbrella" else b.carry
+            return
+        if self.economy.count(s.who, "umbrella") < 1:
+            return self.toast(s.pid, "У вас нет зонта. Его продают в магазине")
+        if b.carry and b.carry != "umbrella":
+            return self.toast(s.pid, "Руки заняты")
+        b.carry = "umbrella"
+
+    # -- doors, light
+    def on_door(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        did = d.get("id")
+        door = self.doors.doors.get(did) if isinstance(did, str) else None
+        if door is None or self.no_house(door["building"]):
+            return
+        if self._dist(b, door["x"], door["z"]) > REACH + 0.2 or abs(door["y"] - b.y) > REACH_Y:
+            return self.toast(s.pid, "Подойдите к двери", "warn")
+        if self.doors.state(did)["target"]:
+            if not self._anybody_near(door["x"], door["y"], door["z"], 0.55):
+                self.doors.close(did)
+            return
+        if not self.doors.open(did, s.who):
+            self.toast(s.pid, self.homes.enter_refusal(s.who, door["building"]) or "Закрыто", "warn")
+
+    def on_knock(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        bid = d.get("buildingId")
+        building = self.buildings.get(bid) if isinstance(bid, str) else None
+        if building is None or self.no_house(bid):
+            return
+        doors = [x for x in self.doors.doors.values() if x["building"] == bid and x["kind"] in ("entry", "back")]
+        if not any(self._dist(b, x["x"], x["z"]) <= REACH + 0.7 for x in doors):
+            return self.toast(s.pid, "Подойдите к двери", "warn")
+        if self.busy(ctl) or b.slot:
+            return
+        self.bus.emit("door_knock", who=s.who, building=bid)
+
+        def done() -> None:
+            r = self.homes.knock(s.who, bid)
+            self.toast(s.pid, r["text"], {"open": "good", "own": "good", "public": "good", "refused": "warn"}.get(r["result"], "info"))
+        self.start(s.pid, ctl, b, "knock", "knock", 1.6, done, label="Стучим")
+
+    def on_invite_reply(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        guest = d.get("from")
+        if isinstance(guest, (str, int)):
+            self.toast(s.pid, self.homes.invite_reply(s.pid, guest, bool(d.get("accept")))["text"])
+
+    def on_light(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        room = d.get("roomId")
+        if not isinstance(room, str) or room not in self.rooms or self.no_house(self.rooms[room]):
+            return
+        here = self.physics.locate(b.x, b.y, b.z)
+        near = any(i.get("ref") == room and classify(i) == "light" and self._reach(b, i, None) for i in self.slots.items.values() if i["b"] == self.rooms[room])
+        if here[2] != room and not near:
+            return self.toast(s.pid, "Выключатель в другой комнате", "warn")
+        on = not self.objects.light(room)
+        if on and not self.sim.events.powered(self.rooms[room]):
+            return self.toast(s.pid, "В доме нет электричества", "warn")
+        self.objects.set_light(room, on)
+        self.bus.emit("interacted", who=s.who, id=room, kind="light", action="on" if on else "off")
+
+    # -- people
+    def _npc_arg(self, b: Any, v: Any) -> Any:
+        n = self._entity_body("n:" + v.removeprefix("n:")) if isinstance(v, str) else None
+        if n is None or self._dist(b, n.x, n.z) > TALK_REACH or abs(n.y - b.y) > REACH_Y:
+            return None
+        return n if self.physics.line_clear(b.x, b.y + 1.25, b.z, n.x, n.y + 1.25, n.z) else None
+
+    def on_talk(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        n = self._npc_arg(b, d.get("npc"))
+        if n is None:
+            return self.toast(s.pid, "Подойдите ближе", "warn")
+        if n.anim == "sleep":
+            return self.toast(s.pid, f"{n.name} спит. Приходите утром")
+        self._dialog(s, b, n, None)
+
+    def on_say(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        n = self._npc_arg(b, d.get("npc"))
+        if n is None:
+            return s.send({"type": "dialog_end", "npc": d.get("npc") if isinstance(d.get("npc"), str) else None})
+        if isinstance(d.get("option"), str) and len(d["option"]) <= 120:
+            self._dialog(s, b, n, d["option"])
+
+    def _dialog(self, s: Any, b: Any, n: Any, option: Optional[str]) -> None:
+        if not b.slot:
+            b.rot = math.atan2(n.x - b.x, n.z - b.z)
+        r = self.sim.player_talk(s.pid, n.id, option)
+        if not r:
+            return s.send({"type": "dialog_end", "npc": n.id})
+        if r.get("shop") and r["shop"] in self.economy.shops:
+            s.send(self.economy.shop_view(r["shop"]))
+        s.send({"npc": n.id, **r, "type": r.get("type") or "dialog"})
+
+    def on_ask(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        what, i = d.get("what"), d.get("id")
+        if not isinstance(i, str):
+            return
+        if what == "house":
+            card = self.homes.card(i, s.who)
+            if card:
+                s.send(card)
+        elif what == "card":
+            card = self.sim.npc_card(i.removeprefix("n:"), s.pid)
+            if card:
+                s.send({**card, "type": "card"})
+        elif what == "cook":
+            s.send({"type": "cook", "id": None, "station": None, "recipes": self._recipes(s.who, {})})
+
+    def on_give(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        n, item = self._npc_arg(b, d.get("npc")), d.get("item")
+        if n is None:
+            return self.toast(s.pid, "Подойдите ближе", "warn")
+        if not isinstance(item, str) or self.economy.count(s.who, item) < 1:
+            return self.toast(s.pid, "Этого у вас нет", "warn")
+        info = self.items[item]
+        reply = self.sim.quests.on_give(s.pid, n.id, item)
+        if reply:
+            b.rot = math.atan2(n.x - b.x, n.z - b.z)
+            return self.sim.npc_say(n.id, reply, 4)
+        if info["kind"] == "quest":
+            return self.toast(s.pid, "Это поручение, а не подарок. Поговорите с адресатом")
+        if n.anim == "sleep":
+            return self.toast(s.pid, f"{n.name} спит")
+        r = self.sim.player_gift(s.pid, n.id, item)
+        if r:
+            s.send({"npc": n.id, **r, "type": "dialog"})
+
+    def on_quest(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        action, qid = d.get("action"), d.get("id")
+        if action not in ("accept", "drop") or not isinstance(qid, str):
+            return
+        q = self.sim.quests
+        r = q.accept(s.pid, qid) if action == "accept" else q.drop(s.pid, qid)
+        if isinstance(r, dict) and not r.get("ok", True):
+            self.toast(s.pid, r.get("error") or r.get("text") or "Не получилось", "warn")
+        s.send(self.quests_msg(s.pid))
+
+    def on_drop(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        """Without an id: put down what is in the hands. With an item id: throw one away."""
+        if not d.get("id") and not d.get("item"):
+            if not self.sim.quests.put_down(s.pid):
+                b.carry = None
+            return
+        item = d.get("id") or d.get("item")
+        if isinstance(item, str) and self.items.get(item, {}).get("kind") not in (None, "quest"):
+            if self.economy.take(s.who, item, 1, "выброшено"):
+                self.toast(s.pid, f"Выброшено: {self.items[item]['name']}")
+
+    def on_pickup(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        if isinstance(d.get("id"), str):
+            self.on_use(s, ctl, b, d)
+
+    # ------------------------------------------------------------------ life and death
+    def _on_died(self, ev: dict) -> None:
+        try:
+            pid = int(str(ev["who"]).removeprefix("p:"))
+        except (ValueError, KeyError):
+            return
+        ctl, b = self.ctl.get(pid), self.body(pid)
+        if ctl and b is not None:
+            self.cancel(ctl, b)
+        self.economy.stop_work(pid)
+        self.slots.release(f"p:{pid}")
+        if b is not None:
+            b.slot = None
+
+    def on_respawn(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        if self.vitals.respawn(s.pid) is None:
+            return
+        b.slot = None
+        b.location = self._loc(b)
+        ctl.budget = PLAYER_RUN * BUDGET_MAX
+        ctl.emote_until = time.monotonic() + 2.0
+        self._wear(b, None)
+        self.correct(s.pid, b)
+        s.send(self.economy.inventory_msg(s.who))
+        s.send(self.campaign.payload(s.pid))
+        s.send({"type": "respawned", "pos": [b.x, b.y, b.z], "rot": b.rot})
+
+    # ------------------------------------------------------------------ chat, profile, family (v2 features)
+    def on_chat(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        text = clean_text(d.get("text"), 280)
+        if not text:
+            return
+        m = self.db.save_chat_message("town", s.pid, b.name, text)
+        self.server.broadcast({"type": "chat_message", "message": m})
+        self.bus.push(("near", b.x, b.z, 30.0), {"type": "bubble", "id": s.who, "text": text[:120], "sec": round(min(8.0, 2.5 + len(text) * 0.06), 1)})
+        if b.anim in ("idle", "sit"):
+            b.anim = "talk" if b.anim == "idle" else "sit_talk"
+            ctl.emote_until = time.monotonic() + 2.5
+
+    def on_dm(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        to, text = d.get("recipientId"), clean_text(d.get("text"), 500)
+        if isinstance(to, str) and to.lstrip("-").isdigit():
+            to = int(to)
+        if not isinstance(to, int) or isinstance(to, bool) or to == s.pid or not text or abs(to) > 2 ** 62:
+            return
+        if not self.db.get_user(to):
+            return self.toast(s.pid, "Пользователь не найден", "warn")
+        m = self.db.save_dm(s.pid, to, text)
+        m.update(senderName=b.name, senderAvatar=b.look)
+        for pid in (s.pid, to):
+            self.server.send_to(pid, {"type": "dm_message", "message": m})
+
+    def on_emote(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        e = d.get("emote")
+        if e not in EMOTES or self.busy(ctl):
+            return
+        anim, sec, emo = EMOTES[e]
+        seated = b.slot is not None
+        if not seated:
+            self.cancel(ctl, b)
+            b.anim = anim
+        b.emo = emo
+        ctl.emote_until = time.monotonic() + sec
+        self.bus.push(("near", b.x, b.z, 70.0), {"type": "player_emote", "playerId": s.pid, "id": s.who, "emote": e, "anim": anim, "sec": sec})
+
+    def on_update_avatar(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        look = d.get("look") if isinstance(d.get("look"), dict) else d.get("avatar")
+        user = self.db.update_profile(s.pid, nickname=d.get("nickname"), avatar=self.guard_look(s.pid, look) if isinstance(look, dict) else None)
+        if not user:
+            return
+        s.user = user
+        self._user_to_body(b, user)
+        self.homes.assign(s.pid, user["nickname"])
+        b.outfit = None
+        self._wear(b, b.outfitKey, silent=True)
+        self.server.broadcast({"type": "player_updated", "player": self.public(s.pid)})
+
+    def _family_changed(self, fam: Optional[dict], text: str = "", skip: Optional[int] = None) -> None:
+        for m in (fam or {}).get("members", ()):
+            o = self.server.sessions.get(m["telegramId"])
+            if o:
+                o.user["family"] = fam
+                if o.pid != skip:
+                    o.send({"type": "family_update", "family": fam, "toast": text} if text else {"type": "family_update", "family": fam})
+
+    def on_family_create(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        if s.user.get("family"):
+            return self.toast(s.pid, "Вы уже состоите в семье")
+        home = self.homes.assign(s.pid)["building"]
+        fam = self.db.create_family(s.pid, clean_text(d.get("name"), 28) or f"Семья {b.name}"[:28], home)
+        s.user["family"] = fam
+        s.send({"type": "family_update", "family": fam, "toast": f"Создана семья «{fam['name']}»!"})
+        self.server.broadcast({"type": "player_updated", "player": self.public(s.pid)}, exclude=s.pid)
+
+    def on_family_invite(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        fam = s.user.get("family")
+        if not fam:
+            return self.toast(s.pid, "Сначала создайте семью")
+        try:
+            target = self.server.sessions.get(int(str(d.get("targetId")).removeprefix("p:")))
+        except ValueError:
+            return
+        if not target or target is s:
+            return self.toast(s.pid, "Игрок не в сети")
+        if target.user.get("family"):
+            return self.toast(s.pid, "Игрок уже состоит в другой семье")
+        self.ctl[target.pid].invites[fam["id"]] = time.monotonic() + 300
+        target.send({"type": "family_invite_received", "familyId": fam["id"], "familyName": fam["name"], "fromId": s.pid, "fromName": b.name})
+        self.toast(s.pid, f"Приглашение отправлено: {target.user['nickname']}")
+
+    def on_family_respond(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        fid = d.get("familyId")
+        if not isinstance(fid, int) or ctl.invites.pop(fid, 0) < time.monotonic():
+            return self.toast(s.pid, "Приглашение устарело")
+        if not d.get("accept") or s.user.get("family"):
+            return
+        fam = self.db.join_family(s.pid, fid)
+        if not fam:
+            return
+        s.user["family"] = fam
+        try:
+            if self.homes.home_of(fam["ownerId"]):
+                self.homes.share(s.pid, fam["ownerId"])
+        except Exception:
+            log.exception("moving in with the family failed")
+        self._family_changed(fam, f"{b.name} теперь в семье!")
+        self.server.broadcast({"type": "player_updated", "player": self.public(s.pid)}, exclude=s.pid)
+
+    def on_family_leave(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        fam = s.user.get("family")
+        if not fam:
+            return
+        self.db.leave_family(s.pid)
+        s.user["family"] = None
+        self.homes.unshare(s.pid)
+        s.send({"type": "family_update", "family": None, "toast": "Вы покинули семью"})
+        self._family_changed(self.db.get_family(fam["id"]))
+
+    def on_family_upgrade(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        fam = s.user.get("family")
+        if not fam:
+            return self.toast(s.pid, "Сначала создайте семью")
+        need = {"wood": 4 * fam["level"], "brick": 3 * fam["level"]}
+        if any(self.economy.count(s.who, i) < n for i, n in need.items()):
+            return self.toast(s.pid, "Нужно: " + ", ".join(f"{self.items[i]['name'].lower()} × {n}" for i, n in need.items()), "warn")
+        for i, n in need.items():
+            self.economy.take(s.who, i, n, "семейный очаг")
+        fam = self.db.upgrade_family(fam["id"])
+        self.economy.reward(s.who, xp=25)
+        self.homes.repair(self.homes.assign(s.pid)["building"], 10)
+        self._family_changed(fam, f"Семейный очаг улучшен до уровня {fam['level']}!")
+
+    # ------------------------------------------------------------------ dev
+    def on_dev(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        if not DEV_MODE:
+            return
+        cmd, sim = d.get("cmd"), self.sim
+        if cmd == "time":
+            if isinstance(d.get("hours"), (int, float)):
+                self.catch_up(min(240.0, max(0.0, float(d["hours"]))))
+            else:
+                self.catch_up((float(d.get("hour", 12)) - sim.clock.hour) % 24)
+        elif cmd == "speed":
+            self.server.speed = max(0.0, min(60.0, float(d.get("x", d.get("value", 1)))))
+        elif cmd == "weather":
+            sim.weather.set(str(d.get("kind") or d.get("value")))
+        elif cmd == "season":
+            sim.clock.set_season(str(d.get("season") or d.get("value")))
+        elif cmd == "tp":
+            self._dev_tp(s, ctl, b, d)
+        elif cmd == "money":
+            self.economy.transfer("world", s.who, int(d.get("n", 100)), "dev")
+        elif cmd == "item":
+            self.economy.give(s.who, str(d.get("id")), int(d.get("n", 1)), "dev")
+        elif cmd == "vitals":
+            st = self.vitals.ensure(s.pid)
+            for k in ("hunger", "thirst", "energy", "hygiene", "warmth", "health"):
+                if isinstance(d.get(k), (int, float)):
+                    st[k] = max(0.0, min(100.0, float(d[k])))
+            self.vitals.send(s.pid)
+        elif cmd == "quest":
+            qid = sim.quests.force(str(d.get("id")), s.pid)
+            self.toast(s.pid, f"quest: {qid}")
+            s.send(self.quests_msg(s.pid))
+        elif cmd == "event":
+            sim.events.start(str(d.get("id") or d.get("kind")))
+        elif cmd == "break":
+            sim.events.break_thing(str(d.get("kind")), d.get("id"))
+        elif cmd == "object" and isinstance(d.get("id"), str) and isinstance(d.get("state"), dict):
+            self.objects.set(d["id"], **{str(k): v for k, v in d["state"].items()})
+        elif cmd == "state":
+            s.send({"type": "dev_state", "pos": [b.x, b.y, b.z], "rot": b.rot, "anim": b.anim, "slot": b.slot, "location": b.location, "money": b.money,
+                    "items": b.items, "vitals": self.vitals.payload(s.pid), "tick": self.server.stats, "parts": self.server.last_parts,
+                    "clock": self.clock_msg(), "home": self.homes.home_of(s.pid)})
+            return
+        self.server.broadcast(self.clock_msg())
+        self.server.broadcast(self.weather_msg())
+
+    def _dev_tp(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        target = d.get("id")
+        rot = b.rot
+        if isinstance(target, str):
+            it, e = self.slots.interact(target), self._entity_body(target) if ":" in target else None
+            poi = next((p for p in self.server.world.get("pois", ()) if p["id"] == target), None)
+            door = next((x for x in self.doors.doors.values() if x["building"] == target and x["kind"] == "entry"), None)
+            if it:
+                x, y, z, rot = it["x"], it["y"], it["z"], it["rotY"]
+            elif e is not None:
+                x, y, z = e.x + 0.9, e.y, e.z
+            elif door:
+                x, y, z = door["x"] + math.sin(door["rotY"]) * 1.0, door["y"], door["z"] + math.cos(door["rotY"]) * 1.0
+            elif poi:
+                x, y, z = poi["x"], 0.0, poi["z"]
+            else:
+                return self.toast(s.pid, "tp: цель не найдена", "warn")
+        else:
+            try:
+                x, y, z = float(d["x"]), float(d.get("y", 0)), float(d["z"])
+            except (KeyError, TypeError, ValueError):
+                return
+        if b.slot:
+            self.stand_up(s.pid, ctl, b)
+        if not self.physics.can_stand(x, z, y + 0.3):
+            free = self.nav.nearest_free(x, y, z)
+            if not free:
+                return self.toast(s.pid, "tp: места нет", "warn")
+            x, y, z = free[:3]
+        g = self.physics.ground(x, z, y + 0.3)
+        self._set_pos(b, x, y if g is None else g, z, rot)
+        self.cancel(ctl, b)
+        b.anim = "idle"
+        self.correct(s.pid, b)

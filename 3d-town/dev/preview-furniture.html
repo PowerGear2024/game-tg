@@ -1,0 +1,44 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Мебель — превью</title>
+<style>body{margin:0;overflow:hidden;background:#d8cbb6;font:13px system-ui}#l{position:fixed;inset:0;pointer-events:none}#l span{position:absolute;transform:translate(-50%,0);background:#0008;color:#fff;border-radius:5px;padding:1px 6px;white-space:nowrap;font-size:11px}#l .bad{background:#c22}#i{position:fixed;left:8px;top:6px;background:#0009;color:#fff;padding:4px 9px;border-radius:6px;white-space:pre}</style>
+<div id="l"></div><div id="i"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+/* ?page=N catalogue grid (12 per page) · ?kind=sofa all variants of a kind · ?kinds=a,b,c · &on=1 states on · &night=1 · &yaw=&pitch=&dist=
+   ?room=house_07&level=0 furnished level from /dev/sample-buildings.json or /shared/world.json · &env=1 image based light · &q=low */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { G } from '/js/lib/shared.js';
+import { Furniture } from '/js/furniture/index.js';
+const P = new URLSearchParams(location.search), num = (k, d) => (P.has(k) ? +P.get(k) : d), night = num('night', 0);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); r.setPixelRatio(1); r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; document.body.append(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(night ? '#241c1c' : '#d9ccb8'); const cam = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, .05, 200);
+if (num('env', 0)) s.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), .04).texture;
+s.add(new THREE.HemisphereLight('#fff4e4', '#a8866a', night ? .35 : num('env', 0) ? .7 : 1.5)); const sun = new THREE.DirectionalLight('#ffe8c8', night ? .15 : 2.6); s.add(sun, sun.target); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = .02;
+const catalog = await (await fetch('/shared/catalog.json')).json(); G.night.value = night;
+const lights = { registerLight(o) { const l = new THREE.PointLight(o.color, o.intensity, o.range, 1.6); l.position.copy(o.pos); l.userData = o; s.add(l); return { remove: () => s.remove(l), light: l }; } };
+const f = new Furniture({ THREE, scene: s, camera: cam, renderer: r, catalog, quality: P.get('q') || 'high', env: { lights } }); window.F = f; f.setClock({ hour: num('hour', 10.17) });
+const labels = [], L = document.getElementById('l'), info = document.getElementById('i');
+const label = (t, x, y, z, bad) => { const e = document.createElement('span'); e.textContent = t; if (bad) e.className = 'bad'; L.append(e); labels.push([e, new THREE.Vector3(x, y, z)]); };
+let b, c = new THREE.Vector3(), R = 3; const kinds = Object.keys(catalog.furniture), on = num('on', 0);
+function floor(w, d, col = '#b98a5c') { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: col, roughness: .8 })); m.receiveShadow = true; s.add(m); }
+if (P.has('room')) {
+  let bs; for (const u of ['/dev/sample-buildings.json', '/shared/world.json']) { try { const j = await (await fetch(u)).json(); bs = (j.buildings || j).filter?.((q) => q.furniture?.length) || bs; if (bs?.some((q) => q.id === P.get('room'))) break; } catch {} }
+  const src = bs.find((q) => q.id === P.get('room')) || bs[0], lv = num('level', 0); b = { ...src, x: 0, z: 0, rotY: 0 }; const y = b.levels.find((q) => q.level === lv).y; let t = performance.now(); const o = f.buildRoomSet(b, lv); const t1 = performance.now() - t; f.disposeSet(o); t = performance.now(); const set = f.buildRoomSet(b, lv), t2 = performance.now() - t; s.add(set); window.SET = set;
+  const lev = b.levels.find((q) => q.level === lv); for (const rm of lev.rooms) for (const q of rm.rects) { const m = new THREE.Mesh(new THREE.BoxGeometry(q[2] - q[0], .05, q[3] - q[1]), new THREE.MeshStandardMaterial({ color: rm.floorColor || '#b98a5c', roughness: .8 })); m.position.set((q[0] + q[2]) / 2, y - .025, (q[1] + q[3]) / 2); m.receiveShadow = true; s.add(m); }
+  for (const w of lev.walls) { const len = Math.hypot(w.bx - w.ax, w.bz - w.az), m = new THREE.Mesh(new THREE.BoxGeometry(len, num('wall', .25), w.th || .12), new THREE.MeshStandardMaterial({ color: '#efe2cc' })); m.position.set((w.ax + w.bx) / 2, y + num('wall', .25) / 2, (w.az + w.bz) / 2); m.rotation.y = -Math.atan2(w.bz - w.az, w.bx - w.ax); s.add(m); }
+  if (on) for (const rm of lev.rooms) f.setLight(rm.id, true); if (on) for (const q of b.furniture) f.setObject(q.id, { on: 1 }); c.set(num('cx', 0), y + .5, num('cz', 0)); R = num('dist', Math.max(b.w, b.d) * 1.5); info.textContent = `${b.id} L${lv}: ${JSON.stringify(set.userData.stats)} items ${b.furniture.filter((q) => q.level === lv).length}  cold ${t1.toFixed(1)} ms, warm ${t2.toFixed(1)} ms`;
+} else {
+  let list, cols; if (P.has('kind')) { const n = num('n', 4); list = Array.from({ length: n }, (_, i) => [P.get('kind'), i + num('from', 0)]); cols = Math.min(n, num('cols', n)); } else if (P.has('kinds')) { list = P.get('kinds').split(',').map((k) => { const [a, v] = k.split(':'); return [a, +(v || 0)]; }); cols = num('cols', Math.ceil(Math.sqrt(list.length * 1.6))); } else { const n = num('per', 12), p = num('page', 0); list = kinds.slice(p * n, p * n + n).map((k) => [k, num('v', 0)]); cols = 4; }
+  const S = list.map(([k]) => catalog.furniture[k]), cw = Math.max(...S.map((q) => Math.max(q.w, q.d * .7))) + num('gap', .35), rows = Math.ceil(list.length / cols), cd = Math.max(...S.map((q) => q.d)) + Math.max(...S.map((q) => q.h)) * (P.has('kind') ? .4 : .55) + .3;
+  const furn = list.map(([k, v], i) => ({ id: 'x/' + i, kind: k, variant: v, room: 'x/r', level: 0, x: (i % cols - (cols - 1) / 2) * cw, y: num('y', 0), z: (Math.floor(i / cols) - (rows - 1) / 2) * cd, rotY: num('rot', P.has('noturn') ? 0 : -.5), color: P.get('c') ? '#' + P.get('c') : undefined, color2: P.get('c2') ? '#' + P.get('c2') : undefined }));
+  b = { id: 'x', x: 0, z: 0, rotY: 0, levels: [{ level: 0, y: 0 }], furniture: furn }; const t = performance.now(), set = f.buildRoomSet(b, 0); s.add(set); window.SET = set; info.textContent = `${JSON.stringify(set.userData.stats)}  ${(performance.now() - t).toFixed(1)} ms`;
+  furn.forEach((q) => { const tp = f._tplFor(q, q.y), o = tp.over.some((e) => e > .035); label(`${q.kind}:${q.variant} ${tp.tris}△${o ? ' over ' + tp.over : ''}`, q.x, q.y - .02, q.z + tp.D / 2 + .05, o); if (o) console.warn('OVER', q.kind, q.variant, tp.over.join(' ')); if (on) f.setObject(q.id, { on: 1, open: 1, up: 1 }); });
+  floor(60, 60, night ? '#7a5a40' : '#c39a6e'); R = num('dist', Math.max(cw * cols / cam.aspect * 1.6 + cd * .4, cd * rows * 1.3, 1.0)); c.set(num('cx', 0), num('cy', Math.max(...S.map((q) => q.h)) * .4), num('cz', 0));
+}
+const yaw = num('yaw', P.has('room') ? .35 : 0), pit = num('pitch', P.has('room') ? .95 : .5); cam.position.set(c.x + Math.sin(yaw) * Math.cos(pit) * R, c.y + Math.sin(pit) * R, c.z + Math.cos(yaw) * Math.cos(pit) * R); const oc = new OrbitControls(cam, r.domElement); oc.target.copy(c); oc.update();
+sun.position.set(c.x + 4, c.y + 8, c.z + 5); sun.target.position.copy(c); const e = R * .6; Object.assign(sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: .1, far: 40 });
+addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
+let last = performance.now(); const v = new THREE.Vector3(); r.setAnimationLoop((t) => { const dt = Math.min(.05, (t - last) / 1000); last = t; G.time.value = t / 1000; f.update(dt); for (const l of s.children) if (l.isPointLight && l.userData.intensity) l.intensity = l.userData.intensity; r.render(s, cam); window.INFO = r.info.render; if (P.has('nolabel')) L.style.display = 'none'; else for (const [el, p] of labels) { v.copy(p).project(cam); el.style.left = (v.x * .5 + .5) * innerWidth + 'px'; el.style.top = (-v.y * .5 + .5) * innerHeight + 'px'; } });
+window.READY = true;
+</script>

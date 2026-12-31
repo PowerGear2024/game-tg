@@ -1,0 +1,49 @@
+<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><title>Nature preview</title>
+<style>body{margin:0;overflow:hidden;font:13px system-ui;background:#9ecbe8}#h{position:fixed;left:8px;top:8px;background:#0008;color:#fff;padding:6px 10px;border-radius:8px;white-space:pre}</style><div id="h"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+// ?scene=lineup|beds|bushes|forest|rocks|town &season=spring|summer|autumn|winter(or 0..4 float) &q=high|medium|low &cam=x,y,z,tx,ty,tz &snow=0..1 &wind= &env=1 &hud=0 &walk=1
+import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { G, rng } from '/js/lib/shared.js'; import { Nature } from '/js/nature/index.js';
+const P = new URLSearchParams(location.search), get = (k, d) => P.get(k) ?? d, name = get('scene', 'lineup'), quality = get('q', 'high');
+const SEAS = ['spring', 'summer', 'autumn', 'winter'];
+function season(v) { const f = isNaN(+v) ? SEAS.indexOf(v) : +v; SEAS.forEach((s, i) => { let d = Math.abs(f - i); d = Math.min(d, 4 - d); G[s].value = Math.max(0, 1 - d); }); G.snow.value = +get('snow', G.winter.value); }
+season(get('season', 'summer')); G.wind.value = +get('wind', 0.3); G.wet.value = +get('wet', 0);
+function fixture() {
+  const w = { edge: [[-60, -60], [60, -60], [60, 60], [-60, 60]], hills: [], zones: [], roads: [], plazas: [], water: { level: -0.45, bodies: [] }, fences: [], gates: [], trees: [], bushes: [], beds: [], rocks: [], props: [], supports: [], buildings: [], forbid: [], interact: [] };
+  const sp = ['oak', 'maple', 'linden', 'birch', 'willow', 'apple', 'cherry', 'spruce', 'pine', 'sapling'];
+  if (name === 'lineup') { sp.forEach((s, i) => { for (let k = 0; k < 2; k++) w.trees.push({ id: s + k + 'a', species: s, x: -27 + i * 6, z: -k * 8, scale: 1, rotY: i }); }); w.roads.push({ width: 3, points: [[-60, 6], [60, 6]] }); }
+  if (name === 'beds') { ['mixed', 'spring', 'warm', 'cool', 'rose'].forEach((p, i) => { w.beds.push({ id: 'c' + i, shape: 'circle', x: -8 + i * 4, z: 0, r: 1.5, rotY: 0, palette: p, border: i % 2 ? 'wood' : 'stone' }, { id: 'r' + i, shape: 'rect', x: -8 + i * 4, z: 3.4, w: 3.2, d: 1, rotY: 0, palette: p, border: i % 2 ? 'stone' : 'wood' }); }); w.plazas.push({ shape: 'circle', x: 0, z: 8, r: 4 }); }
+  if (name === 'bushes') { ['round', 'flowering', 'berry', 'juniper', 'topiary'].forEach((k, i) => { for (let j = 0; j < 4; j++) w.bushes.push({ id: k + j, kind: k, x: -6 + i * 3, z: -j * 2.4, scale: 1, r: 0.8 }); }); w.fences.push({ id: 'h1', kind: 'hedge', ax: -8, az: 2.5, bx: 2, bz: 2.5, h: 1.1 }, { id: 'h2', kind: 'picket', ax: 2, az: 2.5, bx: 9, bz: 2.5, h: 1 }); }
+  if (name === 'rocks') { for (let i = 0; i < 12; i++) w.rocks.push({ id: 'r' + i, x: -5 + (i % 6) * 2.2, z: -(i / 6 | 0) * 2.5, scale: 1, r: 0.5 + (i % 4) * 0.25, rotY: i }); w.water.bodies.push({ id: 'p', kind: 'pond', poly: [[-8, 3], [8, 3], [8, 9], [-8, 9]], flow: [0, 0] }); }
+  if (name === 'forest') { const r = rng('f'); w.zones.push({ id: 'f', type: 'forest', poly: [[-40, -40], [40, -40], [40, 40], [-40, 40]] }); w.roads.push({ width: 2, points: [[-60, 0], [-20, 3], [0, 0], [20, -4], [60, 0]] }); for (let i = 0; i < 230; i++) { const x = r.range(-38, 38), z = r.range(-38, 38); if (Math.abs(z) < 4) continue; w.trees.push({ id: 't' + i, species: r.pick(['spruce', 'pine', 'oak', 'birch', 'spruce', 'maple']), x, z, scale: r.range(0.8, 1.25), rotY: r() * 6 }); } for (let i = 0; i < 20; i++) w.rocks.push({ id: 'k' + i, x: r.range(-30, 30), z: r.range(3, 30), r: r.range(0.4, 1), rotY: r() * 6 }); w.hills.push({ x: 10, z: 22, r: 16, h: 3 }); }
+  return w;
+}
+const world = name === 'town' ? await (await fetch('/shared/world.json')).json() : fixture(), catalog = await (await fetch('/shared/catalog.json')).json();
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; renderer.info.autoReset = false;
+const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(+get('fov', 50), innerWidth / innerHeight, 0.1, 400);
+const CAM = { lineup: [0, 7, 25, 0, 2.6, 0], beds: [0, 3.6, 9, 0, 0.2, 1.2], bushes: [0, 3.2, 8.5, 0, 0.5, -0.5], rocks: [1, 2.6, 7, 0.5, 0.2, 0], forest: [-14, 2.2, 5, 0, 2, -3], town: [0, 40, 70, 0, 0, 0] }[name];
+const cam = P.has('cam') ? get('cam').split(',').map(Number) : CAM; camera.position.set(...cam.slice(0, 3)); const ctl = new OrbitControls(camera, renderer.domElement); ctl.target.set(...cam.slice(3)); ctl.update();
+const ctx = { THREE, scene, camera, renderer, world, catalog, quality, focus: ctl.target };
+let env = null, terrain = null;
+if (get('env')) { const { Environment } = await import('/js/env/index.js'); env = new Environment(ctx); ctx.env = env; if (env.group && !env.group.parent) scene.add(env.group); const hour = +get('hour', 15); env.setClock({ hour, absHours: hour, day: 1, season: get('season', 'summer') }); env.setWeather?.({ kind: get('weather', 'sunny'), wind: G.wind.value, wet: 0, snow: G.snow.value, temp: 20 }); }
+else { scene.background = new THREE.Color('#9fd0f2'); scene.fog = new THREE.Fog('#bcdcf0', 60, 220); scene.add(new THREE.HemisphereLight('#cfe4ff', '#8f8a5a', 1.7)); const d = new THREE.DirectionalLight('#ffe9c4', 3.4); d.position.set(ctl.target.x + 22, 34, ctl.target.z + 20); d.target.position.copy(ctl.target); d.castShadow = true; d.shadow.mapSize.set(2048, 2048); Object.assign(d.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 120 }); d.shadow.normalBias = 0.05; d.shadow.bias = -0.0004; scene.add(d, d.target); }
+if (get('terrain')) { const { Terrain } = await import('/js/terrain/index.js'); terrain = new Terrain(ctx); if (!terrain.group.parent) scene.add(terrain.group); }
+else { // flat stand-in ground painted from the mask
+  const g = new THREE.PlaneGeometry(200, 200, 200, 200).rotateX(-Math.PI / 2), p = g.attributes.position; const { terrainHeight } = await import('/js/lib/shared.js'); for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(world, p.getX(i), p.getZ(i))); g.computeVertexNormals();
+  var paint = (m) => { const c = document.createElement('canvas'); c.width = m.w; c.height = m.h; const x = c.getContext('2d'), im = x.createImageData(m.w, m.h), C = [['#b9a48c'], ['#6f9a34'], ['#7a9a3c'], ['#5f7a34'], ['#86904a'], ['#64902f']].map(([h]) => [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16))); for (let i = 0; i < m.d.length; i++) { const q = C[m.d[i]], k = G.winter.value * 0.9; im.data.set([q[0] + (240 - q[0]) * k, q[1] + (245 - q[1]) * k, q[2] + (252 - q[2]) * k, 255], i * 4); } x.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - m.x0) / (m.w * 0.25), 1 - (p.getZ(i) - m.z0) / (m.h * 0.25)); const M = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: t, roughness: 1 })); M.receiveShadow = true; scene.add(M); };
+}
+if (name === 'town' && !terrain) for (const b of world.buildings) { const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, 6, b.d), new THREE.MeshStandardMaterial({ color: '#d8c4a0' })); m.position.set(b.x, 3, b.z); m.rotation.y = b.rotY; m.castShadow = m.receiveShadow = true; scene.add(m); }
+const t0 = performance.now(), nature = new Nature(ctx), build = performance.now() - t0; scene.add(nature.group); window.paint = globalThis.paint; if (typeof paint === 'function') paint(nature.mask);
+if (get('man', '1') === '1' && name !== 'town') { const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.05, 6, 14), new THREE.MeshStandardMaterial({ color: '#3a4a6a' })); m.position.set(name === 'lineup' ? 0 : 3.2, 0.8, name === 'lineup' ? 6 : 6.4); m.castShadow = true; scene.add(m); }
+Object.assign(window, { nature, renderer, camera, ctl, G, season, scene, ctx, env });
+const clock = new THREE.Clock(), hud = document.getElementById('h'); if (get('hud') === '0') hud.style.display = 'none'; let fr = 0, acc = 0, t = 0;
+window.stats = () => { const s = nature.batch.stats; return { build: Math.round(build), ...nature.info, plantTris: Math.round(s.tris), plantDraws: s.draws, shadowTris: Math.round(s.shadowTris), shadowDraws: s.shadowDraws, coverTris: nature.cover.count * 4, fallTris: nature.cover.fall.visible ? nature.cover.fgeo.instanceCount * 2 : 0, calls: window.calls, tris: window.tris, ms: window.ms }; };
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(0.05, clock.getDelta()); G.time.value += dt; t += dt; if (get('walk')) { ctl.target.x = cam[3] + t * 3; camera.position.x = cam[0] + t * 3; }
+  ctl.update(); const a = performance.now(); nature.update(dt); window.upd = performance.now() - a; renderer.info.reset(); if (env) { env.update(dt); env.render(); } else renderer.render(scene, camera);
+  window.calls = renderer.info.render.calls; window.tris = renderer.info.render.triangles; fr++; acc += dt; if (acc > 0.5) { window.ms = +(acc / fr * 1000).toFixed(1); hud.textContent = JSON.stringify(stats()).replace(/[{}"]/g, '').replace(/,/g, '\n'); fr = acc = 0; }
+});
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+</script></html>

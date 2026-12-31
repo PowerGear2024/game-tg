@@ -1,0 +1,295 @@
+/** Signed distance fields of every outdoor surface on one CPU grid: the ground texture masks, bank relief, contours and meshes all read them. */
+import { terrainHeight, toWorld, clamp } from '../lib/shared.js';
+
+export const RANGE = 2.5;          // metres kept around paved surfaces
+export const SHORE_RANGE = 7;      // metres kept on both sides of a shoreline
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export { smooth };
+
+const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+export function noise2(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+/** Round polyline corners without moving straight parts more than ~maxCut metres. */
+export function roundCorners(pts, closed, maxCut = 1.6, iter = 2) {
+  let p = pts.map((q) => [q[0], q[1]]);
+  if (closed && p.length > 2) { const a = p[0], b = p[p.length - 1]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01) p.pop(); }
+  for (let it = 0; it < iter; it++) {
+    const cut = maxCut / (it + 1), out = [], n = p.length;
+    for (let i = 0; i < n; i++) {
+      if (!closed && (i === 0 || i === n - 1)) { out.push(p[i]); continue; }
+      const a = p[(i + n - 1) % n], b = p[i], c = p[(i + 1) % n];
+      const la = Math.hypot(a[0] - b[0], a[1] - b[1]), lc = Math.hypot(c[0] - b[0], c[1] - b[1]);
+      if (la < 0.05 || lc < 0.05) continue;
+      const cos = ((a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1])) / (la * lc);
+      if (cos < -0.996) { out.push(b); continue; }
+      const ta = Math.min(cut, la * 0.33) / la, tc = Math.min(cut, lc * 0.33) / lc;
+      out.push([b[0] + (a[0] - b[0]) * ta, b[1] + (a[1] - b[1]) * ta], [b[0] + (c[0] - b[0]) * tc, b[1] + (c[1] - b[1]) * tc]);
+    }
+    p = out;
+  }
+  if (closed) p.push([p[0][0], p[0][1]]);
+  return p;
+}
+
+export class Fields {
+  constructor(world, quality = 'high') {
+    this.world = world;
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (const [x, z] of world.edge) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+    const pad = 8; x0 -= pad; z0 -= pad; x1 += pad; z1 += pad;
+    const span = Math.max(x1 - x0, z1 - z0);
+    this.step = Math.max(quality === 'low' ? 0.4 : 0.25, span / 2040);
+    this.x0 = x0; this.z0 = z0;
+    this.w = Math.ceil((x1 - x0) / this.step) + 1; this.h = Math.ceil((z1 - z0) / this.step) + 1;
+    this.sx = this.w * this.step; this.sz = this.h * this.step;
+    const n = this.w * this.h;
+    this._tmp = new Float32Array(n).fill(Infinity); this._touched = new Int32Array(n); this._nt = 0;
+    const F = (v) => new Float32Array(n).fill(v);
+    this.asphalt = F(RANGE); this.wide = F(RANGE); this.cobble = F(RANGE); this.street = F(RANGE); this.slab = F(RANGE); this.gravel = F(RANGE); this.dirt = F(RANGE);
+    this.shore = F(SHORE_RANGE); this.edge = F(-6); this.build = F(RANGE);
+
+    // island outline (positive inside)
+    this.poly(world.edge, 6); this.flush(this.edge, 0, -1);
+    // water; polygon caps that sit on a waterfall mouth must not become a bank
+    for (const b of world.water?.bodies || []) { this.poly(b.poly, SHORE_RANGE); this.flush(this.shore, 0); }
+    this.falls = (world.water?.falls || []).map((f) => ({ ...f }));
+    for (const f of this.falls) {
+      const hw = f.width / 2, q = [[-hw, -5], [hw, -5], [hw, 8], [-hw, 8]].map(([a, b]) => toWorld(f, a, b));
+      this.poly(q, SHORE_RANGE); this.flush(this.shore, 1.5);
+    }
+    this.roads = (world.roads || []).map((r) => ({ ...r, pts: roundCorners(r.points, r.closed, r.kind === 'road' ? 3 : 1.4, 3) }));
+    for (const r of this.roads) {
+      const hw = r.width / 2, k = r.surface === 'asphalt' ? 3 : 1.2;
+      const g = { asphalt: this.asphalt, cobble: this.cobble, slab: this.slab, gravel: this.gravel, dirt: this.dirt }[r.surface] || this.slab;
+      this.path(r.pts, hw, RANGE); this.flush(g, k);
+      if (r.surface === 'asphalt') { this.path(r.pts, hw + (r.sidewalk || 0), RANGE); this.flush(this.wide, k); }
+      else if (r.kind !== 'path' && r.width >= 4.5) { this.path(r.pts, hw, RANGE); this.flush(this.street, 0); }   // wide side streets interrupt the raised walk
+    }
+    for (const z of world.zones || []) if (z.type === 'parking') { this.poly(z.poly, RANGE); this.flush(this.asphalt, 3); this.poly(z.poly, RANGE); this.flush(this.wide, 3); }
+    // `circles`: discs paved with the concentric pattern; a polygonal plaza gets the largest disc that fits around its centre
+    this.circles = [];
+    for (const p of world.plazas || []) {
+      const round = p.shape === 'circle' || !p.poly, put = () => (round ? this.disc(p.x, p.z, p.r, RANGE) : this.poly(p.poly, RANGE));
+      const g = { asphalt: this.asphalt, slab: this.slab, gravel: this.gravel, dirt: this.dirt }[p.surface] || this.cobble;
+      put(); this.flush(g, p.surface === 'asphalt' ? 3 : 1);
+      if (p.surface === 'asphalt') { this.disc(p.x, p.z, p.r + 1.4, RANGE); this.flush(this.wide, 3); continue; }
+      put(); this.flush(this.street, 0);
+      if (g !== this.cobble) continue;
+      const r = round ? p.r : Math.min(15.4, inradius(p.poly, p.x, p.z) - 0.7); if (r > 2.5) this.circles.push({ x: p.x, z: p.z, r });
+    }
+    this.circles.sort((a, b) => b.r - a.r);
+    for (const b of world.buildings || []) {
+      const q = [[-b.w / 2, -b.d / 2], [b.w / 2, -b.d / 2], [b.w / 2, b.d / 2], [-b.w / 2, b.d / 2]].map(([a, c]) => toWorld(b, a, c));
+      this.poly(q, RANGE); this.flush(this.build, 0);
+    }
+    this._tmp = this._touched = null;
+    this._bankWeights();
+    this._zones();
+  }
+
+  _seg(ax, az, bx, bz, hw, range) {
+    const s = this.step, m = hw + range, t = this._tmp, w = this.w;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - m - this.x0) / s)), i1 = Math.min(w - 1, Math.ceil((Math.max(ax, bx) + m - this.x0) / s));
+    const j0 = Math.max(0, Math.floor((Math.min(az, bz) - m - this.z0) / s)), j1 = Math.min(this.h - 1, Math.ceil((Math.max(az, bz) + m - this.z0) / s));
+    const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9, m2 = m * m;
+    for (let j = j0; j <= j1; j++) {
+      const pz = this.z0 + j * s - az;
+      for (let i = i0; i <= i1; i++) {
+        const px = this.x0 + i * s - ax;
+        let u = (px * dx + pz * dz) / l2; u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const ex = px - dx * u, ez = pz - dz * u, d2 = ex * ex + ez * ez;
+        if (d2 > m2) continue;
+        const d = Math.sqrt(d2) - hw, k = j * w + i, o = t[k];
+        if (o === Infinity) this._touched[this._nt++] = k;
+        if (d < o) t[k] = d;
+      }
+    }
+  }
+  path(pts, hw, range) { for (let i = 1; i < pts.length; i++) this._seg(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], hw, range); }
+  disc(x, z, r, range) { this._seg(x, z, x, z, r, range); }
+  poly(p, range) {
+    const n = p.length, s = this.step, t = this._tmp;
+    for (let i = 0; i < n; i++) this._seg(p[i][0], p[i][1], p[(i + 1) % n][0], p[(i + 1) % n][1], 0, range);
+    let z0 = 1e9, z1 = -1e9; for (const q of p) { z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
+    const xs = [];
+    for (let j = Math.max(0, Math.ceil((z0 - this.z0) / s)); j <= Math.min(this.h - 1, Math.floor((z1 - this.z0) / s)); j++) {
+      const z = this.z0 + j * s; xs.length = 0;
+      for (let i = 0; i < n; i++) { const a = p[i], b = p[(i + 1) % n]; if ((a[1] > z) !== (b[1] > z)) xs.push(a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); }
+      xs.sort((a, b) => a - b);
+      for (let q = 0; q + 1 < xs.length; q += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[q] - this.x0) / s)), i1 = Math.min(this.w - 1, Math.floor((xs[q + 1] - this.x0) / s));
+        for (let i = i0; i <= i1; i++) { const k = j * this.w + i; if (t[k] === Infinity) { this._touched[this._nt++] = k; t[k] = -range; } else t[k] = -Math.abs(t[k]); }
+      }
+    }
+  }
+  /** Union the scratch shape into g; k = fillet radius of the union; sign -1 stores an inside-positive field. */
+  flush(g, k, sign = 1) {
+    const t = this._tmp, l = this._touched;
+    for (let q = 0; q < this._nt; q++) {
+      const i = l[q], d = t[i]; t[i] = Infinity;
+      if (sign < 0) { if (-d > g[i]) g[i] = -d; continue; }
+      const a = g[i];
+      if (k > 0) { const h = Math.max(k - Math.abs(a - d), 0) / k; g[i] = Math.min(a, d) - h * h * k * 0.25; } else if (d < a) g[i] = d;
+    }
+    this._nt = 0;
+  }
+  at(g, x, z) {
+    let u = (x - this.x0) / this.step, v = (z - this.z0) / this.step;
+    u = clamp(u, 0, this.w - 1.001); v = clamp(v, 0, this.h - 1.001);
+    const i = u | 0, j = v | 0, fx = u - i, fz = v - j, k = j * this.w + i;
+    return (g[k] * (1 - fx) + g[k + 1] * fx) * (1 - fz) + (g[k + this.w] * (1 - fx) + g[k + this.w + 1] * fx) * fz;
+  }
+  /** Distance to the nearest paved surface (≤ RANGE). */
+  paved(x, z) { return Math.min(this.at(this.cobble, x, z), this.at(this.slab, x, z), this.at(this.wide, x, z), this.at(this.gravel, x, z)); }
+
+  /** Coarse 2 m grid: how "built" the bank is (1 = stone wall, 0 = natural shore) and beach weight. */
+  _bankWeights() {
+    const c = 2, w = Math.ceil(this.sx / c) + 1, h = Math.ceil(this.sz / c) + 1;
+    let g = new Float32Array(w * h), beach = new Float32Array(w * h);
+    const riverW = (this.world.water?.bodies || []).filter((b) => b.kind !== 'lake').map((b) => b.poly), beaches = (this.world.zones || []).filter((z) => z.type === 'beach').map((z) => z.poly);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const x = this.x0 + i * c, z = this.z0 + j * c, k = j * w + i;
+      if (this.paved(x, z) < 1.8) g[k] = 1;
+      if (g[k] < 1 && riverW.some((p) => inPoly(p, x, z))) g[k] = 0.75;
+      if (beaches.some((p) => inPoly(p, x, z))) beach[k] = 1;
+    }
+    for (const b of this.world.bridges || []) for (const s of [-1, 1]) {
+      const [x, z] = toWorld(b, 0, s * b.length / 2), i = Math.round((x - this.x0) / c), j = Math.round((z - this.z0) / c);
+      for (let a = -1; a <= 1; a++) for (let q = -1; q <= 1; q++) if (g[(j + q) * w + i + a] !== undefined) g[(j + q) * w + i + a] = 1;
+    }
+    const spread = (src, n, f) => { let a = src; for (let it = 0; it < n; it++) { const o = new Float32Array(a.length); for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; o[k] = Math.max(a[k], f * Math.max(a[k - 1], a[k + 1], a[k - w], a[k + w])); } a = o; } return a; };
+    this.cw = w; this.ch = h; this.cs = c;
+    this.beach = spread(beach, 4, 0.92); this.built = spread(g, 3, 0.88);
+    for (let k = 0; k < g.length; k++) this.built[k] *= 1 - smooth(0.3, 0.7, this.beach[k]);
+  }
+  coarse(g, x, z) {
+    const u = clamp((x - this.x0) / this.cs, 0, this.cw - 1.001), v = clamp((z - this.z0) / this.cs, 0, this.ch - 1.001), i = u | 0, j = v | 0, fx = u - i, fz = v - j, k = j * this.cw + i;
+    return (g[k] * (1 - fx) + g[k + 1] * fx) * (1 - fz) + (g[k + this.cw] * (1 - fx) + g[k + this.cw + 1] * fx) * fz;
+  }
+
+  /** Soft zone weights: sand, forest, meadow(farm), tilled soil. ~0.6 m grid, blurred. */
+  _zones() {
+    const s = Math.max(0.6, Math.max(this.sx, this.sz) / 510), w = Math.ceil(this.sx / s), h = Math.ceil(this.sz / s), d = new Uint8Array(w * h * 4);
+    const fill = (poly, ch, v = 255) => {
+      let z0 = 1e9, z1 = -1e9; for (const q of poly) { z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
+      for (let j = Math.max(0, Math.floor((z0 - this.z0) / s)); j < Math.min(h, (z1 - this.z0) / s); j++) {
+        const z = this.z0 + (j + 0.5) * s, xs = [];
+        poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; if ((a[1] > z) !== (b[1] > z)) xs.push(a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); });
+        xs.sort((a, b) => a - b);
+        for (let q = 0; q + 1 < xs.length; q += 2) for (let i = Math.max(0, Math.floor((xs[q] - this.x0) / s)); i < Math.min(w, (xs[q + 1] - this.x0) / s); i++) d[(j * w + i) * 4 + ch] = v;
+      }
+    };
+    const CH = { beach: 0, forest: 1, farm: 2, site: 3 };
+    for (const z of this.world.zones || []) if (CH[z.type] !== undefined) fill(z.poly, CH[z.type], z.type === 'site' ? 110 : 255);
+    let out = d;
+    for (let it = 0; it < 4; it++) {        // separable 1-2-1 blur → soft, noise-warped transitions in the shader
+      const src = out, dst = new Uint8Array(src.length), hor = it % 2 === 0, o = hor ? 4 : w * 4;
+      for (let k = 0; k < src.length; k++) dst[k] = ((src[k - 2 * o] ?? src[k]) + 2 * (src[k - o] ?? src[k]) + 2 * src[k] + 2 * (src[k + o] ?? src[k]) + (src[k + 2 * o] ?? src[k])) >> 3;
+      out = dst;
+    }
+    // the beach runs right down into the water even where its zone stops short
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const x = this.x0 + (i + 0.5) * s, z = this.z0 + (j + 0.5) * s, b = this.coarse(this.beach, x, z); if (b > 0.3 && this.at(this.shore, x, z) < 3) { const k = (j * w + i) * 4; out[k] = Math.max(out[k], 255 * smooth(0.3, 0.7, b) * smooth(3, 1.2, this.at(this.shore, x, z))); } }
+    // crops stay crisp
+    d.fill(0);
+    for (const f of this.world.forbid || []) if (f.kind === 'crop') {
+      const poly = f.poly || (f.r ? Array.from({ length: 16 }, (_, i) => [f.x + f.r * Math.cos(i * Math.PI / 8), f.z + f.r * Math.sin(i * Math.PI / 8)])
+        : [[-f.w / 2, -f.d / 2], [f.w / 2, -f.d / 2], [f.w / 2, f.d / 2], [-f.w / 2, f.d / 2]].map(([a, b]) => toWorld({ x: f.x, z: f.z, rotY: f.rotY || 0 }, a, b)));
+      fill(poly, 3);
+    }
+    for (let k = 3; k < d.length; k += 4) out[k] = Math.max(out[k], d[k]);
+    this.zoneTex = { data: out, w, h };
+  }
+
+  /** Visible land reaches a little past the playable edge with a ragged lip. Positive = land. */
+  land(x, z) { return this.at(this.edge, x, z) + 0.75 + (noise2(x * 0.45, z * 0.45) - 0.4) * 0.7; }
+
+  /** Visual ground height. Equals the physics terrain everywhere a body can stand. */
+  height(x, z) {
+    let y = terrainHeight(this.world, x, z);
+    const s = this.at(this.shore, x, z);
+    if (s < 0) {
+      const t = -s, b = this.coarse(this.built, x, z), sand = this.coarse(this.beach, x, z);
+      const stone = -1.75 * smooth(0.05, 0.75, t), nat = -0.95 * smooth(-0.1, 1.9, t) - 0.9 * smooth(1.2, 5, t), bch = -0.5 * smooth(0, 3.2, t) - 1.2 * smooth(2.4, 6.8, t);
+      let dy = nat + (stone - nat) * smooth(0.35, 0.8, b); dy += (bch - dy) * sand;
+      const e = this.at(this.edge, x, z);                         // shallow sill at a waterfall mouth
+      y += dy + (Math.max(dy, -0.72) - dy) * smooth(3.5, 0.5, e);
+      y += (noise2(x * 0.9, z * 0.9) - 0.5) * 0.16 * smooth(0.8, 2, t);
+    } else {
+      const e = this.at(this.edge, x, z);
+      if (e < 0) y -= smooth(0, 1.4, -e) * 0.35;
+    }
+    return y;
+  }
+  normal(x, z, out = [0, 1, 0]) {
+    const e = 0.35, a = (this.height(x - e, z) - this.height(x + e, z)) / (2 * e), b = (this.height(x, z - e) - this.height(x, z + e)) / (2 * e), l = 1 / Math.hypot(a, 1, b);
+    out[0] = a * l; out[1] = l; out[2] = b * l; return out;
+  }
+
+  /** Iso-contours f(x,z)=0 as polylines [{pts:[[x,z]..],closed}], f<0 on the left… orientation is not guaranteed. */
+  contours(f, cell = 1) {
+    const nx = Math.ceil(this.sx / cell), nz = Math.ceil(this.sz / cell), v = new Float32Array((nx + 1) * (nz + 1)), W = nx + 1;
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) v[j * W + i] = f(this.x0 + i * cell, this.z0 + j * cell) || 1e-5;
+    const pt = new Map(), link = new Map();
+    const P = (i, j, dir) => {              // edge id: 2*k horizontal, 2*k+1 vertical
+      const k = j * W + i, id = 2 * k + dir; if (!pt.has(id)) { const a = v[k], b = v[dir ? k + W : k + 1], t = a / (a - b); pt.set(id, [this.x0 + (i + (dir ? 0 : t)) * cell, this.z0 + (j + (dir ? t : 0)) * cell]); } return id;
+    };
+    const add = (a, b) => { (link.get(a) || link.set(a, []).get(a)).push(b); (link.get(b) || link.set(b, []).get(b)).push(a); };
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const k = j * W + i, c = (v[k] < 0 ? 1 : 0) | (v[k + 1] < 0 ? 2 : 0) | (v[k + W + 1] < 0 ? 4 : 0) | (v[k + W] < 0 ? 8 : 0);
+      if (!c || c === 15) continue;
+      const T = () => P(i, j, 0), R = () => P(i + 1, j, 1), B = () => P(i, j + 1, 0), L = () => P(i, j, 1);
+      switch (c) {
+        case 1: case 14: add(L(), T()); break; case 2: case 13: add(T(), R()); break; case 4: case 11: add(R(), B()); break; case 8: case 7: add(B(), L()); break;
+        case 3: case 12: add(L(), R()); break; case 6: case 9: add(T(), B()); break;
+        case 5: add(L(), T()); add(R(), B()); break; case 10: add(T(), R()); add(B(), L()); break;
+      }
+    }
+    const out = [], seen = new Set();
+    const walk = (start, closed) => {
+      const ids = [start]; seen.add(start); let cur = start;
+      for (;;) { const nx2 = (link.get(cur) || []).find((q) => !seen.has(q)); if (nx2 === undefined) break; seen.add(nx2); ids.push(nx2); cur = nx2; }
+      const pts = ids.map((id) => pt.get(id)); if (closed) pts.push(pts[0].slice()); if (pts.length > 2) out.push({ pts, closed });
+    };
+    for (const [id, l] of link) if (l.length === 1 && !seen.has(id)) walk(id, false);
+    for (const [id] of link) if (!seen.has(id)) walk(id, true);
+    return out;
+  }
+  /** Drop the big grids once meshes and textures are baked (height() keeps working). */
+  release() { this.asphalt = this.wide = this.cobble = this.street = this.slab = this.gravel = this.dirt = this.build = null; }
+}
+
+function inradius(p, x, z) {
+  let r = 1e9;
+  for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length], dx = b[0] - a[0], dz = b[1] - a[1], u = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1e-9), 0, 1); r = Math.min(r, Math.hypot(x - a[0] - dx * u, z - a[1] - dz * u)); }
+  return r;
+}
+export function inPoly(p, x, z) {
+  let r = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) r = !r;
+  return r;
+}
+/** Even resampling of a polyline: calls cb(x, z, tx, tz, s). */
+export function walkLine(pts, step, cb, jitter = null) {
+  let left = 0, s = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], dx = pts[i][0] - ax, dz = pts[i][1] - az, l = Math.hypot(dx, dz);
+    if (l < 1e-6) continue;
+    let t = left;
+    while (t < l) { cb(ax + dx * t / l, az + dz * t / l, dx / l, dz / l, s + t); t += jitter ? step * jitter() : step; }
+    left = t - l; s += l;
+  }
+}
+/** Central moving average smoothing for contour lines. */
+export function smoothLine(line, it = 2) {
+  let p = line.pts; const n = p.length, c = line.closed;
+  for (let k = 0; k < it; k++) p = p.map((q, i) => {
+    if (!c && (i === 0 || i === n - 1)) return q;
+    const a = p[i === 0 ? n - 2 : i - 1], b = p[i === n - 1 ? 1 : i + 1]; return [(a[0] + 2 * q[0] + b[0]) / 4, (a[1] + 2 * q[1] + b[1]) / 4];
+  });
+  return p;
+}

@@ -1,0 +1,498 @@
+"""Run: python tests/test_physics.py   (uses node for the JS parity part when it is installed)"""
+import json
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'backend'))
+from world.physics import Physics, BODY_R, STEP_UP  # noqa: E402
+
+WORLD = os.environ.get('TOWN_WORLD') or os.path.join(ROOT, 'shared', 'world.json')
+
+
+# ------------------------------------------------------------------ fixture
+def box(cid, x, z, hw, hd, y0, y1, rot=0.0, tag='', surf='wood'):
+    return dict(id=cid, t='b', x=x, z=z, hw=hw, hd=hd, rotY=rot, y0=y0, y1=y1, tag=tag, surf=surf, mass=0)
+
+
+def flat(sid, x0, z0, x1, z1, y, tag='floor'):
+    return dict(id=sid, x=(x0 + x1) / 2, z=(z0 + z1) / 2, hw=(x1 - x0) / 2, hd=(z1 - z0) / 2, rotY=0.0,
+                kind='flat', y=y, tag=tag)
+
+
+def fixture_house(hid, X, Z, rot, access='private'):
+    walls = {0: [], 1: []}
+    cols = []
+    doors = []
+
+    def wall(level, ax, az, bx, bz, ext, openings=()):
+        y0 = 0.2 + 3 * level
+        th = 0.22 if ext else 0.12
+        ln = math.hypot(bx - ax, bz - az)
+        ux, uz = (bx - ax) / ln, (bz - az) / ln
+        rotY = math.atan2(-uz, ux)
+        wid = f'{hid}/w{level}_{len(walls[level])}'
+        ops = []
+        t0 = 0.0
+        for kind, t, w, door in sorted(openings, key=lambda o: o[1]):
+            ops.append(dict(id=f'{wid}_o{len(ops)}', kind=kind, t=t, w=w, h=2.1, sill=0, door=door))
+            if kind == 'window':
+                continue
+            cols.append(box(f'{wid}_{len(ops)}', ax + ux * (t0 + t - w / 2) / 2, az + uz * (t0 + t - w / 2) / 2,
+                            (t - w / 2 - t0) / 2, th / 2, y0, y0 + 2.8, rotY, 'wall', 'stone'))
+            t0 = t + w / 2
+        cols.append(box(f'{wid}_z', ax + ux * (t0 + ln) / 2, az + uz * (t0 + ln) / 2, (ln - t0) / 2, th / 2,
+                        y0, y0 + 2.8, rotY, 'wall', 'stone'))
+        walls[level].append(dict(id=wid, ax=ax, az=az, bx=bx, bz=bz, ext=ext, th=th, openings=ops))
+
+    def door(name, kind, level, x, z, rotY, w=0.95, hinge=-1, swing=-1):
+        doors.append(dict(id=f'{hid}/{name}', kind=kind, level=level, x=x, y=0.2 + 3 * level, z=z, rotY=rotY,
+                          w=w, h=2.1, hinge=hinge, swing=swing, style='panel', color='#864'))
+        return f'{hid}/{name}'
+
+    W, D = 4.39, 3.89
+    e = door('door_entry', 'entry', 0, -2.0, D, 0.0)
+    b = door('door_back', 'back', 0, 3.0, -D, math.pi)
+    r0 = door('door_living', 'room', 0, 0.0, 1.5, math.pi / 2, 0.9)
+    r1 = door('door_bed', 'room', 1, 0.5, 0.0, math.pi / 2, 0.9)
+    bl = door('door_balcony', 'balcony', 1, -2.0, D, 0.0)
+    wall(0, -W, D, W, D, True, [('door', W - 2.0, 0.95, e), ('window', W + 2, 1.2, None)])
+    wall(0, -W, -D, W, -D, True, [('door', W + 3.0, 0.95, b)])
+    wall(0, -W, -D, -W, D, True)
+    wall(0, W, -D, W, D, True)
+    wall(0, 0, -D, 0, D, False, [('door', D + 1.5, 0.9, r0)])
+    wall(1, -W, D, W, D, True, [('door', W - 2.0, 0.95, bl)])
+    wall(1, -W, -D, W, -D, True)
+    wall(1, -W, -D, -W, D, True)
+    wall(1, W, -D, W, D, True)
+    wall(1, 0.5, -D, 0.5, D, False, [('door', D, 0.9, r1)])
+
+    sup = [flat(f'{hid}/f0', -4.5, -4, 4.5, 4, 0.2),
+           flat(f'{hid}/porch', -3.2, 4, -0.8, 5.2, 0.2, 'porch'),
+           flat(f'{hid}/backstep', 2.2, -4.8, 3.8, -4, 0.2, 'porch'),
+           flat(f'{hid}/f1a', -4.5, -0.3, 4.5, 4, 3.2),
+           flat(f'{hid}/f1b', -0.8, -4, 4.5, -0.3, 3.2),
+           flat(f'{hid}/f1c', -3.2, -2.7, -0.8, -0.3, 3.2),
+           flat(f'{hid}/balcony', -3.4, 4, -0.6, 5.3, 3.2, 'balcony'),
+           # flight A goes to -z (y grows towards local +z, so it is turned by pi), flight B to +x
+           dict(id=f'{hid}/st_a', x=-3.72, z=-1.5, hw=0.52, hd=1.2, rotY=math.pi, kind='ramp', y=0.2, y1=1.7, tag='stairs'),
+           flat(f'{hid}/st_l', -4.24, -3.74, -3.2, -2.7, 1.7, 'stairs'),
+           dict(id=f'{hid}/st_b', x=-2.0, z=-3.22, hw=0.52, hd=1.2, rotY=math.pi / 2, kind='ramp', y=1.7, y1=3.2, tag='stairs')]
+    stairs = [dict(id=f'{hid}/stairs', **{'from': 0}, to=1, w=1.04, steps=16, rails=[], parts=[
+        dict(kind='flight', x=-3.72, z=-1.5, hw=0.52, hd=1.2, rotY=math.pi, y=0.2, y1=1.7),
+        dict(kind='landing', x=-3.72, z=-3.22, hw=0.52, hd=0.52, rotY=0, y=1.7, y1=1.7),
+        dict(kind='flight', x=-2.0, z=-3.22, hw=0.52, hd=1.2, rotY=math.pi / 2, y=1.7, y1=3.2)])]
+    cols += [box(f'{hid}/rail_a', -3.17, -1.5, 0.03, 1.2, 0.2, 4.2, tag='rail'),
+             box(f'{hid}/rail_b', -2.0, -2.67, 1.2, 0.03, 0.2, 4.2, tag='rail'),
+             box(f'{hid}/rail_top', -3.72, -0.27, 0.55, 0.03, 3.2, 4.2, tag='rail'),
+             box(f'{hid}/under_b', -1.9, -3.25, 1.05, 0.5, 0.2, 1.6, tag='stairs'),
+             box(f'{hid}/bal_f', -2.0, 5.27, 1.4, 0.03, 3.2, 4.2, tag='rail'),
+             box(f'{hid}/bal_l', -3.37, 4.65, 0.03, 0.65, 3.2, 4.2, tag='rail'),
+             box(f'{hid}/bal_r', -0.63, 4.65, 0.03, 0.65, 3.2, 4.2, tag='rail'),
+             box(f'{hid}/sofa', 2.5, 3.3, 1.0, 0.45, 0.2, 1.05, math.pi, 'sofa', 'fabric'),
+             box(f'{hid}/table', 2.5, 1.2, 0.8, 0.45, 0.2, 0.96, 0, 'dining_table'),
+             box(f'{hid}/fridge', 4.0, -3.2, 0.3, 0.34, 0.2, 2.05, -math.pi / 2, 'fridge', 'metal'),
+             box(f'{hid}/bed', 3.2, -2.6, 0.8, 1.02, 3.2, 3.8, 0, 'bed_double', 'fabric')]
+    interact = [dict(id=f'{hid}/sofa_1', kind='sit', label='Сесть', level=0, x=2.5, y=0.2, z=2.45, rotY=0, ref='',
+                     slots=[dict(x=2.0, y=0.2, z=3.35, rotY=math.pi, pose='sit'),
+                            dict(x=3.0, y=0.2, z=3.35, rotY=math.pi, pose='sit')], tags=[]),
+                dict(id=f'{hid}/bed_main', kind='bed', label='Лечь', level=1, x=2.0, y=3.2, z=-2.6, rotY=1.57, ref='',
+                     slots=[dict(x=3.2, y=3.2, z=-2.6, rotY=0, pose='lie')], tags=['own'])]
+    levels = [dict(level=0, y=0.2, h=2.8, outline=[[-4.5, -4], [4.5, -4], [4.5, 4], [-4.5, 4]], walls=walls[0], holes=[],
+                   rooms=[dict(id=f'{hid}/hall', type='hall', rects=[[-4.28, -3.78, -0.06, 3.78]]),
+                          dict(id=f'{hid}/living', type='living', rects=[[0.06, -3.78, 4.28, 3.78]])]),
+              dict(level=1, y=3.2, h=2.8, outline=[[-4.5, -4], [4.5, -4], [4.5, 4], [-4.5, 4]], walls=walls[1],
+                   holes=[[-4.28, -3.78, -3.2, -0.3], [-3.2, -3.78, -0.8, -2.7]],
+                   rooms=[dict(id=f'{hid}/corridor', type='corridor', rects=[[-4.28, -3.78, 0.44, 3.78]]),
+                          dict(id=f'{hid}/bedroom_main', type='bedroom_main', rects=[[0.56, -3.78, 4.28, 3.78]])])]
+    return dict(id=hid, kind='house', access=access, owners=[], x=X, z=Z, rotY=rot, w=9.0, d=8.0, levels=levels,
+                doors=doors, stairs=stairs, supports=sup, colliders=cols, interact=interact, features=[], furniture=[])
+
+
+def fixture_world():
+    """100 x 80 m island: river along z = 0 with one bridge, two houses, a fenced yard with a gate, a flower bed."""
+    cols = [box('br_l', 0 - 1.45, 0, 0.05, 4.5, -1, 1.3, tag='rail'),
+            box('br_r', 1.45, 0, 0.05, 4.5, -1, 1.3, tag='rail'),
+            dict(id='tree', t='c', x=6, z=12, r=0.35, y0=0, y1=4, tag='tree', surf='wood', mass=0),
+            box('bench', -8, 12, 0.85, 0.32, 0, 0.9, 0.4, 'bench')]
+    fences = []
+
+    def fence(ax, az, bx, bz):
+        i = len(fences)
+        fences.append(dict(id=f'fence_{i}', kind='picket', ax=ax, az=az, bx=bx, bz=bz, h=1.0))
+        cols.append(box(f'fence_{i}', (ax + bx) / 2, (az + bz) / 2, math.hypot(bx - ax, bz - az) / 2, 0.05, 0, 1.0,
+                        math.atan2(-(bz - az), bx - ax), 'fence'))
+    # yard of house_01 with a gate at x = 20..22 on the south side
+    fence(8, 10, 8, 32)
+    fence(32, 10, 32, 32)
+    fence(8, 10, 32, 10)
+    fence(8, 32, 20, 32)
+    fence(22, 32, 32, 32)
+    rng = random.Random(5)
+    for i in range(60):
+        cols.append(dict(id=f't{i}', t='c', x=rng.uniform(-45, -20), z=rng.uniform(6, 35), r=rng.uniform(0.2, 0.5),
+                         y0=0, y1=4, tag='tree', surf='wood', mass=0))
+    river = [[-60, -3], [60, -3], [60, 3], [-60, 3]]
+    return dict(
+        version=3, seed=1, edge=[[-50, -36], [-40, -40], [50, -40], [50, 40], [-50, 40]],
+        hills=[dict(x=-30, z=-25, r=10, h=2.5)],
+        zones=[], plazas=[dict(id='pl', surface='cobble', shape='circle', x=-5, z=20, r=6)],
+        roads=[dict(id='r1', kind='street', surface='cobble', width=3, points=[[0, -38], [0, 38]], closed=False, name=''),
+               dict(id='r2', kind='road', surface='asphalt', width=6, sidewalk=1.5, points=[[-48, -14], [48, -14]],
+                    closed=False, name='')],
+        water=dict(level=-0.45, bodies=[dict(id='river', kind='river', poly=river, flow=[1, 0])], falls=[]),
+        bridges=[dict(id='bridge', x=0, z=0, rotY=0, width=3, length=9, rise=0.7, material='wood')],
+        piers=[], fences=fences, gates=[dict(id='gate', x=21, z=32, rotY=0, width=2, houseId='house_01')],
+        trees=[], bushes=[], beds=[], rocks=[], props=[],
+        supports=[dict(id='deck', x=0, z=0, hw=1.5, hd=4.5, rotY=0, kind='arch', y=0.05, rise=0.7, tag='bridge')],
+        colliders=cols,
+        forbid=[dict(id='water', kind='water', shape='poly', poly=river),
+                dict(id='bed', kind='bed', shape='circle', x=-5, z=12, r=1.2),
+                dict(id='bed2', kind='bed', shape='rect', x=5, z=25, w=3, d=1.2, rotY=0.5)],
+        interact=[], pois=[], spawn=dict(x=0, y=0, z=20, rotY=0),
+        buildings=[fixture_house('house_01', 20, 20, 0.0), fixture_house('house_02', -15, -25, 0.7)])
+
+
+# ------------------------------------------------------------------ helpers
+def walk(ph, p, target, steps=400, speed=0.19, on=None):
+    """Naive walker: straight to the target with sliding."""
+    x, y, z = p
+    for _ in range(steps):
+        dx, dz = target[0] - x, target[1] - z
+        d = math.hypot(dx, dz)
+        if d < 0.05:
+            break
+        k = min(1, speed / d)
+        x, ny, z, _h = ph.move(x, y, z, dx * k, dz * k)
+        assert abs(ny - y) <= STEP_UP + 1e-6, ('y jump', y, ny, x, z)
+        y = ny
+        if on:
+            on(x, y, z)
+    return x, y, z
+
+
+def h_local(ph, x, z, bid='house_01'):
+    _, X, Z, C, S, _, _ = ph.buildings[ph.b_index[bid]]
+    dx, dz = x - X, z - Z
+    return dx * C - dz * S, dx * S + dz * C
+
+
+def open_all(ph, v=1.0):
+    for d in ph.doors:
+        ph.set_door(d, v)
+
+
+# ------------------------------------------------------------------ tests
+def test_bridge(ph):
+    for side in (-1, 1):
+        x, y, z = 0.0, 0.0, -8.0
+        seen = False
+        for i in range(1000):
+            dz = 0.12 if (i // 200) % 2 == 0 else -0.12
+            x, y, z, _ = ph.move(x, y, z, side * 0.15, dz) if -4.4 < z < 4.4 else ph.move(x, y, z, 0, dz)
+            if -4.3 < z < 4.3:
+                seen = True
+                assert abs(x) <= 1.4 - BODY_R + 1e-3, (x, y, z)
+                assert abs(y - (0.05 + 0.7 * (1 - (z / 4.5) ** 2))) < 1e-6
+        assert seen
+
+
+def test_no_water_beds_edge(ph):
+    rng = random.Random(1)
+    for k in range(40):
+        x, z = rng.uniform(-45, 45), rng.uniform(4, 38)
+        if not ph.can_stand(x, z, 0):
+            continue
+        y, a = 0.0, rng.uniform(0, 6.28)
+        for i in range(400):
+            if i % 60 == 0:
+                a = rng.uniform(0, 6.28)
+            x, y, z, _ = ph.move(x, y, z, math.sin(a) * 0.5, math.cos(a) * 0.5)
+            assert -50 <= x <= 50 and -40 <= z <= 40
+            if abs(z) < 3 and not (abs(x) < 1.51 and abs(z) < 4.51):
+                raise AssertionError(('in water', x, y, z))
+            assert math.hypot(x + 5, z - 12) >= 1.2 - 1e-9, 'in the flower bed'
+
+
+def test_furniture(ph):
+    open_all(ph)
+    bx, bz, _ = ph.to_world('house_01', 1.0, 1.2)
+    x, y, z = walk(ph, (bx, 0.2, bz), ph.to_world('house_01', 4.0, 1.2)[:2], 80)
+    assert h_local(ph, x, z)[0] < 1.7 - BODY_R + 1e-3, 'walked through the table'
+    tx, tz, _ = ph.to_world('house_01', 4.0, 1.9)
+    x, y, z = walk(ph, (x, y, z), (x, tz))
+    x, y, z = walk(ph, (x, y, z), (tx, tz))
+    assert math.hypot(x - tx, z - tz) < 0.1, 'cannot go around the table'
+    open_all(ph, 0)
+
+
+def test_doors(ph):
+    d = ph.doors['house_01/door_entry']
+    x, z, _ = ph.to_world('house_01', -2.0, 4.8)
+    a = walk(ph, (x, 0.2, z), (d.x, d.z - 1.5), 60)
+    assert h_local(ph, a[0], a[2])[1] > 3.89 + BODY_R - 0.01, 'passed a closed door'
+    ph.set_door(d.id, 1.0)
+    a = walk(ph, (x, 0.2, z), (d.x, d.z - 1.5), 60)
+    assert h_local(ph, a[0], a[2])[1] < 2.6, 'open door blocks'
+    assert ph.locate(*a) == ('house_01', 0, 'house_01/hall')
+    # the leaf itself is solid: it hangs at local x < -2.4 inside of the house
+    lx, lz, _ = ph.to_world('house_01', -2.0, 3.3)
+    b = walk(ph, (lx, 0.2, lz), ph.to_world('house_01', -4.0, 3.3)[:2], 60)
+    assert h_local(ph, b[0], b[2])[0] > -2.7, 'walked through the leaf'
+    ph.set_door(d.id, 0.0)
+    assert d.id in ph.doors_near(d.x, 0.2, d.z, 0.5)
+    assert ph.doors_near(d.x, 3.2, d.z, 0.5) == ['house_01/door_balcony']
+
+
+def test_stairs_and_drops(ph):
+    for hid in ('house_01', 'house_02'):
+        way = [(-3.72, 0.4), (-3.72, -3.2), (-0.3, -3.2)]
+        w = [ph.to_world(hid, *p)[:2] for p in way]
+        p = (w[0][0], 0.2, w[0][1])
+        top = 0.0
+        for t in w[1:]:
+            p = walk(ph, p, t)
+        assert abs(p[1] - 3.2) < 1e-6, ('did not climb', p)
+        assert ph.locate(*p)[1] == 1
+        # push into the stairwell rails and to the balcony edge from every side
+        rng = random.Random(3)
+        x, y, z = p
+        ph.set_door(hid + '/door_balcony', 1)
+        a = 0
+        for i in range(3000):
+            if i % 25 == 0:
+                a = rng.uniform(0, 6.28)
+            x, ny, z, _ = ph.move(x, y, z, math.sin(a) * 0.3, math.cos(a) * 0.3)
+            assert abs(ny - y) <= STEP_UP + 1e-6
+            y = ny
+            lx, lz = h_local(ph, x, z, hid)
+            if y < 3.19:   # only on the flights
+                assert lx < -0.79 and lz < -0.2, ('dropped', lx, y, lz)
+                x, y, z = p
+        ph.set_door(hid + '/door_balcony', 0)
+        for t in reversed(w[:-1]):
+            p = walk(ph, p, t)
+        assert abs(p[1] - 0.2) < 1e-6, ('did not go down', p)
+
+
+def test_rescue(ph):
+    """A body put into the sofa (seat slot) or the bench can always walk out, whatever direction it prefers."""
+    for lx in (2.0, 3.0):
+        sx, sz, _ = ph.to_world('house_01', lx, 3.35)
+        x, y, z = walk(ph, (sx, 0.2, sz), ph.to_world('house_01', lx, 2.45)[:2], 60)
+        assert abs(h_local(ph, x, z)[1] - 2.45) < 0.1
+        for k in range(16):
+            x, y, z = sx, 0.2, sz
+            for i in range(60):
+                a = k * math.pi / 8 + (i // 20) * 2.0
+                x, y, z, _ = ph.move(x, y, z, math.sin(a) * 0.19, math.cos(a) * 0.19)
+            x, y, z = walk(ph, (x, y, z), ph.to_world('house_01', 2.5, 2.2)[:2], 80)
+            assert ph.can_stand(x, z, y), ('still inside', k, h_local(ph, x, z))
+    x, y, z = -8, 0, 12
+    for _ in range(12):
+        x, y, z, _ = ph.move(x, y, z, 0.05, 0.19)
+    assert ph.can_stand(x, z, y)
+    # a body overlapped by another one is not locked, but cannot go deeper
+    x, y, z, _ = ph.move(20, 0, 34, 0, 0.19, bodies=[(20, 0, 33.9, 0.25)])
+    assert z > 34.18
+    x, y, z, _ = ph.move(20, 0, 34.4, 0, -0.5, bodies=[(20, 0, 33.9, 0.25)])
+    assert abs(z - 34.4) < 0.01
+
+
+def test_misc(ph):
+    assert ph.ground(20, 20, 0.0) == 0.2 and ph.ground(20, 20, 3.2) == 3.2
+    assert ph.ground(0, 200, 0) is None and ph.ground(30, 0, 0) is None
+    assert ph.ground(-30, -25, 2.4) == 2.5 and ph.ground(-30, -25, 0) is None
+    assert not ph.line_clear(20, 1, 12, 20, 1, 30)
+    assert ph.line_clear(0, 1, 10, 0, 1, 30)
+    assert not ph.line_clear(5, 0.5, 12, 7, 0.5, 12) and ph.line_clear(5, 5, 12, 7, 5, 12)
+
+
+def test_building_absent(ph):
+    """A cleared lot is plain terrain, a rebuilt house is the same house."""
+    world = fixture_world()
+    world['colliders'].append(box('own_lamp', 25.5, 25.5, 0.1, 0.1, 0, 3, tag='b:house_01'))
+    a, b = Physics(world), Physics(world)
+    old = {k: list(v) for k, v in b.cells.items() if v}
+    assert not a.can_stand(25.5, 25.5, 0)
+    assert a.set_building('house_01', False) and not a.set_building('house_01', False)
+    assert not a.set_building('nobody', False)
+    assert a.ground(20, 20, 0) == 0.0 and a.ground(20, 20, 3.2) == 0.0
+    assert a.locate(20, 0, 20) == (None, 0, None)
+    assert a.can_stand(25.5, 25.5, 0) and not [d for d in a.doors if d.startswith('house_01/')]
+    x, y, z = walk(a, (20, 0, 31), (20, 11))
+    assert abs(z - 11) < 0.1 and y == 0.0, 'something is left on the lot'
+    # a body upstairs when the house disappears comes down instead of hanging in the air
+    x, y, z, _ = a.move(20, 3.2, 20, 0.1, 0)
+    assert y == 0.0 and x > 20.05
+    assert a.locate(*b.to_world('house_02', 2, 2)[:1], 0.2, b.to_world('house_02', 2, 2)[1])[0] == 'house_02'
+    a.set_building('house_01', True)
+    assert {k: len(v) for k, v in a.cells.items() if v} == {k: len(v) for k, v in old.items()}
+    assert a.doors.keys() == b.doors.keys() and len(a.colliders) == len(b.colliders)
+    test_doors(a)
+    test_stairs_and_drops(a)
+    world['buildings'][0]['initial'] = 'plot'
+    assert Physics(world).absent == {'house_01'}
+
+
+# ------------------------------------------------------------------ parity with JS
+JS = """
+import { readFileSync } from 'node:fs';
+const [phys, worldFile, jobFile] = process.argv.slice(2);
+const { Physics } = await import(phys);
+const world = JSON.parse(readFileSync(worldFile, 'utf8'));
+let t = performance.now();
+const p = new Physics(world);
+const build = performance.now() - t;
+const jobs = JSON.parse(readFileSync(jobFile, 'utf8'));
+const out = [];
+t = performance.now();
+for (const [x, y, z, dx, dz, r, bodies, door, v, b, present] of jobs) {
+  if (b) p.setBuilding(b, present);
+  if (door) p.setDoor(door, v);
+  out.push([p.move(x, y, z, dx, dz, r, bodies), p.ground(x, z, y), p.canStand(x, z, y), p.locate(x, y, z),
+    p.lineClear(x, y + 1, z, x + dx * 9, y + 1.2, z + dz * 9, 0.1), p.doorsNear(x, y, z, 2)]);
+}
+process.stdout.write(JSON.stringify({ build, ms: performance.now() - t, out }));
+"""
+
+
+def seeds_of(world, ph, rng, n):
+    """Interesting places to start from: doors, stairs, interacts, bridges, random land."""
+    pts = [(d.x + rng.uniform(-1, 1), d.y, d.z + rng.uniform(-1, 1)) for d in ph.doors.values()]
+    for b in world['buildings']:
+        for it in b.get('interact', ()):
+            x, z, _ = ph.to_world(b['id'], it['x'], it['z'])
+            pts.append((x, it['y'], z))
+            for s in it.get('slots') or ():
+                x, z, _ = ph.to_world(b['id'], s['x'], s['z'])
+                pts.append((x, s['y'], z))
+        for st in b.get('stairs', ()):
+            for q in st['parts']:
+                x, z, _ = ph.to_world(b['id'], q['x'], q['z'])
+                pts.append((x, (q['y'] + (q.get('y1') or q['y'])) / 2, z))
+    for s in world['supports']:
+        pts.append((s['x'], s['y'] + (s.get('rise') or 0), s['z']))
+    for c in rng.sample(world['colliders'], min(400, len(world['colliders']))):
+        pts.append((c['x'] + rng.uniform(-1, 1), 0.0, c['z'] + rng.uniform(-1, 1)))
+    xs = [p[0] for p in world['edge']]
+    zs = [p[1] for p in world['edge']]
+    for _ in range(300):
+        pts.append((rng.uniform(min(xs), max(xs)), 0.0, rng.uniform(min(zs), max(zs))))
+    rng.shuffle(pts)
+    return pts
+
+
+def parity(world, world_file, moves=5000):
+    node = shutil.which('node')
+    if not node:
+        print('  node not found, parity skipped')
+        return
+    ph = Physics(world)
+    rng = random.Random(11)
+    pts = seeds_of(world, ph, rng, moves)
+    doors = sorted(ph.doors)
+    names = [b['id'] for b in world['buildings']]
+    jobs, want = [], []
+    x = y = z = a = 0
+    spent = 0.0
+    for i in range(moves):
+        if i % 20 == 0:
+            x, y, z = pts[(i // 20) % len(pts)]
+            a = rng.uniform(0, 6.28)
+        a += rng.uniform(-0.3, 0.3)
+        v = rng.choice((0.1, 0.19, 0.3, 0.52))
+        dx, dz = math.sin(a) * v, math.cos(a) * v
+        bodies = []
+        if i % 3 == 0:
+            bodies = [[x + rng.uniform(-1, 1), y, z + rng.uniform(-1, 1), 0.25] for _ in range(3)]
+            bodies.append([x + 1.2, y, z, 0.4, 1.0, rng.uniform(0, 3), 1.5])
+        door, op = None, 0
+        if i % 10 == 0 and doors:
+            door, op = rng.choice(doors), rng.choice((0.0, 0.5, 1.0))
+            near = ph.doors_near(x, y, z, 3)
+            if near:
+                door = near[0]
+            ph.set_door(door, op)
+        r = 0.25 if i % 7 else 0.4
+        b, present = None, True
+        if i % 100 == 0:                     # houses come and go, mostly the one under the feet
+            b = rng.choice(names)
+            for q in ph.buildings:
+                if math.hypot(q[1] - x, q[2] - z) < 9:
+                    b = q[0]
+            present = b in ph.absent
+            ph.set_building(b, present)
+        jobs.append([x, y, z, dx, dz, r, bodies, door, op, b, present])
+        t = time.perf_counter()
+        m = ph.move(x, y, z, dx, dz, r, bodies)
+        spent += time.perf_counter() - t
+        want.append([m, ph.ground(x, z, y), ph.can_stand(x, z, y), ph.locate(x, y, z),
+                     ph.line_clear(x, y + 1, z, x + dx * 9, y + 1.2, z + dz * 9, 0.1), ph.doors_near(x, y, z, 2)])
+        x, y, z = m[0], m[1], m[2]
+    with tempfile.TemporaryDirectory() as tmp:
+        js = os.path.join(tmp, 'run.mjs')
+        jf = os.path.join(tmp, 'jobs.json')
+        mod = os.path.join(tmp, 'physics.mjs')
+        shutil.copyfile(os.path.join(ROOT, 'frontend', 'js', 'physics.js'), mod)
+        if world_file is None:
+            world_file = os.path.join(tmp, 'world.json')
+            with open(world_file, 'w', encoding='utf8') as f:
+                json.dump(world, f)
+        with open(js, 'w', encoding='utf8') as f:
+            f.write(JS)
+        with open(jf, 'w') as f:
+            json.dump(jobs, f)
+        res = subprocess.run([node, js, 'file:///' + mod.replace('\\', '/'), world_file, jf],
+                             capture_output=True, text=True, encoding='utf8', timeout=120)
+        assert res.returncode == 0, res.stderr
+        data = json.loads(res.stdout)
+    bad = 0
+    for i, (w, g) in enumerate(zip(want, data['out'])):
+        ok = w[0][3] == g[0][3] and all(abs(w[0][k] - g[0][k]) < 1e-6 for k in range(3))
+        ok = ok and (w[1] is None) == (g[1] is None) and (w[1] is None or abs(w[1] - g[1]) < 1e-6)
+        ok = ok and w[2] == g[2] and list(w[3]) == g[3] and w[4] == g[4] and w[5] == g[5]
+        if not ok:
+            bad += 1
+            if bad < 5:
+                print('  DIFF', i, jobs[i], w, g)
+    assert not bad, f'{bad} of {moves} differ'
+    print(f'  parity ok: {moves} moves; python {spent / moves * 1000:.3f} ms/move, '
+          f'js build {data["build"]:.0f} ms, js all queries {data["ms"] / moves:.4f} ms')
+
+
+def test_real_world():
+    if not os.path.exists(WORLD):
+        print('  shared/world.json is absent, skipped')
+        return
+    with open(WORLD, encoding='utf8') as f:
+        world = json.load(f)
+    t = time.perf_counter()
+    ph = Physics(world)
+    print(f'  real world: physics built in {time.perf_counter() - t:.2f} s, {len(ph.buildings)} buildings')
+    s = world.get('spawn')
+    if s:
+        assert ph.can_stand(s['x'], s['z'], s['y']), 'spawn is not free'
+    parity(world, WORLD)
+
+
+def main():
+    world = fixture_world()
+    ph = Physics(world)
+    for name, fn in list(globals().items()):
+        if name.startswith('test_') and name != 'test_real_world':
+            fn(ph)
+            print('ok', name)
+    parity(world, None)
+    test_real_world()
+    print('ALL OK')
+
+
+if __name__ == '__main__':
+    main()
