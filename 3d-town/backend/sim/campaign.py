@@ -4,6 +4,8 @@
   sim.campaign = Campaign(sim); каждый тик sim.campaign.tick(dt); join(pid) при входе → сообщение `campaign`.
   dialog(pid, npc) → {text, options} — сюжетная реплика и действия, SIM показывает их первыми в player_talk;
   choose(pid, npc, option) → {text, ...} для вариантов, чей id начинается с 'camp:'.
+  arrive(pid, name) → сообщение `arrival` — первый вход после создания персонажа (§17): дом, кровать, короткая сцена, начало дня 1.
+Награды — только классы из shared/economy.json: reward = {"class": "story", "items": {...}}; без reward побочное дело даёт SIDE_CLASS.
 Новый день открывается, когда главное дело закончено, игрок поспал в своей кровати и прошло DAY_MIN_HOURS с начала дня.
 
 Язык условий (`cond` задачи): {"do": глагол, фильтры..., "n": сколько, "unique": поле} или {"all": [условия]}.
@@ -12,7 +14,7 @@
               earn{n монет} work{building, n минут} quest_done{kind} deliver repair{kind,building} water gather{item}
               give{npc,item,cat} donate{npc, n монет} knock{npc,building} use{kind,building} attend_event{event}
               choose{key,npc,options} — выбор в разговоре: запоминается навсегда и меняет следующие дни
-              apply — подана заявка мэру (только в необязательных делах: решает живой человек)
+              apply — подана заявка губернатору (только в необязательных делах: решает живой человек)
   по состоянию: go{poi|building|home} visit_home{npc} meet_count relation{npc|'*', n} friends{n} have{item,n}
               vitals{key,n} saved{n монет в сундуке} money near_pet{pet} comfort home_condition attend_event{event}
               pages{n|id} — найденные страницы дневника
@@ -30,13 +32,14 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .ledger import quest_reward
 from .vitals import (abs_hours, add_money, balance, listen, load_items, pget, pid_str, player_of, pset, push, shared_json, toast, who_of)
 
 log = logging.getLogger("campaign")
 
 DAY_MIN_HOURS = 16.0        # сюжетный день длится не меньше стольких игровых часов (32 минуты): 60 дней — это месяц-два игры
 QUICK_DAYS = 2              # первые дни открываются сразу после сна
-SIDE_REWARD = {"money": 15, "xp": 10}
+SIDE_CLASS, PAGE_CLASS, DIARY_CLASS = "tiny", "tiny", "chapter"      # побочное дело, страница дневника, весь дневник
 GO_RADIUS = 7.0
 PET_RADIUS = 3.0
 POLL_SECONDS = 1.0
@@ -46,8 +49,6 @@ WEATHER_GAP = 24.0
 FOOD_KINDS = {"food", "drink", "ingredient"}
 
 VERB_ICON = {"give": "gift", "donate": "coin", "talk": "talk", "choose": "check"}
-PAGE_REWARD = {"money": 20, "xp": 25}
-ALL_PAGES_REWARD = {"money": 200, "xp": 200, "rep": 10}
 LIBRARIAN = "tsvetana"      # у неё можно перечитать найденные страницы
 WEEK = 7 * 86400
 HOLIDAY_PREFIX = "ny_"
@@ -62,10 +63,24 @@ def _bare(who: Any) -> str:
     return s[2:] if s.startswith("n:") else s
 
 
+def _priced(v: Any) -> Any:
+    """Копия данных, где у наград вместо класса стоят монеты, опыт и репутация из таблицы ECON."""
+    if isinstance(v, list):
+        return [_priced(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {k: _priced(x) for k, x in v.items()}
+    r = out.get("reward")
+    if isinstance(r, dict) and "class" in r:
+        out["reward"] = {**quest_reward(r["class"]), **{k: x for k, x in r.items() if k != "class"}}
+    return out
+
+
 class Campaign:
     def __init__(self, sim: Any, data: Optional[Dict[str, Any]] = None) -> None:
         self.sim = sim
-        self.data = data or shared_json("campaign.json") or {"days": [], "chapters": [], "finales": []}
+        self.data = _priced(data or shared_json("campaign.json") or {"days": [], "chapters": [], "finales": []})
+        self.side_reward, self.page_reward, self.diary_reward = (quest_reward(x) for x in (SIDE_CLASS, PAGE_CLASS, DIARY_CLASS))
         self.days: Dict[int, Dict[str, Any]] = {d["day"]: d for d in self.data["days"]}
         self.items = load_items()
         self.total = max(self.days, default=0)
@@ -77,6 +92,7 @@ class Campaign:
         self._acc = 0.0
         self.last_weather = -1e9
         self._places = self._index_places()
+        self._to_town()
         b = sim.bus
         on: Dict[str, Callable[[Dict[str, Any]], Any]] = {
             "talked": lambda d: self._feed(d, "talk", npc=_bare(d.get("npc") or d.get("b") or d.get("with"))),
@@ -112,7 +128,7 @@ class Campaign:
     @staticmethod
     def _blank() -> Dict[str, Any]:
         return {"day": 1, "done": [], "prog": {}, "main": False, "unlocks": [], "side_total": 0, "finished": False, "finale": None, "started": 0.0,
-                "later": [], "choices": {}, "pages": [], "read": 0, "festival": None, "endgame": False, "owed": [], "holiday": None, "slept": False}
+                "later": [], "choices": {}, "pages": [], "read": 0, "festival": None, "endgame": False, "owed": [], "holiday": None, "slept": False, "arrived": False}
 
     def day_of(self, pid: Any) -> int:
         return self.ensure(pid)["day"]
@@ -124,6 +140,28 @@ class Campaign:
         st = self.ensure(pid)
         self._pay_owed(pid_str(pid) or str(pid), st)
         return self.payload(pid)
+
+    def arrive(self, pid: Any, name: Optional[str] = None) -> Dict[str, Any]:
+        """Персонаж создан: дать дом, поставить у своей кровати, начать день 1. Повторный вызов — то же место без сцены (`first`: False)."""
+        p, homes, vit = pid_str(pid) or str(pid), self.sim.homes, self.sim.vitals
+        home = homes.assign(p, name)
+        st = self.ensure(p)
+        first = not st["arrived"] and st["day"] == 1 and not st["done"]
+        if first:
+            st["started"] = abs_hours(self.sim)
+        st["arrived"] = True
+        if vit is not None and not vit.ensure(p)["online"]:
+            vit.join(p)
+        at = homes.wake_at_home(p)
+        b = homes.buildings.get(home["building"]) or {}
+        out = {"type": "arrival", "first": first, "day": st["day"], "pos": at["pos"], "rot": at["rot"], "scene": [],
+               "home": {"buildingId": home["building"], "bed": home["bed"], "address": homes.address_of(p), "x": b.get("x", 0.0), "z": b.get("z", 0.0)}}
+        for s in self.data.get("arrival", []) if first else []:
+            place = s["place"] if s["place"] in self._places else s.get("else", s["place"])
+            x, z, _ = self._places.get(home["building"] if place == "home" else place, (out["home"]["x"], out["home"]["z"], 0.0))
+            out["scene"].append({"place": place, "x": round(x, 2), "z": round(z, 2), "sec": s["sec"],
+                                 "text": s["text"].format(name=homes.name_of(p), address=out["home"]["address"])})
+        return out
 
     def day_data(self, st: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """День с учётом выборов игрока."""
@@ -233,11 +271,11 @@ class Campaign:
             return
         x = self.pages[page]
         st["pages"] = sorted([*st["pages"], page])
-        self._reward(pid, PAGE_REWARD)
+        self._reward(pid, self.page_reward, "page:" + page)
         push(self.sim, pid, {"type": "event", "event": {"id": f"{page}:{pid}", "icon": "book", "title": f"Страница дневника {x['n']} из {len(self.pages)}. {x['title']}", "text": x["text"]}})
         self.sim.bus.emit("page_found", who=who_of(pid), page=page, count=len(st["pages"]))
         if len(st["pages"]) == len(self.pages):
-            self._reward(pid, ALL_PAGES_REWARD)
+            self._reward(pid, self.diary_reward, "diary")
             toast(self.sim, pid, "Дневник Арины собран целиком!", "good")
         self._settle(pid, st)
 
@@ -308,6 +346,15 @@ class Campaign:
         for b in w.get("buildings", []):
             out[b["id"]] = (b["x"], b["z"], math.hypot(b.get("w", 10), b.get("d", 8)) / 2 + 2.5)
         return out
+
+    def _to_town(self) -> None:
+        """`city` у задачи — то же дело в настоящем месте Харькова. Берётся, если это место уже есть на карте, иначе дело остаётся в квартале."""
+        for d in self.days.values():
+            for v in [d, *d.get("when", [])]:
+                for t in [v.get("main") or {}, *v.get("side", [])]:
+                    city = t.pop("city", None)
+                    if city and all(x in self._places for x in _ids(city["cond"].get("poi") or [])):
+                        t.update(city)
 
     def _at(self, body: Any, place: str) -> bool:
         p = self._places.get(place)
@@ -459,7 +506,8 @@ class Campaign:
             st["done"].append(task["id"])
             if main:
                 st["main"] = True
-            self._reward(pid, day["reward"] if main else (task.get("reward") or SIDE_REWARD))
+            key = task["id"] + (f":{st['holiday']}" if task["id"].startswith(HOLIDAY_PREFIX) else "")
+            self._reward(pid, day["reward"] if main else (task.get("reward") or self.side_reward), key)
             for e in task.get("then", []):
                 self._effect(pid, e)
             if not main:
@@ -477,10 +525,12 @@ class Campaign:
         if notify:
             self.send(pid)
 
-    def _reward(self, pid: str, r: Dict[str, Any]) -> None:
+    def _reward(self, pid: str, r: Dict[str, Any], key: str) -> None:
+        """key — за что награда: одна и та же не выдаётся дважды даже после сбоя и отката сохранения."""
         eco = getattr(self.sim, "economy", None)
         if eco is not None and hasattr(eco, "reward"):
-            eco.reward(who_of(pid), money=r.get("money", 0), xp=r.get("xp", 0), rep=r.get("rep", 0), items=r.get("items"), why="кампания")
+            eco.reward(who_of(pid), money=r.get("money", 0), xp=r.get("xp", 0), rep=r.get("rep", 0), items=r.get("items"), why="кампания",
+                       op=f"quest:camp:{key}:{who_of(pid)}")
             return
         body = player_of(self.sim, pid)
         add_money(self.sim, pid, r.get("money", 0), "кампания")
@@ -568,7 +618,7 @@ class Campaign:
             else:
                 self._effect(pid, e)
         if day.get("gift"):
-            self._reward(pid, {"items": day["gift"]})
+            self._reward(pid, {"items": day["gift"]}, f"gift:{st['day']}")
         self.sim.bus.emit("campaign_day", who=who_of(pid), day=st["day"], chapter=day["chapter"], title=day["title"])
         if not first:
             toast(self.sim, pid, f"День {st['day']}. {day['title']}", "good")
@@ -591,7 +641,7 @@ class Campaign:
     def _festival(self, pid: str, st: Dict[str, Any]) -> None:
         f = self.festival_for(pid)
         st["festival"] = f["id"]
-        self._reward(pid, f.get("reward", {}))
+        self._reward(pid, f.get("reward", {}), "festival")
         push(self.sim, pid, {"type": "event", "event": {"id": f"festival:{pid}", "icon": "cheer", "title": f["title"], "text": f["text"]}})
 
     def finale_for(self, pid: Any) -> Dict[str, Any]:
@@ -600,12 +650,13 @@ class Campaign:
         score = self._score(p, st)
         f = next(x for x in self.data["finales"] if score >= x["min"] and self._chosen(st, x["if"]))
         tail = {k: v.get(st["choices"].get(k), "") for k, v in self.data["epilogue"].items()}
-        return {"id": f["id"], "title": f["title"], "text": f["text"].format(**tail).strip(), "reward": f["reward"], "friends": self._friends(p), "side": st["side_total"]}
+        pages = [f["text"].split(" {")[0], " ".join(tail[k] for k in ("truth", "fund", "path") if "{%s}" % k in f["text"] and tail[k])]     # по экрану телефона на страницу
+        return {"id": f["id"], "title": f["title"], "text": f["text"].format(**tail).strip(), "pages": [x for x in pages if x], "reward": f["reward"], "friends": self._friends(p), "side": st["side_total"]}
 
     def _finish(self, pid: str, st: Dict[str, Any]) -> None:
         f = self.finale_for(pid)
         st.update(finished=True, finale=f, endgame=False)
-        self._reward(pid, f.get("reward", {}))
+        self._reward(pid, f.get("reward", {}), "finale")
         self.sim.bus.emit("campaign_finished", who=who_of(pid), finale=f["id"], friends=f["friends"])
         self.send(pid)
 
@@ -633,7 +684,7 @@ class Campaign:
             g["done"] = True
             self.sim.bus.emit("town_goal_done", id=d["id"], text=d["text"], by=[who_of(p) for p in g["by"]])
             for p in g["by"]:
-                self.state[p]["owed"].append([self.data["weekly"]["reward"], d["text"]])
+                self.state[p]["owed"].append([f"week:{self.week['n']}:{d['id']}", d["text"]])
                 if player_of(self.sim, p) is not None:
                     self._pay_owed(p, self.state[p])
         if hit and st["endgame"]:
@@ -641,8 +692,8 @@ class Campaign:
 
     def _pay_owed(self, pid: str, st: Dict[str, Any]) -> None:
         while st["owed"]:
-            reward, text = st["owed"].pop(0)
-            self._reward(pid, reward)
+            key, text = st["owed"].pop(0)
+            self._reward(pid, self.data["weekly"]["reward"], str(key))
             toast(self.sim, pid, "Город справился: " + text, "good")
 
     # ---- разговоры
@@ -798,7 +849,7 @@ class Campaign:
         if day is None:
             return {"type": "campaign", "day": st["day"], "chapter": 0, "chapterTitle": "", "title": "", "story": "", "tasks": [], "reward": {}, "total": self.total}
         chapter = next((c for c in self.data["chapters"] if c["id"] == day["chapter"]), {"title": ""})
-        tasks = [self._task_view(p, st, t, day["reward"] if t["id"] == day["main"]["id"] else t.get("reward") or SIDE_REWARD, t["id"] == day["main"]["id"])
+        tasks = [self._task_view(p, st, t, day["reward"] if t["id"] == day["main"]["id"] else t.get("reward") or self.side_reward, t["id"] == day["main"]["id"])
                  for t in [day["main"], *day["side"]]]
         recap = next((f["recap"] for f in self.data.get("festival", []) if f["id"] == st["festival"]), "")
         msg = {"type": "campaign", "day": st["day"], "chapter": day["chapter"], "chapterTitle": chapter["title"], "title": day["title"],
@@ -817,7 +868,7 @@ class Campaign:
         if festive:
             h = self.data["holiday"]
             msg["holiday"] = {"title": h["title"], "story": h["story"]}
-            msg["tasks"] = msg["tasks"] + [{**self._task_view(p, st, t, t["reward"], False), "holiday": True} for t in festive]
+            msg["tasks"] = msg["tasks"] + [{**self._task_view(p, st, t, t.get("reward") or self.side_reward, False), "holiday": True} for t in festive]
         if st["day"] > 30 or st["pages"]:
             msg["pages"] = {"total": len(self.pages), "found": [{k: self.pages[x][k] for k in ("id", "n", "title", "text")} for x in st["pages"]],
                             "hints": [x["hint"] for x in self._hidden_pages(st)]}

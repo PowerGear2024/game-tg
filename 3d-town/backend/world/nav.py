@@ -6,6 +6,10 @@ then pulled straight; every shortcut is checked with the real physics. Jobs are 
 
 Path format: [(x, y, z, door_id | None), ...] without the start point, the last item is the goal.
 A node with a door_id is the spot in FRONT of that door: arrive, open the door, wait until it is open, go on.
+
+Nothing is rebuilt as a whole. The ground is worked out in tiles of 32 m, houses one by one; a start with a changed
+world takes everything that did not change from the last cache file (so put the houses that players built into `world`).
+While the game runs: set_building(id, present), add_area(part) for a new house or district, drop_area(id).
 """
 import hashlib
 import json
@@ -18,11 +22,12 @@ from collections import OrderedDict, deque
 from heapq import heappop, heappush
 from math import atan2, ceil, cos, floor, sin, sqrt
 
-from .physics import (BODY_H, BODY_R, LIFT, MAX_DROP, STEP_UP, Physics, _dist, point_in_poly)
+from .physics import (BODY_H, BODY_R, LIFT, MAX_DROP, STEP_UP, Physics, _dist, owner_of, point_in_poly)
 
 OUT_CS = 0.5
 IN_CS = 0.2
 K = 16                      # cluster side in outdoor cells
+TILE = 32                   # metres, whole clusters: what is compared with the last cache file
 COMFORT = 0.36              # clearance below this is allowed but not liked
 WIDE = 0.62                 # clearance that needs no physics check on shortcuts
 STEP_NAV = 0.40
@@ -30,6 +35,7 @@ C_PATH, C_LAWN, C_JUNCTION, C_ROAD = 10, 16, 18, 32
 HARD_SOFT = 25.0            # cost factor of an occupied cell when the walker already stands in it
 MAX_PULL = 26.0
 INF = float('inf')
+HALF = tuple(c / 20.0 for c in range(256))
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.cache')
 
 _DIRS = ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1))
@@ -37,6 +43,9 @@ _GAPS = ((0.14, 0), (-0.14, 0), (0, 0.14), (0, -0.14), (0.14, 0.14), (-0.14, 0.1
          (0.23, 0), (-0.23, 0), (0, 0.23), (0, -0.23))
 _BACK = bytes((2, 3, 0, 1, 6, 7, 4, 5)) + bytes(248)       # opposite directions
 _OFFS = ((0.08, 0), (-0.08, 0), (0, 0.08), (0, -0.08), (0.07, 0.07), (-0.07, 0.07), (0.07, -0.07), (-0.07, -0.07))
+
+
+_MOVES = {}                  # (cells per row, cell side) -> neighbour tables, the same for all layers of a width
 
 
 class Layer:
@@ -54,6 +63,7 @@ class Layer:
         self.comp = array('i', bytes(4 * n))
         self.base = None         # outdoors: price of the surface without obstacles
         self.tight = {}          # outdoors: blocked cell -> its price without obstacles
+        self.raw = {}            # outdoors: height of shifted cells before the shift
         self.shift = {}          # cell -> (x, z) world point when the centre is not usable
         self.door_at = {}        # cell -> door id (doors inside of this layer)
         self.ends = []           # (link index, side)
@@ -62,13 +72,15 @@ class Layer:
     def finish(self):
         nx = self.nx
         cs = self.cs
-        self.off = tuple(a + b * nx for a, b in _DIRS)
-        lens = tuple(cs * sqrt(a * a + b * b) for a, b in _DIRS)
-        self.moves = tuple(tuple((self.off[k], lens[k], k) for k in range(8) if m >> k & 1) for m in range(256))
+        if (nx, cs) not in _MOVES:
+            step = [(a + b * nx, cs * sqrt(a * a + b * b), k) for k, (a, b) in enumerate(_DIRS)]
+            _MOVES[(nx, cs)] = (tuple(o for o, _, _ in step),
+                                tuple(tuple(step[k] for k in range(8) if m >> k & 1) for m in range(256)))
+        self.off, self.moves = _MOVES[(nx, cs)]
 
     def half(self):
         """Cost halves as floats: price of a step = length * (half[a] + half[b])."""
-        self.ch = [c / 20.0 for c in self.cost]
+        self.ch = [HALF[c] for c in self.cost]
 
     def point(self, i):
         p = self.shift.get(i)
@@ -184,7 +196,7 @@ class Layer:
              for k in self._RAW}
         d['head'] = (self.b, self.level, self.ox, self.oz, self.nx, self.nz, self.cs, self.X, self.Z, self.C, self.S)
         d['shift'], d['door_at'], d['sizes'] = self.shift, self.door_at, self.sizes
-        d['base'], d['tight'] = self.base, self.tight
+        d['base'], d['tight'], d['raw'] = self.base, self.tight, self.raw
         return d
 
     @classmethod
@@ -199,6 +211,7 @@ class Layer:
             else:
                 setattr(o, k, bytearray(d[k]))
         o.shift, o.door_at, o.sizes, o.base, o.tight = d['shift'], d['door_at'], d['sizes'], d['base'], d['tight']
+        o.raw = d['raw']
         o.half()
         return o
 
@@ -254,44 +267,137 @@ class Nav:
         self.version = 0             # grows when buildings change: older paths may be wrong
         self.stats = {'jobs': 0, 'failed': 0, 'cache_hits': 0}
         self.from_cache = False
-        path = None
+        self.reused = 0              # tiles taken from an older cache file
+        self.pending = deque()       # areas that are being added by tick(): (id, steps)
+        self.wcols = {}              # 16 m square -> outdoor collider records
+        self.area_cols = {}          # area -> its outdoor collider records
+        self._note_colliders(world.get('colliders') or (), True)
+        path = old = d = None
+        self.tiles = self._digests() if cache else {}
         if cache:
-            path = os.path.join(cache if isinstance(cache, str) else CACHE_DIR, f'nav_{self._hash()}.bin')
-            self.from_cache = self._load(path)
+            folder = cache if isinstance(cache, str) else CACHE_DIR
+            code = hashlib.blake2b(digest_size=5)
+            here = os.path.dirname(os.path.abspath(__file__))
+            for name in ('physics.py', 'nav.py'):
+                with open(os.path.join(here, name), 'rb') as f:
+                    code.update(f.read())
+            whole = hashlib.blake2b(repr([b['id'] for b in world.get('buildings') or ()]).encode(), digest_size=10)
+            for k in sorted(self.tiles):
+                whole.update(repr(k).encode() + self.tiles[k])
+            path = os.path.join(folder, f'nav_{code.hexdigest()}_{whole.hexdigest()}.bin')
+            d = self._read(path)
+            if d:
+                self.layers = [Layer.load(x) for x in d['layers']]
+                self.links = [Link(*x) for x in d['links']]
+                self.nodes, self.edges, self.borders, self.defects = d['nodes'], d['edges'], d['borders'], d['defects']
+                self.from_cache = True
+            else:
+                old = self._last(folder, f'nav_{code.hexdigest()}_')
         want = sorted(self.ph.absent)
         if not self.from_cache:
             for b in want:           # the stored grid always has every building in place
                 self.ph.set_building(b, True)
-            self._build()
+            self._build(old)
             for b in want:
                 self.ph.set_building(b, False)
             if path:
                 self._save(path)
+        del old, d
         self._index()
         for b in want:
             self.set_building(b, False)
         self.build_time = time.perf_counter() - t
 
     # ================================================================ cache file
-    def _hash(self):
-        h = hashlib.blake2b(digest_size=12)
-        h.update(json.dumps(self.world, separators=(',', ':'), sort_keys=True).encode())
-        here = os.path.dirname(os.path.abspath(__file__))
-        for name in ('physics.py', 'nav.py'):
-            with open(os.path.join(here, name), 'rb') as f:
-                h.update(f.read())
-        return h.hexdigest()
+    def _digests(self):
+        """Tile -> digest of everything that its cells and the houses on it can feel."""
+        w = self.world
+        acc = {}
 
-    def _load(self, path):
+        def add(x0, z0, x1, z1, data, m=1.5):
+            for tx in range(floor((x0 - m) / TILE), floor((x1 + m) / TILE) + 1):
+                for tz in range(floor((z0 - m) / TILE), floor((z1 + m) / TILE) + 1):
+                    acc.setdefault((tx, tz), []).append(data)
+
+        def put(o, r, keys=None):
+            data = json.dumps(o if keys is None else {k: o.get(k) for k in keys}, separators=(',', ':'))
+            add(o['x'] - r, o['z'] - r, o['x'] + r, o['z'] + r, data)
+
+        def segments(pts, half, head, closed):
+            for k in range(0 if closed else 1, len(pts)):
+                (ax, az), (bx, bz) = pts[k - 1][:2], pts[k][:2]
+                add(min(ax, bx) - half, min(az, bz) - half, max(ax, bx) + half, max(az, bz) + half,
+                    f'{head}{ax},{az},{bx},{bz}')
+
+        for r in w.get('roads') or ():
+            segments(r['points'], r['width'] / 2 + (r.get('sidewalk') or 0),
+                     f"r{r.get('surface')},{r['width']},{r.get('sidewalk')}", bool(r.get('closed')))
+        polys = [('e', w['edge'])] if w.get('edge') else []
+        polys += [('w', f['poly']) for f in w.get('forbid') or () if f.get('shape') == 'poly']
+        polys += [('p', p['poly']) for p in w.get('plazas') or () if p.get('shape') != 'circle' and p.get('poly')]
+        for head, poly in polys:
+            segments(poly, 0, head, True)
+        for p in w.get('plazas') or ():
+            if p.get('shape') == 'circle':
+                put(p, p['r'], ('x', 'z', 'r'))
+        for f in w.get('forbid') or ():
+            if f.get('shape') != 'poly':
+                put(f, f['r'] if f.get('shape') == 'circle' else f['w'] + f['d'])
+        for h in w.get('hills') or ():
+            put(h, h['r'])
+        for c in w.get('crossings') or ():
+            put(c, c['width'] + c['length'], ('x', 'z', 'rotY', 'width', 'length'))
+        for c in (*(w.get('colliders') or ()), *(w.get('supports') or ())):
+            put(c, c['r'] if c.get('t') == 'c' else c['hw'] + c['hd'])
+        for b in w.get('buildings') or ():
+            put(b, self._reach(b), ('id', 'x', 'z', 'rotY', 'w', 'd', 'levels', 'doors', 'stairs', 'supports', 'colliders'))
+        out = {}
+        for (tx, tz), items in acc.items():
+            x, z = (tx + 0.5) * TILE, (tz + 0.5) * TILE
+            h = hashlib.blake2b(digest_size=12)
+            for t in items:
+                h.update(t.encode() + b'|')
+            h.update(repr([k for k, p in polys if point_in_poly(x, z, p)]).encode())
+            out[(tx, tz)] = h.digest()
+        return out
+
+    @staticmethod
+    def _reach(b):
+        r = sqrt(b['w'] ** 2 + b['d'] ** 2) / 2 + 4
+        for s in b.get('supports') or ():
+            r = max(r, sqrt(s['x'] ** 2 + s['z'] ** 2) + s['hw'] + s['hd'])
+        return r
+
+    def _tiles_of(self, b):
+        r = self._reach(b)
+        return [(tx, tz) for tx in range(floor((b['x'] - r) / TILE), floor((b['x'] + r) / TILE) + 1)
+                for tz in range(floor((b['z'] - r) / TILE), floor((b['z'] + r) / TILE) + 1)]
+
+    @staticmethod
+    def _read(path):
         try:
             with open(path, 'rb') as f:
                 d = marshal.load(f)
-            self.layers = [Layer.load(x) for x in d['layers']]
-            self.links = [Link(*x) for x in d['links']]
-            self.nodes, self.edges, self.borders, self.defects = d['nodes'], d['edges'], d['borders'], d['defects']
-            return True
+            os.utime(path)
+            return d if d['layers'] and 'tiles' in d else None
         except (OSError, EOFError, ValueError, TypeError, KeyError):
-            return False
+            return None
+
+    def _last(self, folder, head):
+        """The newest cache file of this code that has enough in common with the world."""
+        try:
+            names = sorted((os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(head) and n.endswith('.bin')),
+                           key=os.path.getmtime, reverse=True)
+        except OSError:
+            return None
+        for n in names[:2]:
+            d = self._read(n)
+            if d:
+                d['good'] = {k for k, v in self.tiles.items() if d['tiles'].get(k) == v}
+                if len(d['good']) * 5 > len(self.tiles):
+                    self.reused = len(d['good'])
+                    return d
+        return None
 
     def _save(self, path):
         try:
@@ -300,28 +406,61 @@ class Nav:
             tmp = f'{path}.{os.getpid()}.tmp'
             with open(tmp, 'wb') as f:
                 marshal.dump({'layers': [x.dump() for x in self.layers], 'links': [x.dump() for x in self.links],
-                              'nodes': self.nodes, 'edges': self.edges, 'borders': self.borders, 'defects': self.defects}, f)
+                              'nodes': self.nodes, 'edges': self.edges, 'borders': self.borders, 'defects': self.defects,
+                              'tiles': self.tiles}, f)
             os.replace(tmp, path)
-            old = sorted((os.path.join(folder, n) for n in os.listdir(folder)
-                          if n.startswith('nav_') and n.endswith('.bin')), key=os.path.getmtime)
-            for n in old[:-4]:
-                os.remove(n)
+            size = 0
+            files = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith('nav_') and n.endswith('.bin')]
+            for k, n in enumerate(sorted(files, key=os.path.getmtime, reverse=True)):
+                size += os.path.getsize(n)
+                if k > 3 or (k and size > 2e8):
+                    os.remove(n)
         except OSError:
             pass
 
     # ================================================================ build
-    def _build(self):
+    def _build(self, old=None):
         self.layers = []
         self.links = []
-        self._build_outdoor()
+        self._build_outdoor(old)
         index = {}
+        have, had, same = {}, {}, set()
+        if old:
+            have = {tuple(x['head'][:2]): x for x in old['layers'][1:]}
+            for x in old['links']:
+                had.setdefault(x[1], []).append(x)
         for b in self.world.get('buildings') or ():
+            if old and old['good'].issuperset(self._tiles_of(b)) and all((b['id'], lv['level']) in have for lv in b['levels']):
+                same.add(b['id'])
             for lv in b.get('levels') or ():
-                index[(b['id'], lv['level'])] = len(self.layers)
-                self.layers.append(self._build_level(b, lv))
+                key = (b['id'], lv['level'])
+                index[key] = len(self.layers)
+                self.layers.append(Layer.load(have[key]) if b['id'] in same else self._build_level(b, lv))
         for b in self.world.get('buildings') or ():
-            self._build_links(b, index)
-        self._build_clusters()
+            if b['id'] in same and self._old_links(had.get(b['id'], ()), old, index):
+                self.defects += [t for t in old['defects'] if t.startswith((b['id'] + '/', b['id'] + ':'))]
+            else:
+                self._build_links(b, index)
+        self._build_clusters(old)
+
+    def _old_links(self, links, old, index):
+        """Takes the passages of an unchanged house over -> False when the ground in front of a door is different."""
+        out = []
+        for kind, b, door, layers, cells, pts, extra in links:
+            heads = [old['layers'][k]['head'] for k in layers]
+            cells = tuple(i if k else self._moved(old, i) for k, i in zip(layers, cells))
+            layers = tuple(index[(h[0], h[1])] if k else 0 for k, h in zip(layers, heads))
+            if not all(self.layers[k].cost[i] and self._big(self.layers[k], i) for k, i in zip(layers, cells)):
+                return False
+            out.append(Link(kind, b, door, layers, cells, pts, extra))
+        self.links += out
+        return True
+
+    def _moved(self, old, i):
+        """Index of an old outdoor cell in the new grid."""
+        la = self.layers[0]
+        _, _, ox, oz, nx = old['layers'][0]['head'][:5]
+        return (i // nx + (oz - la.oz) * 2) * la.nx + i % nx + (ox - la.ox) * 2
 
     def _index(self):
         out = self.layers[0]
@@ -335,6 +474,8 @@ class Nav:
         self.by_level = {}
         self.stairs = {}
         for i, la in enumerate(self.layers):
+            if la is None:           # the house is gone
+                continue
             la.ends = []
             if i and la.b not in self.absent:
                 self.by_level[(la.b, la.level)] = i
@@ -349,8 +490,18 @@ class Nav:
             if lk.kind == 'stairs':
                 self.stairs.setdefault(lk.b, []).append(i)
 
+    def _note_colliders(self, colliders, on):
+        for c in colliders:
+            r = c['r'] if c.get('t') == 'c' else c['hw'] + c['hd']
+            for a in range(floor((c['x'] - r) / 16), floor((c['x'] + r) / 16) + 1):
+                for b in range(floor((c['z'] - r) / 16), floor((c['z'] + r) / 16) + 1):
+                    if on:
+                        self.wcols.setdefault((a, b), []).append(c)
+                    else:
+                        self.wcols[(a, b)] = [q for q in self.wcols[(a, b)] if q is not c]
+
     # ---------------------------------------------------------------- outdoors
-    def _build_outdoor(self):
+    def _build_outdoor(self, old=None):
         w, ph = self.world, self.ph
         edge = w.get('edge') or [[-1, -1], [1, -1], [1, 1], [-1, 1]]
         xs = [p[0] for p in edge]
@@ -359,16 +510,21 @@ class Nav:
             r = sqrt(s['hw'] ** 2 + s['hd'] ** 2)
             xs += (s['x'] - r, s['x'] + r)
             zs += (s['z'] - r, s['z'] + r)
-        ox = floor(min(xs)) - 1
-        oz = floor(min(zs)) - 1
-        nx = (ceil(max(xs)) + 1 - ox) * 2
-        nz = (ceil(max(zs)) + 1 - oz) * 2
+        if w.get('bounds'):                     # room for districts that come later: [x0, z0, x1, z1]
+            xs += w['bounds'][0::2]
+            zs += w['bounds'][1::2]
+        ox = floor((min(xs) - 1) / TILE) * TILE     # tiles keep their place when the town grows
+        oz = floor((min(zs) - 1) / TILE) * TILE
+        nx = ceil((max(xs) + 1 - ox) / TILE) * TILE * 2
+        nz = ceil((max(zs) + 1 - oz) / TILE) * TILE * 2
         la = Layer(None, 0, ox, oz, nx, nz, OUT_CS)
         self.layers.append(la)
         self._paint_roads(la)
-        whole = (0, 0, nx - 1, nz - 1)
-        self._raster_box(la, whole)
-        la.connect()
+        if old:
+            self._take_tiles(la, old)
+        else:
+            self._raster_box(la, (0, 0, nx - 1, nz - 1))
+            la.connect()
         la.label()
         fresh = self._open_gaps(la)
         if fresh:
@@ -393,14 +549,53 @@ class Nav:
             la.comp = array('i', [root[c] for c in comp])
         la.half()
 
+    def _take_tiles(self, la, old):
+        """Unchanged tiles as they were before the narrow gaps were opened, the others from the world."""
+        d, good = old['layers'][0], old['good']
+        nx, side = la.nx, TILE * 2
+        _, _, ox, oz, onx, onz = d['head'][:6]
+        h = array('f')
+        h.frombytes(d['h'])
+        todo = []
+        for tz in range(la.nz // side):
+            for tx in range(nx // side):
+                x0, z0 = tx * side, tz * side
+                gx, gz = x0 + (la.ox - ox) * 2, z0 + (la.oz - oz) * 2         # the same corner in the old grid
+                key = (tx + la.ox // TILE, tz + la.oz // TILE)
+                if key not in good or not (0 <= gx < onx and 0 <= gz < onz):
+                    if key in self.tiles:
+                        self._raster_box(la, (x0, z0, x0 + side - 1, z0 + side - 1), False)
+                        todo.append((x0 - 1, z0 - 1, x0 + side, z0 + side))
+                    continue
+                for k in range(side):
+                    a, b = (z0 + k) * nx + x0, (gz + k) * onx + gx
+                    la.h[a:a + side] = h[b:b + side]
+                    for name in ('cost', 'wide', 'nb'):
+                        getattr(la, name)[a:a + side] = d[name][b:b + side]
+        for i, c in d['tight'].items():
+            if ((i % onx // 2 + ox) // TILE, (i // onx // 2 + oz) // TILE) in good:
+                j = self._moved(old, i)
+                la.tight[j] = c
+                if i in d['shift']:
+                    la.cost[j] = 0
+                    la.h[j] = d['raw'][i]
+                    todo.append((j % nx - 1, j // nx - 1, j % nx + 1, j // nx + 1))
+        for x0, z0, x1, z1 in todo:
+            la.connect((max(0, x0), max(0, z0), min(nx - 1, x1), min(la.nz - 1, z1)))
+
     def _indoor_cells(self, la, box):
         """Floors of the houses that stand now: they are other layers."""
         x0, z0 = la.ox + box[0] * la.cs, la.oz + box[1] * la.cs
         x1, z1 = la.ox + (box[2] + 1) * la.cs, la.oz + (box[3] + 1) * la.cs
         inner = set()
-        for b in self.world.get('buildings') or ():
-            if b['id'] in self.ph.absent:
-                continue
+        cells = self.ph.b_cells
+        if (x1 - x0) * (z1 - z0) < 4 * len(cells):
+            seen = {i for ix in range(floor(x0), ceil(x1)) for iz in range(floor(z0), ceil(z1))
+                    for i in cells.get(ix * 4096 + iz, ())}
+        else:
+            seen = {i for c in cells.values() for i in c}
+        for k in seen:
+            b = self.ph.buildings[k][6]
             C, S = cos(b.get('rotY') or 0.0), sin(b.get('rotY') or 0.0)
             polys = [lv['outline'] for lv in (b.get('levels') or ())[:1] if lv.get('outline')]
             polys.append([[-b['w'] / 2, -b['d'] / 2], [b['w'] / 2, -b['d'] / 2],
@@ -416,7 +611,7 @@ class Nav:
                         inner.add(i)
         return inner
 
-    def _raster_box(self, la, box):
+    def _raster_box(self, la, box, clean=True):
         """Heights, prices and clearances of the outdoor cells of a box (cell indices, even start, odd end)."""
         ph = self.ph
         nx = la.nx
@@ -429,9 +624,10 @@ class Nav:
             wide[i:i + width] = bytes(width)
             h[i:i + width] = array('f', bytes(4 * width))
         tight = la.tight
-        for d in (la.shift, tight):
-            for i in [i for i in d if x0 <= i % nx <= x1 and z0 <= i // nx <= z1]:
-                del d[i]
+        for d in (la.shift, tight) if clean else ():
+            for iz in range(z0, z1 + 1):
+                for i in range(iz * nx + x0, iz * nx + x1 + 1):
+                    d.pop(i, None)
         inner = self._indoor_cells(la, box)
         land, sup = ph.land, ph.sup_cells
         ground, terrain = ph.ground, ph.terrain
@@ -472,12 +668,14 @@ class Nav:
                         h[i] = y
                     wide[i] = cost[i] > 0 and y == 0.0      # slopes and steps always need the exact check
         narrow = set()
-        wx0, wz0 = la.ox + x0 * la.cs - WIDE, la.oz + z0 * la.cs - WIDE
-        wx1, wz1 = la.ox + (x1 + 1) * la.cs + WIDE, la.oz + (z1 + 1) * la.cs + WIDE
-        for q in ph.colliders:
+        near = {}                # colliders are listed in every hash cell that they can be felt from
+        for cx in range(la.ox + x0 // 2, la.ox + x1 // 2 + 1):
+            for cz in range(la.oz + z0 // 2, la.oz + z1 // 2 + 1):
+                for q in ph.cells.get(cx * 4096 + cz, ()):
+                    near[id(q)] = q
+        for q in near.values():
             y0, y1 = q[6], q[7]
-            m = q[8]
-            if y0 > 6 or q[0] + m < wx0 or q[0] - m > wx1 or q[1] + m < wz0 or q[1] - m > wz1:
+            if y0 > 6:
                 continue
             for i, x, z in self._collider_cells(la, q, WIDE, box):
                 if cost[i]:
@@ -534,6 +732,7 @@ class Nav:
                 for a, b in _GAPS:
                     if self._free(x + a, z + b, h[i]):
                         shift[i] = (x + a, z + b)
+                        la.raw[i] = h[i]
                         h[i] = self.ph.ground(x + a, z + b, h[i])
                         fresh.append((i, tight[i]))
                         for o in off[:4]:
@@ -661,6 +860,15 @@ class Nav:
 
     # ---------------------------------------------------------------- one storey
     def _build_level(self, b, lv):
+        steps = self._level_steps(b, lv)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as e:
+                return e.value
+
+    def _level_steps(self, b, lv):
+        """Builds the grid of a storey in small slices."""
         ph = self.ph
         y = lv['y']
         rot = b.get('rotY') or 0.0
@@ -686,6 +894,8 @@ class Nav:
                  for st in b.get('stairs') or () for p in st['parts']]
         cost, h = la.cost, la.h
         for iz in range(nz):
+            if iz % 3 == 0:
+                yield
             lz = oz + (iz + 0.5) * IN_CS
             for ix in range(nx):
                 lx = ox + (ix + 0.5) * IN_CS
@@ -712,13 +922,18 @@ class Nav:
         near = {}
         cols = [(q, q['x'], q['z'], q.get('rotY') or 0.0) for q in b.get('colliders') or ()]
         reach = sqrt(b['w'] ** 2 + b['d'] ** 2) / 2 + 4
-        for q in self.world.get('colliders') or ():        # a fence or a lamp may stand too close
+        out = {id(q): q for i in range(floor((b['x'] - reach) / 16), floor((b['x'] + reach) / 16) + 1)
+               for j in range(floor((b['z'] - reach) / 16), floor((b['z'] + reach) / 16) + 1)
+               for q in self.wcols.get((i, j), ())}
+        for q in out.values():        # a fence or a lamp may stand too close
             dx, dz = q['x'] - b['x'], q['z'] - b['z']
             r = reach + (q['r'] if q.get('t') == 'c' else q['hw'] + q['hd'])
             if dx * dx + dz * dz < r * r:
                 cols.append((q, dx * C - dz * S, dx * S + dz * C, (q.get('rotY') or 0.0) - rot))
         own = len(b.get('colliders') or ())
         for k, (q, qx, qz, a) in enumerate(cols):
+            if k % 12 == 0:
+                yield
             if q['y1'] <= y - 0.45 + LIFT or q['y0'] >= y + BODY_H + 0.42:
                 continue
             qid = q.get('id')
@@ -735,7 +950,9 @@ class Nav:
                         foreign = foreign or (k >= own and d < 0.1)
             if foreign and y <= 1.5:
                 self.defects.append(f"{b['id']}: outdoor collider {qid} is inside of the house")
-        for i, d in near.items():
+        for n, (i, d) in enumerate(near.items()):
+            if n % 60 == 0:
+                yield
             if d >= BODY_R:
                 cost[i] = 14
                 continue
@@ -762,7 +979,9 @@ class Nav:
                     leaf = min(_dist(q, x, z) for q in o.leaves)
                     if leaf < BODY_R:
                         cost[i] = 250 if leaf < 0.13 else max(cost[i], 40)
+        yield
         la.connect()
+        yield
         for i in la.shift:           # both ends moved off the centre: make sure the step is still possible
             x, z = la.point(i)
             for k in range(4):
@@ -1069,7 +1288,7 @@ class Nav:
         return None
 
     # ---------------------------------------------------------------- clusters of the outdoor grid
-    def _build_clusters(self):
+    def _build_clusters(self, old=None):
         la = self.layers[0]
         self.kx = kx = (la.nx + K - 1) // K
         kz = (la.nz + K - 1) // K
@@ -1085,7 +1304,26 @@ class Nav:
             cells, cross = self._portals_of(c)
             if cells:
                 self.nodes[c] = cells
-                self.edges.update(self._cluster_edges(cells, cross))
+                self.edges.update(old and self._old_edges(old, c, cells, cross) or self._cluster_edges(cells, cross))
+
+    def _old_edges(self, old, c, cells, cross):
+        """Inner distances of a cluster whose cells and portals are the same as in the old grid, else None."""
+        la, d = self.layers[0], old['layers'][0]
+        nx, onx = la.nx, d['head'][4]
+        x0, z0 = c % self.kx * K, c // self.kx * K
+        gx, gz = x0 + (la.ox - d['head'][2]) * 2, z0 + (la.oz - d['head'][3]) * 2
+        if not (0 <= gx < onx and 0 <= gz < d['head'][5]):
+            return None
+        for k in range(K):
+            a, b = (z0 + k) * nx + x0, (gz + k) * onx + gx
+            if la.cost[a:a + K] != d['cost'][b:b + K] or la.nb[a:a + K] != d['nb'][b:b + K]:
+                return None
+        was = old['nodes'].get(gz // K * ((onx + K - 1) // K) + gx // K, ())
+        if [self._moved(old, i) for i in was] != cells:
+            return None
+        there = dict(zip(was, cells))
+        return {a: [(b, la.cs * (la.ch[a] + la.ch[b]), None) for b in cross.get(a, ())]
+                + [(there[j], w, m) for j, w, m in old['edges'][i] if m is not None] for i, a in there.items()}
 
     def _border(self, c, axis):
         la = self.layers[0]
@@ -1230,9 +1468,84 @@ class Nav:
             self.absent.discard(building_id)
         else:
             self.absent.add(building_id)
+        self._reshape(self._box_of([building_id]))
+        return True
+
+    def add_area(self, part, now=True):
+        """A new house or a whole district (see Physics.add_area) -> False when it is here already. The ground must lie
+        inside of the grid: `edge` or `bounds` of the world. Bodies collide with it at once. now=False: tick() works the
+        storeys out bit by bit, paths lead inside when all is ready(id)."""
+        if not self.ph.add_area(part):
+            return False
+        self.area_cols[part['id']] = part.get('colliders') or ()
+        self._note_colliders(part.get('colliders') or (), True)
+        self.pending.append((part['id'], self._adding(part)))
+        while now and not self.ready(part['id']):
+            self._grow()
+        return True
+
+    def ready(self, area):
+        return area in self.ph.areas and all(a != area for a, _ in self.pending)
+
+    def _grow(self):
+        try:
+            next(self.pending[0][1])
+        except StopIteration:
+            self.pending.popleft()
+
+    def _adding(self, part):
+        ph = self.ph
+        houses = part.get('buildings') or ()
+        done = []
+        for b in houses:
+            for lv in b.get('levels') or ():
+                if b['id'] in ph.absent:             # an empty lot: its house stands only while it is measured
+                    ph.set_building(b['id'], True)
+                    la = self._build_level(b, lv)
+                    ph.set_building(b['id'], False)
+                else:
+                    la = yield from self._level_steps(b, lv)
+                done.append(la)
+                yield
+        plots = [b['id'] for b in houses if b['id'] in ph.absent]
+        self.absent.difference_update(plots)
+        for b in plots:
+            ph.set_building(b, True)
+        index = {}
+        free = [i for i, la in enumerate(self.layers) if la is None]
+        for la in done:
+            i = free.pop() if free else len(self.layers)
+            self.layers[i:i + 1] = [la]
+            index[(la.b, la.level)] = i
+        box = self._box_of([b['id'] for b in houses] + ['@' + part['id']], part.get('rect'))
+        self._reshape(box, lambda: [self._build_links(b, index) for b in houses])
+        for b in plots:
+            self.set_building(b, False)
+
+    def drop_area(self, area):
+        """Forgets an area, or a single building of the world, with everything that belongs to it."""
+        ph = self.ph
+        if area not in ph.areas and area not in ph.b_index:
+            return False
+        self.pending = deque(p for p in self.pending if p[0] != area)
+        ids, ground = ph.areas.get(area, ([area], ()))
+        box = self._box_of([*ids, '@' + area], None, ground)
+        ph.drop_area(area)
+        self.absent.difference_update(ids)
+        self.layers = [None if la is not None and la.b in ids else la for la in self.layers]
+        self.links = [lk for lk in self.links if lk.b not in ids]
+        cols = self.area_cols.pop(area, None)
+        if cols is None:
+            cols = {id(c): c for q in self.wcols.values() for c in q if owner_of(c) == area}.values()
+        self._note_colliders(list(cols), False)
+        self._reshape(box)
+        return True
+
+    def _reshape(self, box, links=None):
+        """Works the ground of a box out again and repairs everything that is built on it."""
         la = self.layers[0]
         nx, nz = la.nx, la.nz
-        box = x0, z0, x1, z1 = self._box_of(building_id)
+        x0, z0, x1, z1 = box
         comp, cost, sizes = la.comp, la.cost, la.sizes
         for iz in range(z0, z1 + 1):
             for i in range(iz * nx + x0, iz * nx + x1 + 1):
@@ -1251,14 +1564,14 @@ class Nav:
         if fresh:
             self._gap_edges(la, fresh)
             for i in fresh:
-                ch[i] = cost[i] / 20.0
+                ch[i] = HALF[cost[i]]
             xs, zs = [i % nx for i in fresh], [i // nx for i in fresh]     # a pocket may open far from the lot
             far = (max(0, min(far[0], min(xs) - 1)), max(0, min(far[1], min(zs) - 1)),
                    min(nx - 1, max(far[2], max(xs) + 1)), min(nz - 1, max(far[3], max(zs) + 1)))
             self._relabel(la, far)
         for iz in range(z0, z1 + 1):
             for i in range(iz * nx + x0, iz * nx + x1 + 1):
-                ch[i] = cost[i] / 20.0
+                ch[i] = HALF[cost[i]]
         # clusters: portals now, inner distances when somebody needs them
         self._inner_masks(far)
         kx = self.kx
@@ -1279,6 +1592,8 @@ class Nav:
                 self.nodes[c] = now[0]
                 self.stale.add(c)
                 self.dyn_edges.pop(c, None)
+        if links:
+            links()
         # doors of the neighbours may open onto changed cells
         for lk in self.links:
             c = lk.cell[0]
@@ -1294,22 +1609,29 @@ class Nav:
         for job in self.jobs:
             if not job.done:
                 job.gen = self._solve(job)
-        return True
 
-    def _box_of(self, building_id):
-        """Outdoor cells that can feel the building, aligned to whole metres."""
+    def _box_of(self, owners, rect=None, ground=()):
+        """Outdoor cells that can feel the buildings or areas, aligned to whole metres."""
         ph, la = self.ph, self.layers[0]
         xs, zs = [], []
-        for cells, q, _ in ph._parts.get(building_id, ()):
-            if cells is ph.cells or cells is ph.sup_cells:
-                hw, hd = (q[3], q[3]) if q[2] < 0 else (q[2], q[3])
-                ex, ez = abs(hw * q[4]) + abs(hd * q[5]), abs(hw * q[5]) + abs(hd * q[4])
-                xs += (q[0] - ex, q[0] + ex)
-                zs += (q[1] - ez, q[1] + ez)
-        for _, cells in ph._land_of.get(building_id, ()):
-            for c in cells:
-                xs += (c[0], c[0] + 1)
-                zs += (c[1], c[1] + 1)
+        if rect:
+            xs += rect[0::2]
+            zs += rect[1::2]
+        for o in owners:
+            for cells, q, _ in ph._parts.get(o, ()):
+                if cells is ph.cells or cells is ph.sup_cells:
+                    hw, hd = (q[3], q[3]) if q[2] < 0 else (q[2], q[3])
+                    ex, ez = abs(hw * q[4]) + abs(hd * q[5]), abs(hw * q[5]) + abs(hd * q[4])
+                    xs += (q[0] - ex, q[0] + ex)
+                    zs += (q[1] - ez, q[1] + ez)
+        for keys in [ground] + [keys for o in owners for _, keys in ph._land_of.get(o, ())]:
+            for k in keys:
+                cz = (k + 2048) % 4096 - 2048
+                cx = (k - cz) // 4096
+                xs += (cx, cx + 1)
+                zs += (cz, cz + 1)
+        if not xs:
+            xs, zs = [la.ox], [la.oz]
         m = WIDE + 0.3
         x0, z0 = floor(min(xs) - m) - la.ox, floor(min(zs) - m) - la.oz
         x1, z1 = ceil(max(xs) + m) - la.ox, ceil(max(zs) + m) - la.oz
@@ -1428,10 +1750,10 @@ class Nav:
 
     def tick(self, budget_s=0.004):
         """Works on the queue for about budget_s, returns the number of finished jobs."""
-        if not self.jobs:
-            return 0
         clock = time.perf_counter
         end = clock() + budget_s * 0.85      # a slice may overrun a little
+        while self.pending and clock() < end - budget_s * 0.4 * bool(self.jobs):
+            self._grow()
         finished = 0
         turn = 0
         while self.jobs:

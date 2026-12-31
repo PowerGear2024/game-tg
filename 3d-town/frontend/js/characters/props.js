@@ -47,6 +47,7 @@ const M = {
 };
 M.sandwich = ['stick', (g) => { for (const y of [-1, 1]) g.box(v(0, 0.02, 0.012 * y), [0.07, 0.075, 0.016], { c: '#d9a45e', rough: 0.85 }, { r: 0.006 }); g.box(v(0, 0.022, 0), [0.076, 0.08, 0.009], pl('#6aa443', 0.7), { r: 0.003 }); g.box(v(0, 0.018, 0.004), [0.072, 0.077, 0.006], pl('#e0523c', 0.5), { r: 0.002 }); }]; M.sword = M.pointer; M.notebook = M.clipboard; M.watering_can = M.wateringcan; M.fishing_rod = M.rod;
 
+M.mayor_cane = ['stick', (g) => { const gold = { c: '#d6ab5e', kind: KIND.metal, rough: 0.24 }; rod(g, v(0, 0.02, 0), v(0, -0.52, 0), 0.0105, pl('#101116', 0.12), 0.0075); rod(g, v(0, 0.015, 0), v(0, -0.02, 0), 0.013, gold, 0.0125); rod(g, v(0, -0.5, 0), v(0, -0.535, 0), 0.0092, gold, 0.008); g.ellipsoid(v(0, 0.042, 0), [0.021, 0.024, 0.021], 14, 9, gold); g.ellipsoid(v(0, 0.066, 0), 0.0065, 8, 5, gold); }];
 const geos = new Map();
 export function propGeometry(kind, color) {
   const key = kind + (kind === 'umbrella' ? color || '' : ''); let e = geos.get(key); if (e) return e; const m = M[kind]; if (!m) return null;

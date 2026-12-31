@@ -64,8 +64,8 @@ export function showDeath(ui, d) {
   const s = d.summary || d; ui.death_?.remove(); ui.win.close(); closeDialog(ui, true); ui.hud.stopJoy();
   const born = RIP(s.bornReal), died = RIP(s.diedReal), lost = [s.lost?.money ? `${fmt(s.lost.money)} ${plural(s.lost.money, 'монета', 'монеты', 'монет')}` : null, Object.keys(s.lost?.items || {}).length ? 'вещи из сумки' : null].filter(Boolean).join(' и ');
   const go = btn('Начать новую жизнь', () => { go.disabled = true; ui.send('respawn', {}); setTimeout(() => { go.disabled = false; }, 4000); }, { ic: 'home' });
-  ui.death_ = h('section.death', { role: 'alertdialog', 'aria-label': 'Жизнь окончена' }, h('div', { style: { display: 'grid', justifyItems: 'center', width: '100%', maxHeight: '100%' } },
-    h('div.stone', h('div.stone__in', icon('leaf'), h('div.stone__cols', h('div', h('p.big', 'Жизнь окончена'), h('h2', s.name || ui.self.name || 'Горожанин'), h('p.stone__dates', born && died ? (born === died ? died : `${born} – ${died}`) : ''), h('p.stone__ep', s.causeText ? `${s.causeText[0].toUpperCase()}${s.causeText.slice(1)}. ` : '', s.epitaph || '')), h('dl', (s.stats || [{ label: 'Прожито дней', value: s.days ?? 1 }]).map((x) => h('div', h('dt', x.label), h('dd', String(x.value).replace('.', ','))))))),
+  ui.death_ = h('section.death', { role: 'alertdialog', 'aria-label': 'Жизнь окончена' }, h('div',
+    h('div.stone', h('div.stone__in.scroll', icon('leaf'), h('div.stone__cols', h('div', h('p.big', 'Жизнь окончена'), h('h2', s.name || ui.self.name || 'Горожанин'), h('p.stone__dates', born && died ? (born === died ? died : `${born} – ${died}`) : ''), h('p.stone__ep', s.causeText ? `${s.causeText[0].toUpperCase()}${s.causeText.slice(1)}. ` : '', s.epitaph || '')), h('dl', (s.stats || (s.days != null ? [{ label: 'Прожито дней', value: s.days }] : [])).map((x) => h('div', h('dt', x.label), h('dd', String(x.value).replace('.', ','))))))),
     ),
     h('div.death__after', h('p', `${lost ? `Потеряно: ${lost}. ` : ''}Дом, сундук и день истории остаются с вами. В саду памяти появится камень с этим именем.`), go)));
   ui.el.append(ui.death_); go.focus({ preventScroll: true });

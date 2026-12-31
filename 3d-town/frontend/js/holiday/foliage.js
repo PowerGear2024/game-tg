@@ -50,7 +50,7 @@ export function needleAtlas() {
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4, a = src[i + 3]; if (a < 6) { out[o] = 120; out[o + 1] = 70; out[o + 2] = 10; out[o + 3] = 0; } else { out[o] = src[i]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + 2]; out[o + 3] = a; } }
   const t = atlasTex = new THREE.DataTexture(out, S, S, THREE.RGBAFormat); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
-const CELL = [[0, 0.5], [0.5, 0.5], [0, 0], [0.5, 0]];
+export const CELL = [[0, 0.5], [0.5, 0.5], [0, 0], [0.5, 0]];
 
 /** Skeleton: branches with at(s) → point; used by the cards, the garland and the toys. */
 export function skeleton(seed = 'spruce', scale = 1) {

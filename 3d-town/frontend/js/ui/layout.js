@@ -57,7 +57,7 @@ export class Layout {
     H.corner.dataset.v = ''; H.me.classList.remove('off'); H.corner.classList.remove('off'); H.name.style.maxWidth = w >= 760 ? '180px' : '124px'; let me = size(H.me), cor = size(H.corner), over = me.w + cor.w + g - w;
     if (over > 0 && H.name.offsetWidth - over < 70) { H.corner.dataset.v = 'nocam'; cor = size(H.corner); over = me.w + cor.w + g - w; }
     if (over > 0) { H.name.style.maxWidth = `${Math.max(40, H.name.offsetWidth - over)}px`; me = size(H.me); if (me.w + cor.w + g > w) { H.corner.dataset.v = 'min'; cor = size(H.corner); } }
-    const A = put(H.me, { x: B.l, y: B.t, ...me }, 'me'), K = put(H.corner, { x: B.r - cor.w, y: B.t, ...cor }, 'corner');
+    const A = me.w ? put(H.me, { x: B.l, y: B.t, ...me }, 'me') : { x: B.l, y: B.t, w: 0, h: 0 }, K = put(H.corner, { x: B.r - cor.w, y: B.t, ...cor }, 'corner');
     // 2. the hands: joystick left, actions right
     let J = null, X = null;
     H.joy.classList.toggle('off', !touch);
@@ -65,16 +65,16 @@ export class Layout {
     H.acts.classList.toggle('off', !touch);
     if (touch) { const tall = hh > act * 2 + 190; H.acts.dataset.v = tall ? '' : 'flat'; const s = size(H.acts); X = put(H.acts, { x: B.r - s.w, y: B.b - s.h, ...s }, 'acts'); }
     // 3. map
-    const M = put(H.miniBtn, { x: B.r - mini, y: K.y + K.h + g, w: mini, h: mini }, 'mini');
+    const M = put(H.miniBtn, { x: B.r - mini, y: Math.max(K.y + K.h, A.x + A.w + g > B.r - mini ? A.y + A.h : 0) + g, w: mini, h: mini }, 'mini');
     // 4. season, clock, day: in the middle of the first row, else under the name
     const gapL = A.x + A.w + g, gapR = K.x - g, mid = (ww) => clamp((W - ww) / 2, gapL, Math.max(gapL, gapR - ww)), under = () => Math.max(...P.filter((q) => q.x < B.l + 60 && q.key !== 'joy').map((q) => q.y + q.h)) + g;
     const row1 = (ww) => (ww <= gapR - gapL ? [[mid(ww), B.t]] : []), low = hh < 540;
-    H.placePill.style.maxWidth = ''; H.placePill.classList.remove('off'); const pl = H.placePill.hidden ? null : size(H.placePill), free = gapR - gapL;
+    H.placePill.style.maxWidth = ''; H.placePill.classList.remove('off'); const pl = H.placePill.hidden || H.sky.hidden ? null : size(H.placePill), free = gapR - gapL;
     H.sky.dataset.v = ''; H.sky.style.maxWidth = ''; const sk = size(H.sky); let S, pair = false;
     if (pl && sk.w + g + Math.min(pl.w, 150) <= free) { const pw = Math.min(pl.w, 300, free - sk.w - g), x = clamp((W - sk.w - g - pw) / 2, gapL, gapR - sk.w - g - pw); S = put(H.sky, { x, y: B.t, ...sk }, 'sky'); H.placePill.style.maxWidth = `${pw}px`; put(H.placePill, { x: x + sk.w + g, y: B.t, w: pw, h: size(H.placePill).h }, 'place'); pair = true; }
     else {
       const left = (ww, h) => [[B.l, under()], [A.x + A.w + g, A.y + A.h + g], [M.x - g - ww, M.y]];
-      S = low ? place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) : place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) || place(H.sky, 'sky', [{ v: 'short' }], row1);
+      S = low ? place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) : place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: 'day' }], left, { scan: { x: 0, y: 0 } });
     }
     // 5. how I feel
     const U = place(H.vitBar, 'vit', [{ v: '' }, { v: 'tight' }, { v: 'two' }], (ww, h) => [[B.l, under()], ...(S && S.y > A.y ? [[S.x + S.w + g, S.y]] : []), [B.l + (J ? J.w + g : 0), B.b - h]], { scan: { x: 0, y: 0 } });
@@ -83,6 +83,7 @@ export class Layout {
     if (hold) P.push(Object.assign(hold, { key: 'hold' }));
     // 6. bag, journal, houses (and the crest)
     place(H.tools, 'tools', [{ v: '' }, { v: 'row' }, { v: 'grid' }], (ww, h) => { const v = H.tools.dataset.v; return v === '' ? [[B.r - ww, M.y + M.h + g]] : [[M.x - g - ww, M.y], [B.r - ww, M.y + M.h + g], [M.x - g - ww, M.y + M.h - h]]; }, { scan: { x: 1, y: 0.3 } });
+    hud.classList.toggle('notools', H.tools.classList.contains('off'));   // no room: one menu button in the corner, same size as the one it replaces
     // 7. where to go now
     const T = H.track;
     if (!T.hidden) place(T, 'track', [{ max: Math.min(w >= 760 ? 300 : 256, w) }, { max: 210 }, { max: 172 }, { v: 'dial' }], (ww, h) => [[B.l, under()], ...(U ? [[U.x + U.w + g, U.y]] : []), ...(S ? [[clamp((W - ww) / 2, B.l, B.r - ww), S.y + S.h + g]] : []), ...(J ? [[J.x + J.w + g, B.b - h]] : [])], { scan: { x: 0, y: 0.35 } });
@@ -122,7 +123,7 @@ export class Layout {
     if (!C.open) {
       S.width = 'max-content'; S.height = ''; C.last.style.display = 'none'; const b = size(el), spots = J ? [[B.l, J.y - g - b.h], [J.x + J.w + g, B.b - b.h], [B.l, J.y - g - b.h - 40]] : [[B.l, B.b - b.h]];
       let r = spots.map(([x, y]) => ({ x, y, ...b })).find((q) => fits(q)) || this._scan(b.w, b.h, { x: 0, y: 0.7 }, fits); if (!r) { sheet(false); r = { x: B.l, y: B.b - b.h, ...b }; el.classList.add('off'); return; }
-      let e = 0; for (let t = 290; t >= 130 && !e; t -= 16) if (fits({ x: r.x, y: r.y, w: t, h: Math.max(b.h, 46) })) e = t; // the last line gets whatever is free beside the button
+      let e = 0; for (let t = 290; t >= 160 && !e; t -= 16) if (fits({ x: r.x, y: r.y, w: t, h: Math.max(b.h, 46) })) e = t; // the last line gets whatever is free beside the button
       if (e) { C.last.style.display = ''; S.width = `${e}px`; } put(el, { ...r, w: e || b.w, h: e ? Math.max(b.h, 46) : b.h }, 'chat'); return;
     }
     // open: a box where there is room for reading, else a sheet over the whole HUD

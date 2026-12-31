@@ -208,7 +208,7 @@ def test_items():
 
 def test_every_template():
     done = {}
-    for t in TEMPLATES:
+    for t in [t for t, d in TEMPLATES.items() if d["mod"] == "sim.quests"]:        # packs need the real world: tests/scenario_bot.py
         for season, weather in (("autumn", "sunny"), ("winter", "snow"), ("summer", "sunny")):
             sim = FakeSim(season, weather)
             b = sim.join(1)
@@ -393,6 +393,33 @@ def test_save_load():
     assert s2.quests.log(1)["done"] == 2 and s2.economy.audit() == 0
 
 
+def test_packs():
+    """Packs are loaded; a broken file is skipped as a whole and does not take others with it."""
+    import logging
+    import tempfile
+    from sim import packs, quests
+    head = "from ..quests import quest, talk\n"
+    one = "@quest({!r}, 'daily', {!r}{})\ndef _(c):\n    return dict(g='anna', desc='Ой', reward='tiny', steps=[talk('vera', 'Спросить', 'Да?', 'Да!')] * 2)\n"
+    known = set(TEMPLATES)
+    with tempfile.TemporaryDirectory() as d:
+        for name, text in {"y_good": one.format("y_1", "Один", ""), "y_crash": one.format("y_2", "Два", "") + "1 / 0", "y_syntax": "def", "y_twice": one.format("y_3", "Три", "") + one.format("parcel", "Чужой", ""),
+                           "y_season": one.format("y_4", "Четыре", ", season='wintr'")}.items():
+            (Path(d) / (name + ".py")).write_text(head + text, encoding="utf8")
+        packs.__path__.append(d)
+        logging.getLogger("quests").disabled = True
+        try:
+            n = quests.load_packs()
+        finally:
+            logging.getLogger("quests").disabled = False
+            packs.__path__.remove(d)
+        assert n["y_good"] == 1 and not any(n[k] for k in ("y_crash", "y_syntax", "y_twice", "y_season")), n
+        assert set(TEMPLATES) - known == {"y_1"} and TEMPLATES["parcel"]["mod"] == "sim.quests"
+        sim = FakeSim()
+        sim.join(1)
+        assert sim.quests.force("y_1", 1)
+        del TEMPLATES["y_1"]
+
+
 # -- the same game on the real Sim, real world and navigation ---------------------------------
 def guide_examples():
     """The examples of docs/SCENARIOS.md are real templates."""
@@ -464,8 +491,10 @@ def offers_mix(sim):
     for t in TEMPLATES:
         if t != "party":
             st["hist"][t] = t0[0] - 5 * day
+    for q in qs.visible(1):
+        qs._close(q, "expired")
     qs.skip.clear()
-    assert pool() <= {"party"}                                           # an unseen one is still there: only that
+    assert pool() == {"party"}                                           # an unseen one is still there: only that
     st["hist"]["party"] = t0[0]
     assert pool() and all(TEMPLATES[t]["chore"] for t in pool())         # then chores
     t0[0] += 16 * day

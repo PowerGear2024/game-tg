@@ -10,6 +10,9 @@ import './kinds/yard.js';
 import './kinds/cars.js';
 import './fences.js';
 
+// kinds with living plants outdoors: they get a winter model (param w) once snow lies
+for (const k of ['bicycle', 'cafe_table', 'flower_cart', 'hand_cart', 'barrel', 'planter', 'flower_pot', 'arch_gate', 'pergola_out', 'memorial_stone', 'snowman', 'garden_bed', 'crop_row', 'fence_stone']) KINDS[k].plants = true;
+
 export { KINDS };
 export class Library {
   constructor(o = {}) {
@@ -20,22 +23,25 @@ export class Library {
     this.stat.castShadow = this.stat.receiveShadow = this.dyn.castShadow = this.dyn.receiveShadow = true; this.clear.renderOrder = 10; this.clear.receiveShadow = true;
     const white = new THREE.Color(1, 1, 1);
     for (const b of [this.stat, this.dyn, this.clear]) { const g = new THREE.BufferGeometry(); for (const [n, s, A] of [['position', 3, Float32Array], ['normal', 3, Float32Array], ['uv', 2, Float32Array], ['color', 3, Float32Array], ['aMat', 4, Uint8Array], ['aFx', 4, Uint8Array]]) g.setAttribute(n, new THREE.BufferAttribute(new A(3 * s), s, A === Uint8Array)); g.setIndex([0, 1, 2]); g.computeBoundingSphere(); b.EMPTY = b.geom(g); b.gs[b.EMPTY].count = 0; b.EMPTY_INST = b.add(b.EMPTY, new THREE.Matrix4()); b.vis[b.EMPTY_INST] = 0; b.setColorAt(b.EMPTY_INST, white); this.group.add(b); }
-    this.built = 0; this.ms = 0; this.tris = {};
+    this.refs = new Map(); this.built = 0; this.ms = 0; this.tris = {};
   }
   key(kind, p) { return kind + '|' + JSON.stringify(p); }
   has(kind, p, lod) { return this.map.has(this.key(kind, p) + lod); }
   /** p must not contain colour of painted kinds (that is an instance colour). */
   get(kind, p, lod, opt = {}) {
     const key = this.key(kind, p) + lod; let e = this.map.get(key); if (e) return e;
-    const t0 = performance.now(), D = KINDS[kind], k = new Kit({ lod, seed: `${kind}${p.v || 0}`, signs: this.atlas }); k.bake = !!opt.bake;
+    const t0 = performance.now(), D = KINDS[kind], k = new Kit({ lod, seed: `${kind}${p.v || 0}`, signs: this.atlas, winter: p.w }); k.bake = !!opt.bake; if (lod < 3) this.atlas.log = [];
     try { D.fn(k, { ...p }); } catch (err) { console.error(`props: ${kind} lod${lod}`, err); }
-    const b = k.build(), count = (g) => (g ? g.index.count / 3 : 0);
+    const signs = this.atlas.log; this.atlas.log = null; const b = k.build(), count = (g) => (g ? g.index.count / 3 : 0);
     if (lod === 3) { e = { raw: b, movers: b.movers }; this.map.set(key, e); this.ms += performance.now() - t0; return e; } // chunk source only, never registered
     e = { tris: count(b.solid) + count(b.clear), box: b.solid ? b.solid.boundingBox.clone() : new THREE.Box3() };
     const reg = (batch, g) => (g ? batch.geom(g) : batch.EMPTY);
-    e.solid = reg(this.stat, b.solid); e.clear = b.clear ? reg(this.clear, b.clear) : -1; e.lights = b.lights; e.emitters = b.emitters;
+    e.solid = reg(this.stat, b.solid); e.clear = b.clear ? reg(this.clear, b.clear) : -1; e.signs = signs; e.lights = b.lights; e.emitters = b.emitters;
     e.movers = b.movers.map((m) => { e.tris += count(m.solid) + count(m.clear); return { ...m, solid: reg(this.dyn, m.solid), clear: m.clear ? reg(this.clear, m.clear) : -1 }; });
     this.map.set(key, e); this.built++; this.ms += performance.now() - t0; return e;
   }
+  // models are counted by the items that show them; what nobody shows any more (old names, past season) is given back
+  hold(kind, p) { const k = this.key(kind, p); this.refs.set(k, (this.refs.get(k) || 0) + 1); return k; }
+  unhold(k) { const n = (this.refs.get(k) || 0) - 1; if (n > 0) return void this.refs.set(k, n); this.refs.delete(k); for (const l of [0, 1, 2]) { const e = this.map.get(k + l); if (!e) continue; this.map.delete(k + l); const kill = (b, id) => { if (id >= 0 && id !== b.EMPTY) b.drop(id); }; kill(this.stat, e.solid); kill(this.clear, e.clear); for (const m of e.movers) { kill(this.dyn, m.solid); kill(this.clear, m.clear); } for (const s of e.signs) this.atlas.release(s); } }
   dispose() { for (const b of [this.stat, this.dyn, this.clear]) b.dispose(); }
 }

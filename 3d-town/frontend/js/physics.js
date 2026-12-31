@@ -14,6 +14,9 @@
 //       (x, y, z) stays the point on the ground, jump.h is the height of the feet above it: draw at y + jump.h and
 //       never pass that to move(). jump.ask() on the button, jump.reset() when seated, lying, dead or teleported.
 //   p.headroom(x, y, z, r?) -> metres             p.spread(x, y, z, dt, r?, bodies?) -> [x, y, z] soft push-apart
+//   p.addArea(part) / p.dropArea(id)  streaming: new Physics(index) with only `edge` and the water polygons, then parts
+//       {id, rect: [x0, z0, x1, z1], hills, forbid, colliders, supports, buildings} in any order
+//       (backend/world/areas.py cuts a world into them); without rect a part adds things to ground that is there.
 // Door leaf: hinge -1/+1 = jamb at local x = -w/2 / +w/2; swing +1/-1 opens towards local +z / -z; 100 deg.
 // bodies: [x,y,z,r,h?] circles, [x,y,z,hw,hd,rotY,h?] boxes, or objects with the same names.
 
@@ -73,9 +76,10 @@ function rowsOf(poly) {
   return out;
 }
 
+const rowOf = (key) => (key + KEY / 2) - floor((key + KEY / 2) / KEY) * KEY - KEY / 2;
+
 function cellEdges(rows, key) {
-  const iz = floor((key + KEY / 2) - floor((key + KEY / 2) / KEY) * KEY) - KEY / 2;
-  const ix = (key - iz) / KEY;
+  const iz = rowOf(key), ix = (key - iz) / KEY;
   return (rows.get(iz) || NONE).filter((e) => max(e[0], e[2]) >= ix);
 }
 
@@ -191,29 +195,29 @@ function outlineCells(poly) {
   return out;
 }
 
-function fill(poly) {
-  const rim = outlineCells(poly);
+function fill(poly, rim, rect) {
+  const [x0, z0, x1, z1] = rect || [-1e9, -1e9, 1e9, 1e9];
   const full = [];
   let lo = Infinity, hi = -Infinity;
   for (const p of poly) { lo = min(lo, p[1]); hi = max(hi, p[1]); }
   const n = poly.length;
-  for (let iz = floor(lo); iz <= floor(hi); iz++) {
+  for (let iz = max(z0, floor(lo)); iz <= min(z1 - 1, floor(hi)); iz++) {
     const z = iz + 0.5;
     const xs = [];
     for (let i = 0; i < n; i++) {
-      const [x0, z0] = poly[i];
-      const [x1, z1] = poly[(i + n - 1) % n];
-      if ((z0 > z) !== (z1 > z)) xs.push((x1 - x0) * (z - z0) / (z1 - z0) + x0);
+      const [ax, az] = poly[i];
+      const [bx, bz] = poly[(i + n - 1) % n];
+      if ((az > z) !== (bz > z)) xs.push((bx - ax) * (z - az) / (bz - az) + ax);
     }
     xs.sort((a, b) => a - b);
     for (let i = 0; i < xs.length - 1; i += 2) {
-      for (let ix = floor(xs[i]); ix <= floor(xs[i + 1]); ix++) {
+      for (let ix = max(x0, floor(xs[i])); ix <= min(x1 - 1, floor(xs[i + 1])); ix++) {
         const key = ix * KEY + iz;
         if (xs[i] <= ix + 0.5 && ix + 0.5 <= xs[i + 1] && !rim.has(key)) full.push(key);
       }
     }
   }
-  return [full, rim];
+  return full;
 }
 
 function segmentHits(q, x0, y0, z0, dx, dy, dz, r) {
@@ -278,40 +282,28 @@ export class Physics {
     this.cells = new Map();
     this.supCells = new Map();
     this.land = new Map();
+    this.marks = new Map();
     this.bCells = new Map();
     this.doors = new Map();
     this.doorCells = new Map();
     this.buildings = [];
     this.bIndex = new Map();
     this.absent = new Set();
+    this.areas = new Map();
     this._parts = new Map();
     this._doors = new Map();
     this._landOf = new Map();
+    this._polys = new Map();
     this._out = [0, 0, 0, false];
-    this._buildLand();
-    for (const c of world.colliders || NONE) this._addCollider(c, 0, 0, 1, 0, 0, ownerOf(c));
-    for (const s of world.supports || NONE) this._addSupport(s, 0, 0, 1, 0, 0, ownerOf(s));
-    for (const b of world.buildings || NONE) this._addBuilding(b);
-    for (const b of world.buildings || NONE) if (b.initial === 'plot') this.setBuilding(b.id, false);
+    this._addMarks(world, null);
+    if (world.edge && world.edge.length) this._layLand(null, world.hills || NONE);
+    this._addThings(world, null);
   }
 
   // ---------------------------------------------------------------- build
-  _buildLand() {
-    const w = this.world, edge = w.edge;
-    if (!edge || !edge.length) return;
-    const tests = new Map();
-    const [full, edgeRim] = fill(edge);
-    const inside = new Set(full);
-    const edgeRows = rowsOf(edge);
-    for (const k of edgeRim) { inside.add(k); tests.set(k, [[0, cellEdges(edgeRows, k)]]); }
-    for (const f of w.forbid || NONE) {
-      if (f.shape === 'poly') {
-        const [gone, rim] = fill(f.poly);
-        for (const k of gone) inside.delete(k);
-        const rows = rowsOf(f.poly);
-        for (const k of rim) put(tests, k, [1, cellEdges(rows, k)]);
-        continue;
-      }
+  _addMarks(part, area) {
+    for (const f of part.forbid || NONE) {
+      if (f.shape === 'poly') continue;
       let t, r;
       if (f.shape === 'circle') {
         r = f.r;
@@ -321,23 +313,96 @@ export class Physics {
         t = [3, f.x, f.z, cos(rot), sin(rot), f.w / 2, f.d / 2];
         r = sqrt(t[5] * t[5] + t[6] * t[6]);
       }
-      const keys = cellKeys(f.x, f.z, r);
-      for (const k of keys) put(tests, k, t);
-      if (ownerOf(f)) put(this._landOf, ownerOf(f), [t, keys]);
+      this._mark(t, cellKeys(f.x, f.z, r), ownerOf(f) || area, true);
     }
-    for (const b of w.buildings || NONE) {
+    for (const b of part.buildings || NONE) {
       const rot = b.rotY || 0;
       const t = [3, b.x, b.z, cos(rot), sin(rot), b.w / 2, b.d / 2];
-      const keys = cellKeys(b.x, b.z, sqrt(t[5] * t[5] + t[6] * t[6]));
-      for (const k of keys) put(tests, k, t);
-      put(this._landOf, b.id, [t, keys]);
+      this._mark(t, cellKeys(b.x, b.z, sqrt(t[5] * t[5] + t[6] * t[6])), b.id, true);
+    }
+  }
+
+  _mark(t, keys, owner, on) {
+    if (owner) put(this._landOf, owner, [t, keys]);
+    for (const k of keys) {
+      let m = this.marks.get(k) || NONE;
+      m = on ? m.concat([t]) : m.filter((q) => q !== t);
+      if (m.length) this.marks.set(k, m); else this.marks.delete(k);
+      const cur = this.land.get(k);
+      if (cur === undefined) continue;
+      const old = cur ? cur[0] : NONE, hills = cur ? cur[1] : NONE;
+      const tests = on ? old.concat([t]) : old.filter((q) => q !== t);
+      this.land.set(k, tests.length || hills.length ? [tests, hills] : null);
+    }
+  }
+
+  _layLand(rect, hillList) {
+    const edge = this.world.edge;
+    if (!edge || !edge.length) return NONE;
+    const tests = new Map(), inside = new Set();
+    for (const poly of [edge, ...(this.world.forbid || NONE).filter((f) => f.shape === 'poly').map((f) => f.poly)]) {
+      let c = this._polys.get(poly);
+      if (!c) this._polys.set(poly, c = [outlineCells(poly), rowsOf(poly)]);
+      let rim = c[0];
+      if (rect) {
+        rim = new Set();
+        for (const k of c[0]) {
+          const iz = rowOf(k), ix = (k - iz) / KEY;
+          if (ix >= rect[0] && ix < rect[2] && iz >= rect[1] && iz < rect[3]) rim.add(k);
+        }
+      }
+      const full = fill(poly, rim, rect);
+      if (poly === edge) {
+        for (const k of full) inside.add(k);
+        for (const k of rim) inside.add(k);
+      } else for (const k of full) inside.delete(k);
+      for (const k of rim) put(tests, k, [poly === edge ? 0 : 1, cellEdges(c[1], k)]);
     }
     const hills = new Map();
-    for (const h of w.hills || NONE) eachCell(h.x, h.z, h.r, (k) => put(hills, k, [h.x, h.z, h.r * h.r, h.h]));
+    for (const h of hillList) eachCell(h.x, h.z, h.r, (k) => put(hills, k, [h.x, h.z, h.r * h.r, h.h]));
     for (const k of inside) {
-      const t = tests.get(k), h = hills.get(k);
-      this.land.set(k, !t && !h ? null : [t || NONE, h || NONE]);
+      const t = (tests.get(k) || NONE).concat(this.marks.get(k) || NONE), h = hills.get(k);
+      this.land.set(k, t.length || h ? [t, h || NONE] : null);
     }
+    return inside;
+  }
+
+  _addThings(part, area) {
+    for (const c of part.colliders || NONE) this._addCollider(c, 0, 0, 1, 0, 0, ownerOf(c) || area);
+    for (const s of part.supports || NONE) this._addSupport(s, 0, 0, 1, 0, 0, ownerOf(s) || area);
+    for (const b of part.buildings || NONE) this._addBuilding(b);
+    for (const b of part.buildings || NONE) if (b.initial === 'plot') this.setBuilding(b.id, false);
+  }
+
+  addArea(part) {
+    const a = part.id;
+    if (this.areas.has(a)) return false;
+    this._addMarks(part, '@' + a);
+    let ground = NONE;
+    if (part.rect) {
+      const all = this.world.hills || NONE, ids = new Set(all.map((h) => `${h.x}:${h.z}:${h.r}`));
+      ground = Int32Array.from(this._layLand(part.rect, all.concat((part.hills || NONE).filter((h) => !ids.has(`${h.x}:${h.z}:${h.r}`)))));
+    }
+    this._addThings(part, '@' + a);
+    this.areas.set(a, [(part.buildings || NONE).map((b) => b.id), ground]);
+    return true;
+  }
+
+  dropArea(area) {
+    if (!this.areas.has(area) && !this.bIndex.has(area)) return false;
+    const [ids, ground] = this.areas.get(area) || [[area], NONE];
+    this.areas.delete(area);
+    for (const o of [...ids, '@' + area]) {
+      this.setBuilding(o, false);
+      this.absent.delete(o);
+      this._parts.delete(o);
+      this._doors.delete(o);
+      this._landOf.delete(o);
+      if (this.bIndex.has(o)) this.buildings[this.bIndex.get(o)] = null;
+      this.bIndex.delete(o);
+    }
+    for (const k of ground) this.land.delete(k);
+    return true;
   }
 
   _addCollider(c, X, Z, C, S, rot, owner) {
@@ -374,33 +439,24 @@ export class Physics {
   }
 
   setBuilding(buildingId, present) {
-    if (!this.bIndex.has(buildingId) || present === !this.absent.has(buildingId)) return false;
-    const parts = this._parts.get(buildingId) || NONE;
-    const doors = this._doors.get(buildingId) || NONE;
-    if (present) {
-      this.absent.delete(buildingId);
-      for (const [cells, item, keys] of parts) for (const k of keys) put(cells, k, item);
-      for (const o of doors) {
+    if ((!this.bIndex.has(buildingId) && !this._parts.has(buildingId) && !this._landOf.has(buildingId))
+      || present === !this.absent.has(buildingId)) return false;
+    for (const [cells, item, keys] of this._parts.get(buildingId) || NONE) {
+      for (const k of keys) {
+        if (present) { put(cells, k, item); continue; }
+        const left = cells.get(k).filter((q) => q !== item);
+        if (left.length) cells.set(k, left); else cells.delete(k);
+      }
+    }
+    for (const o of this._doors.get(buildingId) || NONE) {
+      if (present) {
         o.open = 0;
         o.solid = true;
         this.doors.set(o.id, o);
-      }
-    } else {
-      this.absent.add(buildingId);
-      for (const [cells, item, keys] of parts) {
-        for (const k of keys) cells.set(k, cells.get(k).filter((q) => q !== item));
-      }
-      for (const o of doors) this.doors.delete(o.id);
+      } else this.doors.delete(o.id);
     }
-    for (const [t, keys] of this._landOf.get(buildingId) || NONE) {
-      for (const k of keys) {
-        const cur = this.land.get(k);
-        if (cur === undefined) continue;
-        const old = cur ? cur[0] : NONE, hills = cur ? cur[1] : NONE;
-        const tests = present ? old.concat([t]) : old.filter((q) => q !== t);
-        this.land.set(k, tests.length || hills.length ? [tests, hills] : null);
-      }
-    }
+    for (const [t, keys] of this._landOf.get(buildingId) || NONE) this._mark(t, keys, null, present);
+    if (present) this.absent.delete(buildingId); else this.absent.add(buildingId);
     return true;
   }
 
@@ -439,8 +495,9 @@ export class Physics {
       levels.push([lv.level, lv.y, outline, rooms, lv.y + (lv.h || 2.8)]);
     }
     levels.sort((a, c) => a[0] - c[0]);
-    const i = this.buildings.length;
-    this.buildings.push([b.id, X, Z, C, S, levels, b]);
+    let i = this.buildings.indexOf(null);
+    if (i < 0) i = this.buildings.length;
+    this.buildings[i] = [b.id, X, Z, C, S, levels, b];
     this.bIndex.set(b.id, i);
     this._put(this.bCells, i, cellKeys(X, Z, reach), b.id);
     for (const d of b.doors || NONE) this._addDoor(d, b.id, X, Z, C, S, rot);

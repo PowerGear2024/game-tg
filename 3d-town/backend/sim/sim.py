@@ -30,8 +30,9 @@ FEST = {"neighbours_party", "market_day", "fishing_contest", "birthday", "concer
 C_ROAD = 18               # nav cost of the roadway and above
 
 
+THOUGHTS = 3                            # new plans per step, the others wait for the next one
 CELL = 32.0                             # side of a cell of the players' grid, m
-SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday")
+SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday", "careers")
 
 
 class PlayerBody:
@@ -50,6 +51,10 @@ class PlayerBody:
         self._last = (x, z)
         for k, v in kw.items():
             setattr(self, k, v)
+
+    @property
+    def eid(self) -> str:
+        return f"p:{self.pid}"
 
 
 class Sim:
@@ -110,6 +115,7 @@ class Sim:
         self.bus.on("rehoused", self._on_rehoused)
         self.mayor = self._make("mayor", "Mayor")
         self.holiday = self._make("holiday", "HolidayCalendar")
+        self.careers = self._make("careers", "Careers", seed=self.seed)
         self.vehicles = Vehicles(self, world)
         self._systems = [s for s in (getattr(self, k) for k in SYSTEMS) if s is not None and hasattr(s, "tick")]
         self.bus.on("hour", self._on_hour)
@@ -119,6 +125,10 @@ class Sim:
         self._gatherings: dict[str, dict] = {}
         self._festive = False
         self._kept: dict[str, Any] = {}
+        self._thoughts = THOUGHTS
+        for b in {b for b in self.buildings if b.startswith("pub_")} | {n.house for n in self.npcs.values()}:
+            if b in self.places.entry:
+                self._points_in(b)                  # 10 ms each: now, not in the middle of the game
         self._read_buildings()
         if state:
             self.load_state(state)
@@ -152,8 +162,13 @@ class Sim:
         s["avg_ms"] += (ms - s["avg_ms"]) * (0.02 if s["ticks"] > 50 else 1.0 / s["ticks"])
         s["max_ms"] = max(s["max_ms"], ms)
 
+    def may_think(self) -> bool:
+        self._thoughts -= 1
+        return self._thoughts >= 0
+
     def _step(self, dt: float) -> None:
         self._n += 1
+        self._thoughts = THOUGHTS
         self.clock.tick(dt)
         self.weather.tick(dt)
         self.doors.tick(dt)

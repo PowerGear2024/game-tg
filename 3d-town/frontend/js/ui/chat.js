@@ -49,7 +49,7 @@ export class Chat {
     if (silent) return;
     if (!me && !(this.open && this.tab === 'all')) this.unread += 1;
     this._badges();
-    if (!this.open) { clear(this.last, m.senderName ? h('b', { style: { '--c': hue(m.senderName) } }, `${m.senderName}: `) : null, m.text); this.last.classList.remove('off'); clearTimeout(this._t); this._t = setTimeout(() => this.last.classList.add('off'), 7000); }
+    if (!this.open) { clear(this.last, m.senderName ? h('b', { style: { '--c': hue(m.senderName) } }, `${m.senderName}:`) : null, ` ${m.text}`); this.last.classList.remove('off'); clearTimeout(this._t); this._t = setTimeout(() => this.last.classList.add('off'), 7000); }
   }
   reset(list) { this.log.replaceChildren(); for (const m of list || []) this.add(m, true); this._end(this.log); }
   submit() {

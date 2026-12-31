@@ -1,8 +1,8 @@
 /** Appearance data: option lists for the wardrobe, normalisation (including v2 avatars) and randomising. */
+import { defaultOutfit, presetLook } from '../characters/styles.js';
+
 /** Same ids as characters/styles.js, which replaces this list as soon as it loads. */
 export const HAIR_FALLBACK = [['short', 'Короткая классика'], ['sidepart', 'На косой пробор'], ['slick', 'Зачёс назад'], ['messy', 'Лёгкий беспорядок'], ['buzz', 'Под машинку'], ['undercut', 'Андеркат'], ['curly', 'Кудри короткие'], ['pixie', 'Пикси'], ['bob', 'Каре'], ['long', 'Длинные прямые'], ['wavy', 'Волны'], ['ponytail', 'Хвост'], ['braid', 'Коса'], ['bun', 'Пучок'], ['bald', 'Без волос']];
-/** Colour sets for the dice: top, second colour, bottom, shoes. */
-const PALETTES = [['#c9472f', '#f5efe2', '#2c3f73', '#7a4a2b'], ['#4d8a4a', '#f0bd3e', '#7a4a2b', '#f5efe2'], ['#f0bd3e', '#c9472f', '#3f6fae', '#f5efe2'], ['#6fb1d8', '#f5efe2', '#3a4351', '#c9472f'], ['#3a4351', '#e58a3c', '#3f6fae', '#f5efe2'], ['#d06a94', '#f5efe2', '#7a5aa8', '#20242c'], ['#f5efe2', '#3f8f8a', '#b9774a', '#7a4a2b'], ['#3f8f8a', '#f0bd3e', '#20242c', '#b9774a'], ['#7a5aa8', '#f0bd3e', '#c9c2b4', '#3a4351'], ['#2c3f73', '#c9472f', '#c9c2b4', '#c9472f']];
 export const COLORS = {
   skin: ['#fbe0cd', '#f3cdb0', '#eabc95', '#d9a077', '#bf8259', '#9b6240', '#74452c', '#4f2e1f'],
   hair: ['#1d1715', '#3a261b', '#5c3a22', '#8a5a30', '#b98242', '#dcb468', '#f0dca6', '#a53f22', '#d1693a', '#8f9399', '#e6e6e4', '#c94f7a', '#4e79b8', '#6e9b4c'],
@@ -31,7 +31,9 @@ export function normalizeLook(raw = {}) {
   };
   const clean = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null));
   const seed = L.outfit || (L.outfits && Object.values(L.outfits)[0]);
-  for (const [k] of SET_NAMES) look.outfits[k] = { ...EMPTY, ...SETS[k], ...(k === 'sleep' ? {} : clean(base.o)), ...clean(L.outfits?.[k] || (k !== 'sleep' && k !== 'home' && !old ? seed : null)) };
+  // a season without its own clothes gets what suits that season (nobody walks in the snow in a T-shirt), home and sleep get the usual ones
+  const have = L.outfits && Object.keys(L.outfits).length ? L.outfits : seed ? { spring: seed } : null, season = (k) => (have ? defaultOutfit({ ...look, outfits: have }, k) : k === 'winter' && old ? defaultOutfit({ ...look, outfits: { spring: { ...EMPTY, ...clean(base.o) } } }, k) : null);
+  for (const [k] of SET_NAMES) look.outfits[k] = { ...EMPTY, ...SETS[k], ...(k === 'sleep' ? {} : clean(base.o)), ...clean(L.outfits?.[k] || (k !== 'sleep' && k !== 'home' ? season(k) : null)) };
   for (const k in L.outfits || {}) if (!look.outfits[k]) look.outfits[k] = { ...EMPTY, ...clean(L.outfits[k]) };
   return look;
 }
@@ -40,6 +42,7 @@ export const outfitOf = (look, key) => look?.outfits?.[key] || look?.outfit || (
 const T = (...a) => a;
 /** Category → sections. kind tiles|swatch|slide|toggle; at: 'look'|'face'|'hair'|'outfit'; frame: camera framing of the tile. */
 export const CATEGORIES = [
+  { id: 'ready', label: 'Готовые образы', short: 'Образы', icon: 'hanger', view: 'body', wear: true, sections: [] },
   { id: 'face', label: 'Лицо', icon: 'face', view: 'face', sections: [
     { kind: 'swatch', at: 'look', key: 'skin', title: 'Цвет кожи', colors: 'skin' },
     { kind: 'tiles', at: 'face', key: 'shape', title: 'Форма лица', frame: 'head', opts: T(['round', 'Круглое'], ['oval', 'Овальное'], ['square', 'Квадратное'], ['heart', 'Сердечком'], ['long', 'Вытянутое']) },
@@ -80,17 +83,8 @@ export const CATEGORIES = [
 ];
 export const slot = (look, set, at) => (at === 'face' ? look.face : at === 'hair' ? look.hair : at === 'outfit' ? look.outfits[set] : look);
 
-export function randomize(look, set, hairStyles, cat) {
-  const pick = (a) => a[Math.floor(Math.random() * a.length)], pal = pick(PALETTES), P = { topColor: pal[0], topColor2: pal[1], bottomColor: pal[2], shoesColor: pal[3], hatColor: pal[1], bagColor: pal[3], scarf: pal[1] };
-  for (const c of cat ? CATEGORIES.filter((x) => x.id === cat) : CATEGORIES) for (const s of c.sections) {
-    const t = slot(look, set, s.at);
-    if (s.key === 'gender' || s.key === 'age' || (s.key === 'beard' && look.gender === 'f')) continue;
-    if (s.kind === 'tiles') { const o = (s.opts === 'hair' ? hairStyles : s.opts).map((x) => x[0]); t[s.key] = o.includes('none') && Math.random() < 0.5 ? 'none' : pick(o.filter((x) => x !== 'pajama' || set === 'sleep')); }
-    else if (s.kind === 'swatch') t[s.key] = s.none && Math.random() < 0.7 ? 'none' : P[s.key] || pick(s.key === 'color' ? COLORS.hair.slice(0, 11) : COLORS[s.colors]);
-    else if (s.kind === 'toggle') t[s.key] = Math.random() < 0.25;
-    else if (s.kind === 'slide') t[s.key] = s.key === 'wrinkles' ? (look.age === 'senior' ? 0.7 : 0) : +(s.min + Math.random() * (s.max - s.min)).toFixed(2);
-  }
-}
+/** The dice: a ready look with other hair, colours and face. */
+export const surprise = (gender) => normalizeLook(presetLook(Math.random().toString(36).slice(2), gender));
 
 /** Flat fallback face, used until (or instead of) the 3D portrait. */
 export function faceSVG(look, outfit, emo) {

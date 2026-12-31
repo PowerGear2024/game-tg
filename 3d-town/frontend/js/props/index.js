@@ -4,6 +4,9 @@
  *   setBuildingPresent(buildingId, bool) → yard things tagged with that building appear / vanish (initial 'plot' = absent)
  *   seatOffset(id, slot, rest{x,y,z}, out) → world shift + pitch/yaw of a moving seat (swing, carousel, seesaw…)
  *   lampPositions · stats()
+ *   setSale(unitId, sign|null, buildingId) / setSales({unitId:sign}) → «Продаётся» sign at the gate, sign = {price, m2, kind, status}
+ *   addChunk(key, data) / removeChunk(key) → streaming; data = {props, fences, gates, buildings, hills?}; built a few ms per frame,
+ *   states sent before the chunk arrives (or while it is away) are kept and applied. chunkReady(key) → bool
  * All geometry lives in three batches (static, moving, see-through); far chunks collapse into one merged mesh each,
  * re-merged in the background when something in them changes. On low quality the detailed models are never built.
  */
@@ -20,30 +23,59 @@ const Q = { low: { l0: 0, l1: 17, far: 32, cull: 105, k: 0.4, dyn: 0.6 }, medium
 const CH = 28, CAND = 14;
 const _a = new THREE.Matrix4(), _b = new THREE.Matrix4(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color(), _n = new THREE.Vector3(), _cam = new THREE.Vector3();
 const I4 = new THREE.Matrix4(), PARTS = (l) => [['solid', l.stat, 'sid'], ['clear', l.clear, 'cid']];
-const UNIT = () => { const g = new THREE.BufferGeometry(); for (const [n, s, A] of [['position', 3, Float32Array], ['normal', 3, Float32Array], ['uv', 2, Float32Array], ['color', 3, Float32Array], ['aMat', 4, Uint8Array], ['aFx', 4, Uint8Array]]) g.setAttribute(n, new THREE.BufferAttribute(new A(3 * s), s)); g.setIndex([0, 1, 2]); g.computeBoundingSphere(); return g; };
 const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h ^ (h >>> 13)) >>> 0; };
 const SKIP = new Set(['variant', 'b', 'houseId', 'use', 'open', 'floor']); // placement data that does not change the shape
 const STATEKEYS = ['broken', 'label', 'text'];
 
 export class Props {
   constructor(ctx) {
-    this.ctx = ctx; this.world = ctx.world || {}; this.absent = new Set((this.world.buildings || []).filter((b) => b.initial === 'plot').map((b) => b.id)); this.byBuilding = new Map(); this.dirty = new Set(); this.group = new THREE.Group(); this.group.name = 'props';
-    { const lite = ctx.quality === 'low', big = (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: (big ? 640000 : 90000) * k, index: (big ? 960000 : 140000) * k, inst: big ? 2700 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
+    this.ctx = ctx; this.world = ctx.world || {}; this.presence = new Map(); this.places = new Map(); this.byBuilding = new Map(); this.dirty = new Set(); this.parts = new Map(); this.jobs = []; this.kept = new Map(); this.sale = new Map(); this.group = new THREE.Group(); this.group.name = 'props';
+    { const lite = ctx.quality === 'low', big = (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: Math.round((big ? 400000 : 60000) * k), index: Math.round((big ? 800000 : 120000) * k), inst: big ? 2750 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
     this.items = []; this.byId = new Map(); this.fences = new Map(); this.active = []; this.queue = []; this.chunks = new Map(); this.lamps = [];
     this.t = 0; this.lodT = 0; this.seaT = 0; this.last = new THREE.Vector3(1e9, 0, 0); this.season = this._season(); this.q = Q[ctx.quality] || Q.high; this.fx.k = this.q.k;
     this.mailboxes = new Map();
-    for (const d of this.world.props || []) this._prop(d);
-    this._fences(); this._gates(); this._chunk();
+    for (const _ of this._load('world', this.world)); while (this.dirty.size) this._rebake(1e9);
     this.vehicles = new Vehicles(ctx, this.lib);
     if (ctx.scene && !ctx.noAttach) ctx.scene.add(this.group);
     this.update(0); this._build(200); this.update(0); // models around the spawn are ready before the first frame
   }
   _season() { const a = [G.spring.value, G.summer.value, G.autumn.value, G.winter.value]; return a.indexOf(Math.max(...a)); }
 
+  // ---- parts of the world
+  /** Generator: create everything of one part; one step = one item. */
+  *_load(key, W) {
+    const P = { key, items: [], cells: new Map(), fences: [], bids: [], W: W.hills ? W : { ...W, hills: this.world.hills } }; this.parts.set(key, P); this.part = P;
+    for (const b of W.buildings || []) { P.bids.push(b.id); this.places.set(b.id, { b, part: P }); if (!this.presence.has(b.id)) this.presence.set(b.id, b.initial !== 'plot'); }
+    for (const g of W.gates || []) if (g.houseId) { const q = this.places.get(g.houseId); if (q) q.gate = g; }
+    for (const d of W.props || []) { this.part = P; this._prop(d); yield; }
+    for (const f of [this._fences(P.W), this._gates(P.W)]) for (;;) { this.part = P; if (f.next().done) break; yield; }
+    this.part = P; for (const id of P.bids) if (this.sale.has(id)) this._saleSign(id); P.ready = true; this.last.x = 1e9;
+  }
+  addChunk(key, data) { if (this.parts.has(key) || this.jobs.some((j) => j.key === key)) this.removeChunk(key); this.jobs.push({ key, it: this._load(key, data) }); }
+  chunkReady(key) { const P = this.parts.get(key); return !!P?.ready && ![...P.cells.values()].some((c) => !c.baked); }
+  removeChunk(key) {
+    this.jobs = this.jobs.filter((j) => j.key !== key); const P = this.parts.get(key); if (!P) return; const gone = new Set(P.items); for (const it of gone) this._kill(it);
+    const keep = (a) => a.filter((i) => !gone.has(i)); this.items = keep(this.items); this.queue = keep(this.queue); this.active = keep(this.active);
+    for (const c of P.cells.values()) { this.dirty.delete(c); this.chunks.delete(c.key); for (const [, b, id] of PARTS(this.lib)) if (c[id] >= 0) { b.remove(c[id]); b.drop(c['g' + id]); } }
+    for (const id of P.fences) this.fences.delete(id); for (const id of P.bids) this.places.delete(id); this.parts.delete(key);
+  }
+  /** Free instances, lights and particles of an item. Models stay cached unless they carry a text of their own. */
+  _kill(it) {
+    const L = this.lib; it.dead = true; for (const l of it.lights) l.h?.remove?.(); it.lights = []; this.fx.set(it.id, null); L.stat.remove(it.sid); if (it.cid >= 0) L.clear.remove(it.cid);
+    for (const m of it.mv) { L.dyn.remove(m.sid); if (m.cid >= 0) L.clear.remove(m.cid); }
+    if (/"(label|text)"/.test(it.hk)) L.unhold(it.hk); else L.refs.set(it.hk, Math.max(0, L.refs.get(it.hk) - 1));
+    if (this.byId.get(it.id) === it) { this.byId.delete(it.id); if (Object.keys(it.state).length) this.kept.set(it.id, it.state); } if (it.bid) { const l = this.byBuilding.get(it.bid); if (l) l.splice(l.indexOf(it), 1); if (this.mailboxes.get(it.bid) === it) this.mailboxes.delete(it.bid); }
+  }
+  _cell(it) {
+    const P = it.part, k = `${P.key}:${Math.floor(it.x / CH)},${Math.floor(it.z / CH)}`; let c = P.cells.get(k); if (!c) { c = { key: k, items: [], x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9, far: null, baked: false, step: 0, sid: -1, cid: -1, gsid: -1, gcid: -1 }; P.cells.set(k, c); this.chunks.set(k, c); }
+    c.items.push(it); it.ch = c; c.x0 = Math.min(c.x0, it.x); c.x1 = Math.max(c.x1, it.x); c.z0 = Math.min(c.z0, it.z); c.z1 = Math.max(c.z1, it.z); this._touch(it);
+  }
+  _touch(it) { if (it.ch) { it.ch.step = 0; this.dirty.add(it.ch); } }
+
   // ---- creation
   _prop(d) {
     if (d.kind === 'boat' || KINDS[d.kind]) {
-      const D = KINDS[d.kind], pr = { ...(d.params || {}) }, h = hash(d.id || `${d.x},${d.z}`), v = pr.variant ?? h % D.variants, y = d.y ?? terrainHeight(this.world, d.x, d.z), s = d.scale || 1;
+      const D = KINDS[d.kind], pr = { ...(d.params || {}) }, h = hash(d.id || `${d.x},${d.z}`), v = pr.variant ?? h % D.variants, y = d.y ?? terrainHeight(this.part.W, d.x, d.z), s = d.scale || 1;
       let color = null; if (D.colors) { color = pr.color || D.colors[(h >>> 5) % D.colors.length]; delete pr.color; delete pr.color2; }
       const p = { v }; for (const k in pr) if (!SKIP.has(k)) p[k] = pr[k]; if (D.vehicle) p.parked = true; if (D.seasonal) p.snow = G.snow.value > 0.3;
       const m = new THREE.Matrix4().makeRotationY(d.rotY || 0).setPosition(d.x, y, d.z); if (s !== 1) m.scale(_v.set(s, s, s));
@@ -53,19 +85,24 @@ export class Props {
     console.warn('props: unknown kind', d.kind);
   }
   _item(o) {
-    const D = KINDS[o.kind], it = { state: {}, lod: -1, sid: -1, cid: -1, mv: [], lights: [], t0: (hash(o.id) % 1000) / 100, bake: !!D.bake, ...o };
-    it.f = clamp(Math.sqrt(it.dim / 1.3), 0.72, 2.4) * (it.kind === 'crop_row' ? 0.5 : 1); this.items.push(it); if (it.bid) { const l = this.byBuilding.get(it.bid); l ? l.push(it) : this.byBuilding.set(it.bid, [it]); it.absent = this.absent.has(it.bid); } it.gone = !!it.absent; if (it.id && !it.internal) { this.byId.set(it.id, it); if (it.kind === 'mailbox' && it.bid) this.mailboxes.set(it.bid, it); }
+    const D = KINDS[o.kind], it = { state: {}, lod: -1, sid: -1, cid: -1, mv: [], lights: [], t0: (hash(o.id) % 1000) / 100, bake: !!D.bake, part: this.part, ...o };
+    it.f = clamp(Math.sqrt(it.dim / 1.3), 0.72, 2.4) * (it.kind === 'crop_row' ? 0.5 : 1); it.win = G.snow.value > this._frost(it); this.items.push(it); it.part.items.push(it);
+    if (it.bid) { const l = this.byBuilding.get(it.bid); l ? l.push(it) : this.byBuilding.set(it.bid, [it]); it.absent = this.presence.get(it.bid) === false; }
+    if (it.id && !it.internal) { this.byId.set(it.id, it); const st = this.kept.get(it.id); if (st) { it.state = st; this.kept.delete(it.id); } if (it.kind === 'mailbox' && it.bid) this.mailboxes.set(it.bid, it); }
+    it.gone = !!(it.absent || it.state.hidden); it.hk = this.lib.hold(it.kind, (it.pk = this._params(it)));
     const e = this._geo(it, 2), L = this.lib;
     it.sid = L.stat.add(e.solid, it.m); if (it.color) { L.stat.setColorAt(it.sid, _c.set(it.color)); }
     if (e.clear >= 0) it.cid = L.clear.add(e.clear, it.m);
     it.mv = e.movers.map((m, i) => { const base = new THREE.Matrix4().multiplyMatrices(it.m, m.pivot), q = { ...m, i, base, A: new THREE.Matrix4(), W: base.clone(), amp: 0, ang: 0, spd: 0, sid: L.dyn.add(m.solid, base), cid: m.clear >= 0 ? L.clear.add(m.clear, base) : -1 }; L.dyn.setMatrixAt(q.sid, base); return q; });
-    this._attach(it, e); this._apply(it, 2); return it;
+    this._attach(it, e); this._cell(it); this._apply(it, it.part.ready && it.ch.far !== true ? 2 : 3); return it;
   }
+  /** Snow depth at which this item changes to its winter look: spread over 0.03 … 0.11, so nothing blooms from 0.15 on. */
+  _frost(it) { return 0.03 + 0.008 * it.t0; }
   _params(it) {
     const p = { ...it.p }, s = it.state, D = KINDS[it.kind]; for (const k of STATEKEYS) if (s[k] !== undefined && (k !== 'broken' || D.broken)) p[k] = s[k]; if (p.broken === false) delete p.broken;
     for (const k of D.states || []) if (s[k] !== undefined) p[k] = s[k]; if (it.fl) delete p.broken;
     if ((D.states || []).includes('growth')) { const g = p.growth ?? [0.4, 0.85, 1, 0.06][this.season]; p.growth = Math.round((g > 1.5 ? g / 100 : g) * 5) / 5; }
-    return p;
+    if (it.win && D.plants) { p.w = 1; if (s.growth === undefined) delete p.growth; } return p;
   }
   _geo(it, lod) { const e = this.lib.get(it.kind, it.pk || (it.pk = this._params(it)), lod, { bake: it.bake }); return e; }
   _attach(it, e) {
@@ -93,49 +130,42 @@ export class Props {
     }
   }
 
-  _fences() {
-    const W = this.world, F = (W.fences || []).filter((f) => f.kind !== 'hedge'); if (!F.length) return; const T = (x, z) => terrainHeight(W, x, z), key = (x, z) => `${Math.round(x * 5)},${Math.round(z * 5)}`;
+  *_fences(W) {
+    const F = (W.fences || []).filter((f) => f.kind !== 'hedge'); if (!F.length) return; const T = (x, z) => terrainHeight(W, x, z), key = (x, z) => `${Math.round(x * 5)},${Math.round(z * 5)}`;
     const gates = W.gates || [], nearGate = (x, z) => gates.some((g) => { const c = Math.cos(g.rotY), s = Math.sin(g.rotY), h = g.width / 2; return Math.hypot(x - g.x - c * h, z - g.z + s * h) < 0.4 || Math.hypot(x - g.x + c * h, z - g.z - s * h) < 0.4; });
     // connected runs share a colour
     const par = F.map((_, i) => i), find = (i) => (par[i] === i ? i : (par[i] = find(par[i]))), ends = new Map(); F.forEach((f, i) => { for (const k of [key(f.ax, f.az), key(f.bx, f.bz)]) { if (ends.has(k)) par[find(i)] = find(ends.get(k)); else ends.set(k, i); } });
-    const posts = new Set();
-    F.forEach((f, i) => {
-      const kind = BAY[f.kind] ? f.kind : 'wood', h = f.h || 1, dx = f.bx - f.ax, dz = f.bz - f.az, L = Math.hypot(dx, dz); if (L < 0.12) return; const n = Math.max(1, Math.round(L / BAY[kind])), ux = dx / L, uz = dz / L, R = rng(f.id), col = f.color ?? hash(F[find(i)].id) % (kind === 'picket' ? 4 : 3), bays = [];
+    const posts = new Set(), mine = [];
+    for (let i = 0; i < F.length; i++) {
+      const f = F[i], kind = BAY[f.kind] ? f.kind : 'wood', h = f.h || 1, dx = f.bx - f.ax, dz = f.bz - f.az, L = Math.hypot(dx, dz); if (L < 0.12) continue; const n = Math.max(1, Math.round(L / BAY[kind])), ux = dx / L, uz = dz / L, R = rng(f.id), col = f.color ?? hash(F[find(i)].id) % (kind === 'picket' ? 4 : 3), bays = [];
       for (let j = 0; j < n; j++) { const a = (j / n) * L, b = ((j + 1) / n) * L, x0 = f.ax + ux * a, z0 = f.az + uz * a, x1 = f.ax + ux * b, z1 = f.az + uz * b, y0 = T(x0, z0), y1 = T(x1, z1), k = (b - a) / BAY[kind], s = (y1 - y0) / BAY[kind];
         const m = new THREE.Matrix4().set(ux * k, 0, -uz, (x0 + x1) / 2, s, 1, 0, (y0 + y1) / 2, uz * k, 0, ux, (z0 + z1) / 2, 0, 0, 0, 1); bays.push(this._item({ id: `${f.id}#${j}`, internal: true, kind: 'fence_' + kind, p: { v: R.int(0, 2), h: Math.round(h * 20) / 20, col }, m, x: (x0 + x1) / 2, y: y0, z: (z0 + z1) / 2, rotY: 0, dim: 1.3 })); }
-      posts.add(key(f.ax, f.az)); this.fences.set(f.id, { bays, f, kind, col, h, end: [f.bx, f.bz], T });
-    });
-    for (const { f, kind, col, h } of this.fences.values()) { // closing posts where no other run starts
+      posts.add(key(f.ax, f.az)); const rec = { bays, f, kind, col, h, end: [f.bx, f.bz], T }; this.fences.set(f.id, rec); mine.push(rec); this.part.fences.push(f.id); const st = this.kept.get(f.id); if (st) this._fenceState(rec, st); yield;
+    }
+    for (const { f, kind, col, h } of mine) { // closing posts where no other run starts
       const pt = (x, z) => { const k = key(x, z); if (nearGate(x, z)) return; if (kind !== 'stone' && posts.has(k)) return; posts.add(k); const c = key(x, z) + kind; if (posts.has(c)) return; posts.add(c); this._item({ id: `${f.id}#p${x}`, internal: true, kind: 'fencepost_' + kind, p: { v: 0, h: Math.round(h * 20) / 20, col }, m: new THREE.Matrix4().makeRotationY(-Math.atan2(f.bz - f.az, f.bx - f.ax)).setPosition(x, T(x, z), z), x, y: T(x, z), z, rotY: 0, dim: 1.2 }); };
-      pt(f.bx, f.bz); if (kind === 'stone') pt(f.ax, f.az);
+      pt(f.bx, f.bz); if (kind === 'stone') pt(f.ax, f.az); yield;
     }
   }
-  _gates() {
-    const W = this.world; for (const g of W.gates || []) {
+  *_gates(W) {
+    for (const g of W.gates || []) {
       const c = Math.cos(g.rotY), s = Math.sin(g.rotY), hw = g.width / 2; let best = null, bd = 1.6;
       for (const f of W.fences || []) for (const e of [[f.ax, f.az], [f.bx, f.bz]]) for (const q of [-1, 1]) { const d = Math.hypot(e[0] - g.x - q * c * hw, e[1] - g.z + q * s * hw); if (d < bd) { bd = d; best = f; } }
       const F = best && this.fences.get(best.id), kind = F ? F.kind : 'wood', h = clamp(best?.h || 1, 0.8, 1.3);
       const it = this._item({ id: g.id, kind: 'gate_' + kind, p: { v: 0, w: Math.round(g.width * 20) / 20, h: Math.round(h * 20) / 20, col: F ? F.col : 0 }, m: new THREE.Matrix4().makeRotationY(g.rotY).setPosition(g.x, terrainHeight(W, g.x, g.z), g.z), x: g.x, y: 0, z: g.z, rotY: g.rotY, dim: g.width });
-      it.gate = true;
+      it.gate = true; yield;
     }
   }
 
   // ---- far chunks
-  _chunk() {
-    for (const it of this.items) { const k = `${Math.floor(it.x / CH)},${Math.floor(it.z / CH)}`; let c = this.chunks.get(k); if (!c) this.chunks.set(k, (c = { items: [], x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9, far: null })); c.items.push(it); it.ch = c; c.x0 = Math.min(c.x0, it.x); c.x1 = Math.max(c.x1, it.x); c.z0 = Math.min(c.z0, it.z); c.z1 = Math.max(c.z1, it.z); }
-    const I = new THREE.Matrix4(); for (const c of this.chunks.values()) for (const [part, b, id] of PARTS(this.lib)) {
-      const s = this._size(c.items, part); c['g' + id] = c[id] = -1; if (!s[0]) continue; const g = this._bakeChunk(c.items, part), k = b.geom(g || UNIT(), s[0], s[1]); if (!g) b.replace(k, null); // room for everything, also what is absent now
-      c['g' + id] = k; c[id] = b.add(k, I); b.vis[c[id]] = 0; b.shadow[c[id]] = 0; }
-    this._dropRaw();
-  }
   _dropRaw() { for (const [k, e] of this.lib.map) if (e.raw) this.lib.map.delete(k); }
   /** Merged source model of an item (current state, a broken lamp dark). */
   _raw(it) { const fl = it.fl; it.fl = false; const pk = this._params(it); it.fl = fl; return this.lib.get(it.kind, pk, 3, { bake: it.bake }); }
-  _size(items, part) { let v = 0, n = 0; for (const it of items) { const e = this._raw(it), add = (g) => { if (g) { v += g.attributes.position.count; n += g.index.count; } }; add(e.raw[part]); for (const m of e.movers) if ((m.range || 0) <= 100) add(m[part]); } return [v, n]; }
   /** Re-merge changed chunks a few ms per frame: first the source models, then the merge itself. */
   _rebake(ms) {
     const t0 = performance.now(), c = this.dirty.values().next().value; while (c.step < c.items.length) { const it = c.items[c.step++]; if (!it.gone) this._raw(it); if (performance.now() - t0 > ms) return; }
-    this.dirty.delete(c); for (const [part, b, id] of PARTS(this.lib)) { const g = this._bakeChunk(c.items, part); if (c[id] >= 0) { b.replace(c['g' + id], g); b.place(c[id], I4); } else if (g) { c['g' + id] = b.geom(g); c[id] = b.add(c['g' + id], I4); b.vis[c[id]] = 0; b.shadow[c[id]] = 0; this.last.x = 1e9; } }
+    this.dirty.delete(c); if (!c.baked) { c.baked = true; this.last.x = 1e9; }
+    for (const [part, b, id] of PARTS(this.lib)) { const g = this._bakeChunk(c.items, part); if (c[id] >= 0) { b.replace(c['g' + id], g); b.place(c[id], I4); } else if (g) { c['g' + id] = b.geom(g); c[id] = b.add(c['g' + id], I4); b.vis[c[id]] = 0; b.shadow[c[id]] = 0; this.last.x = 1e9; } }
     if (!this.dirty.size) this._dropRaw();
   }
   _bakeChunk(items, part) {
@@ -163,20 +193,40 @@ export class Props {
 
   // ---- state
   setState(id, st) {
-    if (!st) return; const f = this.fences.get(id); if (f) return this._fenceState(f, st);
-    const it = this.byId.get(id); if (!it) return; if (st.on === undefined && st.lit !== undefined) st = { ...st, on: st.lit }; if (st.repaired !== undefined && st.broken === undefined) st = { ...st, broken: !st.repaired };
+    if (!st) return; const f = this.fences.get(id), it = this.byId.get(id); if (f || !it) this.kept.set(id, { ...this.kept.get(id), ...st }); if (f) return this._fenceState(f, st); if (!it) return; if (st.on === undefined && st.lit !== undefined) st = { ...st, on: st.lit }; if (st.repaired !== undefined && st.broken === undefined) st = { ...st, broken: !st.repaired };
     Object.assign(it.state, st); this._refresh(it);
   }
   _fenceState(f, st) { if (st.repaired !== undefined && st.broken === undefined) st = { broken: !st.repaired }; if (st.broken === undefined) return; const n = f.bays.length, m = n >> 1; f.bays.forEach((b, i) => { const br = !!st.broken && (i === m || (n > 5 && i === m - 1)); if (!!b.p.broken !== br) { b.p = { ...b.p }; br ? (b.p.broken = true) : delete b.p.broken; this._refresh(b); } }); }
   _refresh(it) {
-    const a = it.pk && JSON.stringify(it.pk), was = it.gone; it.pk = this._params(it); it.gone = !!(it.absent || it.state.hidden); const same = JSON.stringify(it.pk) === a; if (same && it.gone === was) return;
-    this._attach(it, this._geo(it, 2)); const l = it.lod < 0 ? 2 : it.lod; if (l < 2 && !it.gone) this._geo(it, 1); if (l === 0 && !it.gone) this._geo(it, 0); this._apply(it, l < 2 ? it.want : l, true);
-    if (it.ch) { it.ch.step = 0; this.dirty.add(it.ch); }
+    const old = it.hk, was = it.gone; it.pk = this._params(it); it.gone = !!(it.absent || it.state.hidden); const k = this.lib.key(it.kind, it.pk); if (k === old && it.gone === was) return; if (k !== old) it.hk = this.lib.hold(it.kind, it.pk);
+    this._attach(it, this._geo(it, 2)); const l = it.lod < 0 ? 2 : it.lod; if (l < 2 && !it.gone) this._geo(it, 1); if (l === 0 && !it.gone) this._geo(it, 0); this._apply(it, l < 2 ? it.want : l, true); this._touch(it); if (k !== old) this.lib.unhold(old);
   }
-  setBuildingPresent(id, on) { on ? this.absent.delete(id) : this.absent.add(id); for (const it of this.byBuilding.get(id) || []) if (it.absent === !!on) { it.absent = !on; this._refresh(it); } }
+  /** Everything tagged with a building (mailbox, number, gate, yard things) appears or vanishes with it. */
+  setBuildingPresent(id, on) { on = !!on; if (this.presence.get(id) === on) return; this.presence.set(id, on); for (const it of this.byBuilding.get(id) || []) { it.absent = !on; this._refresh(it); } }
+
+  // ---- «Продаётся»
+  setSales(all) { const now = new Set(Object.keys(all || {})); for (const m of this.sale.values()) for (const u of m.keys()) if (!now.has(u)) this.setSale(u, null); for (const u of now) this.setSale(u, all[u], all[u].building); }
+  setSale(unit, sign, building) {
+    let b = building; if (!b) { for (const [k, m] of this.sale) if (m.has(unit)) b = k; b ||= this.places.has(unit) ? unit : String(unit).split(/[/:#]/)[0]; }
+    let m = this.sale.get(b); if (!m) { if (!sign) return; this.sale.set(b, (m = new Map())); } sign ? m.set(unit, sign) : m.delete(unit); if (!m.size) this.sale.delete(b); this._saleSign(b);
+  }
+  _saleSign(b) {
+    const id = 'sale:' + b, m = this.sale.get(b), it = this.byId.get(id); if (!m) { if (it && !it.state.hidden) this.setState(id, { hidden: true }); return; }
+    const q = this.places.get(b); if (!q) return; const L = [...m.values()].sort((x, y) => (x.price || 0) - (y.price || 0)), s = L[0], num = (n) => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, '\u00a0'), one = L.length === 1, held = L.every((x) => x.status === 'held');
+    const head = held ? 'Оформляется' : one ? (s.kind === 'plot' ? 'Участок продаётся' : 'Продаётся') : `Квартиры: ${L.length}`, label = [head, `${one ? '' : 'от '}${num(s.price)} монет`, s.kind === 'plot' ? `${num(s.m2)} м²` : s.m2 ? `${one ? '' : 'от '}${num(s.m2)} м²` : ''].join('\n');
+    if (it) return this.setState(id, { label, hidden: false }); const save = this.part; this.part = q.part; const at = this._salePlace(q); this._item({ id, kind: 'sale_sign', p: { v: 0, label }, m: new THREE.Matrix4().makeRotationY(at.r).setPosition(at.x, terrainHeight(q.part.W, at.x, at.z), at.z), x: at.x, y: terrainHeight(q.part.W, at.x, at.z), z: at.z, rotY: at.r, color: null, dim: 1.9 }); this.part = save; this.last.x = 1e9;
+  }
+  /** Free spot beside the gate (or the front door), on the street side, facing the street. */
+  _salePlace({ b, gate }) {
+    const d = !gate && (b.doors || []).find((x) => x.kind === 'entry'), c0 = Math.cos(b.rotY || 0), s0 = Math.sin(b.rotY || 0), fx = s0, fz = c0;
+    const g = gate || (d && d.x !== undefined ? { x: b.x + d.x * c0 + d.z * s0, z: b.z - d.x * s0 + d.z * c0, width: d.w || 1.2 } : { x: b.x + fx * b.d / 2, z: b.z + fz * b.d / 2, width: 2 });
+    let ox = g.x - b.x, oz = g.z - b.z; const r0 = gate ? gate.rotY : b.rotY || 0, nx = Math.sin(r0), nz = Math.cos(r0), sg = ox * nx + oz * nz < 0 ? -1 : 1; ox = nx * sg; oz = nz * sg; const tx = oz, tz = -ox; let best = null;
+    for (const out of gate ? [0.42, 0.7] : [1.2, 1.7]) for (const k of [0.75, -0.75, 1.3, -1.3, 1.9, -1.9, 2.6, -2.6]) { const u = k + Math.sign(k) * g.width / 2, x = g.x + tx * u + ox * out, z = g.z + tz * u + oz * out; let near = 9; for (const i of this.items) if (!i.internal && !i.gate) { const e = Math.hypot(i.x - x, i.z - z) - Math.min(0.6, i.dim * 0.3); if (e < near) near = e; } const v = Math.min(near, 1.15) - Math.abs(k) * 0.05 - out * 0.1; if (!best || v > best.v) best = { v, x, z }; }
+    return { x: best.x, z: best.z, r: Math.atan2(ox, oz) };
+  }
   /** Names on mailboxes: home.owners = {buildingId:[names]}. */
   setHome(home) { for (const [b, names] of Object.entries(home?.owners || {})) { const it = this.mailboxes.get(b); if (it) this.setState(it.id, { label: names && names.length ? names.join(', ') : undefined }); } }
-  setQuality(q) { this.q = Q[q] || Q.high; this.fx.k = this.q.k; this.fx.dirty = true; this.last.x = 1e9; for (const c of this.chunks.values()) c.far = null; }
+  setQuality(q) { this.lib.lite = q === 'low'; this.q = Q[q] || Q.high; this.fx.k = this.q.k; this.fx.dirty = true; this.last.x = 1e9; for (const c of this.chunks.values()) c.far = null; }
   get lampPositions() { return this.items.filter((i) => KINDS[i.kind].lamp).map((i) => i.lights[0]?.pos).filter(Boolean); }
 
   // ---- animation
@@ -205,11 +255,18 @@ export class Props {
   update(dt) {
     if (this.dead) return; dt = Math.min(dt, 0.1); this.t += dt; const L = this.lib, cam = this.ctx.camera; if (cam) cam.getWorldPosition(_cam); else if (this.ctx.focus) _cam.copy(this.ctx.focus);
     this.lodT -= dt; if (this.last.distanceToSquared(_cam) > 1 || this.lodT <= 0) { this.last.copy(_cam); this.lodT = 0.5; this._lod(); }
-    if (this.queue.length) this._build(3); else if (this.dirty.size) this._rebake(3);
+    if (this.queue.length) this._build(3); else if (this.jobs.length) this._work(3); else if (this.dirty.size) this._rebake(3);
     for (const it of this.active) for (const m of it.mv) { if (m.still) continue; this._anim(it, m, this.t, dt); m.W.multiplyMatrices(m.base, m.A); L.dyn.place(m.sid, m.W); if (m.cid >= 0) L.clear.place(m.cid, m.W); }
-    this.seaT -= dt; if (this.seaT <= 0) { this.seaT = 0.8; const s = this._season(), sn = G.snow.value; for (const it of this.items) { const D = KINDS[it.kind]; if (D.seasonal && (it.p.snow ? sn < 0.12 : sn > 0.3)) { it.p = { ...it.p, snow: !it.p.snow }; this._refresh(it); } else if (s !== this.season && D.states?.includes('growth')) { this.season = s; this._refresh(it); } } this.season = s; }
+    this.seaT -= dt; if (this.seaT <= 0) { this.seaT = 0.8; this._seasons(); }
+    if (this.turn?.length) { const t0 = performance.now(); do { const it = this.turn[this.turn.length - 1]; if (it.dead) { this.turn.pop(); continue; } const pk = this._params(it), l = [2, 1, 0].find((q) => q >= Math.min(it.lod < 0 ? 2 : it.lod, 2) && !this.lib.has(it.kind, pk, q)); if (l !== undefined && !it.gone) this.lib.get(it.kind, pk, l, { bake: it.bake }); else { this.turn.pop(); this._refresh(it); } } while (this.turn.length && performance.now() - t0 < 3); }
     this._flicker(); this.vehicles?.update(dt); this.fx.update();
   }
+  /** Season and snow changes are queued and carried out a few ms per frame. */
+  _seasons() {
+    const s = this._season(), sn = G.snow.value, turn = this.turn || (this.turn = []), old = s !== this.season; this.season = s;
+    for (const it of this.items) { const D = KINDS[it.kind]; let ch = old && D.states?.includes('growth'); if (D.seasonal && (it.p.snow ? sn < 0.12 : sn > 0.3)) { it.p = { ...it.p, snow: !it.p.snow }; ch = true; } const f = this._frost(it), w = sn > (it.win ? f - 0.02 : f); if (w !== it.win) { it.win = w; if (D.plants) ch = true; } if (ch) turn.push(it); }
+  }
+  _work(ms) { const t0 = performance.now(); while (this.jobs.length) { if (this.jobs[0].it.next().done) this.jobs.shift(); if (performance.now() - t0 > ms) return; } }
   /** Broken lamps stutter: a few short flashes every several seconds. */
   _flicker() { for (const it of this.items) { if (!it.state.broken || !KINDS[it.kind].lamp || (it.lod > 1 && !it.fl)) continue; const c = (this.t + it.t0) % 7, on = it.lod < 2 && G.lamps.value > 0.3 && c < 1.4 && Math.sin(c * 31) * Math.sin(c * 12.7) > 0.25; if (on !== !!it.fl) { it.fl = on; it.pk = null; this._apply(it, it.lod, true); } } }
   stats() { const r = { items: this.items.length, geoms: this.lib.built, buildMs: Math.round(this.lib.ms), chunks: this.chunks.size, verts: this.lib.stat.usedV + this.lib.dyn.usedV + this.lib.clear.usedV }; for (const [n, b] of [['stat', this.lib.stat], ['dyn', this.lib.dyn], ['clear', this.lib.clear]]) { let t = 0; for (let i = 0; i < b._multiDrawCount; i++) t += b._multiDrawCounts[i] / 3; r[n] = { sub: b._multiDrawCount, tris: t }; } r.gpuMB = +((this.lib.stat.bytes + this.lib.dyn.bytes + this.lib.clear.bytes) / 1048576).toFixed(1); return r; }

@@ -2,6 +2,7 @@
 
   python tests/scenario_bot.py a_lost_letter            play one scenario and print every step
   python tests/scenario_bot.py a                        check a whole pack letter (what tests/test_packs_a.py does)
+  python tests/scenario_bot.py --exam [6]               examine all packs together in 6 processes, table goes to docs/SCENARIOS.md
 
   from scenario_bot import check_pack                   in tests/test_packs_<letter>.py:
   def test_pack(): check_pack("a")
@@ -14,7 +15,6 @@ import math
 import re
 import sys
 import time
-import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +35,7 @@ def real_sim(hour=10.0, seed=5, players=2):
     w = json.loads((ROOT / "shared/world.json").read_text(encoding="utf8"))
     ph = Physics(w)
     sim = Sim(w, ph, Nav(w, ph), json.loads((ROOT / "shared/residents.json").read_text(encoding="utf8")), None, seed)
+    date(sim, (7, 1))
     morning(sim, hour)
     sp = w["spawn"]
     for i in range(1, players + 1):
@@ -74,10 +75,25 @@ def reachable(sim, p, start=None):
     return bool(sim.nav.find((sp["x"], sp["y"], sp["z"]), (p["x"], p.get("y", .05), p["z"])))
 
 
+def date(sim, day):
+    """The real calendar decides about New Year; the bot moves it."""
+    import datetime
+    cal = getattr(sim, "holiday", None)
+    if hasattr(cal, "shift"):
+        now = cal.clock()
+        cal.shift = datetime.datetime(now.year + 1, *day, 12) - now
+        if not cal.active and sim.clock.forced:
+            sim.clock.force_season(None)
+            sim.weather.forced_snow = None
+
+
 def suit(sim, t):
     """Season, weather and hour that the template asks for."""
     ck = sim.clock
-    if t["season"] and ck.season not in t["season"]:
+    date(sim, (1, 5) if t["holiday"] else (7, 1))
+    if t["holiday"]:
+        run(sim, 1.5)
+    elif t["season"] and ck.season not in t["season"]:
         ck.set_season(t["season"][0])
     elif t["snow"] and ck.season != "winter":
         ck.set_season("winter")
@@ -110,7 +126,7 @@ def play(sim, qid, pid=1, picks=None, walk=False, log=None, limit=300):
     """Play an accepted quest to the end. picks = option keys (or indexes) for choices in order; default the first ones. Returns the keys taken."""
     w, qs, eco, b, taken, picks = f"p:{pid}", sim.quests, sim.economy, sim.players[pid], [], list(picks or ())
     q = qs.active.get(qid)
-    for _ in range(limit):
+    for _ in range(1500 if walk else limit):
         if qid not in qs.active:
             return taken
         cur = qs.current(q)
@@ -158,7 +174,6 @@ def play(sim, qid, pid=1, picks=None, walk=False, log=None, limit=300):
                         break
                     left, at = left - d, c[:3]
                 b.x, b.y, b.z = at
-                limit += 1
         elif k in ("talk", "give", "choice", "quiz"):
             n = qs.ent("n:" + s["npc"])
             b.x, b.y, b.z = n.x + .8, n.y, n.z
@@ -347,7 +362,6 @@ def check_pack(prefix, sim=None, log=None, only=None):
     lost = [(t, n) for t in ids for n in Q.TEMPLATES[t]["needs"] if n.split(":")[0] not in Q.TEMPLATES and not n.startswith("unlock:")]
     assert not lost, f"needs указывает в никуда: {lost}"
     sim = sim or real_sim()
-    sim.holiday = types.SimpleNamespace(active=False, tick=lambda *_: None) if getattr(sim, "holiday", None) is None else sim.holiday
     fails, casts, stats, t0 = [], {}, dict(choice=0, coop=0, cond=0, chain=0, steps=0), time.time()
     for tid in ids:
         t = Q.TEMPLATES[tid]
@@ -381,11 +395,108 @@ def check_pack(prefix, sim=None, log=None, only=None):
     return stats
 
 
+# -- the final examination of all packs together ------------------------------------------------
+SAYS = re.compile(r"\b[Яя]\b.{0,25}\b\w+(л|ла|лся|лась)\b")                       # the player is a man or a woman: no «я сделал», «ты нашла»
+HEARS = re.compile(r"\b([Тт]ы|[Вв]ы)\b( \w+)? (\w+(ел|ил|ал|ла|лся|лась)|сам|сама|должен|должна|готов|готова|рад|рада)\b")
+OLD = re.compile(r"парящ\w* |летающ\w* остров|остров\w* в небе|кра[йю] остров|3D-Город", re.I)
+
+
+def exam_part(k, n, out):
+    """Play every n-th authored scenario starting from k, all outcomes; results go to a file."""
+    logging.getLogger("quests").setLevel(logging.ERROR)
+    sim, res = real_sim(seed=5 + k), {}
+    for tid in sorted(t for t, d in Q.TEMPLATES.items() if ".packs." in d["mod"])[k::n]:
+        r, t0 = res.setdefault(tid, {"ends": 0}), time.time()
+        try:
+            q = one(sim, tid)
+            r["ends"] = 1
+            r["texts"], r["plot"] = texts(q), [[s["k"], s.get("npc") or s.get("item") or s.get("anim") or ""] for s in Q.walk_steps(q["steps"])]
+            r["giver"], r["steps"], r["desc"] = q["giver"], len(q["steps"]), q["desc"]
+            r["say"] = [x for s in Q.walk_steps(q["steps"]) for x in [s.get("say")] + [o["label"] for o in s.get("options", ())] if x]
+            r["hear"] = [q["desc"]] + [x for s in Q.walk_steps(q["steps"]) for x in [s.get("reply"), s.get("ask")] + [o["reply"] for o in s.get("options", ())] if x]
+            c = next((s for s in q["steps"] if s["k"] == "choice"), None)
+            r["choice"] = bool(c)
+            assert r["steps"] >= 2, "меньше двух шагов"
+            for o in c["options"][1:] if c else ():
+                one(sim, tid, picks=[o["key"]])
+                r["ends"] += 1
+        except Exception as e:
+            r["error"] = f"{type(e).__name__}: {e}"[:400]
+            for i in list(sim.quests.active):
+                sim.quests._close(sim.quests.active[i], "dropped")
+        r["sec"] = round(time.time() - t0, 2)
+    Path(out).write_text(json.dumps(res, ensure_ascii=False), encoding="utf8")
+
+
+def exam(parts=6):
+    """All parts in own processes, then the comparison of everything with everything. Writes the table into docs/SCENARIOS.md."""
+    import difflib
+    import subprocess
+    import tempfile
+    t0, res = time.time(), {}
+    with tempfile.TemporaryDirectory() as d:
+        ps = [subprocess.Popen([sys.executable, __file__, "--part", str(k), str(parts), f"{d}/{k}.json"]) for k in range(parts)]
+        assert not any([p.wait() for p in ps]), "часть проверки упала"
+        for k in range(parts):
+            res.update(json.loads(Path(f"{d}/{k}.json").read_text(encoding="utf8")))
+    T = {t: Q.TEMPLATES[t] for t in res}
+    good = {t: r for t, r in res.items() if "error" not in r}
+    errors = [f"{t}: {r['error']}" for t, r in res.items() if "error" in r]
+    twins = [f"{a} ~ {b}: {x}" for a, b, x in similar({t: r["texts"] for t, r in good.items()}, 0.25)]
+    ids, built = sorted(good), [(t, d["title"]) for t, d in Q.TEMPLATES.items() if t not in res]
+    bare = lambda x: re.sub(r"[^а-яё ]", "", x.lower()).strip()
+    for i, a in enumerate(ids):
+        for b, title in [(b, T[b]["title"]) for b in ids[i + 1:]] + built:
+            if difflib.SequenceMatcher(None, bare(T[a]["title"]), bare(title)).ratio() > 0.87:
+                twins.append(f"{a} ~ {b}: названия «{T[a]['title']}» и «{title}»")
+    plots = {}
+    for t in ids:                                           # the same people doing the same things in the same order
+        plots.setdefault((good[t]["giver"], json.dumps(good[t]["plot"])), []).append(t)
+    twins += [" ~ ".join(v) + ": одинаковый сюжет" for v in plots.values() if len(v) > 1]
+    cut = lambda x: re.sub("«[^»]*»", "", x)
+    words = [f"{t}: {x}" for t in ids for x in good[t]["texts"] if OLD.search(x)]
+    words += [f"{t}: {x}" for t in ids for rx, l in ((SAYS, good[t]["say"]), (HEARS, good[t]["hear"])) for x in l if rx.search(cut(x))]
+    dead = [f"{t}: {n}" for t in T for n in T[t]["needs"] if not n.startswith("unlock:") and (n.split(":")[0] not in Q.TEMPLATES
+            or ":" in n and n.split(":")[0] in good and n.split(":")[1] not in option_keys(n.split(":")[0]))]
+    special = lambda d: bool(d["season"] or d["weather"] or d["holiday"] or d["snow"] is not None or d["hour"] and (d["hour"][0] >= 18 or d["hour"][0] > d["hour"][1]))
+    names = dict(a="A город и соседи", b="B природа и животные", c="C люди", d="D труд, тайны, приключения")
+    rows = ["| Набор | Сценариев | Сыграно ботом | Исходов | С выбором | Для компании | По сезону, погоде, вечеру, празднику | Продолжения | Шагов в среднем |", "|---|---|---|---|---|---|---|---|---|"]
+    for p in [*names, ""]:
+        l = [t for t in res if t.startswith(p)]
+        ok = [t for t in l if t in good]
+        rows.append(f"| {names.get(p, '**Всего**')} | {len(l)} | {len(ok)} | {sum(res[t]['ends'] for t in l)} | {sum(good[t]['choice'] for t in ok)} | {sum(T[t]['coop'] for t in l)} | {sum(special(T[t]) for t in l)} | "
+                    f"{sum(bool(T[t]['needs']) for t in l)} | {sum(good[t]['steps'] for t in ok) / max(1, len(ok)):.1f} |")
+    verdict = [f"Ошибок прохождения: {len(errors)}, похожих пар: {len(twins)}, замечаний к словам: {len(words)}, продолжений без начала: {len(dead)}."]
+    text = "\n".join([f"Проверено {time.strftime('%d.%m.%Y %H:%M')} командой `python tests/scenario_bot.py --exam` на настоящем мире: каждый сценарий и каждый исход выбора сыгран до награды.", "", *rows, "", *verdict])
+    f = ROOT / "docs/SCENARIOS.md"
+    s = f.read_text(encoding="utf8").partition("\n## 11. Итог проверки")[0].rstrip()
+    f.write_text(s + "\n\n## 11. Итог проверки\n" + text + "\n", encoding="utf8", newline="\n")
+    print(text)
+    for name, l in (("ОШИБКА", errors), ("ПОХОЖИ", twins), ("СЛОВА", words), ("НЕТ НАЧАЛА", dead)):
+        for x in l:
+            print(f"{name} {x}")
+    print(f"{time.time() - t0:.0f} с")
+    return not (errors or twins or words or dead) and len(good) >= 520
+
+
+def option_keys(tid):
+    """Keys of the choice of a scenario, as written in its pack."""
+    d = Q.TEMPLATES[tid]
+    src = (ROOT / "backend/sim/packs" / (d["mod"].rpartition(".")[2] + ".py")).read_text(encoding="utf8")
+    a = src.find(f'"{tid}"')
+    a = a if a >= 0 else src.find(f'"{tid[2:]}"')
+    return set(re.findall(r"""option\(\s*["']([^"']+)["']""", re.split(r"\n@", src[a:], maxsplit=1)[0]))
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING)
     sys.stdout.reconfigure(encoding="utf8")
     what = sys.argv[1:] or sys.exit(__doc__)
-    if len(what[0]) == 1:
+    if what[0] == "--part":
+        exam_part(int(what[1]), int(what[2]), what[3])
+    elif what[0] == "--exam":
+        sys.exit(not exam(int(what[1]) if len(what) > 1 else 6))
+    elif len(what[0]) == 1:
         check_pack(what[0], log=print if "-v" in what else None)
     else:
         S = real_sim()

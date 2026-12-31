@@ -19,7 +19,7 @@ export function buildHat(g, D, lod, o) {
   /** dome from the band to the top; prof exponent e, bulge b */
   const crown = (top, k, e, s, o2 = {}) => { const r0 = eR(yb) * k; return g.grid((u, v, p) => { const a = u * TAU, t = v, y = lerp(yb, top, Math.sin((t * PI) / 2)), r = r0 * Math.pow(sat(1 - Math.pow((y - yb) / (top - yb), e)), 1 / e) * (1 + (o2.b || 0) * Math.sin(t * PI)); P(a, y, r * (o2.shape ? o2.shape(a, t) : 1), p); if (o2.post) o2.post(p, a, t); }, N, seg(12, lod, 5), s, { wrap: true, out: outA }); };
   const band = (y0, y1, k, th, s) => g.grid((u, v, p) => { const a = u * TAU, y = lerp(y0, y1, v); P(a, y, eR(yb) * k + (th * Math.sin(PI * (0.08 + 0.84 * v))) / rx, p); }, N, lod ? 2 : 5, s, { wrap: true, out: outA });
-  const brim = (r1, droop, s, shape = () => 1, curl = 0) => { const r0 = eR(yb) * 1.06; for (const side of [1, -1]) g.grid((u, v, p) => { const a = u * TAU, w = r1 * shape(a), k = r0 + (w * v) / rx; P(a, yb, k, p); p.y += (-droop * v * v + curl * Math.pow(Math.abs(Math.sin(a)), 2) * v * v) * hs + side * 0.0045 * hs * (1 - 0.7 * v * v); }, N, seg(7, lod, 3), { ...s, shade: side < 0 ? 0.78 : 1 }, { wrap: true, out: new V(0, side, 0) }); g.grid((u, v, p) => { const a = u * TAU, b = v * TAU, w = r1 * shape(a), k = r0 + w / rx; P(a, yb, k + (Math.cos(b) * 0.0045 * hs) / rx, p); p.y += (-droop + curl * Math.pow(Math.abs(Math.sin(a)), 2)) * hs + Math.sin(b) * 0.0045 * hs; }, N, lod ? 3 : 5, { ...s, c: s.edge || s.c }, { wrap: true, out: (u, v, p, q) => q.set(p.x * Math.cos(v * TAU), Math.sin(v * TAU) * 0.2, p.z * Math.cos(v * TAU)) }); };
+  const brim = (r1, droop, s, shape = () => 1, curl = 0, snap = 0) => { const r0 = eR(yb) * 1.06; for (const side of [1, -1]) g.grid((u, v, p) => { const a = u * TAU, w = r1 * shape(a), k = r0 + (w * v) / rx; P(a, yb, k, p); p.y += (-droop * v * v + (curl * Math.pow(Math.abs(Math.sin(a)), 2) - snap * Math.cos(a)) * v * v) * hs + side * 0.0045 * hs * (1 - 0.7 * v * v); }, N, seg(7, lod, 3), { ...s, shade: side < 0 ? 0.78 : 1 }, { wrap: true, out: new V(0, side, 0) }); g.grid((u, v, p) => { const a = u * TAU, b = v * TAU, w = r1 * shape(a), k = r0 + w / rx; P(a, yb, k + (Math.cos(b) * 0.0045 * hs) / rx, p); p.y += (-droop + (curl * Math.pow(Math.abs(Math.sin(a)), 2) - snap * Math.cos(a))) * hs + Math.sin(b) * 0.0045 * hs; }, N, lod ? 3 : 5, { ...s, c: s.edge || s.c }, { wrap: true, out: (u, v, p, q) => q.set(p.x * Math.cos(v * TAU), Math.sin(v * TAU) * 0.2, p.z * Math.cos(v * TAU)) }); };
   const visor = (len, spread, droop, s, th = 0.009) => { const r0 = eR(yb) * 1.05; for (const side of [1, -1]) g.grid((u, v, p) => { const a = (u * 2 - 1) * spread, e = Math.sqrt(sat(1 - Math.pow(Math.abs(u * 2 - 1), 2.6))); P(a, yb, r0, p); const z0 = p.z, x = u * 2 - 1; p.z += len * hs * v * e; p.x *= 1 + 0.03 * v; p.y += (-droop * v * v - 0.055 * x * x * (0.4 + v) + 0.014) * hs + side * th * 0.5 * hs * (1 - 0.8 * Math.pow(v, 4)); }, seg(20, lod, 8), seg(7, lod, 3), { ...s, shade: side < 0 ? 0.75 : 1 }, { out: new V(0, side, 0.05) }); };
 
   if (o.hat === 'cap') {
@@ -31,7 +31,7 @@ export function buildHat(g, D, lod, o) {
     if (lod === 0) g.grid((u, v, p) => { const a = (u - 0.5) * 0.5, y = lerp(0.46, 0.86, v); P(a, y, eR(yb) * 1.12 * Math.pow(sat(1 - Math.pow((y - yb) / (1.2 - yb), 2.5)), 0.4) * 1.004, p); }, 6, 6, st({ c: light, c2: c, layer: LAYER.logo, us: 1, vs: -1, v0: 1 }), { out: new V(0, 0.2, 1) });
   } else if (o.hat === 'beanie') {
     yb = 0.18; const w2 = lum(c) > 0.75 ? mulc(c, 0.7) : '#f5f1ea';
-    crown(1.27, 1.115, 2.2, st({ c: (u, v) => (v > 0.36 && v < 0.5 ? w2 : c), layer: LAYER.knit, kind: KIND.knit, us: 11, vs: 6 }), { b: 0.02 });
+    crown(1.27, 1.115, 2.2, st({ c: (u, v) => (v > 0.32 && v < 0.51 ? w2 : c), layer: LAYER.knit, kind: KIND.knit, us: 11, vs: 6 }), { b: 0.02 });
     band(yb - 0.05, yb + 0.27, 1.115, 0.021 * hs, st({ c: mulc(c, 0.9), layer: LAYER.rib, us: 12, vs: 1, kind: KIND.knit }));
     g.ellipsoid(P(0, 1.38, 0.0, new V()), 0.052 * hs, seg(16, lod, 7), seg(11, lod, 5), st({ c: w2, layer: LAYER.fluff, us: 3, vs: 2 }), { dis: (d) => 1 + 0.06 * Math.sin(d.x * 17) * Math.sin(d.y * 15) * Math.cos(d.z * 16) });
   } else if (o.hat === 'straw') {
@@ -39,8 +39,9 @@ export function buildHat(g, D, lod, o) {
     crown(1.1, 1.11, 4.2, s); brim(0.145, 0.03, { ...s, vs: 3 }, (a) => 1 + 0.05 * Math.sin(a * 3)); band(yb + 0.01, yb + 0.2, 1.11, 0.006 * hs, st({ c: lum(c) > 0.85 ? '#7a3b2e' : mulc(c, 0.9), us: 8 }));
   } else if (o.hat === 'fedora') {
     yb = 0.31; tilt = -0.09; const s = st({ rough: 0.95, layer: LAYER.fluff, us: 9, vs: 4 });
-    crown(1.3, 1.1, 5, s, { post: (p, a, t) => { const f = smooth(0.45, 1, t); p.y -= 0.045 * hs * f * gauss(p.x / hs, 0.045); p.x *= 1 - 0.18 * f * smooth(-0.02, 0.18, (p.z - cZ) / hs); } });
-    brim(0.075, 0.012, s, () => 1, 0.026); band(yb + 0.01, yb + 0.22, 1.1, 0.005 * hs, st({ c: mulc(c, 0.5) }));
+    crown(1.34, 1.1, 6, s, { shape: (a, t) => 1 - 0.13 * smooth(0.1, 0.95, t), post: (p, a, t) => { // teardrop crease and two pinches at the front
+      const f = smooth(0.35, 0.95, t), X = p.x / hs, Z = (p.z - cZ) / hs, fr = smooth(-0.04, 0.15, Z); p.y -= hs * (0.075 * f * gauss(X, 0.042) * (1 - 0.35 * smooth(0.02, -0.2, Z)) + 0.03 * f * smooth(0.02, -0.18, Z)); p.y += 0.014 * hs * f * fr; p.x *= 1 - 0.42 * smooth(0.25, 0.9, t) * fr; } });
+    brim(0.135, 0.02, s, (a) => 1 + 0.12 * Math.cos(a) * Math.cos(a), 0.05, 0.03); band(yb + 0.01, yb + 0.22, 1.1, 0.005 * hs, st(o.mHat ? { c: '#0b0c10', layer: LAYER.plain, kind: KIND.leather, rough: 0.2 } : { c: mulc(c, 0.5) })); if (o.mHat) band(yb + 0.205, yb + 0.225, 1.108, 0.003 * hs, st({ c: '#d6ab5e', layer: LAYER.plain, kind: KIND.metal, rough: 0.25 }));
   } else if (o.hat === 'beret') {
     yb = 0.34; tilt = -0.1; const s = st({ layer: LAYER.fluff, us: 9, vs: 4, rough: 0.96 });
     g.grid((u, v, p) => { const a = u * TAU, r0 = eR(yb) * 1.1, r = v < 0.4 ? lerp(r0, r0 * 1.2, Math.sin((v / 0.4) * PI / 2)) : r0 * 1.2 * Math.pow(sat(1 - Math.pow((v - 0.4) / 0.6, 2.2)), 0.55), y = yb + 0.46 * smooth(0, 0.35, v) + 0.46 * smooth(0.3, 0.9, v); P(a, y, r, p); p.x += 0.05 * hs * smooth(0.1, 0.6, v) * (rx / 0.236); p.y -= 0.42 * Math.max(0, p.x) * smooth(0.1, 0.45, v) * smooth(1.05, 0.6, v); }, N, seg(13, lod, 6), s, { wrap: true, out: outA });
@@ -72,21 +73,21 @@ export function buildHat(g, D, lod, o) {
 
 export function buildGlasses(g, D, lod, o) {
   if (o.glasses === 'none') return;
-  const { hs, eye: e } = D, sun = o.glasses === 'sun', sq = o.glasses === 'square', w = [B.head, 1], c = sun ? '#16171b' : sq ? '#2c2a2e' : '#8a5a2c', fr = { c, kind: sun || sq ? KIND.leather : KIND.metal, rough: 0.25, w };
-  const zf = D.eyeC.z + e.R * 1.17, r = (sun ? 0.069 : 0.062) * hs, ys = sun ? 0.8 : sq ? 0.78 : 1, n = sq ? 0.42 : sun ? 0.62 : 1, wrap = 0.3, cy = e.y + 0.002 * hs;
+  const { hs, eye: e } = D, sun = o.glasses === 'sun', sq = o.glasses === 'square', w = [B.head, 1], mg = o.mGl, c = mg ? '#d6ab5e' : sun ? '#16171b' : sq ? '#2c2a2e' : '#8a5a2c', fr = { c, kind: (sun || sq) && !mg ? KIND.leather : KIND.metal, rough: 0.25, w };
+  const zf = D.eyeC.z + e.R * 1.17, r = (mg ? 0.072 : sun ? 0.069 : 0.062) * hs, ys = mg ? 0.74 : sun ? 0.8 : sq ? 0.78 : 1, n = sq ? 0.42 : sun ? 0.62 : 1, wrap = 0.3, cy = e.y + 0.002 * hs;
   const pt = (s, a, k, p) => { const ca = Math.cos(a), sa = Math.sin(a), x = Math.sign(ca) * Math.pow(Math.abs(ca), n) * r * k, y = Math.sign(sa) * Math.pow(Math.abs(sa), n) * r * ys * k * (sun ? 1 + 0.08 * ca * s : 1); return p.set(s * e.x + x, cy + y, zf - Math.max(0, s * x + 0.02 * hs) * wrap); };
   for (const s of [1, -1]) {
-    const N = seg(24, lod, 10), th = (sun ? 0.0068 : 0.0052) * hs;
+    const N = seg(24, lod, 10), th = (mg ? 0.0034 : sun ? 0.0068 : 0.0052) * hs;
     g.grid((u, v, p) => { const a = u * TAU, b = v * TAU; pt(s, a, 1 + (Math.cos(b) * th) / r, p); p.z += Math.sin(b) * th * 1.1; }, N, lod ? 4 : 7, fr, { wrap: true, out: (u, v, p, q) => { const a = u * TAU, b = v * TAU; q.set(Math.cos(a) * Math.cos(b), Math.sin(a) * Math.cos(b), Math.sin(b)); } });
-    if (sun) g.grid((u, v, p) => { pt(s, u * TAU, v, p); p.z += 0.006 * hs * (1 - v * v); }, N, 3, { c: (u, v) => mixc('#0c0e13', '#33415a', sat(0.5 + 0.7 * v * Math.sin(u * TAU))), kind: KIND.eye, rough: 0.08, w }, { wrap: true, out: new V(0, 0, 1) });
+    if (sun) g.grid((u, v, p) => { pt(s, u * TAU, v, p); p.z += 0.006 * hs * (1 - v * v); }, N, 3, { c: (u, v) => (mg ? mixc('#7a604c', '#07080c', smooth(-0.75, 0.45, v * Math.sin(u * TAU))) : mixc('#0c0e13', '#33415a', sat(0.5 + 0.7 * v * Math.sin(u * TAU)))), kind: KIND.eye, rough: 0.08, w }, { wrap: true, out: new V(0, 0, 1) });
     const a = pt(s, s > 0 ? 0.25 : PI - 0.25, 1, new V()), ear = D.S(s * 1.5, -0.02, 0.012 * hs, new V()), mid = D.S(s * 1.12, 0.0, 0.014 * hs, new V()), end = D.S(s * 1.78, -0.12, 0.014 * hs, new V());
-    g.tube([a, mid, ear, end], 0.0046 * hs, 5, seg(12, lod, 5), fr);
+    g.tube([a, mid, ear, end], (mg ? 0.003 : 0.0046) * hs, 5, seg(12, lod, 5), fr);
   }
-  const b0 = pt(1, PI - 0.3, 1, new V()), b1 = pt(-1, 0.3, 1, new V()); g.tube([b0, new V(0, cy + 0.02 * hs, zf + 0.007 * hs), b1], (sun ? 0.006 : 0.0045) * hs, 6, 7, fr);
+  const b0 = pt(1, PI - 0.3, 1, new V()), b1 = pt(-1, 0.3, 1, new V()); g.tube([b0, new V(0, cy + 0.02 * hs, zf + 0.007 * hs), b1], (mg ? 0.0032 : sun ? 0.006 : 0.0045) * hs, 6, 7, fr);
 }
 
 export function buildScarf(g, D, lod, o) {
-  if (!o.scarf || o.scarf === 'none') return;
+  if (!o.scarf || o.scarf === 'none' || o.top === 'mayor_coat') return; // that coat has its own silk scarf
   const k = D.kg, c = rgb(o.scarf), st = { c, c2: mixc(c, lum(c) > 0.6 ? '#7a3a30' : '#ffffff', 0.7), layer: LAYER.knit, kind: KIND.knit, us: 2, vs: 16, rough: 0.95, w: torsoW(D) }, y0 = D.torsoY(0.965), pts = [];
   const r = (0.033) * k; for (let i = 0; i <= 26; i++) { const a = (i / 26) * TAU * 1.35 + 0.5, p = new V(); D.torso(a, 0.95, 0.026 * k + 0.006 * k * Math.sin(a * 2), p); p.y = y0 + (0.012 + 0.016 * Math.sin(a * 1.0 + 2) + (i > 19 ? 0.017 : 0)) * k; p.multiply(new V(1.12, 1, 1.12)); pts.push(p); }
   g.sweep(pts, new V(0, 1, 0), (u, t) => { const a = u * TAU, w = 1 + 0.08 * Math.sin(t * 40) * Math.sin(a * 2); return [Math.cos(a) * r * 0.72 * w, Math.sin(a) * r * 1.05 * w]; }, seg(10, lod, 6), seg(44, lod, 14), { ...st, vs: 18 }, { capA: true, capB: true });

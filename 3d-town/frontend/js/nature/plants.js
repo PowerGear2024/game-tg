@@ -141,9 +141,9 @@ const clumpGeo = new Map(), cg = (t, c, l) => { const k = t + c + l; if (!clumpG
 /** [near border only, mid with flowers, far with flowers] */
 export function bed(b, plan) {
   return [0, 1, 2].map((lod) => {
-    const g = new Geo(); border(g, b, lod); soil(g, b, lod); g.mark('leaf').mark('wood'); g.marks.wood = 0;
+    const g = new Geo(); border(g, b, lod); soil(g, b, lod); g.mark('leaf').mark('wood'); g.marks.wood = 0; const base = g.idx.length; // flowers after this mark, skipped in winter
     if (lod) plan.forEach((p, i) => { if (lod === 2 && i % 2 && plan.length > 6) return; g.add(cg(p.t, p.c, lod), p.x, p.y, p.z, p.rot, p.s * (lod === 2 ? 1.3 : 1), p.s); });
-    const out = g.build(); out.userData.leaf = g.idx.length; return out;
+    const out = g.build(); out.userData.leaf = base; return out;
   });
 }
 
@@ -197,13 +197,14 @@ export function fern(v) {
   });
 }
 export function mushrooms(v) {
-  const g = new Geo(), r = rng('mush' + v); g.mark('wood').mark('leaf');
+  const g = new Geo(), r = rng('mush' + v); g.mark('wood').mark('leaf').set({ grow: GROW.flora });
   for (let i = 0; i < 4; i++) {
-    const a = i * 2.2 + v, d = i ? r.range(0.12, 0.2) : 0, x = Math.cos(a) * d, z = Math.sin(a) * d, h = r.range(0.1, 0.2) * (i ? 0.7 : 1), R = h * 0.62; g.color('#f3e6cf'); g.set({ ao: 0.85, grow: 0 }); g.tube([[x, -0.02, z, R * 0.34], [x + 0.01, h, z, R * 0.24]], 5, 'solid');
+    const a = i * 2.2 + v, d = i ? r.range(0.12, 0.2) : 0, x = Math.cos(a) * d, z = Math.sin(a) * d, h = r.range(0.1, 0.2) * (i ? 0.7 : 1), R = h * 0.62; g.color('#f3e6cf'); const p0 = g.piv.length; g.set({ ao: 0.85 }); g.tube([[x, -0.02, z, R * 0.34], [x + 0.01, h, z, R * 0.24]], 5, 'solid');
     g.color(['#d62d20', '#a8683a', '#d9943a'][v]).set({ ao: 1 }); const i0 = g.count, S = 8; g.v(x + 0.01, h + R * 0.72, z, 0, 1, 0, 0.95, 0.95);
     for (const [k, y, ao] of [[0.7, 0.5, 1], [1, 0.02, 0.85], [0.25, -0.04, 0.5]]) for (let q = 0; q < S; q++) { const b = q / S * TAU; g.s.ao = ao; if (ao === 0.5) g.color('#e9d8bd'); g.v(x + 0.01 + Math.cos(b) * R * k, h + y * R, z + Math.sin(b) * R * k, Math.cos(b), ao === 0.5 ? -1 : 0.7, Math.sin(b), 0.95, 0.95); }
     for (let q = 0; q < S; q++) { const p = (q + 1) % S; g.tri(i0, i0 + 1 + p, i0 + 1 + q); for (let k = 0; k < 2; k++) { const o = i0 + 1 + k * S; g.tri(o + q, o + p, o + S + p); g.tri(o + q, o + S + p, o + S + q); } }
     if (v === 0) { g.color('#fff6ea').set({ ao: 1 }); for (let q = 0; q < 6; q++) { const b = q * 2.4, k = 0.25 + 0.45 * (q / 6), y = h + R * (0.72 - k * k * 0.55); g.card(x + 0.01 + Math.cos(b) * R * k, y, z + Math.sin(b) * R * k, Math.cos(b) * k, 0.9, Math.sin(b) * k, 0, R * 0.24, R * 0.24, 'solid'); } }
+    for (let q = p0; q < g.piv.length; q += 3) { g.piv[q] = x; g.piv[q + 1] = -0.03; g.piv[q + 2] = z; }
   }
   return [g.build()];
 }

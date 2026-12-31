@@ -24,23 +24,28 @@ const SEASON = {
   grass: ['#5c8f2a', '#93b63c', '#548526', '#86aa35', '#6f8429', '#a09c3c', '#8a8450', '#a39a64', [1, 1, 1, 0.75]],
 };
 // growth slots 17..31 (see geo.js GROW): [spring, summer, autumn, winter]
-const GROWTH = [[0, 0, 0.25, 1], [1, 0, 0, 0], [0.9, 0, 0, 0], [0, 0.75, 1, 0], [0.75, 1, 0.45, 0], [0, 0.6, 1, 0.55], [1, 0.72, 0.45, 0], [0.7, 1, 0.85, 0], [1, 1, 0.75, 0], [0.7, 1, 0.8, 0], [0.45, 1, 0.95, 0], [1, 1, 0.9, 0], [0.7, 1, 0.8, 0], [0.7, 1, 1, 0], [1, 1, 0.92, 0.42]];
+const GROWTH = [[0, 0, 0.25, 1], [1, 0, 0, 0], [0.9, 0, 0, 0], [0, 0.75, 1, 0], [0.75, 1, 0.45, 0], [0, 0.6, 1, 0.55], [1, 0.72, 0.45, 0], [0.7, 1, 0.85, 0], [1, 1, 0.75, 0], [0.7, 1, 0.8, 0], [0.45, 1, 0.95, 0], [1, 1, 0.9, 0], [0.7, 1, 0.8, 0], [0.7, 1, 1, 0], [1, 1, 0.92, 0]];
 
 export const U = {
-  natAtlas: { value: null }, uLeafA: { value: [] }, uLeafB: { value: [] }, uGrow: { value: new Float32Array(32).fill(1) }, uSize: { value: 2048 }, uFocus: { value: new THREE.Vector4(0, 0, 0, 30) },
+  natAtlas: { value: null }, uLeafA: { value: [] }, uLeafB: { value: [] }, uGrow: { value: new Float32Array(35).fill(1) }, uSize: { value: 2048 }, uFocus: { value: new THREE.Vector4(0, 0, 0, 30) },
 };
 const table = Object.entries(SEASON).sort((a, b) => PAL[a[0]] - PAL[b[0]]).map(([, s]) => ({ c: s.slice(0, 8).map((h) => new THREE.Color(h)), d: s[8] }));
 for (let i = 0; i < 16; i++) { U.uLeafA.value.push(new THREE.Color()); U.uLeafB.value.push(new THREE.Color()); }
 export const density = (pal) => U.uGrow.value[1 + pal];
+const ramp = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** Season as the plants feel it: lying snow means winter whatever the calendar says. flora: 1 = flowers and fresh growth allowed */
+export const SEAS = { sp: 0, su: 1, au: 0, wi: 0, flora: 1 };
 /** Blend seasonal palettes on the CPU, 16 species x 4 seasons */
 export function updateSeason() {
-  const w0 = G.spring.value, w1 = G.summer.value, w2 = G.autumn.value, w3 = G.winter.value, g = U.uGrow.value;
+  const sn = G.snow.value, k = ramp(0.02, 0.15, sn), w0 = G.spring.value * (1 - k), w1 = G.summer.value * (1 - k), w2 = G.autumn.value * (1 - k), w3 = G.winter.value * (1 - k) + k, g = U.uGrow.value, fl = 1 - ramp(0.1, 0.6, w3);
+  SEAS.sp = w0; SEAS.su = w1; SEAS.au = w2; SEAS.wi = w3; SEAS.flora = fl;
   for (let i = 0; i < 16; i++) {
     const { c, d } = table[i];
     for (let k = 0; k < 2; k++) { const o = (k ? U.uLeafB : U.uLeafA).value[i], a = c[k], b = c[2 + k], e = c[4 + k], f = c[6 + k]; o.r = a.r * w0 + b.r * w1 + e.r * w2 + f.r * w3; o.g = a.g * w0 + b.g * w1 + e.g * w2 + f.g * w3; o.b = a.b * w0 + b.b * w1 + e.b * w2 + f.b * w3; }
     g[1 + i] = d[0] * w0 + d[1] * w1 + d[2] * w2 + d[3] * w3;
   }
-  for (let i = 0; i < GROWTH.length; i++) { const a = GROWTH[i]; g[17 + i] = a[0] * w0 + a[1] * w1 + a[2] * w2 + a[3] * w3; }
+  for (let i = 0; i < GROWTH.length; i++) { const a = GROWTH[i]; g[17 + i] = (a[0] * w0 + a[1] * w1 + a[2] * w2 + a[3] * w3) * (i === 0 || i === 5 ? 1 : fl); } // bare twigs and berries stay
+  g[32] = 1 - fl; g[33] = fl; g[34] = ramp(0.05, 0.5, sn);
 }
 
 /** Coverage is written through alpha while the target's own alpha stays untouched */
@@ -50,13 +55,13 @@ export const WIND = `
     return 0.5 + 0.36*sin(a) + 0.22*sin(a*2.3 + p.x*0.09) + 0.12*sin(a*5.3 + p.y*0.23); }`;
 const PARS = `
   attribute vec3 aPivot; attribute vec4 aA; attribute vec4 aB; attribute vec4 tintc;
-  uniform vec3 uLeafA[16]; uniform vec3 uLeafB[16]; uniform float uGrow[32];
+  uniform vec3 uLeafA[16]; uniform vec3 uLeafB[16]; uniform float uGrow[35];
   varying vec2 vNUv; varying vec4 vNat;
   ${WIND}`;
 // shared vertex body: seasonal growth, wind; writes 'transformed'
 const BODY = `
   int nPal = int(aA.x + 0.5), nGi = int(aA.y + 0.5); float nRnd = aA.w / 255.0, nMode = aA.z > 8.5 ? -1.0 : aA.z;
-  float nDen = nMode > 0.5 ? uGrow[1 + nPal] : 1.0;
+  float nDen = nMode > 0.5 ? uGrow[1 + nPal] : nGi == 17 ? 1.1 : 1.0; // 1.1 marks bare twigs, they catch more snow
   float nG = uGrow[nGi], nGs = nGi == 0 ? 1.0 : (nG < 0.01 ? 0.0 : clamp(nG*1.35 - nRnd*0.35, 0.0, 1.0));
   if (nDen < 0.02) nGs = 0.0;
   mat4 nBM = batchingMatrix; vec3 nIP = nBM[3].xyz; float nS2 = dot(nBM[0].xyz, nBM[0].xyz);
@@ -102,7 +107,7 @@ export function foliageMaterial(quality) {
         if (nMode > 0.5) { vCA = uLeafA[nPal] * nK; vCB = uLeafB[nPal] * nK; vMix = nIt.z; } else { vCA = vCB = tintc.rgb; vMix = 0.0; }`);
     lean(sh);
     // snow settles on the outer leaves, the gaps between them stay dark
-    sh.fragmentShader = sh.fragmentShader.replace('wzS = smoothstep(0.25, 0.75, wzUp', 'wzS = smoothstep(0.25, 0.75, wzUp + (vNat.w > 0.5 ? (nTx.r - 0.66)*1.1 - (1.0 - vNat.x)*0.35 : 0.0)')
+    sh.fragmentShader = sh.fragmentShader.replace('wzS = smoothstep(0.25, 0.75, wzUp', 'wzS = smoothstep(0.34, 0.80, wzUp + (vNat.w > 0.5 ? (nTx.r - 0.66)*1.1 - (1.0 - vNat.x)*0.35 : vNat.z - 1.0)')
       .replace('clamp(wzS,0.0,1.0));', 'clamp(wzS,0.0,1.0)); if (vNat.w > 0.5) diffuseColor.rgb *= mix(1.0, 0.72 + 0.34*nTx.r, clamp(wzS, 0.0, 1.0));');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         uniform sampler2D natAtlas; uniform float uSize; varying vec2 vNUv; varying vec4 vNat; varying vec3 vCA; varying vec3 vCB; varying float vMix;`)

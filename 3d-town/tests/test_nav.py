@@ -9,6 +9,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_physics import WORLD, Physics, STEP_UP, fixture_world  # noqa: E402
+from world.areas import split  # noqa: E402
 from world.nav import Nav  # noqa: E402
 
 
@@ -291,6 +292,97 @@ def test_cache(world, ph):
         assert a.find(*q) == b.find(*q)
 
 
+def same_nav(a, b):
+    """The same grids, storeys, passages and portal prices, whatever way they were made."""
+    same_grid(a, b)
+    key = lambda n: {(la.b, la.level): (la.cost, la.h, la.nb, la.shift, la.door_at) for la in n.layers[1:] if la is not None}
+    assert key(a) == key(b), 'storeys differ'
+    end = lambda n, lk: sorted((n.layers[k].b or '', n.layers[k].level, i) for k, i in zip(lk.layer, lk.cell))
+    links = [sorted((lk.kind, lk.b, lk.door or '', end(n, lk), round(lk.cost, 6)) for lk in n.links) for n in (a, b)]
+    assert links[0] == links[1], 'passages differ'
+    for n in (a, b):
+        for c in list(n.stale):
+            n._fresh(c)
+    assert sorted(a.defects) == sorted(b.defects)
+    assert {c: v for c, v in a.nodes.items() if v} == {c: v for c, v in b.nodes.items() if v} and a.edges.keys() == b.edges.keys()
+    for i, v in a.edges.items():
+        u, w = ({(j, round(p, 6)) for j, p, _ in e} for e in (v, b.edges[i]))
+        assert u == w, ('portal', i, u ^ w)
+
+
+def test_changed_world(world, ph):
+    """A start with another world takes the unchanged tiles from the last cache file: the result is the same as from zero."""
+    with tempfile.TemporaryDirectory() as tmp:
+        assert not Nav(world, ph, cache=tmp).reused
+        w = json.loads(json.dumps(world))
+        w['colliders'].append(dict(id='new', t='b', x=-20, z=20, hw=2, hd=0.2, rotY=0.3, y0=0, y1=1, tag='new'))
+        w['colliders'][3]['x'] += 0.7
+        a = Nav(w, cache=tmp)
+        assert a.reused and not a.from_cache
+        same_nav(a, Nav(w, cache=False))
+        w['edge'] = [[-90, -40], [50, -40], [50, 40], [-90, 40]]          # the town grows to the west
+        w['roads'] = [*(w.get('roads') or ()), dict(id='west', points=[[-85, 20], [-40, 20]], width=4, surface='asphalt', sidewalk=1)]
+        w['buildings'] = w['buildings'][1:]
+        b = Nav(w, cache=tmp)
+        assert b.reused
+        same_nav(b, Nav(w, cache=False))
+
+
+def test_add_area(world, ph):
+    """Houses are built and pulled down while the game runs."""
+    world = json.loads(json.dumps(world))
+    for c in world['colliders']:
+        if c['tag'] == 'fence':
+            c['tag'] = 'b:house_01'
+    rest = without(world, ['house_01'])
+    part = {'id': 'lot', 'buildings': [b for b in world['buildings'] if b['id'] == 'house_01'],
+            'colliders': [c for c in world['colliders'] if c['tag'] == 'b:house_01']}
+    nav = Nav(rest, cache=False, seed=1)
+    full, empty = Nav(world, cache=False), Nav(rest, cache=False)
+    bed = w3(full.ph, 'house_01', 2.0, 3.2, -2.6)
+    for now in (True, False):
+        job = nav.request((0, 0, 20), (0, 0, -20))
+        assert nav.add_area(part, now) and not nav.add_area(part)
+        assert nav.ph.locate(20, 0.2, 20)[0] == 'house_01', 'bodies meet the house at once'
+        worst = n = 0
+        while not nav.ready('lot') or not job.done:
+            t = time.perf_counter()
+            nav.tick(0.004)
+            worst = max(worst, time.perf_counter() - t)
+            n += 1
+        same_nav(nav, full)
+        assert job.path and nav.find((0, 0, 20), bed)
+        test_routes(nav.ph, nav)
+        assert nav.drop_area('lot') and not nav.drop_area('lot')
+        same_nav(nav, empty)
+        assert nav.find((0, 0, 20), bed) is None or nav.layer_of(*bed) == 0
+        check(nav.ph, nav, (16, 0, 12), (16, 0, 30))
+    print(f'  a house was added in {n} ticks, the longest {worst * 1000:.1f} ms')
+    assert full.drop_area('house_01')                    # a house of the first world, not of an area
+    same_nav(full, empty)
+    # an empty lot, then the house
+    part['buildings'][0]['initial'] = 'plot'
+    assert nav.add_area(part) and nav.absent == {'house_01'}
+    assert nav.set_building('house_01', True)
+    del part['buildings'][0]['initial']
+    same_nav(nav, Nav(world, cache=False))
+    # a district on ground that was only reserved
+    w = {**rest, 'edge': [[-50, -40], [90, -40], [90, 40], [-50, 40]]}
+    index, parts = split(w, 32)
+    late = [p for k, p in parts.items() if k.startswith(('1:', '2:'))]
+    n = Nav(index, Physics(index), cache=False)
+    for p in parts.values():
+        n.add_area(p)
+    same_nav(n, Nav(w, cache=False))
+    for p in late:
+        n.drop_area(p['id'])
+    assert n.find((-40, 0, -30), (70, 0, 20)) is None
+    for p in late[::-1]:
+        n.add_area(p)
+    same_nav(n, Nav(w, cache=False))
+    check(n.ph, n, (-40, 0, -30), (70, 0, 20))
+
+
 # ------------------------------------------------------------------ the real town
 def all_interacts(world, ph):
     for it in world.get('interact') or ():
@@ -331,6 +423,20 @@ def real_world(full):
             nav.set_building(bid, was)
     took.sort()
     print(f'  set_building: median {took[len(took) // 2] * 1000:.1f} ms, max {took[-1] * 1000:.1f} ms')
+    if full:
+        with tempfile.TemporaryDirectory() as tmp:
+            Nav(world, cache=tmp)
+            rng = random.Random(3)
+            for k in range(3):                       # a start after the map was edited: only the edited places are rebuilt
+                w = json.loads(json.dumps(world))
+                for c in rng.sample(w['colliders'], 5):
+                    c['x'] += rng.uniform(-1, 1)
+                b = rng.choice(w['buildings'][:40])
+                b['colliders'] = [c for c in b['colliders'] if c['tag'] not in ('chair', 'sofa', 'fence')]
+                n = Nav(w, cache=tmp)
+                assert n.reused
+                same_nav(n, Nav(w, cache=False))
+                print(f'  changed map: built in {n.build_time:.1f} s, {n.reused} of {len(n.tiles)} tiles taken')
     s = world['spawn']
     spawn = (s['x'], s['y'], s['z'])
     items = list(all_interacts(world, ph))
@@ -384,11 +490,12 @@ def main():
     ph = Physics(world)
     nav = Nav(world, ph, cache=False, seed=1)
     for name, fn in list(globals().items()):
-        if name.startswith('test_') and name != 'test_cache':
+        if name.startswith('test_') and name not in ('test_cache', 'test_changed_world', 'test_add_area'):
             fn(ph, nav)
             print('ok', name)
-    test_cache(world, ph)
-    print('ok test_cache')
+    for fn in (test_cache, test_changed_world, test_add_area):
+        fn(world, ph)
+        print('ok', fn.__name__)
     real_world('--full' in sys.argv)
     print('ALL OK')
 

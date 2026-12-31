@@ -5,6 +5,16 @@
  */
 import * as THREE from 'three';
 
+/** First-fit allocator over [0, ∞) that merges neighbouring holes. */
+class Ranges {
+  constructor() { this.end = 0; this.used = 0; this.holes = []; } // holes: [start, length] sorted by start
+  alloc(n) { this.used += n; const H = this.holes; for (let k = 0; k < H.length; k++) if (H[k][1] >= n) { const at = H[k][0]; H[k][0] += n; H[k][1] -= n; if (!H[k][1]) H.splice(k, 1); return at; } const at = this.end; this.end += n; return at; }
+  free(at, n) {
+    if (!n) return; this.used -= n; const H = this.holes; let k = 0; while (k < H.length && H[k][0] < at) k++; H.splice(k, 0, [at, n]);
+    if (H[k + 1] && at + n === H[k + 1][0]) { H[k][1] += H[k + 1][1]; H.splice(k + 1, 1); } if (k && H[k - 1][0] + H[k - 1][1] === at) { H[k - 1][1] += H[k][1]; H.splice(k, 1); k--; }
+    if (H.length && H[H.length - 1][0] + H[H.length - 1][1] === this.end) this.end = H.pop()[0];
+  }
+}
 const EMPTY = new Uint8Array(0);
 export const COLOR_MAX = 1.2; // vertex colours are stored as sqrt(c / COLOR_MAX), decoded in material.js
 // name, components, bytes, GL type, bytes per component, normalized
@@ -13,7 +23,7 @@ const _m = new THREE.Matrix4(), _f = new THREE.Frustum(), _s = new THREE.Sphere(
 export class Batch extends THREE.BatchedMesh {
   constructor(material, { gl, verts = 60000, index = 90000, inst = 256, sorted = false } = {}) {
     super(inst, 1, 1, material); this.gl = gl;
-    this.sorted = sorted; this.cap = inst; this.n = 0; this.usedV = 0; this.usedI = 0; this.capV = 0; this.capI = 0; this.free = [];
+    this.sorted = sorted; this.cap = inst; this.n = 0; this.rv = new Ranges(); this.ri = new Ranges(); this.freeG = []; this.capV = 0; this.capI = 0;
     this.sph = new Float32Array(inst * 4); this.geo = new Int32Array(inst); this.geoSh = new Int32Array(inst); this.vis = new Uint8Array(inst); this.shadow = new Uint8Array(inst).fill(1);
     this.gs = []; this.frustumCulled = false; this.matrixAutoUpdate = false; this.name = material.name + '-batch'; this.order = []; this._geometryInitialized = true; this.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
     this._resize(verts, index);
@@ -38,26 +48,23 @@ export class Batch extends THREE.BatchedMesh {
     const put = (attr, data, at) => { gl.bindBuffer(gl.COPY_WRITE_BUFFER, attr.buffer); gl.bufferSubData(gl.COPY_WRITE_BUFFER, at, data); };
     put(out.position, A.position.array, vs * 12); put(out.normal, N, vs * 4); put(out.uv, A.uv.array, vs * 8); put(out.color, C, vs * 4); put(out.aMat, A.aMat.array, vs * 4); put(out.aFx, A.aFx.array, vs * 4); put(this.geometry.index, X, is * 4); gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
   }
-  /** Register a geometry → id (disposes the source). capV/capI reserve room for later replace(). */
-  geom(g, capV = 0, capI = 0) {
-    const v = Math.max(capV, g.attributes.position.count), i = Math.max(capI, g.index.count), id = this.gs.length; let f = this.free.findIndex((q) => q.v >= v && q.i >= i && q.v < v * 1.6), at;
-    if (f >= 0) at = this.free.splice(f, 1)[0];
-    else {
-      if (this.usedV + v > this.capV || this.usedI + i > this.capI) this._resize(Math.max(Math.ceil(this.capV * 1.15), this.usedV + v), Math.max(Math.ceil(this.capI * 1.15), this.usedI + i));
-      at = { vs: this.usedV, is: this.usedI, v, i }; this.usedV += v; this.usedI += i;
-    }
-    this.gs[id] = { ...at, start: 0, count: 0, x: 0, y: 0, z: 0, r: 0 }; this.replace(id, g); return id;
-  }
-  /** New contents for an existing geometry (null = nothing); moves to a bigger range when it does not fit. */
+  /** Register a geometry → id (disposes the source). Freed ranges and ids are reused, so streaming does not leak. */
+  geom(g) { const id = this.freeG.pop() ?? this.gs.length; this.gs[id] = { vs: 0, is: 0, v: 0, i: 0, start: 0, count: 0, x: 0, y: 0, z: 0, r: 0 }; this.replace(id, g); return id; }
+  /** New contents for an existing geometry (null = nothing). */
   replace(id, g) {
-    const s = this.gs[id]; if (!g) { s.count = 0; return; } const v = g.attributes.position.count, i = g.index.count;
-    if (v > s.v || i > s.i) { this.free.push({ vs: s.vs, is: s.is, v: s.v, i: s.i }); const t = this.gs[this.geom(g, Math.ceil(v * 1.1), Math.ceil(i * 1.1))]; Object.assign(s, t); this.gs.pop(); return; }
-    this._write(g, s.vs, s.is); const b = g.boundingSphere; s.start = s.is * 4; s.count = i; s.x = b.center.x; s.y = b.center.y; s.z = b.center.z; s.r = b.radius; g.dispose();
+    const s = this.gs[id]; s.count = 0; const v = g ? g.attributes.position.count : 0, i = g ? g.index.count : 0;
+    if (v > s.v || i > s.i || v < s.v * 0.7) { this.rv.free(s.vs, s.v); this.ri.free(s.is, s.i); s.v = v; s.i = i; if (v) { s.vs = this.rv.alloc(v); s.is = this.ri.alloc(i); if (this.rv.end > this.capV || this.ri.end > this.capI) this._resize(Math.max(this.capV, Math.ceil(this.rv.end * 1.08)), Math.max(this.capI, Math.ceil(this.ri.end * 1.08))); } }
+    if (!g) return; this._write(g, s.vs, s.is); const b = g.boundingSphere; s.start = s.is * 4; s.count = i; s.x = b.center.x; s.y = b.center.y; s.z = b.center.z; s.r = b.radius; g.dispose();
   }
+  drop(id) { this.replace(id, null); this.freeG.push(id); }
+  /** Take an instance away; its slot is reused by the next add(). */
+  remove(id) { this.vis[id] = 0; this.geo[id] = this.geoSh[id] = this.EMPTY ?? 0; this.deleteInstance(id); }
+  get usedV() { return this.rv.used; }
+  get usedI() { return this.ri.used; }
   get bytes() { return this.capV * 36 + this.capI * 4; }
   add(geo, matrix) {
     if (this.n >= this.cap) { const c = Math.ceil(this.cap * 1.6); const grow = (A, k = 1) => { const a = new A.constructor(c * k); a.set(A); return a; }; this.sph = grow(this.sph, 4); this.geo = grow(this.geo); this.geoSh = grow(this.geoSh); this.vis = grow(this.vis); this.shadow = grow(this.shadow); this.shadow.fill(1, this.cap); this.setInstanceCount(c); this.cap = c; }
-    const id = this.addInstance(geo); this.n = Math.max(this.n, id + 1); this.geo[id] = this.geoSh[id] = geo; this.vis[id] = 1; this.place(id, matrix); return id;
+    const id = this.addInstance(geo); this.n = Math.max(this.n, id + 1); this.geo[id] = this.geoSh[id] = geo; this.vis[id] = this.shadow[id] = 1; this.place(id, matrix); return id;
   }
   place(id, matrix) {
     this.setMatrixAt(id, matrix); const g = this.gs[this.geo[id]], e = matrix.elements, k = id * 4;

@@ -250,6 +250,7 @@ class TownDatabase:
         c = self._conn
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("PRAGMA synchronous=NORMAL")      # survives kill -9; the autosave thread syncs the file against power loss
+        c.execute("PRAGMA wal_autocheckpoint=0")     # copying the log into the file means syncing: never in the game loop
         c.execute("PRAGMA busy_timeout=4000")
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
         old = bool(c.execute("SELECT 1 FROM sqlite_master WHERE name = 'users'").fetchone())
@@ -290,6 +291,12 @@ class TownDatabase:
                 "CREATE TABLE IF NOT EXISTS characters (no INTEGER PRIMARY KEY, state_json TEXT NOT NULL, rev INTEGER NOT NULL, updated_at REAL NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires REAL NOT NULL)",
+                """CREATE TABLE IF NOT EXISTS operations (id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, op TEXT NOT NULL, kind TEXT NOT NULL,
+                   who TEXT NOT NULL, at REAL NOT NULL, batch_json TEXT NOT NULL)""",
+                "CREATE TABLE IF NOT EXISTS done_ops (op TEXT PRIMARY KEY, result_json TEXT NOT NULL, at REAL NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS coins (id INTEGER PRIMARY KEY AUTOINCREMENT, no INTEGER NOT NULL, at REAL NOT NULL, n INTEGER NOT NULL, why TEXT NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS idx_coins ON coins (no, at)",
+                "CREATE INDEX IF NOT EXISTS idx_operations_who ON operations (who, at)",
                 "CREATE TABLE IF NOT EXISTS old_names (nick_key TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, until REAL NOT NULL)",
                 "INSERT OR IGNORE INTO counters VALUES ('next_no', 2)",     # 1 is the mayor
                 "INSERT OR IGNORE INTO counters VALUES ('rev', 1)",
@@ -301,6 +308,8 @@ class TownDatabase:
                 self._numbers_from_v3()
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             c.execute("DELETE FROM tokens WHERE expires < ?", (time.time(),))
+            c.execute("DELETE FROM operations WHERE at < ?", (time.time() - 90 * 86400,))
+            c.execute("DELETE FROM coins WHERE at < ?", (time.time() - 8 * 86400,))
         for r in c.execute("SELECT telegram_id, no FROM users WHERE no IS NOT NULL"):
             self._no[int(r[0])], self._tg[int(r[1])] = int(r[1]), int(r[0])
         self.rev = max(int(c.execute("SELECT value FROM counters WHERE name = 'rev'").fetchone()[0]), int((self.get_state("live") or {}).get("rev", 0)),
@@ -368,8 +377,24 @@ class TownDatabase:
                          VALUES (?, ?, ?, ?, '{}', ?, ?, ?)
                          ON CONFLICT(telegram_id) DO UPDATE SET username = excluded.username, updated_at = excluded.updated_at,
                          photo_url = COALESCE(NULLIF(excluded.photo_url, ''), photo_url)""",
-                      (tg, username[:48], tidy(first_name)[:NICK_MAX * 2], photo_url[:512], _text(default_look(tg)), now, now))
+                      (tg, username[:48], tidy(first_name)[:NICK_MAX * 2], photo_url[:512], _text(self._start_look(tg)), now, now))
         return self.account(tg) or {}
+
+    def _start_look(self, tg: int) -> Dict[str, Any]:
+        """What the studio opens with: the governor gets the look prepared for him."""
+        return self.is_mayor_tg(tg) and self._mayor_look(tg) or default_look(tg)
+
+    def mayor_look(self, no: int) -> Optional[Dict[str, Any]]:
+        return self._mayor_look(self.tg_of(no) or 0)
+
+    @staticmethod
+    def _mayor_look(seed: int) -> Optional[Dict[str, Any]]:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shared", "mayor_look.json"), encoding="utf-8") as f:
+                return sanitize_look(json.load(f)["look"], default_look(seed), seed, True)
+        except (OSError, ValueError, KeyError) as exc:
+            log.warning("The governor's look is not available: %s", exc)
+            return None
 
     def account(self, tg: int) -> Optional[Dict[str, Any]]:
         r = self._row(tg)
@@ -635,19 +660,32 @@ class TownDatabase:
         self.rev += 1
         return self.rev
 
-    def commit_live(self, rows: Dict[int, str], live: str) -> None:
-        """Money, things and decisions, at once: the changed characters plus the shared sections they depend on, in one transaction."""
+    def commit_live(self, rows: Dict[int, str], live: str, batches: List[Dict[str, Any]] = ()) -> None:
+        """Money, things and decisions, at once, in one transaction: the changed characters, the shared sections they depend on and
+        the operations of the ledger behind them. After a crash either all of it is there or nothing, so there is nothing to replay."""
         rev, now = self.next_rev(), time.time()
         with self._tx() as c:
             c.executemany(_PUT_CHAR, [(no, st, rev, now) for no, st in rows.items()])
             c.execute(_PUT_STATE, ("live", '{"rev":%d,"savedAt":%f,"s":%s}' % (rev, now, live), now))
+            c.executemany("INSERT INTO operations (seq, op, kind, who, at, batch_json) VALUES (?, ?, ?, ?, ?, ?)",
+                          [(b["seq"], b["id"], b["kind"], b["who"], now, _text({k: b[k] for k in ("entries", "things", "patches", "h")})) for b in batches])
+            c.executemany("INSERT INTO coins (no, at, n, why) VALUES (?, ?, ?, ?)",
+                          [(int(w[2:]), now, n * sign, why) for b in batches for a, z, n, why in b["entries"] for w, sign in ((a, -1), (z, 1)) if n and w[:2] == "p:" and w[2:].isdigit()])
+            c.executemany("INSERT OR IGNORE INTO done_ops VALUES (?, ?, ?)", [(op, _text(res), now) for b in batches for op, res in b["ops"].items()])
+
+    def done_op(self, op: str) -> Optional[Dict[str, Any]]:
+        """Result of an operation however old it is: the same one is never done twice."""
+        with self._lock:
+            r = self._conn.execute("SELECT result_json FROM done_ops WHERE op = ?", (op,)).fetchone()
+        return json.loads(r[0]) if r else None
 
     def save_world(self, rev: int, sim_json: str, rows: Dict[int, str]) -> None:
         """Everything, from a worker thread on its own connection. Newer characters written meanwhile are kept."""
         now = time.time()
         conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
         try:
-            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA wal_autocheckpoint=0")
             conn.execute("BEGIN IMMEDIATE")
             try:
                 conn.execute(_PUT_STATE, ("sim", '{"version":%d,"rev":%d,"savedAt":%f,"sim":%s}' % (SCHEMA_VERSION, rev, now, sim_json), now))
@@ -657,6 +695,7 @@ class TownDatabase:
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")          # syncs log and file without holding up the players' purchases
         finally:
             conn.close()
 
@@ -673,6 +712,13 @@ class TownDatabase:
             sim_new = sim
         if newer:
             sim_new.update(newer)
+            for rid, money in ((newer.get("economy") or {}).get("seen") or {}).items():      # residents' purses are as new as the shops' tills
+                if isinstance((sim_new.get("npcs") or {}).get(rid), dict) and "money" in sim_new["npcs"][rid]:
+                    sim_new["npcs"][rid]["money"] = money
+        q, offers = sim_new.get("quests"), sim_new.pop("offers", None) or {}
+        if isinstance(q, dict) and "open" in q:                  # an errand that was taken or paid is not on offer again
+            still = {str(i) for i in q.pop("open")}
+            q["offers"] = {i: o for i, o in offers.items() if i in still}
         for r in rows:
             try:
                 st = json.loads(r["state_json"])

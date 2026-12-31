@@ -13,12 +13,12 @@ const T0 = Date.now(), only = opt('only'), one = opt('size'), shotDir = opt('sho
 // ── sizes ──
 const W = [320, 340, 360, 384, 412, 440, 480, 520, 568, 600, 640, 680, 720, 768, 800, 835, 870, 920, 980, 1024, 1120, 1280, 1440, 1680, 1920, 2240, 2560], HT = [320, 390, 480, 568, 620, 700, 844, 1024, 1200, 1440];
 const shapes = [[375, 667], [390, 844], [430, 932], [384, 620], [667, 375], [844, 390], [932, 430], [744, 1133], [1133, 744], [820, 1180], [835, 211], [835, 600], [1366, 768], [2560, 1080], [600, 600], [640, 360], [1600, 900]];
-let sizes = [...shapes]; W.forEach((w, i) => HT.forEach((h, j) => { if (a.includes('--all') || (i + j) % 2 === 0 || h === 320) sizes.push([w, h]); }));
+let sizes = [...shapes]; W.forEach((w, i) => HT.forEach((h, j) => { if (a.includes('--all') || (i + 2 * j) % 4 === 0 || (h === 320 && i % 2)) sizes.push([w, h]); }));
 let winSizes = [[320, 480], [320, 568], [360, 640], [390, 844], [390, 420], [384, 620], [568, 320], [667, 375], [844, 390], [600, 600], [768, 1024], [835, 600], [1024, 768], [1280, 720], [2560, 1080]];
 if (one) { const s = one.split('x').map(Number); sizes = [s]; winSizes = [s]; }
 const SAFE = [[0, 0, 0, 0], [59, 0, 34, 0], [0, 47, 21, 47], [92, 0, 20, 0]]; // top right bottom left: none, notch, notch on its side, Telegram fullscreen buttons
-const STATES = ['calm', 'busy', 'chat', 'notes', 'knock', 'pop', 'font'];
-const WINS = ['me', 'online', 'journal', 'd37', 'bag', 'chest', 'buy', 'cook', 'card', 'player', 'myhouse', 'houses', 'family', 'nofamily', 'settings', 'day', 'finale', 'map', 'dialog', 'death', 'mcard', 'look', 'face', 'top', 'nick', 'nickbusy', 'first'];
+const STATES = ['calm', 'busy', 'shift', 'chat', 'notes', 'knock', 'pop', 'font'];
+const WINS = ['me', 'online', 'journal', 'active', 'd37', 'bag', 'chest', 'buy', 'cook', 'card', 'player', 'myhouse', 'houses', 'family', 'nofamily', 'settings', 'menu', 'rename', 'jobs', 'day', 'finale', 'map', 'dialog', 'death', 'mcard', 'look', 'face', 'top', 'nick', 'nickbusy', 'first', 'enter'];
 
 // ── page side ──
 const PROBE = `(() => {
@@ -27,10 +27,10 @@ const PROBE = `(() => {
   const cut = (root, out) => { for (const e of root.querySelectorAll('*')) { if (e.closest('svg,canvas,input,.scroll,.map,.dot')) continue; const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()); if (!own || !vis(e)) continue; const s = getComputedStyle(e);
       if (e.scrollWidth > e.clientWidth + 1 && s.display !== 'inline' && s.overflowX !== 'visible' && s.textOverflow !== 'ellipsis') out.push('cut text ' + name(e) + ' «' + e.textContent.slice(0, 24) + '»');
       const r = document.createRange(); r.selectNodeContents(e); const q = r.getBoundingClientRect(), b = e.closest('button,.pill,.toast,.event,.knock,.offline,.track,.btn'); if (b && s.textOverflow !== 'ellipsis' && !(+s.webkitLineClamp > 0)) { const p = b.getBoundingClientRect(); if (q.left < p.left - 1 || q.right > p.right + 1 || q.top < p.top - 2 || q.bottom > p.bottom + 2) out.push('text leaves ' + name(b) + ' «' + e.textContent.slice(0, 24) + '»'); } } };
-  const hit = (e, out, root) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, t = document.elementFromPoint(x, y); if (!t || !(e.contains(t) || t.contains(e) && t !== document.body && t.id !== 'ui' && !t.classList.contains('hud'))) out.push('covered ' + name(e) + ' by ' + (t ? name(t) : 'nothing')); };
+  const hit = (e, out, root) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, t = document.elementFromPoint(x, y); if (!t || !(e.contains(t) || t.contains(e) && t !== document.body && t.id !== 'ui' && !t.classList.contains('hud'))) out.push('covered ' + name(e) + ' by ' + (t ? name(t) + (t.id ? '#' + t.id : '') : 'nothing') + ' at ' + Math.round(x) + ',' + Math.round(y)); };
   window.LC = {
     hud() {
-      const out = [], S = '.me,.sky .pill,.sky.pill,.pill--place,.corner > *,.mini,.rail > .round,.tools > .round,.vit,.track,.joy,.act,.chat__open > .round,.chat__last:not(.off),.chat__tabs,.chat__box,.prompt,.event,.toast,.offline,.knock,.vitcard,.emotes,[data-hud]', cs = getComputedStyle(document.documentElement), px = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
+      const out = [], S = '.me,.sky .pill,.sky.pill,.pill--place,.corner > *,.mini,.rail > .round,.tools > .round,.vit,.track,.joy,.act,.chat__open > .round,.chat__last:not(.off),.chat__tabs,.chat__box,.prompt,.event,.toast,.offline,.knock,.shift,.vitcard,.emotes,[data-hud]', cs = getComputedStyle(document.documentElement), px = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
       const U = document.getElementById('ui').getBoundingClientRect(), L = px('--safe-left'), T = px('--safe-top'), R = Math.min(innerWidth, U.right) - px('--safe-right'), B = Math.min(innerHeight, U.bottom) - px('--safe-bottom');
       const E = [...new Set(document.querySelectorAll(S))].filter(vis), Q = E.map((e) => e.getBoundingClientRect());
       E.forEach((e, i) => { const r = Q[i]; if (r.left < L - .6 || r.top < T - .6 || r.right > R + .6 || r.bottom > B + .6) out.push('off screen ' + name(e) + ' ' + [r.left, r.top, r.right, r.bottom].map(Math.round));
@@ -39,6 +39,7 @@ const PROBE = `(() => {
         const t = e.matches('.me__name') ? e : null; cut(e, out); void t; });
       for (const s of ['.me', '.corner', '.mini', '.vit', '.sky .pill,.sky.pill']) { const e = document.querySelector(s); if (!vis(e) && !e?.classList.contains('veil') && !document.querySelector('.hud.sheet')) out.push('missing ' + s); }
       const need = document.body.classList.contains('fine') ? [] : ['.joy', '.act--main', '.act--jump']; for (const s of need) if (!vis(document.querySelector(s)) && !document.querySelector(s)?.closest('.veil') && !document.querySelector('.hud.sheet')) out.push('missing ' + s);
+      { const e = document.querySelector('.tools > [aria-label="Работа"]'); if (!vis(e) && !vis(document.querySelector('.round--menu')) && !e?.closest('.veil') && !document.querySelector('.corner.veil') && !document.querySelector('.hud.sheet')) out.push('missing Работа'); }
       const n = document.querySelector('.me .nm'); if (n && vis(n) && n.clientWidth < 38) out.push('name squeezed to ' + n.clientWidth);
       return [...new Set(out)];
     },
@@ -64,15 +65,29 @@ const PROBE = `(() => {
     H.setTrack({ text: s === 'calm' ? 'Собрать яблоки за парком' : long, sub: 'Харьковская набережная, дом 128, 1,2 км' });
     ui.setPrompt(s === 'calm' || s === 'pop' ? null : { icon: 'door', label: s === 'font' ? 'Войти в дом' : 'Постучать к игроку Александрина-Щ', hint: s === 'busy' ? 'Садовая улица, 128, квартира 47' : '' });
     if (s === 'notes') { ui.event({ id: 'e1', title: 'Новогодняя ярмарка на площади', text: 'До вечера: мёд, сыр, горячий чай и музыка Максима у большой ёлки', icon: 'cheer', x: 0, z: 0, place: 'Площадь' }); ui.setConnected(false); ui.toast('Это кровать Марины. Спать можно только в своём доме', 'danger'); ui.toast('Хочется пить. Найдите колодец, кран или купите воду в магазине', 'warn'); ui.toast('Куплено: Сыр × 2, 44 монеты', 'good'); }
+    ui.job(s === 'shift' ? J.shift : { what: 'none' }); await ui._jobsP; if (s === 'shift' && !document.querySelector('.shift')) return ['no shift strip'];
     if (s === 'knock') ui.invite({ from: 'p:3', name: 'Александрина-Щ', buildingId: 'house_31' });
     if (s === 'pop') { H.toggleVit(true); H.toggleEmotes(true); }
     if (s === 'font') for (const e of document.querySelectorAll('.hud *')) if ([...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) { e.dataset.fs = 1; e.style.fontSize = parseFloat(getComputedStyle(e).fontSize) * 1.3 + 'px'; }
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
     return LC.hud();
   };
-  window.WIN = async (s) => { let n = 0; while (n++ < 6 && ui.escape()); document.querySelector('.death')?.remove(); ui.death_ = null; document.querySelector('.create')?.remove(); ui.create_ = null; ui.knock?.remove(); ui.setConnected(true); for (const e of document.querySelectorAll('.event,.toast')) e.remove(); ui.syncOpen(); if (!M[s]) return null; M[s](); await new Promise((r) => setTimeout(r, s === 'myhouse' || s === 'player' ? 90 : 30)); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return LC.win(); };
+  window.WIN = async (s) => { let n = 0; while (n++ < 6 && ui.escape()); document.querySelector('.death')?.remove(); ui.death_ = null; document.querySelector('.create')?.remove(); { const st = ui.studio; if (st) { st.close(true); ui.studio = null; } clearTimeout(ui.first.wait); ui.first.el = ui.first.plate = null; ui.el.classList.remove('creating'); } ui.knock?.remove(); ui.setConnected(true); for (const e of document.querySelectorAll('.event,.toast')) e.remove(); ui.syncOpen(); if (!M[s]) return null; localStorage.removeItem('town.day'); ui.win.queue.length = 0; await M[s](); await new Promise((r) => setTimeout(r, s === 'myhouse' || s === 'player' ? 90 : 30)); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return LC.win(); };
   window.SAFE = ([t, r, b, l]) => { const s = document.documentElement.style; s.setProperty('--safe-top', t + 'px'); s.setProperty('--safe-right', r + 'px'); s.setProperty('--safe-bottom', b + 'px'); s.setProperty('--safe-left', l + 'px'); dispatchEvent(new Event('town:viewport')); };
   return true; })()`;
+
+// Nothing invented: before the first message the HUD claims nothing; the season on the pill is the one that makes the snow, in any order of messages and after a reconnect.
+const TRUTH = `(async () => {
+  const out = [], raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), seen = () => [...document.querySelectorAll('.hud *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })).map((e) => e.textContent.trim());
+  await raf(); for (const t of seen()) if (/\\d|Лето|Весна|Осень|Зима|День|Горожанин/.test(t)) out.push('invented before the server spoke: ' + t);
+  for (const s of ['.me', '.sky', '.vit', '.pill--place', '.track']) if (document.querySelector(s)?.checkVisibility({ checkVisibilityCSS: true })) out.push('shown without data: ' + s);
+  const { TownApp } = await import('/js/app.js'), app = Object.create(TownApp.prototype), H = {}, snow = []; Object.assign(app, { net: { on: (t, f) => (H[t] = f), emit: (t, m) => H[t]?.(m) }, ui: new Proxy({}, { get: (_, k) => (...x) => window.ui[k]?.(...x) }) /* as app.js does */, mod: { env: { setClock: (c) => snow.push(c.season), setWeather() {} } }, broken: {}, self: {}, ents: new Map(), built: new Map(), objects: new Map(), _applyHoliday() {} }); app._bindNet();
+  const pill = () => document.querySelector('.sky__season').textContent, check = async (what, want) => { await raf(); if (snow.at(-1) !== want || pill() !== { summer: 'Лето', winter: 'Зима' }[want]) out.push(what + ': label ' + pill() + ', town ' + snow.at(-1)); if (!document.querySelector('.sky').checkVisibility({ checkVisibilityCSS: true })) out.push(what + ': no clock'); };
+  const clock = { type: 'clock', hour: 12, day: 1, season: 'summer' }, on = { active: true, kind: 'newyear', year: 2027 };
+  H.clock(clock); H.holiday(on); await check('clock, then holiday', 'winter'); H.clock({ ...clock, hour: 12.2 }); await check('next clock', 'winter');
+  H.connection({ connected: false }); H.connection({ connected: true }); H.holiday(on); H.clock(clock); H.weather({ kind: 'snow' }); await check('reconnect', 'winter');
+  H.holiday({ active: false }); await check('holiday over', 'summer'); H.clock({ ...clock, season: 'winter' }); await check('real winter', 'winter');
+  return out; })()`;
 
 // ── a server and a browser of our own ──
 const TYPE = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png' };
@@ -93,7 +108,7 @@ async function page(query) {
   const ev = async (js) => { const r = await send('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'eval'); return r.result?.result?.value; };
   await send('Page.navigate', { url: `${ORIGIN}/dev/preview-ui.html?clean&fake&${query}` });
   for (let i = 0; i < 200 && !(await ev('Boolean(window.ready)').catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100));
-  await ev(PROBE); let shots = 0;
+  await ev(PROBE); if (!shotDir) await ev(`document.getElementById('bg')?.remove(); document.getElementById('labels-layer').hidden = true; 1`); let shots = 0;
   return { ev, size: async ([w, h], safe) => { await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await ev(`SAFE(${JSON.stringify(safe)})`); }, shot: async (n) => { if (!shotDir || shots++ > 40) return; const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(shotDir, n.replace(/[^\w.-]+/g, '_') + '.png'), Buffer.from(r.result.data, 'base64')); } };
 }
 const pool = async (tasks, query, run) => { const p = await page(query); for (let t; (t = tasks.shift());) { try { await run(p, t); } catch (e) { problems.push([JSON.stringify(t), e.message.split('\n')[0]]); } } };
@@ -105,6 +120,7 @@ try {
   const nWin = only === 'hud' ? 0 : only === 'win' ? JOBS : Math.ceil(JOBS / 2), nHud = only === 'win' ? 0 : Math.max(1, JOBS - nWin);
   for (let i = 0; i < nHud; i++) jobs.push(pool(hud, 'touch', runHud(false)).then(() => (hudFine.length ? pool(hudFine, '', runHud(true)) : 0)));
   for (let i = 0; i < nWin; i++) jobs.push(pool(win, 'touch', runWin));
+  jobs.push((async () => { const p = await page('blank&touch'), r = await p.ev(TRUTH); checks++; if (r.length) problems.push(['truth', ...r]); })());
   await Promise.all(jobs);
 } catch (e) { problems.push(['runner', e.stack]); }
 const N = +opt('show', 40), kinds = {}; for (const [, ...r] of problems) for (const x of r) { const k = x.replace(/[\d,x«>-]+.*$/, '').trim(); kinds[k] = (kinds[k] || 0) + 1; }

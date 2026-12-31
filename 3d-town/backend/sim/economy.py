@@ -3,7 +3,8 @@
 Money moves only through the ledger (ledger.py: operations, idempotency, the server's `persist` hook, `audit()`).
 Accounts: resident id ('anna', also 'n:anna'), player ('p:<no>', or a bare number), shop/building id, 'treasury' (the city budget),
 'reserve' (coins waiting for the governor), 'biz:<id>' (players' businesses), 'world' (outside; may go negative).
-Economy also owns the parts that need no wiring of their own: .city (taxes, budget, governor), .estate (property), .services, .business.
+Economy also owns the parts that need no wiring of their own: .city (taxes, budget, governor), .estate (property), .services, .business,
+.goods (furniture, renovation, fashion, pets, vehicles, parties, city projects), .bank (term deposits).
 
 For other modules:
   shop_view(shop_id) -> message `shop`          buy(who, shop, item, qty, op=None) / sell(...) -> Result (falsy on failure, ['error'])
@@ -12,7 +13,7 @@ For other modules:
   pay_shift(who, job, minutes, quality, rank, demand, tip, tired, op) -> Result(pay,tips,tax,net,capped)
   reward(pid, money, xp, rep, items, payer, why, op)     charge(who, service, op)     pay_player(a, b, amount, op)
   grant_start(who)              once per account: the start capital, or a top-up of an account from v2
-  handle(pid, msg) -> bool      client messages `city` `estate` `biz` `svc` `pay`; True when the message was ours
+  handle(pid, msg) -> bool      client messages `city` `estate` `biz` `svc` `goods` `bank` `pay`; True when the message was ours
 Emits: item_bought(who,shop,item,qty,price) item_sold cooked(who,recipe,item,qty) worked(who,building,station,minutes,pay)
        delivery(shop,items) wage_paid(who,amount) economy_alert(who,alert,value)
 """
@@ -161,15 +162,19 @@ class Economy(Ledger):
 
     def _modules(self) -> None:
         """city, estate, services, business live inside of the economy: they need no other wiring than `handle`."""
+        from .bank import Bank
         from .business import Business
         from .city import City
         from .estate import Estate
+        from .goods import Goods
         from .services import Services
         self.city = self.sim.city = City(self)
         self.estate = self.sim.estate = Estate(self)
         self.services = self.sim.services = Services(self)
         self.business = self.sim.business = Business(self)
-        self.modules = (self.city, self.estate, self.services, self.business)
+        self.goods = self.sim.goods = Goods(self)
+        self.bank = self.sim.bank = Bank(self)
+        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank)
 
     # -- accounts ----------------------------------------------------------
     def _holder(self, who: str) -> Any:
@@ -574,9 +579,13 @@ class Economy(Ledger):
             return fail("Вы не на смене")
         q = getattr(self.sim, "quests", None)
         skilled = bool(q and q.unlocked(w, "skill_" + s["building"].split("_")[1]))
-        r = self.pay_shift(w, JOB_AT[s["building"]], s["min"], rank=2 if skilled else 1, tip=0.5, counted=True) if s["min"] >= 1 else None
+        v = getattr(self.sim, "vitals", None)
+        tired = v.reward_mult(w[2:]) if v is not None and hasattr(v, "reward_mult") else 1.0
+        r = self.pay_shift(w, JOB_AT[s["building"]], s["min"], rank=2 if skilled else 1, tip=0.5, tired=tired, counted=True) if s["min"] >= 1 else None
         pay = r["net"] if r else 0
-        self.reward(w, xp=int(s["min"] // 15))
+        if r:                                                # as much a real minute as a quest of the middle class
+            c = TABLE["quest_rewards"]["medium"]
+            self.reward(w, xp=round(s["min"] / 60 * TABLE["time"]["gameHourSeconds"] / 60 * c["xp"] / (sum(c["minutes"]) / 2)))
         if s["building"] == "pub_farm":
             for i in ("carrot", "potato", "tomato"):
                 self.add_stock("pub_farm", i, int(s["min"] // 30))
@@ -602,16 +611,19 @@ class Economy(Ledger):
                 was = self.worked_today.get(w, 0)
                 self.worked_today[w] = was + left
                 self.batch.undo.append(lambda: self.worked_today.__setitem__(w, was))
-            wage = self.business.wage_of(employer) if employer else j["perHour"] * (self.city.wage_factor if j["payer"] == "city" else 1.0)
+            wage = self.business.wage_of(employer, w) if employer else j["perHour"] * (self.city.wage_factor if j["payer"] == "city" else 1.0)
+            if wage <= 0:
+                return fail("Вы здесь не работаете")
             raw = left / 60 * wage * ranks[rank - 1] * num(tired, W["tiredMin"], 1, 1)
             raw *= num(quality, q["min"], q["max"], 1) * num(demand, W["demand"]["min"], W["demand"]["max"], 1)
             tips = raw * j["tips"] * num(tip, 0, 1, 0)
             k = self._soft_cap(self._today(w).get("job", 0), raw + tips)
             self._count_day(w, job=int(round(raw + tips)))
             pay, tips = int(round(raw * k)), int(round(tips * k))
-            if not self._employ(employer or j["payer"], j["place"], w, pay):
+            if not self._employ(employer or j["payer"], j["place"], w, pay, left / 60 * k):
                 return fail("У работодателя нет денег на зарплату")
             self.transfer("world", w, tips, "чаевые")
+            self.services.worked(job, left)
             tax = int((pay + tips) * self.city.rate("income"))
             self.transfer(w, "treasury", tax, "подоходный налог")
             return ok(pay=pay, tips=tips, tax=tax, net=pay + tips - tax, capped=k < 1 or left < m)
@@ -626,12 +638,12 @@ class Economy(Ledger):
             lo = hi
         return paid / add if add > 0 else 1.0
 
-    def _employ(self, payer: str, place: str, w: str, pay: int) -> bool:
+    def _employ(self, payer: str, place: str, w: str, pay: int, hours: float) -> bool:
         """Work of players makes goods and services: customers from outside pay the shop, the region co-pays the city services."""
         if payer.startswith("biz:"):
-            return self.business.pay_staff(payer, w, pay)
+            return self.business.pay_staff(payer, w, pay, hours)
         if payer == "city":
-            region = int(round(pay * W["cityRegionShare"]))
+            region = int(round(pay * self.city.region_share()))
             self.transfer("world", "treasury", region, "доля региона в зарплатах")
             return self.transfer("treasury", w, pay, "зарплата городских служб")
         emp = place if place in SHOP_ACCOUNTS else "pub_shop"
@@ -718,6 +730,8 @@ class Economy(Ledger):
         emp = self._employer(RESIDENTS[nid][3])
         if nid in ("mikhail", "ulyana"):          # self-employed: sell to visitors from outside
             emp = "world"
+        if emp == "treasury":                     # clinic, school, police...: the region pays its share, as for players
+            self.transfer("world", "treasury", gross * self.city.region_share(), "доля региона в зарплатах")
         if not self.transfer(emp, nid, gross, "зарплата"):
             self.transfer("treasury", nid, gross, "зарплата")
         self.transfer(nid, "treasury", gross * self.city.rate("income"), "подоходный налог")
@@ -879,6 +893,14 @@ class Economy(Ledger):
                 self.transfer(adult, i, W["pocketMoney"], "карманные деньги")
         for nid in list(self.minutes):
             self.pay_wage(nid)
+        for i in RESIDENTS:                       # savings are spent, or the coins of the town would pile up at the residents
+            spend = (self.balance(i) - B["residentSavings"]) * B["residentSpendShare"]
+            if spend >= 1:
+                local = int(spend * B["residentLocalShare"] * self.city.demand())
+                shop = min(SHOP_ACCOUNTS[:5], key=self.balance)       # where the till is emptiest: they come for the discounts
+                self.transfer(i, shop, local, "крупные покупки жителей")
+                self.transfer(shop, "treasury", local * self.city.rate("sales"), "налог с продаж")
+                self.transfer(i, "world", spend - local, "поездки и отпуск жителей")
         self.transfer("world", "pub_inn", 70, "постояльцы гостиницы")
         self.transfer("world", "pub_garage", 60, "проезжие автомобили")
         fish = self.rng.randint(3, 8)

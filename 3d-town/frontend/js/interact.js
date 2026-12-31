@@ -367,18 +367,21 @@ const G = 0.3;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 /** Small weighted A* on the collision world. Returns [[x,y,z]...] to the goal or to the closest place reached; null = no way. */
-export function findPath(physics, inter, from, goal) {
-  const a = search(physics, inter, from, goal, G, 0.27, 5000);
+export function findPath(...a) { const it = pathSteps(...a); let r; do r = it.next(); while (!r.done); return r.value; }
+/** The same in small parts (< 1 ms each), so a long way never holds up a frame. */
+export function* pathSteps(physics, inter, me, goal) {
+  const from = { x: me.x, y: me.y, z: me.z, building: me.building };
+  const a = yield* search(physics, inter, from, goal, G, 0.27, 5000);
   if (a.full) return a.path;
   // Between a bed and a wardrobe the gap is narrower than the coarse grid can see.
   if (!physics.locate(from.x, from.y + 0.05, from.z)[0] && !physics.locate(goal.x, (goal.y || 0) + 0.05, goal.z)[0]) return a.path;
-  const b = search(physics, inter, from, goal, 0.13, 0.252, 24000);
+  const b = yield* search(physics, inter, from, goal, 0.13, 0.252, 24000);
   return b.full || b.rest < a.rest - 0.3 ? b.path : a.path;
 }
-function search(physics, inter, from, goal, G, R, limit) {
+function* search(physics, inter, from, goal, G, R, limit) {
   const g = physics.ground(goal.x, goal.z, goal.y + 0.2);
   const gy = g ?? goal.y;
-  const nodes = [], open = [], seen = new Map(), cells = new Map(), t0 = performance.now();
+  const nodes = [], open = [], seen = new Map(), cells = new Map();
   const id = (i, j, y) => `${i},${j},${Math.round(y / 1.3)}`;
   const h = (x, y, z) => Math.hypot(x - goal.x, z - goal.z) + Math.abs(y - gy) * 2.5;
   const push = (n) => { let i = open.push(n) - 1; while (i) { const p = (i - 1) >> 1; if (open[p].f <= n.f) break; open[i] = open[p]; i = p; } open[i] = n; };
@@ -391,7 +394,7 @@ function search(physics, inter, from, goal, G, R, limit) {
   push(start); seen.set(id(start.i, start.j, start.y), 0);
   let best = start, bh = h(start.x, start.y, start.z), n = 0;
   while (open.length && n++ < limit) {
-    if (!(n & 511) && performance.now() - t0 > 140) break; // better a partial walk than a frozen picture
+    if (!(n & 15)) yield;
     const c = pop();
     if (c.dead) continue;
     const hc = h(c.x, c.y, c.z);
@@ -429,7 +432,7 @@ function search(physics, inter, from, goal, G, R, limit) {
   for (let i = 1; i < nodes.length;) {
     let j = i;
     while (j + 1 < nodes.length && j - i < 60 && straight(physics, a, nodes[j + 1])) j++;
-    a = nodes[j]; out.push([a.x, a.y, a.z]); i = j + 1;
+    a = nodes[j]; out.push([a.x, a.y, a.z]); i = j + 1; yield;
   }
   if (bh < 0.32 && g != null && physics.canStand(goal.x, goal.z, gy, 0.26)) out.push([goal.x, gy, goal.z]);
   return { full, rest: bh, path: out };

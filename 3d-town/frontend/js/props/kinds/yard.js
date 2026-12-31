@@ -84,11 +84,18 @@ def('bbq', (k, p) => {
 def('garden_bed', (k, p) => {
   for (const s of [-1, 1]) { planks(k, 1.94, 0.26, 2, 0.04, T.oak, { at: [0, 0, s * 0.46] }); planks(k, 0.9, 0.26, 2, 0.04, T.oak, { at: [s * 0.96, 0, 0], rot: [0, PI / 2, 0] }); } for (const x of [-0.96, 0.96]) for (const z of [-0.46, 0.46]) k.box(0.075, 0.32, 0.075, T.oakD, { at: [x, 0, z] });
   k.box(1.88, 0.2, 0.86, plain(p.watered ? '#33221a' : '#5a3f2c', { r: p.watered ? 0.5 : 1, d: DETAIL.stone, j: 0.03 }), { b: 0.02, keep: true }); if (k.lod < 2) for (let i = 0; i < 3; i++) k.box(1.8, 0.05, 0.13, plain(p.watered ? '#3a271c' : '#644732', { r: p.watered ? 0.5 : 1, d: DETAIL.stone }), { at: [0, 0.185, -0.27 + i * 0.27], b: 0.022 });
+  const grown = k.winter && p.growth > 0.1; if (grown) { k.winter = false; tunnel(k, 1.86, 0.88, 0.2, 0.3 + 0.35 * p.growth); } else if (k.winter) k.box(1.84, 0.1, 0.84, T.snow, { at: [0, 0.18, 0], b: 0.04, keep: true });
   const g = p.growth ?? 0.75, crops = [['carrot', 'lettuce', 'tomato'], ['cabbage', 'lettuce', 'carrot']][p.v] || ['carrot', 'lettuce', 'tomato']; crops.forEach((c, i) => { const n = c === 'cabbage' ? 5 : 7; for (let j = 0; j < n; j += k.far ? 3 : k.lod === 2 ? 2 : 1) plant(k, p.crop || c, [-0.8 + (1.6 * j) / (n - 1), 0.22, -0.27 + i * 0.27], g * 0.72); });
 }, { variants: 2, states: ['watered', 'growth'] });
 /** One vegetable, g 0..1.2 growth. */
+/** Film tunnel over winter crops, along x. */
+export function tunnel(k, L, W, y, H) {
+  const arc = (u) => { const a = u * PI; return [Math.cos(a) * W / 2, y + Math.pow(Math.sin(a), 0.7) * H]; }, n = Math.max(2, Math.round(L / 0.65));
+  for (let i = 0; i <= n; i++) { const x = -L / 2 + (L * i) / n; k.tube(Array.from({ length: 9 }, (_, j) => { const [z, q] = arc(j / 8); return [x, q, z]; }), 0.012, T.white, { seg: 5, keep: i === 0 || i === n || k.lod < 2 }); }
+  k.sheet((u, v) => { const [z, q] = arc(u); return [(v - 0.5) * L, q + 0.012, z * 1.01]; }, 12, 1, glass('#e6f2f6', { r: 0.3 }), { double: true, keep: true, minU: 6 });
+}
 export function plant(k, c, at, g) {
-  if (g < 0.02) return; const R = k.R; k.g(at, [0, R() * 6, 0], () => {
+  if (g < 0.02 || k.winter) return; const R = k.R; k.g(at, [0, R() * 6, 0], () => {
     if (c === 'cabbage' || c === 'lettuce') { const m = c === 'cabbage' ? '#7fb36a' : '#9ccb4f', r = 0.13 * g + 0.03; if (c === 'cabbage' && g > 0.5) k.sphere(r * 0.75, plain('#a9d08a'), { at: [0, r * 0.55, 0], seg: 9, rings: 5, keep: true }); const n = 9; for (let i = 0; i < n; i++) { const a = i * 2.4, t = i / n; k.leaf([Math.sin(a) * 0.02, 0.01, Math.cos(a) * 0.02], [Math.sin(a), 0.35 + t * 1.2, Math.cos(a)], r * 1.55, r * 1.35, leafm(m, { sway: 0.02 }), { n: [Math.sin(a) * 0.4, 1, Math.cos(a) * 0.4], double: true, droop: 0.3, keep: k.lod < 2 }); } }
     else if (c === 'carrot') { for (let i = 0; i < 8; i++) { const a = i * 2.4; k.leaf([0, 0, 0], [Math.sin(a) * 0.45, 1, Math.cos(a) * 0.45], 0.3 * g + 0.06, 0.07 * g + 0.015, leafm(i % 2 ? '#5fa044' : '#79b653', { sway: 0.05 }), { n: [Math.sin(a), 0.5, Math.cos(a)], double: true, droop: 0.25 }); } if (g > 0.6) k.cyl(0.03, 0.036, 0.035, plain('#ee7e28'), { at: [0, -0.012, 0], seg: 7 }); }
     else if (c === 'tomato') { k.rod([0, 0, 0], [0, 0.6 * g + 0.05, 0], 0.008, T.oakL); for (let i = 0; i < 9; i++) { const a = i * 2.4, y = (0.08 + 0.055 * i) * g; k.leaf([0, y, 0], [Math.sin(a), 0.35, Math.cos(a)], 0.17 * g, 0.1 * g, leafm('#4f8f3c', { sway: 0.04 }), { double: true }); } if (g > 0.6) for (let i = 0; i < 4; i++) k.sphere(0.034, plain(i % 3 ? '#e0432b' : '#e58a35', { r: 0.35 }), { at: [Math.sin(i * 1.9) * 0.09, (0.16 + i * 0.09) * g, Math.cos(i * 1.9) * 0.09], seg: 7, rings: 5, keep: k.lod < 2 }); }
@@ -101,7 +108,7 @@ export function plant(k, c, at, g) {
 }
 def('crop_row', (k, p) => {
   const wet = p.watered, S = plain(wet ? '#3a271c' : '#5f432e', { r: wet ? 0.5 : 1, d: DETAIL.stone, j: 0.03 }); k.sheet((u, v) => { const x = (u - 0.5) * 1.0; return [x, 0.012 + 0.15 * Math.pow(Math.cos(x * PI), 1.0) * (1 - Math.pow(Math.abs(v - 0.5) * 2, 14)), (v - 0.5) * 6]; }, 8, 8, S, { flip: true, uv: (u, v) => [u, v * 6], keep: true, minU: 4 });
-  const c = p.crop || ['cabbage', 'carrot', 'wheat', 'corn', 'pumpkin'][p.v], g = p.growth ?? 1, two = c === 'wheat' ? 3 : c === 'cabbage' || c === 'carrot' ? 2 : 1, st = { cabbage: 0.42, carrot: 0.24, wheat: 0.2, corn: 0.36, pumpkin: 0.72 }[c] || 0.4, n = Math.floor(5.7 / st);
+  const c = p.crop || ['cabbage', 'carrot', 'wheat', 'corn', 'pumpkin'][p.v], g = p.growth ?? 1, _w = k.winter && p.growth > 0.1 ? ((k.winter = false), k.g([0, 0, 0], [0, PI / 2, 0], () => tunnel(k, 5.9, 0.95, 0.03, 0.42 + 0.4 * p.growth))) : 0, two = c === 'wheat' ? 3 : c === 'cabbage' || c === 'carrot' ? 2 : 1, st = { cabbage: 0.42, carrot: 0.24, wheat: 0.2, corn: 0.36, pumpkin: 0.72 }[c] || 0.4, n = Math.floor(5.7 / st);
   for (let j = 0; j < two; j++) for (let i = 0; i < n; i++) { if (k.lod === 2 && i % 2) continue; const x = two === 1 ? 0 : (j / (two - 1) - 0.5) * 0.44; plant(k, c, [x + (k.R() - 0.5) * 0.05, 0.13, -2.85 + (i + 0.5) * st + (j % 2) * st * 0.5 * (two > 1 ? 1 : 0)], g * (0.88 + k.R() * 0.22) * (k.lod === 2 ? 1.25 : 1) * (c === 'corn' ? 0.62 : 1)); }
 }, { variants: 5, states: ['watered', 'growth'] });
 def('doghouse', (k, p) => {

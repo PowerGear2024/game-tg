@@ -15,6 +15,7 @@ Hook for the server (§18)
                            operation is taken back. batch is JSON-able:
       {"id","kind","seq","t","h","entries":[[from,to,amount,why]..],"players":{"p:5":{"money","items","xp","level","rep"}},
        "patches":[[store,table,key,value|None]..],"things":[[who,item,n]..],"ops":{id:result}}
+  ledger.lookup = fn(op) -> result|None   finds an operation older than the memory (indexed SELECT in the same table of `ops`).
   replay(batches)          after load_state and before players enter: applies batches written after the last world save.
 """
 from __future__ import annotations
@@ -171,6 +172,7 @@ class Ledger:
         self.sim, self.bus = sim, sim.bus
         self.now: Callable[[], float] = time.time       # real time; tests and simulations replace it
         self.persist: Optional[Callable[[dict], Any]] = None
+        self.lookup: Optional[Callable[[str], Optional[dict]]] = None
         self.on_book: list[Callable[[str, str, int, str], None]] = []
         self.stores: dict[str, Store] = {}
         self.batch: Optional[Batch] = None
@@ -247,7 +249,7 @@ class Ledger:
             return False
         if n < 0 or n > TABLE["limits"]["maxBalance"]:
             return False
-        if op is not None and op in self.done:
+        if op is not None and self.result_of(op) is not None:
             return True
         if n == 0 or a == b:
             return True
@@ -321,10 +323,14 @@ class Ledger:
 
     def _spend_locked(self, a: str, b: str, n: int) -> None:
         cur = self.locked(a)
-        if cur and not b.startswith("chest:") and not is_player(b) and not b.startswith("biz:"):
+        if cur and not is_player(b) and not b.startswith(("chest:", "biz:", "bank:")):
             self.priv.put("locked", a, max(0, cur - n) or None)
 
     # -- operations ----------------------------------------------------------
+    def result_of(self, op: str) -> Optional[dict]:
+        """Result of an operation that is already done; older ones are asked from the server's table."""
+        return self.done.get(op) or (self.lookup(op) if self.lookup is not None else None)
+
     def _mark(self, op: str, res: dict) -> None:
         self.done[op] = dict(res)
         while len(self.done) > TABLE["limits"]["opHistory"]:
@@ -333,8 +339,8 @@ class Ledger:
             self.batch.ops[op] = dict(res)
 
     def run(self, op: Optional[str], kind: str, who: Any, fn: Callable[[], Any]) -> Result:
-        if op is not None and op in self.done:
-            return Result({**self.done[op], "dup": True})
+        if op is not None and (first := self.result_of(op)) is not None:
+            return Result({**first, "dup": True})
         outer = self.batch
         if outer is not None:                           # part of a bigger operation: takes back only its own changes on failure
             marks = (len(outer.undo), len(outer.entries), len(outer.patches), len(outer.after), len(outer.ops))
@@ -394,6 +400,8 @@ class Ledger:
             self._add(a, n)
             self._note(c, a, n, "отмена")
             self.flows[why] = self.flows.get(why, 0) - n
+            if not self.flows[why]:
+                del self.flows[why]
             for fn in self.on_book:
                 fn(c, a, -n, why)
         del b.undo[undo:], b.entries[entries:], b.patches[patches:], b.after[after:]
@@ -401,7 +409,7 @@ class Ledger:
             del b.ops[op]
             self.done.pop(op, None)
 
-    def emit(self, kind: str, **data: Any) -> None:
+    def emit(self, kind: str, /, **data: Any) -> None:
         """An event about an operation: told only when the operation is really done."""
         if self.batch is None:
             self.bus.emit(kind, **data)
@@ -456,7 +464,7 @@ class Ledger:
         for w, m in self.seen.items():
             if w.startswith("p:"):
                 known[w] = m
-        return {"acc": dict(self.acc), "known": known, "seq": self.seq, "done": list(self.done.items())[-TABLE["limits"]["opHistory"]:],
+        return {"acc": dict(self.acc), "known": known, "seq": self.seq, "done": list(self.done.items())[-TABLE["limits"]["opsInSave"]:],
                 "flows": dict(self.flows), "suspicious": list(self.suspicious), "stores": {k: s.to_state() for k, s in self.stores.items()}}
 
     def load_ledger(self, st: dict) -> None:

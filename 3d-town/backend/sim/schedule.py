@@ -298,7 +298,8 @@ class Planner:
             out.append(Option(72 + min(30, late * 30), "sleep", "Спит", hard=True))
         elif n["sleep"] < 10:
             out.append(Option(88, "sleep", "Прилёг вздремнуть" if npc.g == "m" else "Прилегла вздремнуть", hard=True))
-        if npc.ill and within(h, 8, 17.5) and not npc.failed("clinic") and npc.work != "pub_clinic":
+        if npc.ill and within(h, 8, 17.5) and not npc.failed("clinic") and npc.work != "pub_clinic" and any(
+                n.work == "pub_clinic" and n.act_name == "work" and not n.ill for n in sim.npcs.values()):
             out.append(Option(96, "clinic", "Идёт к врачу", place="pub_clinic", hard=True))
         w = self.work_block(npc)
         if w and not npc.ill and not asleep_window:

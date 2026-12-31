@@ -163,6 +163,8 @@ class Creation:
                 self._refuse(s, "finish", a["nickname"], "Сначала выберите ник")
                 return False
             no = self.db.finish_creation(s.tg)
+            if a["mayor"] and self.server.sim.mayor is not None:
+                self.server.sim.mayor.styled = True         # he began with the prepared look and made it his own
             s.send({"type": "create", "step": "done", "done": True, "ok": True, "cmd": "finish", "id": f"p:{no}", "no": no, "name": a["nickname"]})
             return True
         return False

@@ -53,6 +53,12 @@ class Town(unittest.TestCase):
     def setUp(self) -> None:
         self.sim.bus.outbox.clear()
 
+    def tearDown(self) -> None:
+        """Игроки прошлого теста съезжают, иначе новым достаётся только гостиница."""
+        for p in [p for p in self.sim.players if p != BOSS]:
+            del self.sim.players[p]
+            self.sim.homes.homes.pop(str(p), None)
+
     def said(self, pid: int, kind: str) -> list[dict]:
         ids = (pid, str(pid), f"p:{pid}")
         return [m for to, m in self.sim.bus.outbox if m.get("type") == kind and (to == "all" or isinstance(to, tuple) and to[0] == "player" and to[1] in ids)]
@@ -70,6 +76,23 @@ class Town(unittest.TestCase):
             self.sim.economy.give(who, i, n, "тест")
         return who
 
+    def buy_plot(self, pid: int) -> str:
+        """Участок покупают по-настоящему: монеты в резерв, губернатор подтверждает сделку."""
+        est, plot, who = self.sim.estate, self.free_plot(), f"p:{pid}"
+        self.sim.economy.reward(who, money=est.price(plot))
+        r = est.buy(pid, plot)
+        self.assertTrue(r, r)
+        app = next(a for a in self.sim.city.s.rows("apps") if a["who"] == who and a["status"] == "wait")
+        self.sim.city.handle(BOSS, {"type": "city", "cmd": "approve", "id": app["id"]})
+        self.assertEqual(est.owner_of(plot), who)
+        self.addCleanup(self.drop_property, who)
+        return plot
+
+    def drop_property(self, who: str) -> None:
+        for r in self.sim.estate.mine(who):
+            self.sim.estate.s.drop("props", r["id"])
+        self.sim.estate.reconcile()
+
     def finish(self, bid: str) -> list[str]:
         """Работы до конца; возвращает пройденные стадии."""
         seen = []
@@ -86,7 +109,8 @@ class Town(unittest.TestCase):
         return seen
 
     def free_plot(self) -> str:
-        return next(b for b, s in sorted(self.m.states.items()) if s["state"] == "plot")
+        est = self.sim.estate
+        return next(b for b, s in sorted(self.m.states.items()) if s["state"] == "plot" and est.status(b) == "free")
 
     # ---------------------------------------------------------------- права
     def test_only_mayor(self) -> None:
@@ -99,7 +123,7 @@ class Town(unittest.TestCase):
                   {"cmd": "repaint", "buildingId": house, "style": {"wallColor": "#f7e7bd"}}, {"cmd": "announce", "title": "Я", "text": "мэр"}, {"cmd": "unannounce"}, {"cmd": "list"}):
             self.sim.bus.outbox.clear()
             self.m.handle(501, {**forged, **d, "type": "mayor"})
-            self.assertEqual(self.said(501, "toast")[0]["text"], "Это может только мэр", d)
+            self.assertEqual(self.said(501, "toast")[0]["text"], "Это может только губернатор", d)
             self.assertFalse(self.said(501, "mayor"), d)
         self.assertEqual(before, json.dumps(self.m.to_state()["states"], sort_keys=True))
         self.assertEqual(self.m.board, board)
@@ -178,10 +202,10 @@ class Town(unittest.TestCase):
     # ---------------------------------------------------------------- заявки
     def test_reject_refunds(self) -> None:
         self.join(503, "Нина")
-        who, eco, plot = self.rich(503, {"plank": 10}), self.sim.economy, self.free_plot()
+        who, eco, plot = self.rich(503, {"plank": 10}), self.sim.economy, self.buy_plot(503)
         money = eco.balance(who)
         self.apply(503, kind="build", buildingId=plot)
-        self.assertIn("Не хватает материалов", self.said(503, "toast")[0]["text"])
+        self.assertIn("Не хватает материалов", self.said(503, "toast")[-1]["text"])
         self.assertEqual(eco.balance(who), money)
         self.apply(503, kind="build", buildingId=plot, cash=True)
         a = max(self.m.apps.values(), key=lambda a: a["id"])
@@ -212,6 +236,30 @@ class Town(unittest.TestCase):
         self.assertIn("в ратуше", self.said(504, "toast")[-1]["text"])
         self.assertEqual(len(self.m.apps), n)
 
+    def test_plot_ownership(self) -> None:
+        self.join(516, "Хозяин")
+        self.join(517, "Чужой")
+        plot, eco = self.buy_plot(516), self.sim.economy
+        self.rich(517)
+        n, coins = len(self.m.apps), eco.balance("p:517")
+        self.apply(517, kind="build", buildingId=plot, cash=True)
+        self.assertEqual(self.said(517, "toast")[-1]["text"], "Это чужой участок")
+        self.apply(517, kind="build", buildingId=self.free_plot(), cash=True)
+        self.assertEqual(self.said(517, "toast")[-1]["text"], "Сначала купите этот участок")
+        self.assertEqual((len(self.m.apps), eco.balance("p:517")), (n, coins))
+        self.assertTrue(self.m.apps_msg(516)["lots"][plot]["own"])
+        self.assertFalse(self.m.apps_msg(517)["lots"][plot]["own"])
+        self.assertTrue(self.said(517, "building_state")[-1]["sold"], "табличка «Участок продан»")
+        self.rich(516)
+        self.apply(516, kind="build", buildingId=plot, cash=True)
+        a = max(self.m.apps.values(), key=lambda a: a["id"])
+        self.assertEqual((a["pid"], a["money"]), (516, M.COSTS["build"]["money"] + self.m._price(M.COSTS["build"]["items"])), "только разрешение и материалы")
+        self.sim.estate.s.edit("props", plot, owner="p:517")     # участок ушёл к другому, пока заявка ждала
+        had = eco.balance("p:516")
+        self.cmd(BOSS, cmd="approve", id=a["id"])
+        self.assertEqual((a["status"], self.m.state_of(plot), eco.balance("p:516")), ("rejected", "plot", had + a["money"]))
+        self.drop_property("p:517")
+
     def test_cancel(self) -> None:
         self.join(505, "Пётр")
         self.join(506, "Рита")
@@ -228,7 +276,7 @@ class Town(unittest.TestCase):
     def test_build_to_housewarming(self) -> None:
         self.join(507, "Соня")
         self.rich(507)
-        plot, ph, nav = self.free_plot(), self.sim.physics, self.sim.nav
+        plot, ph, nav = self.buy_plot(507), self.sim.physics, self.sim.nav
         q = self.m.buildings[plot]
         self.assertTrue(ph.can_stand(q["x"], q["z"], 0.0, 0.3), "на пустом участке можно стоять")
         self.assertFalse([i for i in self.sim.slots.items.values() if i.get("b") == plot], "на пустом участке нет мебели")
@@ -243,6 +291,7 @@ class Town(unittest.TestCase):
         self.assertFalse(ph.can_stand(*self.m._world(plot, self.m.bounds(plot)[2] + M.FENCE, 0.0), 0.0, 0.3), "забор твёрдый")
         self.assertEqual(self.finish(plot), ["fence", "foundation", "frame", "walls", "roof"])
         self.assertEqual((self.m.state_of(plot), a["status"]), ("built", "done"))
+        self.assertEqual(self.sim.estate.s.get("props", plot)["spent"], a["money"], "вложенное поднимает цену дома")
         self.assertNotIn(plot, ph.absent)
         self.assertNotIn(plot, nav.absent)
         self.assertTrue([i for i in self.sim.slots.items.values() if i.get("b") == plot])
@@ -250,7 +299,7 @@ class Town(unittest.TestCase):
         self.assertEqual((h["building"], h["bed"]), (plot, f"{plot}/bed_main"))
         self.assertNotEqual(old, plot)
         self.assertTrue(self.sim.doors.can_enter("p:507", plot))
-        self.assertFalse(ph._parts.get("site:" + plot), "забор убран")
+        self.assertIn("site:" + plot, ph.absent, "забор убран")
         bed = self.sim.slots.items[f"{plot}/bed_main"]
         self.assertTrue(nav.nearest_free(bed["x"], bed["y"], bed["z"], 2.0), "в доме можно ходить")
         msg = self.m.building_msg(plot)
@@ -326,6 +375,9 @@ class Town(unittest.TestCase):
         self.assertTrue(ph.can_stand(q["x"], q["z"], 0.0, 0.3))
         self.assertIn(bid, ph.absent)
         self.assertNotIn(bid, homes.player_houses)
+        self.apply(510, kind="build", buildingId=bid, cash=True)
+        self.assertEqual(self.said(510, "toast")[-1]["text"], "Сначала купите этот участок")
+        self.assertGreaterEqual(self.sim.estate.price(bid), 5000)
 
     def test_demolish_own_house(self) -> None:
         self.join(511, "Харитон")
@@ -380,8 +432,8 @@ class Town(unittest.TestCase):
         self.assertEqual({b: (v["state"], round(v["progress"], 4)) for b, v in m2.states.items()}, {b: (v["state"], round(v["progress"], 4)) for b, v in self.m.states.items()})
         self.assertEqual((m2.board["title"], len(m2.apps), m2.styles, m2.moved, m2.title, m2.styled),
                          ("Важное", len(self.m.apps), self.m.styles, self.m.moved, self.m.title, self.m.styled))
-        self.assertEqual({b for b in m2.buildings if not m2.is_present(b)}, set(s2.physics.absent))
-        self.assertEqual(set(s2.physics.absent), set(s2.nav.absent))
+        self.assertEqual({b for b in m2.buildings if not m2.is_present(b)}, {b for b in s2.physics.absent if not b.startswith("site:")})
+        self.assertEqual({b for b in m2.buildings if not m2.is_present(b)}, set(s2.nav.absent))
         self.assertEqual({n.id: n.house for n in s2.npcs.values()}, {n.id: n.house for n in self.sim.npcs.values()})
         self.assertEqual(s2.homes.player_houses, self.sim.homes.player_houses)
         for _ in range(20):

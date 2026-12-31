@@ -48,7 +48,7 @@ export const store = {
 export const btn = (label, click, { kind = '', ic, cls = '', disabled, title } = {}) =>
   h(`button.btn${kind ? '.btn--' + kind : ''}`, { click, disabled, title, cls }, ic && icon(ic), h('span', label));
 export const round = (ic, label, click, cls = '') => h('button.round', { click, 'aria-label': label, title: label, cls }, icon(ic));
-export const coins = (n, cls = '') => h('span.coins', { cls }, icon('coin'), h('b', fmt(n)));
+export const coins = (n, cls = '') => h('span.coins', { cls }, icon('coin'), h('b', n == null ? '…' : fmt(n)));
 export const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU');
 export const bar = (v, color, cls = '') => h('div.bar', { cls }, h('i', { style: { transform: `scaleX(${clamp(v, 0, 1)})`, '--c': color || '' } }));
 /** plural(3,'монета','монеты','монет') */

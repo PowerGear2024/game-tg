@@ -51,11 +51,17 @@ const _p = new V(), _n = new V(), _du = new V(), _dv = new V(), _c = new V(), _t
  *  c/c2 colour or fn(u,v,p) · layer texture layer · us/vs uv repeat · w weights array or fn(u,v,p)->[bone,weight,...] · shade fn or number (AO)
  */
 export class Geo {
-  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.c2 = []; this.m = []; this.si = []; this.sw = []; this.i = []; }
-  get count() { return this.p.length / 3; }
+  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.c2 = []; this.m = []; this.si = []; this.sw = []; this.i = []; this.tg = []; this.tag = 0; }
+  get n0() { return this.p.length / 3; }
+  /** reading the size finishes everything that waits in the queue */
+  get count() { if (this.q && !this.busy) this.flush(); return this.n0; }
+  /** with a queue (this.q = []) every grid waits for drain(): a body is built in small slices */
+  then(f) { if (this.q && !this.busy) this.q.push(f); else f(); return this; }
+  drain() { const f = this.q.shift(); if (!f) return false; this.busy = true; try { f(); } finally { this.busy = false; } return this.q.length > 0; }
+  flush() { while (this.q.length) this.drain(); }
 
   vert(p, n, u, v, st) {
-    this.p.push(p.x, p.y, p.z); this.n.push(n.x, n.y, n.z);
+    this.tg.push(this.tag); this.p.push(p.x, p.y, p.z); this.n.push(n.x, n.y, n.z);
     this.uv.push(u * (st.us ?? 1) + (st.u0 ?? 0) + (st.shear ? v * st.shear : 0), v * (st.vs ?? 1) + (st.v0 ?? 0));
     const c = rgb(typeof st.c === 'function' ? st.c(u, v, p) : st.c), c2 = st.c2 ? rgb(typeof st.c2 === 'function' ? st.c2(u, v, p) : st.c2) : c;
     const sh = typeof st.shade === 'function' ? st.shade(u, v, p) : st.shade ?? 1;
@@ -71,7 +77,8 @@ export class Geo {
    * capA/capB close the first/last row with a fan.
    */
   grid(fn, nu, nv, st, o = {}) {
-    const W = nu + 1, Hh = nv + 1, P = new Array(W * Hh), base = this.count;
+    if (this.q && !this.busy) { if (o.out && o.out.isVector3) o = { ...o, out: o.out.clone() }; const tag = this.tag; this.q.push(() => { this.tag = tag; this.grid(fn, nu, nv, st, o); }); return this; }
+    const W = nu + 1, Hh = nv + 1, P = new Array(W * Hh), base = this.n0;
     for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
       const p = new V(); fn(o.uk ? o.uk(i / nu) : i / nu, o.vk ? o.vk(j / nv) : j / nv, p); if (o.mat) p.applyMatrix4(o.mat); P[j * W + i] = p;
     }
@@ -117,7 +124,7 @@ export class Geo {
     const c = new V(); for (let i = 0; i < nu; i++) c.add(P[off + i]); c.multiplyScalar(1 / nu);
     const n = new V().crossVectors(_du.subVectors(P[off + 1], c), _dv.subVectors(P[off + Math.min(nu, 1 + (nu >> 2))], c)).normalize();
     const nb = off ? P[off - W] : P[off + W]; _t.subVectors(c, nb); const flip = n.dot(_t) < 0; if (flip) n.negate();
-    const b = this.count, v = off ? 1 : 0; this.vert(c, n, 0.5, v, st);
+    const b = this.n0, v = off ? 1 : 0; this.vert(c, n, 0.5, v, st);
     for (let i = 0; i <= nu; i++) this.vert(P[off + i], n, i / nu, v, st);
     for (let i = 0; i < nu; i++) if (flip) this.i.push(b, b + 2 + i, b + 1 + i); else this.i.push(b, b + 1 + i, b + 2 + i);
   }
@@ -132,7 +139,7 @@ export class Geo {
 
   /** Sweep a section along points. pts: V[], ups: V[]|V (thickness dir), sec(u,t)->[across, out] in metres. */
   sweep(pts, ups, sec, nu, nv, st, o = {}) {
-    const cp = curve(pts), cu = Array.isArray(ups) ? curve(ups) : null, T = new V(), S = new V(), U = new V(), a = new V(), b = new V();
+    if (!Array.isArray(ups)) ups = ups.clone(); const cp = curve(pts), cu = Array.isArray(ups) ? curve(ups) : null, T = new V(), S = new V(), U = new V(), a = new V(), b = new V();
     let last = -1; const O = new V();
     const frame = (t) => { if (t === last) return; last = t; cp(t, O); cp(Math.min(1, t + 0.01), a); cp(Math.max(0, t - 0.01), b); T.subVectors(a, b).normalize(); if (cu) cu(t, U); else U.copy(ups); S.crossVectors(U, T).normalize(); U.crossVectors(T, S).normalize(); };
     return this.grid((u, v, p) => { frame(v); const q = sec(u, v); p.copy(O).addScaledVector(S, q[0]).addScaledVector(U, q[1]); }, nu, nv, st, { wrap: true, ...o });
@@ -144,7 +151,7 @@ export class Geo {
   }
 
   ellipsoid(c, r, nu, nv, st, o = {}) {
-    const [rx, ry, rz] = Array.isArray(r) ? r : [r, r, r], q = o.q;
+    const [rx, ry, rz] = Array.isArray(r) ? r : [r, r, r], q = o.q && o.q.clone(); c = c.clone();
     return this.grid((u, v, p) => {
       const a = u * TAU, e = lerp(o.e0 ?? -Math.PI / 2, o.e1 ?? Math.PI / 2, v);
       p.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)); if (o.dis) p.multiplyScalar(o.dis(p));
@@ -154,12 +161,12 @@ export class Geo {
 
   /** Lathe around y at c. prof: [[r,y],...]; shape(a)->radius multiplier. */
   lathe(c, prof, nu, st, o = {}) {
-    const nv = o.nv || prof.length - 1, f = curve(prof.map(([r, y]) => new V(r, y, 0)), o.sharp), q = new V();
+    c = c.clone(); const nv = o.nv || prof.length - 1, f = curve(prof.map(([r, y]) => new V(r, y, 0)), o.sharp), q = new V();
     return this.grid((u, v, p) => { f(v, q); const a = u * TAU, k = o.shape ? o.shape(a, v) : 1; p.set(Math.sin(a) * q.x * k * (o.sx ?? 1), q.y, Math.cos(a) * q.x * k * (o.sz ?? 1)); if (o.q) p.applyQuaternion(o.q); p.add(c); }, nu, nv, st, { wrap: true, ...o });
   }
 
   box(c, s, st, o = {}) {
-    const r = o.r ?? Math.min(...s) * 0.18, h = s.map((x) => x / 2), q = o.q;
+    const r = o.r ?? Math.min(...s) * 0.18, h = s.map((x) => x / 2), q = o.q && o.q.clone(); c = c.clone();
     // rounded box as a superellipsoid-like grid of 3 bands
     const ring = [[-1, 0], [-1, 1], [1, 1], [1, 0]];
     return this.grid((u, v, p) => {
@@ -182,26 +189,49 @@ export class Geo {
     return this;
   }
 
-  build(skinned = true) {
-    const g = new THREE.BufferGeometry(), n = this.count;
-    const u8 = (a, k) => { const r = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) r[i] = Math.max(0, Math.min(255, Math.round(a[i] * k))); return r; };
-    const i8 = new Int8Array(n * 4); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) i8[i * 4 + k] = Math.round((this.n[i * 3 + k] || 0) * 127);
-    const pad = (a) => { const r = []; for (let i = 0; i < n; i++) r.push(a[i * 3], a[i * 3 + 1], a[i * 3 + 2], 1); return r; };
+  build(skinned = true) { const it = this.buildSteps(skinned); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+  *buildSteps(skinned = true) {
+    const g = new THREE.BufferGeometry(), n = this.n0, B4 = (a, k = 4, norm = true) => new THREE.BufferAttribute(a, k, norm);
+    const pad = (a) => { const r = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) r[i * 4 + k] = Math.max(0, Math.min(255, Math.round(a[i * 3 + k] * 255))); r[i * 4 + 3] = 255; } return r; };
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(i8, 4, true));
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.uv), 2));
-    g.setAttribute('aCol', new THREE.BufferAttribute(u8(pad(this.c), 255), 4, true));
-    g.setAttribute('aCol2', new THREE.BufferAttribute(u8(pad(this.c2), 255), 4, true));
-    g.setAttribute('aMat', new THREE.BufferAttribute(u8(this.m, 1), 4, false));
+    const i8 = new Int8Array(n * 4); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) i8[i * 4 + k] = Math.round((this.n[i * 3 + k] || 0) * 127); g.setAttribute('normal', B4(i8)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.uv), 2)); yield;
+    g.setAttribute('aCol', B4(pad(this.c))); g.setAttribute('aCol2', B4(pad(this.c2))); yield;
+    const m = new Uint8Array(n * 4); for (let i = 0; i < m.length; i++) m[i] = Math.max(0, Math.min(255, Math.round(this.m[i]))); g.setAttribute('aMat', B4(m, 4, false));
     if (skinned) {
-      const sw = u8(this.sw, 255);
-      for (let i = 0; i < n; i++) { let m = i * 4, s = 0; for (let k = 0; k < 4; k++) { s += sw[i * 4 + k]; if (sw[i * 4 + k] > sw[m]) m = i * 4 + k; } sw[m] += 255 - s; }
-      g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(this.si), 4, false));
-      g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4, true));
+      const sw = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { let b = i * 4, s = 0; for (let k = 0; k < 4; k++) { const x = (sw[i * 4 + k] = Math.max(0, Math.min(255, Math.round(this.sw[i * 4 + k] * 255)))); s += x; if (x > sw[b]) b = i * 4 + k; } sw[b] += 255 - s; }
+      g.setAttribute('skinIndex', B4(new Uint8Array(this.si), 4, false)); g.setAttribute('skinWeight', B4(sw));
     }
-    g.setIndex(n > 65535 ? new THREE.BufferAttribute(new Uint32Array(this.i), 1) : new THREE.BufferAttribute(new Uint16Array(this.i), 1));
+    g.setIndex(new THREE.BufferAttribute(n > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i), 1));
     g.boundingSphere = new THREE.Sphere(new V(0, 0.8, 0), 1.3);
     return g;
+  }
+
+  /**
+   * Fewer triangles by merging vertices that share a cell. size(i) = cell in metres for vertex i.
+   * Position and bones are per cell (no cracks), colour, normal and pattern per cell and look (edges stay sharp).
+   */
+  *simplify(size, hid) {
+    const o = new Geo(), n = this.n0, cells = new Map(), verts = new Map(), cl = new Int32Array(n), vt = new Int32Array(n), P = this.p, C = this.c, N = this.n, M = this.m;
+    const sum = [], cp = [], cn = [];
+    for (let i = 0; i < n; i++) {
+      if (hid && hid[i]) { cl[i] = -1; continue; }
+      const a = i * 3, s = size(i), q = Math.round(s * 1000), k = ((Math.round(P[a] / s) + 256) * 512 + Math.round(P[a + 1] / s) + 128) * 512 + Math.round(P[a + 2] / s) + 256 + q * 134217728 * 2;
+      let c = cells.get(k); if (c === undefined) { cells.set(k, (c = cn.length)); cn.push(0); cp.push(0, 0, 0); } cn[c]++; cp[c * 3] += P[a]; cp[c * 3 + 1] += P[a + 1]; cp[c * 3 + 2] += P[a + 2]; cl[i] = c;
+      const oc = (N[a] > 0 ? 1 : 0) + (N[a + 1] > 0.3 ? 2 : N[a + 1] < -0.3 ? 4 : 0) + (N[a + 2] > 0 ? 8 : 0), bk = Math.min(3, C[a] * 4 | 0) + 4 * Math.min(3, C[a + 1] * 4 | 0) + 16 * Math.min(3, C[a + 2] * 4 | 0), kk = ((c * 16 + oc) * 64 + bk) * 16 + M[i * 4 + 2];
+      let v = verts.get(kk); if (v === undefined) { verts.set(kk, (v = o.uv.length / 2)); o.uv.push(this.uv[i * 2], this.uv[i * 2 + 1]); o.n.push(0, 0, 0); o.c.push(0, 0, 0); o.c2.push(this.c2[a], this.c2[a + 1], this.c2[a + 2]); o.m.push(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], 0); sum.push([0, c, i]); }
+      const S = sum[v]; S[0]++; for (let k2 = 0; k2 < 3; k2++) { o.n[v * 3 + k2] += N[a + k2]; o.c[v * 3 + k2] += C[a + k2]; } o.m[v * 4 + 3] += M[i * 4 + 3]; vt[i] = v;
+    }
+    yield;
+    const rep = new Int32Array(cn.length).fill(-1); for (let i = 0; i < n; i++) if (cl[i] >= 0 && rep[cl[i]] < 0) rep[cl[i]] = i;
+    sum.forEach(([k, c, i], v) => { const l = Math.hypot(o.n[v * 3], o.n[v * 3 + 1], o.n[v * 3 + 2]) || 1; for (let j = 0; j < 3; j++) { o.p.push(cp[c * 3 + j] / cn[c]); o.n[v * 3 + j] /= l; o.c[v * 3 + j] /= k; } o.m[v * 4 + 3] /= k; const r = rep[c]; for (let j = 0; j < 4; j++) { o.si.push(this.si[r * 4 + j]); o.sw.push(this.sw[r * 4 + j]); } });
+    // of triangles on the same three cells the outer one stays
+    const T = new Map(), I = this.i, K = cn.length; for (let t = 0; t < I.length; t += 3) {
+      const a = I[t], b = I[t + 1], c = I[t + 2], x = cl[a], y = cl[b], z = cl[c]; if (x === y || y === z || x === z || x < 0 || y < 0 || z < 0) continue;
+      const lo = Math.min(x, y, z), hi = Math.max(x, y, z), key = (lo * K + (x + y + z - lo - hi)) * K + hi, w = (P[a * 3] + P[b * 3] + P[c * 3]) * (N[a * 3] + N[b * 3] + N[c * 3]) + (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) * (N[a * 3 + 2] + N[b * 3 + 2] + N[c * 3 + 2]) + 0.2 * (P[a * 3 + 1] - 1) * N[a * 3 + 1], q = T.get(key);
+      if (!q) T.set(key, [w, vt[a], vt[b], vt[c]]); else if (w > q[0]) { q[0] = w; q[1] = vt[a]; q[2] = vt[b]; q[3] = vt[c]; }
+    }
+    for (const q of T.values()) o.i.push(q[1], q[2], q[3]);
+    return o;
   }
 }
 

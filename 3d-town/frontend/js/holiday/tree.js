@@ -23,7 +23,7 @@ export class Tree {
       for (let q = 0; q < 3; q++) for (let i = 1; i < N; i++) pts[i].lerp(new V3().addVectors(pts[i - 1], pts[i + 1]).multiplyScalar(0.5), 0.6);
       for (let i = 1; i <= N; i++) { L += pts[i].distanceTo(pts[i - 1]); len.push(L); }
       let next = 0, n = 0; for (let i = 0; i < N; i++) if (len[i] >= next) { next += step; const c = pick(n), out = new V3(pts[i].x, 0, pts[i].z).normalize(), o = R.range(0.02, 0.07); this.bulbs.push({ p: [pts[i].x + out.x * o, pts[i].y + R.range(-0.045, 0.03), pts[i].z + out.z * o], r: r * R.range(0.92, 1.08), c: c.c, u: len[i] / L, s: c.s }); n++; }
-      wires.push(pts.filter((_, i) => i % 7 === 0));
+      wires.push(pts.filter((_, i) => i % 14 === 0));
     };
     spiral(12, 0, 0.155, 0.0165, () => ({ c: WARM, s: 3 }), 3, BOT + 0.12, TOP - 0.15, 0.03); spiral(12, Math.PI, 0.155, 0.0165, () => ({ c: WARM, s: 3 }), 3, BOT + 0.25, TOP - 0.2, 0.03);
     spiral(8.5, 1.1, 0.25, 0.027, (n) => { const i = n % 4; return i < 3 ? { c: BC[i], s: i } : { c: AMBER, s: 0 }; }, 0, BOT + 0.05, TOP - 0.3, 0.05); spiral(-8.5, 2.3, 0.27, 0.027, (n) => { const i = (n * 3 + 1) % 4; return i < 3 ? { c: BC[i], s: i } : { c: AMBER, s: 1 }; }, 0, BOT + 0.2, TOP - 0.5, 0.05);
@@ -38,31 +38,12 @@ export class Tree {
     const g4 = [0, 0, 0, 0], glowRGB = (x, y, z) => { glow(x, y, z, g4); const w = g4[3] * g4[3]; return [g4[0] * g4[0] + w, g4[1] * g4[1] + w * 0.6, g4[2] * g4[2] + w * 0.24]; };
 
     // --- needles
-    this.mat = foliageMaterial(); this.geoHi = foliageGeometry(sk, { glow }); this.geoLo = foliageGeometry(skeleton('spruce', 0.62), { dens: 0.36, size: 1.75, glow, seed: 'far' });
+    this.mat = foliageMaterial(); this.geoHi = foliageGeometry(sk, { glow, dens: 0.88 }); this.geoLo = foliageGeometry(skeleton('spruce', 0.62), { dens: 0.36, size: 1.75, glow, seed: 'far' });
     const leaf = this.leaf = new THREE.Mesh(this.geoHi, this.mat); leaf.castShadow = leaf.receiveShadow = true; leaf.customDepthMaterial = foliageDepth(); leaf.name = 'tree-needles';
     leaf.onBeforeShadow = (r, o, c, sc, geo) => { geo.setDrawRange(0, Math.floor(geo.userData.cards * (geo === this.geoHi ? 0.34 : 0.8)) * 12); }; leaf.onAfterShadow = (r, o, c, sc, geo) => { geo.setDrawRange(0, Infinity); };
     this.group.add(leaf);
 
-    // --- toys: big ones low, small ones high, spread so that neighbours differ
-    const spots = [], used = []; for (const q of R.pick([tips])) for (const s of [0.99, 0.84]) spots.push({ b: q.b, s, w: R() }); spots.sort((a, b) => a.w - b.w);
-    const balls = [], names = ['cane', 'bell', 'heart', 'man', 'bow', 'star', 'icicle', 'soldier', 'flake', 'bow', 'cane', 'house', 'icicle', 'drum', 'bow', 'bird', 'cone', 'bell', 'star']; let ti = 0;
-    const p = new V3(), M = new THREE.Matrix4(); kit.stack = [new THREE.Matrix4()];
-    for (const q of spots) {
-      q.b.at(q.s, p); const h = q.b.h, out = [q.b.ca, q.b.sa], big = 1 - 0.55 * h; const min = 0.33 * big + 0.04; if (p.y > TOP - 0.45 || used.some((u) => u.distanceToSquared(p) < min * min)) continue; used.push(p.clone()); const ox = q.s < 0.9 ? 0.2 : 0.13 * (1 - 0.6 * h); p.x += out[0] * ox; p.z += out[1] * ox;
-      const toy = used.length % 4 < 1 && h < 0.86; const gl = glowRGB(p.x, p.y - 0.12, p.z);
-      if (!toy) {
-        const cl = h < 0.7 && R() < 0.16 ? 3 : 1; for (let i = 0; i < cl; i++) { const r = (cl === 3 ? 0.062 : R.pick([0.085, 0.1, 0.115, 0.14, 0.165])) * (0.62 + 0.5 * big), a = i * 2.1 + R(), dx = cl === 3 ? Math.cos(a) * r * 1.0 : 0, dz = cl === 3 ? Math.sin(a) * r * 1.0 : 0, drop = r * 1.3 + 0.03 + i * r * 0.5; balls.push({ p: [p.x + dx + out[0] * r * 0.4, p.y - drop, p.z + dz + out[1] * r * 0.4], r, c: R.pick(GLASS), k: R.pick([0, 0, 0, 0, 1, 1, 2, 3, 3]), g: gl.map((v) => v * 0.8), a: 1 }); }
-      } else {
-        const n = names[ti++ % names.length], k0 = kit.parts.length, s = (n === 'icicle' ? 1.35 : 1.28) * (0.62 + 0.42 * big); kit.glow = gl.map((v) => v * 0.55); M.makeRotationY(Math.atan2(out[0], out[1]) + R.range(-0.35, 0.35)).scale(new V3(s, s, s)).setPosition(p.x, p.y - 0.045, p.z); kit.push(M); kit.add(new THREE.CylinderGeometry(0.002, 0.002, 0.06, 3), '#e0a840', { at: [0, 0.03, 0], m: 0.9, r: 0.3 }); TOYS[n](kit, R); kit.pop(); (this.kinds ||= {})[n] = kit.parts.slice(k0).reduce((a, q) => a + q.geo.index.count / 3, 0);
-      }
-    }
-    // bead strands: swags from tip to tip
-    const beads = [];
-    for (const [y, n, col] of [[2.0, 12, '#e2a02a'], [3.25, 11, '#c00f1e'], [4.5, 10, '#d8dde6'], [5.7, 9, '#e2a02a'], [6.9, 8, '#c00f1e'], [7.95, 6, '#e2a02a'], [8.85, 5, '#d8dde6']]) {
-      const c = new THREE.Color(col), rr = crownR(y) + 0.05, ph = R() * 6; for (let i = 0; i < n; i++) { const a0 = ph + i / n * 6.2832, da = 6.2832 / n, ln = rr * da * 1.12, m = Math.ceil(ln / 0.058); for (let j = 0; j < m; j++) { const t = j / m, a = a0 + da * t, sag = Math.sin(Math.PI * t) ** 0.9 * 0.2 * rr / 2.4, r = crownR(y - sag) * 1.0 + 0.055; balls.push({ p: [Math.cos(a) * r, y - sag, Math.sin(a) * r], r: j % 6 === 0 ? 0.031 : 0.021, c, k: 4, cap: false, g: [0.35, 0.22, 0.1], a: 1 }); } }
-    }
-    this.nBalls = balls.length; void beads;
-
+    kit.stack = [new THREE.Matrix4()];
     // --- star
     kit.glow = [0, 0, 0]; const st = { r: 0.24, m: 0.55, e: 0.16 }; kit.push(new THREE.Matrix4().makeTranslation(0, TOP + 0.42, 0));
     kit.add(starGeo(0.52, 0.22, 0.15), '#ffc23c', st); kit.add(starGeo(0.52, 0.22, 0.15), '#ffc23c', { ...st, rot: [0, Math.PI / 2, 0], sc: 0.8 }); kit.add(starGeo(0.36, 0.05, 0.045, 4), '#ffe6a0', { ...st, e: 0.35, rot: [0, 0, Math.PI / 4], sc: 1.15 });
@@ -78,17 +59,38 @@ export class Tree {
     kit.glow = [0.05, 0.03, 0.012]; const FR = 3.02, FN = 18;
     for (let i = 0; i < FN; i++) { // white pickets between green posts with gold knobs
       const a = i / FN * 6.2832, x = Math.cos(a) * FR, z = Math.sin(a) * FR; kit.push(new THREE.Matrix4().makeRotationY(Math.PI / 2 - a).setPosition(x, 0, z));
-      kit.add(new THREE.CylinderGeometry(0.042, 0.05, 0.56, 8), '#1d5a34', { r: 0.4, at: [0, 0.28, 0] }); kit.add(new THREE.SphereGeometry(0.058, 8, 6), '#e0a840', { r: 0.22, m: 1, at: [0, 0.6, 0] }); kit.add(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 8), '#e0a840', { r: 0.25, m: 1, at: [0, 0.545, 0] }); kit.pop();
+      kit.add(new THREE.CylinderGeometry(0.042, 0.05, 0.56, 8), '#1d5a34', { r: 0.4, at: [0, 0.28, 0] }); kit.add(new THREE.SphereGeometry(0.058, 7, 5), '#e0a840', { r: 0.22, m: 1, at: [0, 0.6, 0] }); kit.add(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 8), '#e0a840', { r: 0.25, m: 1, at: [0, 0.545, 0] }); kit.pop();
       const w = 6.2832 * FR / FN; for (let j = 1; j < 6; j++) { const a1 = a + 6.2832 / FN * j / 6, hh = 0.36 + 0.11 * Math.sin(Math.PI * j / 6); kit.push(new THREE.Matrix4().makeRotationY(Math.PI / 2 - a1).setPosition(Math.cos(a1) * FR, 0, Math.sin(a1) * FR)); kit.add(extr6(0.052, hh), j % 2 ? '#f4efe4' : '#c4202a', { r: 0.5, grad: 0.75, at: [0, 0.03, 0] }); kit.pop(); } void w;
       this.bulbs.push({ p: [x * 1.0, 0.69, z * 1.0], r: 0.03, c: WARM, u: i / FN, s: 3 });
     }
     for (const y of [0.14, 0.32]) kit.add(new THREE.TorusGeometry(FR - 0.035, 0.019, 4, 64).rotateX(Math.PI / 2), '#1d5a34', { r: 0.45, at: [0, y, 0] });
+    this.nBase = kit.parts.reduce((a, q) => a + q.geo.index.count, 0); kit.snow = 0.5;
+    // --- toys: big ones low, small ones high, spread so that neighbours differ
+    const spots = [], used = []; for (const q of R.pick([tips])) for (const s of [0.99, 0.84]) spots.push({ b: q.b, s, w: R() }); spots.sort((a, b) => a.w - b.w);
+    const balls = [], names = ['cane', 'bell', 'heart', 'man', 'bow', 'star', 'icicle', 'soldier', 'flake', 'bow', 'cane', 'house', 'icicle', 'drum', 'bow', 'bird', 'cone', 'bell', 'star']; let ti = 0;
+    const p = new V3(), M = new THREE.Matrix4();
+    for (const q of spots) {
+      q.b.at(q.s, p); const h = q.b.h, out = [q.b.ca, q.b.sa], big = 1 - 0.55 * h; const min = 0.33 * big + 0.04; if (p.y > TOP - 0.45 || used.some((u) => u.distanceToSquared(p) < min * min)) continue; used.push(p.clone()); const ox = q.s < 0.9 ? 0.2 : 0.13 * (1 - 0.6 * h); p.x += out[0] * ox; p.z += out[1] * ox;
+      const toy = used.length % 5 < 1 && h < 0.86; const gl = glowRGB(p.x, p.y - 0.12, p.z);
+      if (!toy) {
+        const cl = h < 0.7 && R() < 0.16 ? 3 : 1; for (let i = 0; i < cl; i++) { const r = (cl === 3 ? 0.062 : R.pick([0.085, 0.1, 0.115, 0.14, 0.165])) * (0.62 + 0.5 * big), a = i * 2.1 + R(), dx = cl === 3 ? Math.cos(a) * r * 1.0 : 0, dz = cl === 3 ? Math.sin(a) * r * 1.0 : 0, drop = r * 1.3 + 0.03 + i * r * 0.5; balls.push({ p: [p.x + dx + out[0] * r * 0.4, p.y - drop, p.z + dz + out[1] * r * 0.4], r, c: R.pick(GLASS), k: R.pick([0, 0, 0, 0, 1, 1, 2, 3, 3]), g: gl.map((v) => v * 0.8), a: 1 }); }
+      } else {
+        const n = names[ti++ % names.length], k0 = kit.parts.length, s = (n === 'icicle' ? 1.35 : 1.28) * (0.62 + 0.42 * big); kit.glow = gl.map((v) => v * 0.55); M.makeRotationY(Math.atan2(out[0], out[1]) + R.range(-0.35, 0.35)).scale(new V3(s, s, s)).setPosition(p.x, p.y - 0.045, p.z); kit.push(M); kit.add(new THREE.CylinderGeometry(0.002, 0.002, 0.06, 3), '#e0a840', { at: [0, 0.03, 0], m: 0.9, r: 0.3 }); TOYS[n](kit, R); kit.pop(); (this.kinds ||= {})[n] = kit.parts.slice(k0).reduce((a, q) => a + q.geo.index.count / 3, 0);
+      }
+    }
+    // bead strands: swags from tip to tip
+    const beads = [];
+    for (const [y, n, col] of [[2.0, 12, '#e2a02a'], [3.25, 11, '#c00f1e'], [4.5, 10, '#d8dde6'], [5.7, 9, '#e2a02a'], [6.9, 8, '#c00f1e'], [7.95, 6, '#e2a02a'], [8.85, 5, '#d8dde6']]) {
+      const c = new THREE.Color(col), rr = crownR(y) + 0.05, ph = R() * 6; for (let i = 0; i < n; i++) { const a0 = ph + i / n * 6.2832, da = 6.2832 / n, ln = rr * da * 1.12, m = Math.ceil(ln / 0.058); for (let j = 0; j < m; j++) { const t = j / m, a = a0 + da * t, sag = Math.sin(Math.PI * t) ** 0.9 * 0.2 * rr / 2.4, r = crownR(y - sag) * 1.0 + 0.055; balls.push({ p: [Math.cos(a) * r, y - sag, Math.sin(a) * r], r: j % 6 === 0 ? 0.031 : 0.021, c, k: 4, cap: false, g: [0.35, 0.22, 0.1], a: 1 }); } }
+    }
+    this.nBalls = balls.length; void beads;
+
     kit.snow = 0; kit.glow = [0, 0, 0]; for (const w of wires) kit.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(w, false, 'catmullrom', 0.2), w.length, 0.004, 3), '#0c2415', { r: 0.9 });
     this.kinds.total = kit.parts.reduce((a, q) => a + q.geo.index.count / 3, 0); this.kinds.n = ti; this.toyMat = toyMaterial(0.6); const toys = this.toys = new THREE.Mesh(kit.build(), this.toyMat); toys.castShadow = toys.receiveShadow = true; toys.name = 'tree-toys'; this.group.add(toys);
     this.balls = new Balls(balls); this.group.add(this.balls.mesh); this.far = false; this.setQuality(quality);
   }
-  setQuality(q) { this.quality = q; const a2c = q === 'high'; for (const m of [this.mat, this.balls.material]) if (m.alphaToCoverage !== a2c) { m.alphaToCoverage = a2c; m.needsUpdate = true; } this.lodAt = q === 'low' ? 16 : q === 'medium' ? 30 : 48; this.leaf.receiveShadow = q !== 'low'; this.lod(this._d ?? 0, true); }
-  lod(d, force) { this._d = d; const far = d > this.lodAt * (this.far ? 0.93 : 1.05); if (far === this.far && !force) return; this.far = far; this.leaf.geometry = far ? this.geoLo : this.geoHi; }
+  setQuality(q) { this.quality = q; const a2c = q === 'high'; for (const m of [this.mat, this.balls.material]) if (m.alphaToCoverage !== a2c) { m.alphaToCoverage = a2c; m.needsUpdate = true; } this.lodAt = q === 'low' ? 9 : q === 'medium' ? 30 : 48; this.leaf.receiveShadow = q !== 'low'; this.toys.castShadow = q === 'high'; this.lod(this._d ?? 0, true); }
+  lod(d, force) { this._d = d; const far = d > this.lodAt * (this.far ? 0.93 : 1.05); if (far === this.far && !force) return; this.far = far; this.leaf.geometry = far ? this.geoLo : this.geoHi; this.toys.geometry.setDrawRange(0, far ? this.nBase : Infinity); }
   stats() { const t = (g) => g.index.count / 3; return { kinds: this.kinds, needlesHigh: t(this.geoHi), needlesFar: t(this.geoLo), toys: t(this.toys.geometry), balls: this.nBalls, bulbs: this.bulbs.length }; }
   dispose() { this.geoHi.dispose(); this.geoLo.dispose(); this.toys.geometry.dispose(); this.mat.dispose(); this.toyMat.dispose(); this.balls.dispose(); this.group.removeFromParent(); }
 }

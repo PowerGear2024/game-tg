@@ -12,10 +12,15 @@ Conventions other modules rely on
 * set_building(id, False) turns a house into plain terrain together with the outdoor colliders, supports and forbid
   zones tagged 'b:<id>'; buildings with initial == 'plot' start absent.
   A body never pushes: overlap that already exists is tolerated, it only may not grow.
+* big worlds: Physics(index) with only `edge` and the water polygons, then add_area(part) / drop_area(id) for every
+  area (backend/world/areas.py cuts a world into them; the client streams them); any order gives the same result.
+  part = {id, rect: [x0, z0, x1, z1] whole metres of ground that come with it, hills, forbid, colliders, supports,
+  buildings}. Without rect it adds things to existing ground, e.g. a house that a player has built.
 * jumping: one Jump per body, step() instead of move(). (x, y, z) stays the point on the ground, jump.h is the height
   of the feet above it. Collisions always use the ground point, so a jump opens no way that walking does not have:
   nothing taller than a kerb is ever crossed and no roof reached. Draw the body at y + jump.h, never pass that to move().
 """
+from array import array
 from math import sqrt, sin, cos, floor, pi
 
 BODY_R = 0.25
@@ -205,118 +210,152 @@ class Jump:
 class Physics:
     def __init__(self, world):
         self.world = world
-        self.colliders = []      # every static collider, world space
         self.cells = {}          # key -> [collider]
         self.sup_cells = {}      # key -> [support]
         self.land = {}           # key -> None (plain flat land) | (tests, hills)
+        self.marks = {}          # key -> tests of forbid zones and houses, kept for ground that is not loaded yet
         self.b_cells = {}        # key -> [building index]
         self.doors = {}
         self.door_cells = {}
-        self.buildings = []      # (id, X, Z, cos, sin, levels, building)
+        self.buildings = []      # (id, X, Z, cos, sin, levels, building), None = a free place
         self.b_index = {}
         self.absent = set()
-        self._parts = {}         # building id -> [(cell table, item, keys)], everything that goes with it
+        self.areas = {}          # area id -> (building ids, keys of its ground)
+        self._parts = {}         # building id or '@area' -> [(cell table, item, keys)], everything that goes with it
         self._doors = {}         # building id -> [Door]
-        self._land_of = {}       # building id -> [(test, keys)]
-        self._build_land()
-        for c in world.get('colliders') or ():
-            self._add_collider(c, 0.0, 0.0, 1.0, 0.0, 0.0, owner_of(c))
-        for s in world.get('supports') or ():
-            self._add_support(s, 0.0, 0.0, 1.0, 0.0, 0.0, owner_of(s))
-        for b in world.get('buildings') or ():
-            self._add_building(b)
-        for b in world.get('buildings') or ():
-            if b.get('initial') == 'plot':
-                self.set_building(b['id'], False)
+        self._land_of = {}       # building id or '@area' -> [(test, keys)]
+        self._polys = {}         # id(polygon) -> (rim cells, edges by rows)
+        self._add_marks(world, None)
+        if world.get('edge'):
+            self._lay_land(None, world.get('hills') or ())
+        self._add_things(world, None)
 
     # ---------------------------------------------------------------- build
-    def _build_land(self):
-        w = self.world
-        edge = w.get('edge')
-        land = self.land
-        if not edge:
-            return
-        tests = {}
+    @property
+    def colliders(self):
+        """Every collider that stands now. Slow: for tests and tools."""
+        return list({id(q): q for cell in self.cells.values() for q in cell}.values())
 
-        def outline_cells(poly):
-            out = set()
-            x1, z1 = poly[-1][0], poly[-1][1]
-            for p in poly:
-                x0, z0 = p[0], p[1]
-                n = int(max(abs(x1 - x0), abs(z1 - z0)) / 0.5) + 1
-                for i in range(n + 1):
-                    fx = floor(x0 + (x1 - x0) * i / n)
-                    fz = floor(z0 + (z1 - z0) * i / n)
-                    for ix in (fx - 1, fx, fx + 1):
-                        for iz in (fz - 1, fz, fz + 1):
-                            out.add((ix, iz))
-                x1, z1 = x0, z0
-            return out
+    @colliders.setter
+    def colliders(self, _):
+        pass                     # derived from the cells
 
-        def fill(poly):
-            """(cells entirely inside, cells touched by the outline)"""
-            rim = outline_cells(poly)
-            full = []
-            zs = [p[1] for p in poly]
-            n = len(poly)
-            for iz in range(floor(min(zs)), floor(max(zs)) + 1):
-                z = iz + 0.5
-                xs = []
-                for i in range(n):
-                    x0, z0 = poly[i][0], poly[i][1]
-                    x1, z1 = poly[i - 1][0], poly[i - 1][1]
-                    if (z0 > z) != (z1 > z):
-                        xs.append((x1 - x0) * (z - z0) / (z1 - z0) + x0)
-                xs.sort()
-                for i in range(0, len(xs) - 1, 2):
-                    for ix in range(floor(xs[i]), floor(xs[i + 1]) + 1):
-                        if xs[i] <= ix + 0.5 <= xs[i + 1] and (ix, iz) not in rim:
-                            full.append((ix, iz))
-            return full, rim
-
-        full, rim = fill(edge)
-        inside = set(full)
-        inside.update(rim)
-        rows = _rows(edge)
-        for c in rim:
-            tests[c] = [(0, [e for e in rows.get(c[1], ()) if max(e[0], e[2]) >= c[0]])]
-
-        for f in w.get('forbid') or ():
-            shape = f.get('shape')
-            if shape == 'poly':
-                gone, rim = fill(f['poly'])
-                inside.difference_update(gone)
-                rows = _rows(f['poly'])
-                for c in rim:            # polygons (water) never belong to a building
-                    tests.setdefault(c, []).append((1, [e for e in rows.get(c[1], ()) if max(e[0], e[2]) >= c[0]]))
+    def _add_marks(self, part, area):
+        for f in part.get('forbid') or ():
+            if f.get('shape') == 'poly':
                 continue
-            if shape == 'circle':
+            if f.get('shape') == 'circle':
                 r = f['r']
                 t = (2, f['x'], f['z'], r * r)
             else:
                 rot = f.get('rotY') or 0.0
                 t = (3, f['x'], f['z'], cos(rot), sin(rot), f['w'] / 2, f['d'] / 2)
                 r = sqrt(t[5] * t[5] + t[6] * t[6])
-            keys = _aabb_cells(f['x'], f['z'], r)
-            for c in keys:
-                tests.setdefault(c, []).append(t)
-            if owner_of(f):
-                self._land_of.setdefault(owner_of(f), []).append((t, keys))
-        for b in w.get('buildings') or ():
+            self._mark(t, _keys(f['x'], f['z'], r), owner_of(f) or area)
+        for b in part.get('buildings') or ():
             rot = b.get('rotY') or 0.0
             t = (3, b['x'], b['z'], cos(rot), sin(rot), b['w'] / 2, b['d'] / 2)
-            keys = _aabb_cells(b['x'], b['z'], sqrt(t[5] * t[5] + t[6] * t[6]))
-            for c in keys:
-                tests.setdefault(c, []).append(t)
-            self._land_of.setdefault(b['id'], []).append((t, keys))
+            self._mark(t, _keys(b['x'], b['z'], sqrt(t[5] * t[5] + t[6] * t[6])), b['id'])
+
+    def _mark(self, t, keys, owner=None, on=True):
+        if owner:
+            self._land_of.setdefault(owner, []).append((t, keys))
+        marks, land = self.marks, self.land
+        for k in keys:
+            m = marks.get(k, ())
+            m = m + (t,) if on else tuple(q for q in m if q is not t)
+            if m:
+                marks[k] = m
+            else:
+                marks.pop(k, None)
+            if k in land:
+                tests, hills = land[k] or ((), ())
+                tests = tests + (t,) if on else tuple(q for q in tests if q is not t)
+                land[k] = (tests, hills) if tests or hills else None
+
+    def _outline(self, poly):
+        c = self._polys.get(id(poly))
+        if c is None:
+            c = self._polys[id(poly)] = (_outline_cells(poly), _rows(poly))
+        return c
+
+    def _lay_land(self, rect, hill_list):
+        """Ground inside of the island outline and outside of water, all of it or the cells of a rectangle."""
+        edge = self.world.get('edge')
+        if not edge:
+            return ()
+        x0, z0, x1, z1 = rect or (-1e9, -1e9, 1e9, 1e9)
+        tests = {}
+        inside = set()
+        water = [f['poly'] for f in self.world.get('forbid') or () if f.get('shape') == 'poly']
+        for poly in [edge] + water:
+            rim, rows = self._outline(poly)
+            if rect:
+                rim = {k for k in rim if x0 <= (k + _KEY // 2) // _KEY < x1 and z0 <= (k + _KEY // 2) % _KEY - _KEY // 2 < z1}
+            full = _fill(poly, rim, rect)
+            if poly is edge:
+                inside.update(full)
+                inside.update(rim)
+            else:
+                inside.difference_update(full)
+            kind = 0 if poly is edge else 1
+            for k in rim:
+                iz = (k + _KEY // 2) % _KEY - _KEY // 2
+                ix = (k - iz) // _KEY
+                tests.setdefault(k, []).append((kind, [e for e in rows.get(iz, ()) if max(e[0], e[2]) >= ix]))
         hills = {}
-        for h in w.get('hills') or ():
-            for c in _aabb_cells(h['x'], h['z'], h['r']):
-                hills.setdefault(c, []).append((h['x'], h['z'], h['r'] * h['r'], h['h']))
-        for c in inside:
-            t = tests.get(c)
-            h = hills.get(c)
-            land[c[0] * _KEY + c[1]] = None if t is None and h is None else (tuple(t or ()), tuple(h or ()))
+        for h in hill_list:
+            for k in _keys(h['x'], h['z'], h['r']):
+                hills.setdefault(k, []).append((h['x'], h['z'], h['r'] * h['r'], h['h']))
+        land, marks = self.land, self.marks
+        for k in inside:
+            t = tuple(tests.get(k, ())) + marks.get(k, ())
+            h = hills.get(k)
+            land[k] = (t, tuple(h or ())) if t or h else None
+        return inside
+
+    def _add_things(self, part, area):
+        for c in part.get('colliders') or ():
+            self._add_collider(c, 0.0, 0.0, 1.0, 0.0, 0.0, owner_of(c) or area)
+        for s in part.get('supports') or ():
+            self._add_support(s, 0.0, 0.0, 1.0, 0.0, 0.0, owner_of(s) or area)
+        for b in part.get('buildings') or ():
+            self._add_building(b)
+        for b in part.get('buildings') or ():
+            if b.get('initial') == 'plot':
+                self.set_building(b['id'], False)
+
+    def add_area(self, part):
+        """Loads an area -> False when it is already here."""
+        a = part['id']
+        if a in self.areas:
+            return False
+        self._add_marks(part, '@' + a)
+        ground = ()
+        if part.get('rect'):
+            hills = {(h['x'], h['z'], h['r']): h for h in (*(self.world.get('hills') or ()), *(part.get('hills') or ()))}
+            ground = array('i', self._lay_land(part['rect'], hills.values()))
+        self._add_things(part, '@' + a)
+        self.areas[a] = ([b['id'] for b in part.get('buildings') or ()], ground)
+        return True
+
+    def drop_area(self, area):
+        """Forgets an area with its ground, houses and things, or a single building of the world."""
+        if area not in self.areas and area not in self.b_index:
+            return False
+        ids, ground = self.areas.pop(area, None) or ([area], ())
+        for o in (*ids, '@' + area):
+            self.set_building(o, False)
+            self.absent.discard(o)
+            self._parts.pop(o, None)
+            self._doors.pop(o, None)
+            self._land_of.pop(o, None)
+            i = self.b_index.pop(o, None)
+            if i is not None:
+                self.buildings[i] = None
+        for k in ground:
+            self.land.pop(k, None)
+        return True
 
     def _add_collider(self, c, X, Z, C, S, rot, owner=None):
         x = X + c['x'] * C + c['z'] * S
@@ -326,7 +365,6 @@ class Physics:
         else:
             a = (c.get('rotY') or 0.0) + rot
             q = _box(x, z, c['hw'], c['hd'], cos(a), sin(a), c['y0'], c['y1'])
-        self.colliders.append(q)
         self._register(self.cells, q, q, owner)
 
     def _register(self, cells, q, item, owner=None):
@@ -335,9 +373,9 @@ class Physics:
         else:
             ex = abs(q[2] * q[4]) + abs(q[3] * q[5]) + INFLATE
             ez = abs(q[2] * q[5]) + abs(q[3] * q[4]) + INFLATE
-        keys = [ix * _KEY + iz for ix in range(floor(q[0] - ex), floor(q[0] + ex) + 1)
-                for iz in range(floor(q[1] - ez), floor(q[1] + ez) + 1)
-                if _dist(q, ix + 0.5, iz + 0.5) <= INFLATE + 0.7072]
+        keys = array('i', [ix * _KEY + iz for ix in range(floor(q[0] - ex), floor(q[0] + ex) + 1)
+                           for iz in range(floor(q[1] - ez), floor(q[1] + ez) + 1)
+                           if _dist(q, ix + 0.5, iz + 0.5) <= INFLATE + 0.7072])
         self._put(cells, item, keys, owner)
 
     def _put(self, cells, item, keys, owner):
@@ -348,39 +386,32 @@ class Physics:
 
     def set_building(self, building_id, present):
         """Puts a building on its lot or clears the lot. -> True when something changed."""
-        if building_id not in self.b_index or present == (building_id not in self.absent):
+        if building_id not in self.b_index and building_id not in self._parts and building_id not in self._land_of \
+                or present == (building_id not in self.absent):
             return False
-        parts = self._parts.get(building_id, ())
-        if present:
-            self.absent.discard(building_id)
-            for cells, item, keys in parts:
-                for k in keys:
+        for cells, item, keys in self._parts.get(building_id, ()):
+            for k in keys:
+                if present:
                     cells.setdefault(k, []).append(item)
-                if cells is self.cells:
-                    self.colliders.append(item)
-            for o in self._doors.get(building_id, ()):
+                    continue
+                left = [q for q in cells[k] if q is not item]     # indices are small ints, shared by CPython
+                if left:
+                    cells[k] = left
+                else:
+                    del cells[k]
+        for o in self._doors.get(building_id, ()):
+            if present:
                 o.open = 0.0
                 o.solid = True
                 self.doors[o.id] = o
+            else:
+                self.doors.pop(o.id, None)
+        for t, keys in self._land_of.get(building_id, ()):
+            self._mark(t, keys, None, present)
+        if present:
+            self.absent.discard(building_id)
         else:
             self.absent.add(building_id)
-            gone = set()
-            for cells, item, keys in parts:
-                for k in keys:
-                    cells[k] = [q for q in cells[k] if q is not item]     # indices are small ints, shared by CPython
-                if cells is self.cells:
-                    gone.add(id(item))
-            self.colliders = [q for q in self.colliders if id(q) not in gone]
-            for o in self._doors.get(building_id, ()):
-                self.doors.pop(o.id, None)
-        for t, cells in self._land_of.get(building_id, ()):
-            for c in cells:
-                k = c[0] * _KEY + c[1]
-                if k not in self.land:
-                    continue
-                tests, hills = self.land[k] or ((), ())
-                tests = tests + (t,) if present else tuple(q for q in tests if q is not t)
-                self.land[k] = (tests, hills) if tests or hills else None
         return True
 
     def _add_support(self, s, X, Z, C, S, rot, owner=None):
@@ -406,8 +437,8 @@ class Physics:
         q = (x, z, hw, hd, c, sn, k, y, v)
         ex = abs(hw * c) + abs(hd * sn) + SEAM
         ez = abs(hw * sn) + abs(hd * c) + SEAM
-        self._put(self.sup_cells, q, [ix * _KEY + iz for ix in range(floor(x - ex), floor(x + ex) + 1)
-                                      for iz in range(floor(z - ez), floor(z + ez) + 1)], owner)
+        self._put(self.sup_cells, q, array('i', [ix * _KEY + iz for ix in range(floor(x - ex), floor(x + ex) + 1)
+                                                 for iz in range(floor(z - ez), floor(z + ez) + 1)]), owner)
 
     def _add_building(self, b):
         X = b['x']
@@ -431,10 +462,10 @@ class Physics:
                 reach = max(reach, sqrt(p[0] * p[0] + p[1] * p[1]))
             levels.append((lv['level'], lv['y'], outline, rooms, lv['y'] + (lv.get('h') or 2.8)))
         levels.sort()
-        i = len(self.buildings)
-        self.buildings.append((b['id'], X, Z, C, S, levels, b))
+        i = next((k for k, q in enumerate(self.buildings) if q is None), len(self.buildings))
+        self.buildings[i:i + 1] = [(b['id'], X, Z, C, S, levels, b)]
         self.b_index[b['id']] = i
-        self._put(self.b_cells, i, [ix * _KEY + iz for ix, iz in _aabb_cells(X, Z, reach)], b['id'])
+        self._put(self.b_cells, i, _keys(X, Z, reach), b['id'])
         for d in b.get('doors') or ():
             self._add_door(d, b['id'], X, Z, C, S, rot)
 
@@ -837,9 +868,43 @@ class Physics:
         return nx, g, nz, False
 
 
-def _aabb_cells(x, z, r):
-    return [(ix, iz) for ix in range(floor(x - r), floor(x + r) + 1)
-            for iz in range(floor(z - r), floor(z + r) + 1)]
+def _keys(x, z, r):
+    """Cells of the square around a point."""
+    return array('i', [ix * _KEY + iz for ix in range(floor(x - r), floor(x + r) + 1)
+                       for iz in range(floor(z - r), floor(z + r) + 1)])
+
+
+def _outline_cells(poly):
+    line = set()
+    x1, z1 = poly[-1][0], poly[-1][1]
+    for p in poly:
+        x0, z0 = p[0], p[1]
+        n = int(max(abs(x1 - x0), abs(z1 - z0)) / 0.5) + 1
+        for i in range(n + 1):
+            line.add(floor(x0 + (x1 - x0) * i / n) * _KEY + floor(z0 + (z1 - z0) * i / n))
+        x1, z1 = x0, z0
+    return {k + a + b for k in line for a in (-_KEY, 0, _KEY) for b in (-1, 0, 1)}
+
+
+def _fill(poly, rim, rect):
+    """Cells of a polygon that its outline does not come near."""
+    x0, z0, x1, z1 = rect or (-10 ** 9, -10 ** 9, 10 ** 9, 10 ** 9)
+    full = []
+    for iz in range(max(z0, floor(min(p[1] for p in poly))), min(z1 - 1, floor(max(p[1] for p in poly))) + 1):
+        z = iz + 0.5
+        xs = []
+        for i in range(len(poly)):
+            ax, az = poly[i][0], poly[i][1]
+            bx, bz = poly[i - 1][0], poly[i - 1][1]
+            if (az > z) != (bz > z):
+                xs.append((bx - ax) * (z - az) / (bz - az) + ax)
+        xs.sort()
+        for i in range(0, len(xs) - 1, 2):
+            for ix in range(max(x0, floor(xs[i])), min(x1 - 1, floor(xs[i + 1])) + 1):
+                key = ix * _KEY + iz
+                if xs[i] <= ix + 0.5 <= xs[i + 1] and key not in rim:
+                    full.append(key)
+    return full
 
 
 def _segment_hits(q, x0, y0, z0, dx, dy, dz, r):

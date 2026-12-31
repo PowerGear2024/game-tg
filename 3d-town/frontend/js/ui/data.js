@@ -29,6 +29,10 @@ export const mood = (m, gender) => { const d = MOOD[m] || MOOD.neutral; return {
 export const nick = (p) => p?.name || p?.nickname || 'Горожанин';
 export const xpLevel = (p) => ({ level: p?.level || 1 + Math.floor((p?.xp || 0) / 100), frac: p?.xpNext ? (p.xp || 0) / p.xpNext : ((p?.xp || 0) % 100) / 100, left: 100 - ((p?.xp || 0) % 100) });
 export const clockText = (c) => { const t = (((c.hour ?? 0) % 24) + 24) % 24, hh = Math.floor(t), mm = Math.floor((t - hh) * 60 / 5) * 5; return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; };
+/** Town ID from {no}, «p:27» or 27; null for residents and strangers. */
+export const townNo = (p) => { const v = p?.no ?? (typeof p === 'object' ? (/^p:\d+$/.test(p?.id) ? p.id.slice(2) : p?.telegramId) : p), n = Number(String(v ?? '').replace(/^p:/, '')); return Number.isInteger(n) && n > 0 ? n : null; };
+/** Game hours left as text: «1 ч 20 мин» */
+export const leftText = (h) => { if (h <= 0) return 'время вышло'; const m = Math.max(5, Math.ceil((h * 60) / 5) * 5), H = Math.floor(m / 60); return `ещё ${[H ? `${H} ч` : '', m % 60 ? `${m % 60} мин` : ''].filter(Boolean).join(' ')}`; };
 export const distText = (d) => (d < 995 ? `${Math.round(d)} м` : `${(d / 1000).toFixed(1).replace('.', ',')} км`);
 export const hue = (s) => { let v = 7; for (const c of String(s)) v = (v * 31 + c.charCodeAt(0)) >>> 0; return ['#ffb86b', '#8fe08a', '#7cc7ff', '#ff9fb8', '#e3b4ff', '#ffe070', '#7fe3d2', '#ffa07a'][v % 8]; };
 
@@ -37,7 +41,7 @@ export const loadItems = () => (catalogP ||= fetch('/shared/items.json').then((r
 export const itemInfo = (id) => catalog?.items?.[id] || { id, name: id, kind: '' };
 export const recipes = () => catalog?.recipes || [];
 /** «Мэр» or «Губернатор» for the one mayor, null for everybody else. */
-export const mayorTitle = (p) => (p?.mayor ? (p.title === 'Губернатор' ? 'Губернатор' : 'Мэр') : null);
+export const mayorTitle = (p) => (p?.mayor ? (p.title === 'Мэр' ? 'Мэр' : 'Губернатор') : null);
 export const loadResidents = () => (residentsP ||= fetch('/shared/residents.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
   const list = Array.isArray(d) ? d : d?.residents || Object.values(d || {});
   residents = new Map(); for (const r of list) if (r?.id != null) { residents.set(String(r.id), r); residents.set('n:' + r.id, r); }

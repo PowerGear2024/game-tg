@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { G, weatherize, rng, terrainHeight, toWorld } from '../lib/shared.js';
 import { uvOf } from './atlas.js';
-import { U, WIND, COVERAGE, lean } from './material.js';
+import { U, WIND, COVERAGE, lean, SEAS } from './material.js';
 import { PAL } from './geo.js';
 
 const RES = 0.25, CELL = 4;
@@ -92,7 +92,7 @@ function coverMaterial(falling) {
           transformed = vec3(iA.x + q.x*cR + q.y*sR, iA.y + 0.03 + 0.05*rn + (aU - 0.5)*s*0.25*sin(rn*40.0), iA.z - q.x*sR + q.y*cR); ao = 1.0; md = tk == 10 ? 0.0 : 1.0;
           vCA = tk == 10 ? vec3(1.0, 0.68, 0.79) : mix(uLeafA[int(iB.x + 0.5)], uLeafB[int(iB.x + 0.5)], fract(rn*7.7)) * (0.7 + 0.3*fract(rn*13.1));
         } else {
-          bool mfl = tk >= 2 && tk <= 5; float gw = (mfl ? clamp(uMf.x*1.3 - rn*0.3, 0.0, 1.0) : uMf.w) * ed * (1.0 - 0.45*gSnow);
+          bool mfl = tk >= 2 && tk <= 5; float gw = (mfl ? clamp(uMf.x*1.3 - rn*0.3, 0.0, 1.0) : uMf.w) * ed * (1.0 - 0.45*gSnow); if (tk == 0 || tk == 7) gw *= 1.0 - smoothstep(0.1, 0.5, gSnow); // short lawn is buried
           vec3 q = vec3(position.x*iB.y, position.y*iB.x*gw, position.z*iB.y) * vec3(min(1.0, gw*2.0), 1.0, min(1.0, gw*2.0));
           vec2 vd = iA.xz - cameraPosition.xz; float vl = max(length(vd), 0.01); vd /= vl; // cards turn to the camera and lean away when seen from above
           float ya = (fract(rn*5.3 + aC*0.5) - 0.5)*1.5, cy = cos(ya), sy = sin(ya); vec2 si = vec2(-vd.y*cy - vd.x*sy, vd.x*cy - vd.y*sy); float le = 0.12 + 0.75*clamp((cameraPosition.y - iA.y)/(vl + 0.5*cameraPosition.y), 0.0, 1.0);
@@ -104,7 +104,8 @@ function coverMaterial(falling) {
         vNat = vec4(ao, rn, 1.0, md);`);
     if (!falling) sh.vertexShader = sh.vertexShader.replace('attribute vec4 iA;', 'attribute vec4 iA; attribute float aU; attribute float aC;');
     lean(sh);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+    // snow rests on the tips of the blades, the stalks stay straw-coloured
+    sh.fragmentShader = sh.fragmentShader.replace('wzS = smoothstep(0.25, 0.75, wzUp', 'wzS = smoothstep(0.25, 0.75, wzUp - (1.0 - vNat.x)*3.0').replace('#include <common>', `#include <common>
         uniform sampler2D natAtlas; uniform float uSize; varying vec2 vNUv; varying vec4 vNat; varying vec3 vCA;`)
       .replace('#include <color_fragment>', `
         vec2 nDx = dFdx(vNUv)*uSize, nDy = dFdy(vNUv)*uSize; float nMip = max(0.0, 0.5*log2(max(dot(nDx,nDx), dot(nDy,nDy)))); vec4 nTx = texture2D(natAtlas, vNUv); float nAl = nTx.a*(1.0 + nMip*0.2);
@@ -176,7 +177,7 @@ export class GroundCover {
     return true;
   }
   update(focus, budget = 10) {
-    const w = G.winter.value, au = G.autumn.value, sp = G.spring.value; mf.value.set(Math.max(0, 0.8 * sp + G.summer.value + 0.3 * au), Math.max(0, au * 1.05 - 0.03) * (1 - G.snow.value), Math.max(0, sp * 1.1 - 0.08), 0.92 * sp + G.summer.value + 0.95 * au + 0.62 * w);
+    const w = SEAS.wi, au = SEAS.au, sp = SEAS.sp, su = SEAS.su; mf.value.set(Math.max(0, 0.8 * sp + su + 0.3 * au) * SEAS.flora, Math.max(0, au * 1.05 - 0.03) * (1 - G.snow.value), Math.max(0, sp * 1.1 - 0.08), 0.92 * sp + su + 0.95 * au + 0.62 * w);
     this.fall.visible = mf.value.y > 0.02 || mf.value.z > 0.02;
     const lit = this.fall.visible, moved = Math.hypot(focus.x - this.fx, focus.z - this.fz) > 2; U.uFocus.value.set(this.fx, this.fz, 0, this.q.R);
     if (!moved && !this.dirty && lit === this.litterOn) return;

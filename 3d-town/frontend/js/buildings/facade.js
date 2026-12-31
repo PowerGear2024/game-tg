@@ -181,20 +181,43 @@ export function logs(m, W, y0, y1, S, r, top) {
 
 export function flowerbox(m, x, y, w, S, r, z = 0) {
   const d = 0.24, h = 0.2; m.mat(L.WOOD, S.boxColor || S.trim, 0.08); m.box(x - w / 2, y - h, z, x + w / 2, y, z + d, { bevel: 0.014, skip: 'kt' }); m.mat(L.WOOD, shade(S.trim, 0.8)); for (const q of [-1, 1]) m.box(x + q * (w / 2 - 0.1) - 0.03, y - h - 0.12, z, x + q * (w / 2 - 0.1) + 0.03, y - h, z + 0.16, { skip: 'k' });
-  m.mat(L.LEAF, '#4a3322'); m.quad([x - w / 2, y - 0.03, z + d], [x + w / 2, y - 0.03, z + d], [x + w / 2, y - 0.03, z], [x - w / 2, y - 0.03, z]); foliage(m, x, y - 0.02, z + d * 0.55, w - 0.08, 0.14, S, r);
+  m.mat(L.LEAF, '#4a3322'); m.quad([x - w / 2, y - 0.03, z + d], [x + w / 2, y - 0.03, z + d], [x + w / 2, y - 0.03, z], [x - w / 2, y - 0.03, z]); foliage(m, x, y - 0.02, z + d * 0.55, w - 0.08, 0.14, S, r); winterBox(m, x, y - 0.03, z, w, d);
+}
+/** Pieces that live only in the warm season or only in winter; the shader swaps them one by one with the snow cover. */
+function seasonal(m, flag, fn) { const f = m.flags, a = m.aux; m.flags = flag; fn(() => { m.aux = Math.floor(m.rand() * 250); }); m.flags = f; m.aux = a; }
+/** What stays in a window box in winter: snow on the soil, cut fir sprigs and red-berry twigs. */
+function winterBox(m, x, y, z, w, d) {
+  const R = () => m.rand(), nx = Math.max(4, Math.round(w / 0.13)), px = 0.1 + R(); m.push().move(x - w / 2, y, z);
+  seasonal(m, F.SNOW, () => { m.aux = 0; m.mat(L.PLAIN, '#eef4fc'); m.grow((nx + 1) * 5, nx * 24); const s = m.n, prof = [[0, 0], [0.16, 0.045], [0.5, 0.075], [0.84, 0.045], [1, 0]];
+    for (let i = 0; i <= nx; i++) for (const [k, h] of prof) { const e = Math.min(1, Math.min(i, nx - i) * 0.9), q = h * e * (0.8 + 0.35 * Math.sin(i * 1.9 + px * 9) * Math.cos(i * 0.7 + k * 3)); m.vert(m.P(w * i / nx, q, d * k), m.D(i === 0 ? -0.5 : i === nx ? 0.5 : 0, 1, (k - 0.5) * 1.1), i, k, 0.85 + h * 2); }
+    for (let i = 0; i < nx; i++) for (let k = 0; k < 4; k++) { const a = s + i * 5 + k; m.tri3(a, a + 1, a + 6); m.tri3(a, a + 6, a + 5); } });
+  seasonal(m, F.WINTER, (next) => {
+    const n = Math.max(3, Math.round(w * 6.5)); for (let i = 0; i < n; i++) { next(); const a = w * (i + 0.2 + 0.6 * R()) / n;
+      m.push().move(a, 0.015, d * (0.35 + 0.35 * R())).rot('y', (R() - 0.5) * 1.8).rot('z', (R() - 0.5) * 0.9).rot('x', 0.15 + R() * 0.75); if ((i + Math.round(px * 7)) % 3 === 1) berries(m, 0.24 + R() * 0.08); else sprig(m, 0.25 + R() * 0.09); m.pop(); }
+  }); m.pop();
+}
+/** Flat fir sprig growing along +y with needles on both sides. */
+function sprig(m, l) {
+  m.mat(L.LEAF, ['#4c9a58', '#5aa862', '#418a50'][Math.floor(m.rand() * 3)], 0.12); const n = 6, N = m.D(0, 0.12, 0.99), v = (x, y, z, ao) => m.vert(m.P(x, y, z), N, x, y, ao); m.grow(n * 6, n * 12);
+  for (let i = 0; i < n; i++) { const y = l * (i + 0.2) / (n + 0.6), b = 0.085 * (1 - 0.72 * i / n), h = l / n; for (const q of [-1, 1]) { const s = m.n; v(0, y - h * 0.35, 0, 0.55); v(q * b, y + h * 1.15, -0.014 * (i % 2), 1); v(0, y + h * 0.75, 0.006, 0.75); m.tri3(s, s + 1, s + 2); m.tri3(s, s + 2, s + 1); } }
+}
+function berries(m, l) {
+  m.mat(L.WOOD, '#6b4a35'); m.tube([0, 0, 0], [0.012, l, 0], 0.006, 0.003, 3); m.tube([0.005, l * 0.45, 0], [-0.05, l * 0.85, 0.02], 0.004, 0.002, 3);
+  for (const [x, y, z] of [[0.012, l, 0], [0.03, l * 0.8, 0.012], [-0.012, l * 0.68, 0.014], [-0.05, l * 0.86, 0.02], [-0.03, l * 0.66, 0.02]]) { m.mat(L.PLAIN, m.rand() < 0.5 ? '#d81e2c' : '#b91526'); octa(m, x, y, z, 0.022, 0.1); }
 }
 const FLOWERS = [['#e8455a', '#ff7d92', '#ffd0d6'], ['#f0a02c', '#ffd34d', '#e8622c'], ['#c457c9', '#f08bd0', '#ffffff'], ['#ff6f61', '#ffffff', '#ffc84a'], ['#7a62e0', '#b9a1ff', '#ffe27a']];
-export function foliage(m, x, y, z, w, d, S, r) {
-  const pal = r.pick(FLOWERS), greens = ['#4e9a36', '#63ab3f', '#3f8a35', '#7cba4a', '#357a30'], trail = r.chance(0.55), up = Math.round(w * 26), n = up + (trail ? Math.round(w * 10) : 0); m.mat(L.LEAF, '#3a7a2e'); m.blob(x, y + 0.02, z, 0.11, 0.7, 0.1, 0.35); m.push().move(x, y + 0.03, z); m.box(-w / 2, -0.03, -d * 0.6, w / 2, 0.07, d * 0.6, { skip: 'bk' }); m.pop();
+export function foliage(m, x, y, z, w, d, S, r) { seasonal(m, F.SUMMER, (next) => summer(m, x, y, z, w, d, r, next)); }
+function summer(m, x, y, z, w, d, r, next) {
+  const pal = r.pick(FLOWERS), greens = ['#4e9a36', '#63ab3f', '#3f8a35', '#7cba4a', '#357a30'], trail = r.chance(0.55), up = Math.round(w * 26), n = up + (trail ? Math.round(w * 10) : 0); m.aux = 250; m.mat(L.LEAF, '#3a7a2e'); m.blob(x, y + 0.02, z, 0.11, 0.7, 0.1, 0.35); m.push().move(x, y + 0.03, z); m.box(-w / 2, -0.03, -d * 0.6, w / 2, 0.07, d * 0.6, { skip: 'bk' }); m.pop();
   for (let i = 0; i < n; i++) { // folded leaves
     const t = i >= up, px = x - w / 2 + w * r(), a = r.range(-1.4, 1.4), out = t ? r.range(0.75, 1.1) : r.range(-0.7, 1), l = r.range(0.11, 0.17), b = l * 0.42, py = t ? y - r.range(-0.02, 0.2) : y + r.range(0.03, 0.17), pz = z + (t ? d * r.range(0.8, 1.1) : d * out * 0.75), tilt = t ? r.range(1.4, 2.2) : r.range(0.25, 1.25);
-    m.mat(L.LEAF, r.pick(greens), 0.12); m.push().move(px, py, pz).rot('y', a).rot('x', tilt); leaf(m, l, b, 0.62 + (py - y) * 2.2); m.pop();
+    next(); m.mat(L.LEAF, r.pick(greens), 0.12); m.push().move(px, py, pz).rot('y', a).rot('x', tilt); leaf(m, l, b, 0.62 + (py - y) * 2.2); m.pop();
   }
-  const f = Math.round(w * 13); for (let i = 0; i < f; i++) { m.mat(L.PLAIN, r.pick(pal), 0.08); m.push().move(x - w / 2 + 0.04 + (w - 0.08) * (i + r()) / f, y + r.range(0.1, 0.24), z + d * r.range(-0.2, 1.05)).rot('y', r.range(-0.7, 0.7)).rot('x', r.range(-1.0, -0.15)); bloom(m, r.range(0.038, 0.058)); m.pop(); }
+  const f = Math.round(w * 13); for (let i = 0; i < f; i++) { m.aux = Math.floor(m.rand() * 110); m.mat(L.PLAIN, r.pick(pal), 0.08); m.push().move(x - w / 2 + 0.04 + (w - 0.08) * (i + r()) / f, y + r.range(0.1, 0.24), z + d * r.range(-0.2, 1.05)).rot('y', r.range(-0.7, 0.7)).rot('x', r.range(-1.0, -0.15)); bloom(m, r.range(0.038, 0.058)); m.pop(); }
 }
 /** Loose cluster of leaves around a point, R = radius, flat = vertical squash. */
 export function leaves(m, x, y, z, R, n, r, flat = 0.6) {
-  const G = ['#4e9a36', '#6ab045', '#3f8a35', '#7cba4a']; for (let i = 0; i < n; i++) { const a = r() * 6.283, q = Math.sqrt(r()) * R, k = r.range(-1, 1) * R * flat, l = r.range(0.13, 0.2); m.mat(L.LEAF, r.pick(G), 0.12); m.push().move(x + Math.cos(a) * q, y + k, z + Math.sin(a) * q).rot('y', a + r.range(-0.6, 0.6)).rot('x', r.range(0.9, 1.9)); leaf(m, l, l * 0.48, 0.75 + k / R * 0.3); m.pop(); }
+  const G = ['#4e9a36', '#6ab045', '#3f8a35', '#7cba4a']; seasonal(m, F.SUMMER, (next) => { for (let i = 0; i < n; i++) { next(); const a = r() * 6.283, q = Math.sqrt(r()) * R, k = r.range(-1, 1) * R * flat, l = r.range(0.13, 0.2); m.mat(L.LEAF, r.pick(G), 0.12); m.push().move(x + Math.cos(a) * q, y + k, z + Math.sin(a) * q).rot('y', a + r.range(-0.6, 0.6)).rot('x', r.range(0.9, 1.9)); leaf(m, l, l * 0.48, 0.75 + k / R * 0.3); m.pop(); } });
 }
 /** One leaf in the local xy-plane growing along +y, two-sided through opposite winding. */
 export function leaf(m, l, b, ao) {
@@ -202,8 +225,8 @@ export function leaf(m, l, b, ao) {
 }
 /** Five-petal flower facing +z. */
 export function bloom(m, R) { m.grow(11, 30); const s = m.n, N = m.D(0, 0.3, 0.95); m.vert(m.P(0, 0, -R * 0.2), N, 0, 0, 0.55); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, q = i % 2 ? R * 0.55 : R; m.vert(m.P(Math.cos(a) * q, Math.sin(a) * q, 0), N, q, a, 1); } for (let i = 0; i < 10; i++) m.idx[m.ni++] = s, m.idx[m.ni++] = s + 1 + i, m.idx[m.ni++] = s + 1 + (i + 1) % 10; }
-export function octa(m, x, y, z, r) {
-  m.grow(6, 24); const s = m.n; for (const p of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) m.vert(m.P(x + p[0] * r, y + p[1] * r * 0.75, z + p[2] * r), m.D(p[0] * 0.7, 0.6, p[2] * 0.7), p[0], p[2], 0.8 + p[1] * 0.2);
+export function octa(m, x, y, z, r, up = 0.6) {
+  m.grow(6, 24); const s = m.n; for (const p of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) m.vert(m.P(x + p[0] * r, y + p[1] * r * 0.75, z + p[2] * r), m.D(p[0] * 0.7, up, p[2] * 0.7 + 0.6 - up), p[0], p[2], 0.8 + p[1] * 0.2);
   for (const f of [[0, 2, 4], [4, 2, 1], [1, 2, 5], [5, 2, 0], [4, 3, 0], [1, 3, 4], [5, 3, 1], [0, 3, 5]]) m.tri3(s + f[0], s + f[1], s + f[2]);
 }
 

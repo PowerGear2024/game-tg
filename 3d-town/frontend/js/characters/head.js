@@ -192,10 +192,11 @@ function ears(g, D, lod, T) {
 
 function brows(g, D, lod, T) {
   const { hs, brow: b, face } = D, t = D.look.face.brows, F = D.f, c = mixc(D.look.hair.color, lum(D.look.hair.color) > 0.6 ? '#7a6248' : '#000000', lum(D.look.hair.color) > 0.6 ? 0.45 : 0.18);
-  const hgt = ({ thin: 0.0085, thick: 0.0185, arched: 0.011, flat: 0.0135 }[t] || 0.012) * hs * (F ? 0.82 : 1.05), arch = { thin: 0.012, thick: 0.01, arched: 0.02, flat: 0.003 }[t] * hs || 0.01 * hs, len = (F ? 0.073 : 0.08) * hs * (D.age === 'child' ? 0.85 : 1);
+  const boss = D.look.outfits?.spring?.top?.startsWith('mayor') ? 1 : 0; // strong straight brows of the governor
+  const hgt = (1 + 0.28 * boss) * ({ thin: 0.0085, thick: 0.0185, arched: 0.011, flat: 0.0135 }[t] || 0.012) * hs * (F ? 0.82 : 1.05), arch = { thin: 0.012, thick: 0.01, arched: 0.02, flat: 0.003 }[t] * hs || 0.01 * hs, len = (F ? 0.073 : 0.08) * hs * (D.age === 'child' ? 0.85 : 1);
   for (const sg of [1, -1]) g.grid((u, v, p) => {
     const x = u - 0.45, y = arch * (1 - Math.pow((u - 0.62) / 0.62, 2)) - 0.006 * hs * u, k = hgt * (0.55 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.7))) * smooth(1.05, 0.72, u) * smooth(-0.12, 0.1, u);
-    const a = v * TAU; face(sg * (b.x + x * len), b.y + y - arch * 0.5 + Math.cos(a) * k * 0.5, 0.0022 * hs + Math.sin(a) * hgt * 0.42 * Math.min(1, k / hgt + 0.1), p);
+    const a = v * TAU; face(sg * (b.x + x * len), b.y - 0.007 * hs * boss + y * (1 - 0.35 * boss) - arch * 0.5 + Math.cos(a) * k * 0.5, 0.0022 * hs + Math.sin(a) * hgt * 0.42 * Math.min(1, k / hgt + 0.1), p);
   }, seg(10, lod, 4), lod ? 4 : 6, { c, kind: KIND.hair, layer: LAYER.strands, us: 0.5, vs: 0.4, rough: 0.8, w: [B[sg > 0 ? 'browL' : 'browR'], 1] }, { out: (u, v, p, o) => { face(p.x, p.y, 0.001 * hs, o); o.subVectors(p, o); if (o.lengthSq() < 1e-9) o.set(0, 0, 1); } });
 }
 
@@ -219,20 +220,21 @@ function wrinkles(g, D, T, k) {
 
 function beard(g, D, lod, c) {
   const { hs, cY, face, mouth: m, S } = D, type = D.look.face.beard, st = { c, c2: mulc(c, 1.25), kind: KIND.hair, layer: LAYER.strands, rough: 0.82, us: 5, vs: 1, w: (u, v, p) => D.jawW(p) };
-  const th = { full: 0.034, short: 0.017, goatee: 0.022 }[type] * hs, mustache = ['full', 'mustache', 'goatee', 'short'].includes(type);
+  const th = { full: 0.034, short: 0.012, goatee: 0.022 }[type] * hs, mustache = ['full', 'mustache', 'goatee', 'short'].includes(type);
   if (type === 'full' || type === 'short') {
     const nu = seg(44, lod, 12), nv = seg(13, lod, 5);
     g.grid((u, v, p) => {
-      const a = (u * 2 - 1) * 1.72, x = Math.abs(a), top = x < 0.42 ? lerp(-0.74, -0.5, smooth(0.1, 0.42, x)) : lerp(-0.5, type === 'full' ? -0.04 : -0.14, smooth(0.42, 1.5, x)) + 0.34 * smooth(1.35, 1.62, x);
+      const a = (u * 2 - 1) * 1.72, x = Math.abs(a), top = type === 'short' ? (x < 0.4 ? lerp(-0.8, -0.63, smooth(0.12, 0.4, x)) : lerp(-0.63, -0.36, smooth(0.4, 1.45, x)) + 0.5 * smooth(1.36, 1.6, x)) : x < 0.42 ? lerp(-0.74, -0.5, smooth(0.1, 0.42, x)) : lerp(-0.5, -0.04, smooth(0.42, 1.5, x)) + 0.34 * smooth(1.35, 1.62, x);
       const bot = lerp(-1.32, -0.75, smooth(0.5, 1.6, x)), el = lerp(top, bot, v), e = Math.min(1, v * 5) * Math.min(1, (1 - v) * 3.5) * smooth(1.72, 1.55, x);
       const tuft = 1 + 0.16 * Math.sin(a * 17 + Math.sin(v * 5) * 0.8) * smooth(0.15, 0.6, v);
       S(a, el, (v < 0.01 || v > 0.99 ? -0.004 : 0.004) * hs + th * Math.sqrt(sat(e)) * (0.65 + 0.6 * gauss(x, 0.7) * v) * tuft, p); if (type === 'full') p.y -= 0.026 * hs * gauss(x, 0.55) * smooth(0.25, 0.8, v);
-    }, nu, nv, { ...st, shade: (u, v) => 0.86 + 0.16 * smooth(0.6, 0.1, v) }, { out: (u, v, p, o) => o.set(p.x, p.y - cY, p.z) });
+    }, nu, nv, { ...st, c: type === 'short' ? (u, v) => mixc(D.look.skin, c, 0.45 + 0.55 * smooth(0, 0.3, v)) : c, shade: (u, v) => 0.86 + 0.16 * smooth(0.6, 0.1, v) }, { out: (u, v, p, o) => o.set(p.x, p.y - cY, p.z) });
   }
   if (type === 'goatee') g.grid((u, v, p) => { const a = u * 2 - 1, y = m.y - lerp(0.016, 0.1, v) * hs, k = lerp(0.03, 0.042, Math.sin(v * 2.6)) * hs * (1 - 0.55 * smooth(0.55, 1, v)); const e = sat((1 - Math.abs(a)) * 3) * sat(v * 6) * sat((1 - v) * 4); face(a * k, y, -0.001 + th * Math.sqrt(e) * (1 + 0.1 * Math.sin(a * 11)), p); p.y -= 0.012 * hs * smooth(0.5, 1, v); }, seg(14, lod, 6), seg(9, lod, 4), { ...st, us: 1.6 }, { out: new V(0, -0.2, 1) });
-  if (mustache) for (const s of [1, -1]) {
-    const big = type === 'mustache' || type === 'full', y = m.y + 0.019 * hs, h = (big ? 0.0125 : 0.0085) * hs;
-    const P = [[0.0015, 0.004], [0.016, 0.0045], [0.034, -0.004], [big ? 0.054 : 0.046, big ? -0.02 : -0.018]].map(([x, d]) => face(s * x * hs, y + d * hs, 0.0035 * hs, new V()));
-    g.sweep(P, new V(0, 0, 1), (u, t) => { const a = u * TAU, r = h * (0.75 + 0.5 * Math.sin(Math.PI * Math.min(1, t * 1.1 + 0.1))) * (1 - 0.8 * smooth(0.6, 1, t)); return [Math.cos(a) * r, Math.sin(a) * r * 0.72]; }, seg(8, lod, 5), seg(9, lod, 4), { ...st, us: 1.2, w: (u, t) => [B.lipU, 0.55 * (1 - t * t), s > 0 ? B.mouthL : B.mouthR, 0.55 * t * t, B.head, 0.45] }, { capA: true, capB: true });
+  if (mustache) for (const s of [1, -1]) { // full moustache: follows the upper lip past its corners, thins out, runs into the beard
+    const solo = type === 'mustache', big = solo || type === 'full' ? 1.22 : 1, W = Math.max(m.w, 0.044 * hs), y = m.y;
+    const K = [[0.0, 0.0175, 0.0105], [0.3, 0.0192, 0.0146], [0.68, 0.0155, 0.0128], [1.02, type === 'short' ? 0.0085 : 0.0045, 0.0088], ...(type === 'short' ? [[1.24, 0.0045, 0.0062], [1.44, 0.0055, 0.0014]] : solo ? [[1.3, -0.0125, 0.0052], [1.5, -0.014, 0.0012]] : [[1.22, -0.017, 0.0068], [1.27, -0.04, 0.0062]])];
+    const P = K.map(([x, d]) => face(s * x * W, y + d * hs, 0.0028 * hs, new V())), hr = (t) => { const q = t * (K.length - 1), n = Math.min(K.length - 2, Math.floor(q)); return lerp(K[n][2], K[n + 1][2], smooth(0, 1, q - n)) * hs * (0.55 + 0.45 * big); };
+    g.sweep(P, P.map((p) => new V(p.x * 0.7, 0, p.z).normalize()), (u, t) => { const a = u * TAU, r = hr(t); return [Math.cos(a) * r * (1 + 0.07 * Math.sin(t * 38 + a * 2)), Math.sin(a) * r * 0.62]; }, seg(12, lod, 5), seg(17, lod, 5), { ...st, c: (u, t) => mixc(c, mulc(c, 1.7), 0.5 * sat(Math.sin(u * TAU)) * (0.6 + 0.4 * Math.sin(t * 60))), us: 1.4, vs: 1.2, w: (u, t) => { const e = smooth(0.15, 0.75, t); return [B.lipU, 0.5 * (1 - e), s > 0 ? B.mouthL : B.mouthR, 0.5 * e, B.head, 0.5]; } }, { capA: true, capB: true });
   }
 }

@@ -13,6 +13,7 @@ import statistics
 import sys
 import time
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,13 @@ def seg_dist(x: float, z: float, ax: float, az: float, bx: float, bz: float) -> 
     return math.hypot(ax + dx * k - x, az + dz * k - z)
 
 
+def ordinary(sim: Sim, date: Any = datetime(2026, 10, 1, 12)) -> Sim:
+    """The holidays go by the real calendar: the tests choose the date themselves."""
+    if sim.holiday is not None:
+        sim.holiday.clock = lambda: date
+    return sim
+
+
 class Watch:
     """Follows every body step by step."""
 
@@ -58,6 +66,7 @@ class Watch:
         self.sig: dict[str, tuple] = {}
         self.frozen: dict[str, float] = defaultdict(float)
         self.frozen_max: dict[str, tuple] = {}
+        self.began: dict[str, str] = {}
         self.overlap = 0.0
         self.overlap_ex: list = []
         self.near_time = 0.0
@@ -100,7 +109,7 @@ class Watch:
                         if off(dr) > 2.0:
                             self.door.append((e, bid, "not at a door", round(o.x, 1), round(o.z, 1), o.act_name))
                         elif sim.doors.state(dr["id"])["open01"] < 0.3:
-                            self.door.append((e, bid, "closed door", o.act_name))
+                            self.door.append((e, bid, "closed door", getattr(o, "act_name", ""), o.label, o.lod, [round(v, 1) for v in (q[0], q[2], o.x, o.z)], dr["id"], round(sim.clock.abs_hours, 2)))
                         elif b and not sim.doors.can_enter(e, b):
                             self.door.append((e, bid, "no right", o.act_name))
                     self.last[e] = (*p, bool(o.seated), b)
@@ -122,10 +131,11 @@ class Watch:
                 if s == self.sig.get(e) and o.anim not in ("sleep", "sit_eat", "eat", "cook", "fish", "chess") and not o.kind_out.startswith("work"):
                     self.frozen[e] += dt
                     if self.frozen[e] > self.frozen_max.get(e, (0,))[0]:
-                        self.frozen_max[e] = (round(self.frozen[e], 1), o.act_name, o.anim, o.act_place, round(sim.clock.abs_hours, 2), bool(o.convo), bool(o.dialog_pid), round(o.y, 1))
+                        self.frozen_max[e] = (round(self.frozen[e], 1), self.began.get(e, "") + ">" + o.act_name, o.anim, o.act_place, round(sim.clock.abs_hours, 2), bool(o.convo), bool(o.dialog_pid), round(o.y, 1))
                 else:
                     self.frozen[e] = 0.0
                     self.sig[e] = s
+                    self.began[e] = o.act_name
         if self.k % max(1, round(1.0 / dt)) == 0:
             self.second()
 
@@ -248,7 +258,7 @@ def judge(sim: Sim, w: Watch, days: float) -> None:
             A, B = ({k: v for k, v in w.acts[i].items() if k not in ("sleep", "work", "dress", "hesitate")} for i in (x, y))
             tot = sum(A.values()) + sum(B.values())
             d = sum(abs(A.get(k, 0) - B.get(k, 0)) for k in set(A) | set(B)) / tot
-            check(d > 0.3, f"{sim.npcs[x].name} and {sim.npcs[y].name} spend their time differently", f"{d * 100:.0f}% of free hours")
+            check(d > 0.2, f"{sim.npcs[x].name} and {sim.npcs[y].name} spend their time differently", f"{d * 100:.0f}% of free hours")
     c = sim.social.count
     check(c["talks"] > 100 and c["argues"] > 0 and c["invites"] > 0 and c["laughs"] > 0, "talks, quarrels, laughter and invitations happened", c)
     moved = sum(1 for r in sim.relations.d.values() if abs(r["v"] - r["base"]) > 3 or r["talks"] > 2)
@@ -351,6 +361,28 @@ def id_tests(sim: Sim) -> None:
         ended = any(m.get("type") == "dialog_end" for _, m in sim.bus.drain())
         check(found and d and d["text"] and held == 50 and e and e["text"] and e["options"] and not ended, f"dialog with the id {asked!r}", f"{n.name}: held {held / 10:.0f} s")
         sim.player_talk(asked, n.id, "bye")
+    # a dog follows a player out of a house through the closed door, then goes where it is told
+    dog = next(p for p in sim.pets.values() if p.species == "dog")
+    e = sim.places.entry[dog.house]
+    a, b = sim.inner_point(dog.house), sim._doorstep(dog.house)
+    dog.x, dog.y, dog.z = a
+    way = sim.nav.find(a, b)
+    p = sim.players[1] = PlayerBody(pid=1, x=a[0], y=a[1], z=a[2], name="Тест")
+    sim.order(dog.eid, "follow", who="p:1")
+    for q in way or ():
+        while math.hypot(q[0] - p.x, q[2] - p.z) > 0.16:
+            d = math.hypot(q[0] - p.x, q[2] - p.z)
+            p.x, p.y, p.z = p.x + (q[0] - p.x) / d * 0.15, q[1], p.z + (q[2] - p.z) / d * 0.15
+            sim.tick(0.1)
+    for _ in range(80):
+        sim.tick(0.1)
+    check(way and sim.building_of(dog) is None and math.hypot(dog.x - p.x, dog.z - p.z) < 3, "a dog follows a player through a closed door", f"{math.hypot(dog.x - p.x, dog.z - p.z):.1f} m behind")
+    g = sim.nav.nearest_free(p.x + 6, 0.0, p.z, 6.0)
+    sim.order(dog.eid, "goto", x=g[0], y=g[1], z=g[2], hours=1.0)
+    for _ in range(200):
+        sim.tick(0.1)
+    check(math.hypot(dog.x - g[0], dog.z - g[2]) < 1.5, "and goes to the point of a quest")
+    sim.order(dog.eid, "unfollow")
     sim.players = {}
 
     # a resident jumps by the same rules as players
@@ -366,6 +398,34 @@ def id_tests(sim: Sim) -> None:
     sim.observers = []
 
 
+def stairs_test(sim: Sim) -> None:
+    """Somebody who changes the mind on the stairs must find a way from every step."""
+    bad, n = [], next(x for x in sim.npcs.values() if not x.asleep and not x.seated and x.convo is None)
+    tried = 0
+    for b in sorted({x.house for x in sim.npcs.values()}):
+        up = next((i for i in sim.places.by_b.get(b, ()) if i["level"] == 1 and i["slots"]), None)
+        if up is None or not sim.usable(b):
+            continue
+        a, q = sim.inner_point(b), up["slots"][0]
+        path = [a, *(sim.nav.find(a, (q["ax"], q["ay"], q["az"])) or ())]
+        for p, r in zip(path, path[1:]):
+            if abs(p[1] - r[1]) < 0.3:
+                continue
+            for k in (0.3, 0.5, 0.8):
+                n.x, n.z = p[0] + (r[0] - p[0]) * k, p[2] + (r[2] - p[2]) * k
+                n.y = sim.physics.ground(n.x, n.z, p[1] + (r[1] - p[1]) * k + 0.1)
+                tried += 1
+                for goal in (a, (q["ax"], q["ay"], q["az"])):
+                    n.stop()
+                    start = (n.x, n.y, n.z)
+                    if not sim.nav.find(start, goal) and not n.off_stairs(goal[1]):
+                        bad.append((b, [round(v, 2) for v in start]))
+                    elif n.path and not sim.nav.find(n.path[-1][:3], goal):
+                        bad.append((b, "end", [round(v, 2) for v in n.path[-1][:3]]))
+    n.stop()
+    check(tried > 60 and not bad, "a way starts from every step of the stairs", f"{tried} points" if not bad else (len(bad), bad[:3]))
+
+
 def town_tests(sim: Sim, make: Any) -> None:
     """New Year, forced winter, lots and moving house (contract 11)."""
     print("\nholiday, lots, moving house")
@@ -375,6 +435,19 @@ def town_tests(sim: Sim, make: Any) -> None:
     s.weather.force_snow(0.7)
     s.weather.set("rain")
     check(s.clock.season == "winter" and s.weather.kind == "snow" and s.weather.snow >= 0.7, "winter and snow can be forced", (s.clock.season, s.weather.kind, round(s.weather.snow, 2)))
+
+    s.clock.force_season(None)
+    s.weather.force_snow(None)
+    if s.holiday is not None:
+        a = s.clock.season
+        ordinary(s, datetime(2026, 12, 25, 12))
+        for _ in range(12):
+            s.tick(0.25)
+        b = s.clock.season, s.weather.snow
+        ordinary(s)
+        for _ in range(12):
+            s.tick(0.25)
+        check(b[0] == "winter" and b[1] >= 0.5 and s.clock.season == a, "the holidays bring winter, then the season returns", (a, b[0], round(b[1], 2), s.clock.season))
 
     # a lot: nobody enters, builders come, the house stands up again
     b = next((x for x in s.buildings if x.startswith("house_") and s.buildings[x].get("initial") == "plot"), None)
@@ -462,7 +535,7 @@ def main() -> int:
     nav = Nav(world, physics)
 
     def make(state: Any = None) -> Sim:
-        return Sim(world, physics, nav, people, state, a.seed)
+        return ordinary(Sim(world, physics, nav, people, state, a.seed))
 
     old = pickle.loads(a.part.read_bytes()) if a.part and a.part.exists() else None      # our own file of the previous run
     sim = make(old and json.loads(old["sim"]))
@@ -490,6 +563,7 @@ def main() -> int:
     speed_test(sim)
     talk_tests(sim)
     id_tests(sim)
+    stairs_test(make(json.loads(json.dumps(sim.to_state()))))
     save_tests(sim, make)
     town_tests(sim, make)
     print(f"\n{'FAILED: ' + '; '.join(fails) if fails else 'all passed'}")

@@ -1,0 +1,328 @@
+"""Players' businesses: premises, goods, prices, staff, profit, bankruptcy (CONTRACT §21). Owner: ECON.
+
+Coins of a business lie on the account 'biz:<id>'. Start coins cannot get there. Residents and visitors buy a limited amount of goods per real
+day (`npcSalesPerDay` of the premises price), so an unattended shop is a modest income and not a machine.
+Premises come from economy.json business.units; CITY adds its own with `register({id, kind, name, at})`.
+C->S {type:'biz', cmd:'list'|'open'|'buy'|'rent'|'close'|'stock'|'price'|'deposit'|'withdraw'|'clerk'|'hire'|'fire'|'shop'|'purchase', id, ...}
+S->C {type:'biz', units:[..], mine:[..]} · {type:'biz_shop', id, name, open, items:[..]}
+Emits: business_opened(id, owner) · business_closed(id, owner, why)
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok
+
+T = TABLE["business"]
+WEEK = 7 * DAY
+
+
+class Business:
+    MSG = "biz"
+
+    def __init__(self, eco: Any) -> None:
+        self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
+        self.s = Store(eco, "business", ("biz", "held"))
+        self.units: dict[str, dict] = {u["id"]: u for u in T["units"]}
+        eco.city.sellers["business"] = (self._deal, self._release)
+        self._acc = 0.0
+
+    def register(self, unit: dict) -> None:
+        self.units[unit["id"]] = unit
+
+    @staticmethod
+    def _id(employer: str) -> str:
+        return employer.split(":", 1)[1] if ":" in employer else employer
+
+    def assort(self, uid: str) -> list[str]:
+        rule = T["assort"][self.units[uid]["kind"]]
+        return [i for i, v in self.eco.items.items() if v["price"] > 0 and (v["kind"] in rule["kinds"] or i in rule.get("items", ())) and v["price"] <= rule.get("max", 10 ** 6)]
+
+    def cost(self, uid: str) -> int:
+        return int(T["premises"][self.units[uid]["kind"]])
+
+    def rent(self, uid: str) -> int:
+        return int(self.cost(uid) * T["rentPerWeek"])
+
+    def clerk_wage(self, uid: str) -> int:
+        """Coins a real day; the clerk is called only on days when no hired player works."""
+        return max(20, int(self.cost(uid) * T["clerkShare"]))
+
+    # -- premises --------------------------------------------------------------------
+    def buy(self, who: Any, uid: Any, rent: bool = False, op: Optional[str] = None) -> Result:
+        w = norm(who)
+        if not isinstance(uid, str) or uid not in self.units:
+            return fail("Такого помещения нет")
+
+        def go() -> Result:
+            if self.s.get("biz", uid) or self.s.get("held", uid):
+                return fail("Помещение уже занято")
+            if sum(1 for b in self.s.rows("biz") + self.s.rows("held") if b["owner"] == w) >= T["maxPerPlayer"]:
+                return fail(f"Можно вести не больше {T['maxPerPlayer']} дел")
+            price = self.rent(uid) * T["rentDepositWeeks"] if rent else self.cost(uid)
+            if self.eco.free(w) < price + T["workingCapital"]:
+                return fail(f"Нужно {price} монет и ещё {T['workingCapital']} заработанных на первый товар")
+            self.s.put("held", uid, {"id": uid, "owner": w})
+            return self.eco.city.request(w, "business", price, ("Аренда: " if rent else "Покупка: ") + self.units[uid]["name"], {"unit": uid, "rent": rent})
+        return self.eco.run(op, "business", w, go)
+
+    def _release(self, app: dict) -> None:
+        self.s.drop("held", app["data"]["unit"])
+
+    def _deal(self, app: dict) -> Result:
+        uid, w, now = app["data"]["unit"], app["who"], round(self.eco.now())
+        self._release(app)
+        if self.s.get("biz", uid):
+            return fail("Помещение уже занято")
+        tax = 0 if app["data"]["rent"] else int(app["amount"] * self.eco.city.rate("deals"))
+        self.eco.transfer("reserve", "treasury", app["amount"] if app["data"]["rent"] else tax, "аренда помещений" if app["data"]["rent"] else "налог на сделки")
+        self.eco.transfer("reserve", "world", 0 if app["data"]["rent"] else app["amount"] - tax, "покупка помещения")
+        self.s.put("biz", uid, {"id": uid, "owner": w, "name": self.units[uid]["name"], "rent": app["data"]["rent"], "since": now, "stock": {}, "k": {}, "clerk": False, "staff": {},
+                                "due": round(now + (T["rentDepositWeeks"] * WEEK if app["data"]["rent"] else WEEK)), "day": {"d": int(now // DAY), "rev": 0, "cost": 0, "npc": 0, "out": 0},
+                                "broke": 0, "shift": 0, "last": 0})
+        self.eco.emit("business_opened", id=uid, owner=w)
+        return ok(unit=uid)
+
+    def _mine(self, who: Any, uid: Any) -> Optional[dict]:
+        b = self.s.get("biz", uid) if isinstance(uid, str) else None
+        return b if b and b["owner"] == norm(who) else None
+
+    def close(self, who: Any, uid: Any) -> Result:
+        b = self._mine(who, uid)
+        if not b:
+            return fail("Это не ваше дело")
+        if not b["rent"] and self.eco.now() - b["since"] < 3 * DAY:
+            return fail("Продать помещение можно через 3 дня после покупки")
+        return self._close(b, "закрыто владельцем", 0 if b["rent"] else int(self.cost(uid) * TABLE["property"]["buybackShare"]))
+
+    def _close(self, b: dict, why: str, payout: int) -> Result:
+        def go() -> Result:
+            acc = "biz:" + b["id"]
+            self.eco.transfer(acc, b["owner"], self.eco.balance(acc), "остаток кассы")
+            self.eco.transfer("world", b["owner"], payout, "выкуп помещения городом")
+            self.s.drop("biz", b["id"])
+            self.eco.emit("business_closed", id=b["id"], owner=b["owner"], why=why)
+            self.eco.toast(b["owner"], f"{b['name']}: {why}", "info")
+            return ok(payout=payout, text="Дело закрыто")
+        return self.eco.run(None, "business", b["owner"], go)
+
+    # -- the owner's decisions ----------------------------------------------------------
+    def stock(self, who: Any, uid: Any, item: Any, qty: Any) -> Result:
+        """Order goods at the wholesale price."""
+        b = self._mine(who, uid)
+        if not b or not isinstance(item, str) or item not in self.assort(uid) or not is_int(qty, 1, 100):
+            return fail("Такой товар сюда не заказать")
+        if b["stock"].get(item, 0) + qty > T["shelfPerItem"] or sum(b["stock"].values()) + qty > T["shelfTotal"]:
+            return fail("На складе нет места")
+
+        def go() -> Result:
+            cost = max(qty, round(self.eco.items[item]["price"] * T["wholesale"] * qty))
+            if not self.eco.transfer("biz:" + uid, "world", cost, "закупка товара бизнесом"):
+                return fail(f"В кассе дела нужно {cost} монет")
+            self.s.edit("biz", uid, stock={**b["stock"], item: b["stock"].get(item, 0) + qty}, day={**b["day"], "cost": b["day"]["cost"] + cost})
+            return ok(cost=cost, text=f"Заказано на {cost} монет")
+        return self.eco.run(None, "business", who, go)
+
+    def set_price(self, who: Any, uid: Any, item: Any, k: Any) -> Result:
+        b = self._mine(who, uid)
+        if not b or not isinstance(item, str) or item not in self.assort(uid):
+            return fail("Такого товара здесь нет")
+        if isinstance(k, bool) or not isinstance(k, (int, float)) or not T["priceMin"] <= k <= T["priceMax"]:
+            return fail(f"Цена: от {T['priceMin'] * 100:.0f} до {T['priceMax'] * 100:.0f} % обычной")
+        self.s.edit("biz", uid, k={**b["k"], item: round(float(k), 2)})
+        return ok(text="Цена изменена")
+
+    def money(self, who: Any, uid: Any, amount: Any, put: bool, op: Optional[str] = None) -> Result:
+        b, w = self._mine(who, uid), norm(who)
+        if not b or not is_int(amount, 1):
+            return fail("Неверная сумма")
+        out = b["day"]["out"] if b["day"]["d"] == int(self.eco.now() // DAY) else 0
+        if not put and out + amount > T["withdrawPerDay"]:
+            return fail(f"В день можно забрать не больше {T['withdrawPerDay']} монет")
+
+        def go() -> Result:
+            a, c = (w, "biz:" + uid) if put else ("biz:" + uid, w)
+            if not self.eco.transfer(a, c, amount, "вклад в дело" if put else "прибыль владельца"):
+                return fail("Не хватает заработанных монет" if put else "В кассе столько нет")
+            if not put:
+                self.s.edit("biz", uid, day={**b["day"], "out": out + amount})
+            return ok(text="Готово")
+        return self.eco.run(op, "business", w, go)
+
+    def staff(self, who: Any, uid: Any, cmd: str, d: dict) -> Result:
+        b = self._mine(who, uid)
+        if not b:
+            return fail("Это не ваше дело")
+        if cmd == "clerk":
+            self.s.edit("biz", uid, clerk=d.get("on") is True)
+            return ok(text="Продавец нанят" if d.get("on") is True else "Продавец уволен")
+        w = norm(d.get("who"))
+        if cmd == "fire":
+            self.s.edit("biz", uid, staff={k: v for k, v in b["staff"].items() if k != w})
+            return ok(text="Работник уволен")
+        if not is_player(w) or w == b["owner"] or self.eco._holder(w) is None:
+            return fail("Такого игрока нет")
+        if not is_int(d.get("wage"), T["wageMin"], T["wageMax"]):
+            return fail(f"Зарплата: от {T['wageMin']} до {T['wageMax']} монет в игровой час")
+        if len(b["staff"]) >= T["maxStaff"] and w not in b["staff"]:
+            return fail(f"Не больше {T['maxStaff']} работников")
+        self.s.edit("biz", uid, staff={**b["staff"], w: d["wage"]})
+        self.eco.toast(w, f"Вас берут на работу: {b['name']}, {d['wage']} монет в час", "info")
+        return ok(text="Работник нанят")
+
+    def wage_of(self, employer: str, who: Any) -> int:
+        """Wage per game hour of this player there, 0 = he is not on the staff."""
+        b = self.s.get("biz", self._id(employer))
+        return int(b["staff"].get(norm(who), 0)) if b else 0
+
+    def pay_staff(self, employer: str, w: str, pay: int, hours: float) -> bool:
+        """A hired player brings customers; the wage comes from the till."""
+        uid = self._id(employer)
+        self.eco.transfer("world", "biz:" + uid, hours * T["shiftOutputPerHour"], "выручка дела")
+        if not self.eco.transfer("biz:" + uid, w, pay, "зарплата в деле игрока"):
+            return False
+        b = self.s.get("biz", uid)
+        self.s.edit("biz", uid, shift=round(self.eco.now()), day={**b["day"], "rev": b["day"]["rev"] + int(hours * T["shiftOutputPerHour"]), "cost": b["day"]["cost"] + pay})
+        return True
+
+    # -- customers --------------------------------------------------------------------------
+    def is_open(self, uid: str) -> bool:
+        return self.s.get("biz", uid) is not None and T["open"][0] <= float(self.sim.clock.hour) < T["open"][1]
+
+    def price(self, uid: str, item: str) -> int:
+        b = self.s.get("biz", uid)
+        return max(1, round(self.eco.items[item]["price"] * (b["k"].get(item, 1.0) if b else 1.0)))
+
+    def shop_msg(self, uid: str) -> dict:
+        b = self.s.get("biz", uid)
+        return {"type": "biz_shop", "id": uid, "name": b["name"], "owner": b["owner"], "open": self.is_open(uid), "items": [
+            {"id": i, "name": self.eco.items[i]["name"], "icon": self.eco.items[i].get("icon"), "price": self.price(uid, i), "stock": n} for i, n in b["stock"].items() if n > 0]}
+
+    def purchase(self, who: Any, uid: Any, item: Any, qty: Any, op: Optional[str] = None) -> Result:
+        w = norm(who)
+        b = self.s.get("biz", uid) if isinstance(uid, str) else None
+        if not b or not self.is_open(uid) or not isinstance(item, str) or not is_int(qty, 1, 99) or b["stock"].get(item, 0) < qty:
+            return fail("Этого сейчас нет в продаже")
+        if b["owner"] == w:
+            return fail("Своё дело не может продавать само себе")
+
+        def go() -> Result:
+            cost = self.price(uid, item) * qty
+            if self.eco.free(w) < cost:
+                return fail("Не хватает заработанных монет: стартовые можно тратить в городских магазинах")
+            self._sell(uid, w, item, qty, cost)
+            self.eco.give(w, item, qty)
+            return ok(item=item, qty=qty, price=cost, text=f"Куплено за {cost} монет")
+        if self.eco.city.needs_approval(self.eco.items[item], self.price(uid, item) * qty):
+            return fail("Такую дорогую покупку подтверждает губернатор: купите её в городском магазине")
+        return self.eco.run(op, "purchase", w, go)
+
+    def _sell(self, uid: str, payer: str, item: str, qty: int, cost: int) -> None:
+        b = self.s.get("biz", uid)
+        self.eco.transfer(payer, "biz:" + uid, cost, "покупка в деле игрока")
+        self.eco.transfer("biz:" + uid, "treasury", cost * self.eco.city.rate("sales"), "налог с продаж")
+        npc = cost if payer == "world" else 0
+        self.s.edit("biz", uid, stock={k: v for k, v in {**b["stock"], item: b["stock"][item] - qty}.items() if v > 0},
+                    day={**b["day"], "rev": b["day"]["rev"] + cost, "npc": b["day"]["npc"] + npc})
+
+    def tick(self, dh: float) -> None:
+        self._acc += dh
+        if self._acc < 1.0:
+            return
+        hours, self._acc = self._acc, 0.0
+        now = self.eco.now()
+        for b in self.s.rows("biz"):
+            self._books(b, now)
+            if self.s.get("biz", b["id"]):
+                self._customers(self.s.get("biz", b["id"]), min(hours, 3.0), now)
+
+    def _customers(self, b: dict, hours: float, now: float) -> None:
+        """Residents and visitors: units worth `pool` base coins a real day, fewer at high prices."""
+        uid = b["id"]
+        if not self.is_open(uid) or not b["stock"] or not (b["clerk"] or now - b["shift"] < DAY):
+            return
+        pool = self.cost(uid) * T["npcSalesPerDay"]
+        perhour = pool / ((T["open"][1] - T["open"][0]) * DAY / 24 / TABLE["time"]["gameHourSeconds"] / 1.0) * self.eco.city.demand()
+        want = b.get("want", 0.0) + perhour * hours
+        while want > 0 and b["stock"]:
+            item = self.eco.rng.choice(sorted(b["stock"]))
+            base, k = self.eco.items[item]["price"], b["k"].get(item, 1.0)
+            if base > want:
+                break
+            want -= base
+            if self.eco.rng.random() < max(0.05, 1.6 - 0.6 * k) / 1.24:
+                price = self.price(uid, item)
+                if self.eco.run(None, "purchase", uid, lambda: self._sell(uid, "world", item, 1, price) or ok()):
+                    b = self.s.get("biz", uid)
+        self.s.t["biz"][uid] = {**self.s.get("biz", uid), "want": round(min(want, pool), 2)}
+
+    def _books(self, b: dict, now: float) -> None:
+        """Real days: profit tax and the clerk; real weeks: rent or property tax. Three days without money = back to the city."""
+        uid, acc, d = b["id"], "biz:" + b["id"], int(now // DAY)
+        if b["day"]["d"] != d:
+            wage = self.clerk_wage(uid)
+            tax = max(0, int((b["day"]["rev"] - b["day"]["cost"]) * self.eco.city.rate("business")))
+
+            def day() -> Result:
+                ok1 = self.eco.transfer(acc, "treasury", min(tax, self.eco.balance(acc)), "налог на прибыль")
+                needed = b["clerk"] and now - b["shift"] > DAY * 1.25
+                clerk = b["clerk"] and (not needed or self.eco.transfer(acc, "world", wage, "зарплата продавца"))
+                self.s.edit("biz", uid, clerk=bool(clerk), last=b["day"]["rev"] - b["day"]["cost"] - tax, day={"d": d, "rev": 0, "cost": wage if needed and clerk else 0, "npc": 0, "out": 0})
+                return ok(paid=ok1)
+            self.eco.run(f"bizday:{uid}:{b['since']}:{d}", "business", b["owner"], day)
+            b = self.s.get("biz", uid)
+        if now >= b["due"]:
+            bill = self.rent(uid) if b["rent"] else int(self.cost(uid) * self.eco.city.rate("property"))
+
+            def week() -> Result:
+                if not self.eco.transfer(acc, "treasury", bill, "аренда помещений" if b["rent"] else "налог на имущество"):
+                    return fail("")
+                self.s.edit("biz", uid, due=round(b["due"] + WEEK), broke=0)
+                return ok()
+            if not self.eco.run(None, "business", b["owner"], week):
+                if not b["broke"]:
+                    self.s.edit("biz", uid, broke=round(now))
+                    self.eco.toast(b["owner"], f"{b['name']}: в кассе нет {bill} монет на счета. Пополните её за {T['bankruptAfterDays']} дня", "warn")
+                elif now - b["broke"] > T["bankruptAfterDays"] * DAY:
+                    self._close(b, "вернулось городу за долги", 0 if b["rent"] else int(self.cost(uid) * 0.5))
+
+    # -- messages --------------------------------------------------------------------------------
+    def list_msg(self, pid: Any) -> dict:
+        w = norm(pid)
+        units = [{**{k: u.get(k) for k in ("id", "kind", "name", "at")}, "price": self.cost(i), "rentPerWeek": self.rent(i), "clerkPerDay": self.clerk_wage(i),
+                  "owner": (self.s.get("biz", i) or {}).get("owner"), "held": bool(self.s.get("held", i))} for i, u in self.units.items()]
+        mine = [{**{k: v for k, v in b.items() if k != "want"}, "balance": self.eco.balance("biz:" + b["id"]), "assort": self.assort(b["id"])} for b in self.s.rows("biz") if b["owner"] == w]
+        return {"type": "biz", "units": units, "mine": mine, "limits": {k: T[k] for k in ("priceMin", "priceMax", "wageMin", "wageMax", "maxStaff", "wholesale")}}
+
+    def handle(self, pid: Any, d: dict) -> None:
+        cmd, uid, raw = d.get("cmd"), d.get("id"), d.get("op")
+        op = f"biz:{norm(pid)}:{raw[:40]}" if isinstance(raw, str) and raw else None
+        if cmd == "list":
+            return self.eco.tell(pid, self.list_msg(pid))
+        if cmd == "shop":
+            if isinstance(uid, str) and self.s.get("biz", uid):
+                self.eco.tell(pid, self.shop_msg(uid))
+            return
+        if cmd in ("buy", "rent"):
+            r = self.buy(pid, uid, cmd == "rent", op)
+        elif cmd == "close":
+            r = self.close(pid, uid)
+        elif cmd == "stock":
+            r = self.stock(pid, uid, d.get("item"), d.get("qty"))
+        elif cmd == "price":
+            r = self.set_price(pid, uid, d.get("item"), d.get("k"))
+        elif cmd in ("deposit", "withdraw"):
+            r = self.money(pid, uid, d.get("amount"), cmd == "deposit", op)
+        elif cmd in ("clerk", "hire", "fire"):
+            r = self.staff(pid, uid, cmd, d)
+        elif cmd == "purchase":
+            r = self.purchase(pid, uid, d.get("item"), d.get("qty"), op)
+            if r:
+                self.eco.tell(pid, self.shop_msg(uid))
+        else:
+            r = fail("Неизвестная команда")
+        if r.get("dup"):
+            return
+        self.eco.toast(pid, r.get("text") or r.get("error") or "Готово", "good" if r else "warn")
+        if cmd != "purchase":
+            self.eco.tell(pid, self.list_msg(pid))

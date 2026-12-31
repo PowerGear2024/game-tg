@@ -48,48 +48,50 @@ export class Fields {
     this.w = Math.ceil((x1 - x0) / this.step) + 1; this.h = Math.ceil((z1 - z0) / this.step) + 1;
     this.sx = this.w * this.step; this.sz = this.h * this.step;
     const n = this.w * this.h;
-    this._tmp = new Float32Array(n).fill(Infinity); this._touched = new Int32Array(n); this._nt = 0;
-    const F = (v) => new Float32Array(n).fill(v);
-    this.asphalt = F(RANGE); this.wide = F(RANGE); this.cobble = F(RANGE); this.street = F(RANGE); this.slab = F(RANGE); this.gravel = F(RANGE); this.dirt = F(RANGE);
-    this.shore = F(SHORE_RANGE); this.edge = F(-6); this.build = F(RANGE);
+    this._n = n; this._shoreLines = null;
+  }
+
+  /** Generator: every `yield` is a point where the browser may take over. */
+  *steps() {
+    const { world, _n: n } = this;
+    this._tmp = new Float32Array(n).fill(Infinity); this._touched = new Int32Array(n); this._nt = 0; yield;
+    for (const [k, v] of [['asphalt', RANGE], ['wide', RANGE], ['cobble', RANGE], ['street', RANGE], ['slab', RANGE], ['gravel', RANGE], ['dirt', RANGE], ['shore', SHORE_RANGE], ['edge', -6], ['build', RANGE]]) { this[k] = new Float32Array(n).fill(v); yield; }
 
     // island outline (positive inside)
-    this.poly(world.edge, 6); this.flush(this.edge, 0, -1);
+    yield* this.poly(world.edge, 6); yield; yield* this.flush(this.edge, 0, -1); yield;
     // water; polygon caps that sit on a waterfall mouth must not become a bank
-    for (const b of world.water?.bodies || []) { this.poly(b.poly, SHORE_RANGE); this.flush(this.shore, 0); }
+    for (const b of world.water?.bodies || []) { yield* this.poly(b.poly, SHORE_RANGE); yield; yield* this.flush(this.shore, 0); yield; }
     this.falls = (world.water?.falls || []).map((f) => ({ ...f }));
     for (const f of this.falls) {
       const hw = f.width / 2, q = [[-hw, -5], [hw, -5], [hw, 8], [-hw, 8]].map(([a, b]) => toWorld(f, a, b));
-      this.poly(q, SHORE_RANGE); this.flush(this.shore, 1.5);
+      yield* this.poly(q, SHORE_RANGE); yield* this.flush(this.shore, 1.5); yield;
     }
     this.roads = (world.roads || []).map((r) => ({ ...r, pts: roundCorners(r.points, r.closed, r.kind === 'road' ? 3 : 1.4, 3) }));
     for (const r of this.roads) {
       const hw = r.width / 2, k = r.surface === 'asphalt' ? 3 : 1.2;
       const g = { asphalt: this.asphalt, cobble: this.cobble, slab: this.slab, gravel: this.gravel, dirt: this.dirt }[r.surface] || this.slab;
-      this.path(r.pts, hw, RANGE); this.flush(g, k);
-      if (r.surface === 'asphalt') { this.path(r.pts, hw + (r.sidewalk || 0), RANGE); this.flush(this.wide, k); }
-      else if (r.kind !== 'path' && r.width >= 4.5) { this.path(r.pts, hw, RANGE); this.flush(this.street, 0); }   // wide side streets interrupt the raised walk
+      yield* this.path(r.pts, hw, RANGE); yield* this.flush(g, k); yield;
+      if (r.surface === 'asphalt') { yield* this.path(r.pts, hw + (r.sidewalk || 0), RANGE); yield* this.flush(this.wide, k); }
+      else if (r.kind !== 'path' && r.width >= 4.5) { yield* this.path(r.pts, hw, RANGE); yield* this.flush(this.street, 0); }   // wide side streets interrupt the raised walk
+      yield;
     }
-    for (const z of world.zones || []) if (z.type === 'parking') { this.poly(z.poly, RANGE); this.flush(this.asphalt, 3); this.poly(z.poly, RANGE); this.flush(this.wide, 3); }
+    for (const z of world.zones || []) if (z.type === 'parking') { yield* this.poly(z.poly, RANGE); yield* this.flush(this.asphalt, 3); yield* this.poly(z.poly, RANGE); yield* this.flush(this.wide, 3); yield; }
     // `circles`: discs paved with the concentric pattern; a polygonal plaza gets the largest disc that fits around its centre
-    this.circles = [];
+    this.circles = plazaDiscs(world);
     for (const p of world.plazas || []) {
-      const round = p.shape === 'circle' || !p.poly, put = () => (round ? this.disc(p.x, p.z, p.r, RANGE) : this.poly(p.poly, RANGE));
-      const g = { asphalt: this.asphalt, slab: this.slab, gravel: this.gravel, dirt: this.dirt }[p.surface] || this.cobble;
-      put(); this.flush(g, p.surface === 'asphalt' ? 3 : 1);
-      if (p.surface === 'asphalt') { this.disc(p.x, p.z, p.r + 1.4, RANGE); this.flush(this.wide, 3); continue; }
-      put(); this.flush(this.street, 0);
-      if (g !== this.cobble) continue;
-      const r = round ? p.r : Math.min(15.4, inradius(p.poly, p.x, p.z) - 0.7); if (r > 2.5) this.circles.push({ x: p.x, z: p.z, r });
+      const round = p.shape === 'circle' || !p.poly, self = this, put = function* () { if (round) self.disc(p.x, p.z, p.r, RANGE); else yield* self.poly(p.poly, RANGE); };
+      const g = { asphalt: this.asphalt, slab: this.slab, gravel: this.gravel, dirt: this.dirt }[p.surface] || this.cobble; yield;
+      yield* put(); yield* this.flush(g, p.surface === 'asphalt' ? 3 : 1);
+      if (p.surface === 'asphalt') { this.disc(p.x, p.z, p.r + 1.4, RANGE); yield* this.flush(this.wide, 3); continue; }
+      yield* put(); yield* this.flush(this.street, 0);
     }
-    this.circles.sort((a, b) => b.r - a.r);
     for (const b of world.buildings || []) {
       const q = [[-b.w / 2, -b.d / 2], [b.w / 2, -b.d / 2], [b.w / 2, b.d / 2], [-b.w / 2, b.d / 2]].map(([a, c]) => toWorld(b, a, c));
-      this.poly(q, RANGE); this.flush(this.build, 0);
+      yield* this.poly(q, RANGE); yield* this.flush(this.build, 0); yield;
     }
     this._tmp = this._touched = null;
-    this._bankWeights();
-    this._zones();
+    yield* this._bankWeights();
+    yield* this._zones();
   }
 
   _seg(ax, az, bx, bz, hw, range) {
@@ -110,14 +112,15 @@ export class Fields {
       }
     }
   }
-  path(pts, hw, range) { for (let i = 1; i < pts.length; i++) this._seg(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], hw, range); }
+  *path(pts, hw, range) { for (let i = 1; i < pts.length; i++) { if (i % 3 === 0) yield; this._seg(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], hw, range); } }
   disc(x, z, r, range) { this._seg(x, z, x, z, r, range); }
-  poly(p, range) {
+  *poly(p, range) {
     const n = p.length, s = this.step, t = this._tmp;
-    for (let i = 0; i < n; i++) this._seg(p[i][0], p[i][1], p[(i + 1) % n][0], p[(i + 1) % n][1], 0, range);
+    for (let i = 0; i < n; i++) { if (i % 2 === 1) yield; this._seg(p[i][0], p[i][1], p[(i + 1) % n][0], p[(i + 1) % n][1], 0, range); }
     let z0 = 1e9, z1 = -1e9; for (const q of p) { z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
     const xs = [];
     for (let j = Math.max(0, Math.ceil((z0 - this.z0) / s)); j <= Math.min(this.h - 1, Math.floor((z1 - this.z0) / s)); j++) {
+      if (j % 12 === 0) yield;
       const z = this.z0 + j * s; xs.length = 0;
       for (let i = 0; i < n; i++) { const a = p[i], b = p[(i + 1) % n]; if ((a[1] > z) !== (b[1] > z)) xs.push(a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); }
       xs.sort((a, b) => a - b);
@@ -128,9 +131,10 @@ export class Fields {
     }
   }
   /** Union the scratch shape into g; k = fillet radius of the union; sign -1 stores an inside-positive field. */
-  flush(g, k, sign = 1) {
+  *flush(g, k, sign = 1) {
     const t = this._tmp, l = this._touched;
     for (let q = 0; q < this._nt; q++) {
+      if ((q & 16383) === 16383) yield;
       const i = l[q], d = t[i]; t[i] = Infinity;
       if (sign < 0) { if (-d > g[i]) g[i] = -d; continue; }
       const a = g[i];
@@ -148,23 +152,23 @@ export class Fields {
   paved(x, z) { return Math.min(this.at(this.cobble, x, z), this.at(this.slab, x, z), this.at(this.wide, x, z), this.at(this.gravel, x, z)); }
 
   /** Coarse 2 m grid: how "built" the bank is (1 = stone wall, 0 = natural shore) and beach weight. */
-  _bankWeights() {
+  *_bankWeights() {
     const c = 2, w = Math.ceil(this.sx / c) + 1, h = Math.ceil(this.sz / c) + 1;
     let g = new Float32Array(w * h), beach = new Float32Array(w * h);
     const riverW = (this.world.water?.bodies || []).filter((b) => b.kind !== 'lake').map((b) => b.poly), beaches = (this.world.zones || []).filter((z) => z.type === 'beach').map((z) => z.poly);
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    for (let j = 0; j < h; j++) { if (j % 8 === 0) yield; for (let i = 0; i < w; i++) {
       const x = this.x0 + i * c, z = this.z0 + j * c, k = j * w + i;
       if (this.paved(x, z) < 1.8) g[k] = 1;
       if (g[k] < 1 && riverW.some((p) => inPoly(p, x, z))) g[k] = 0.75;
       if (beaches.some((p) => inPoly(p, x, z))) beach[k] = 1;
-    }
+    } }
     for (const b of this.world.bridges || []) for (const s of [-1, 1]) {
       const [x, z] = toWorld(b, 0, s * b.length / 2), i = Math.round((x - this.x0) / c), j = Math.round((z - this.z0) / c);
       for (let a = -1; a <= 1; a++) for (let q = -1; q <= 1; q++) if (g[(j + q) * w + i + a] !== undefined) g[(j + q) * w + i + a] = 1;
     }
     const spread = (src, n, f) => { let a = src; for (let it = 0; it < n; it++) { const o = new Float32Array(a.length); for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; o[k] = Math.max(a[k], f * Math.max(a[k - 1], a[k + 1], a[k - w], a[k + w])); } a = o; } return a; };
     this.cw = w; this.ch = h; this.cs = c;
-    this.beach = spread(beach, 4, 0.92); this.built = spread(g, 3, 0.88);
+    this.beach = spread(beach, 4, 0.92); yield; this.built = spread(g, 3, 0.88); yield;
     for (let k = 0; k < g.length; k++) this.built[k] *= 1 - smooth(0.3, 0.7, this.beach[k]);
   }
   coarse(g, x, z) {
@@ -173,7 +177,7 @@ export class Fields {
   }
 
   /** Soft zone weights: sand, forest, meadow(farm), tilled soil. ~0.6 m grid, blurred. */
-  _zones() {
+  *_zones() {
     const s = Math.max(0.6, Math.max(this.sx, this.sz) / 510), w = Math.ceil(this.sx / s), h = Math.ceil(this.sz / s), d = new Uint8Array(w * h * 4);
     const fill = (poly, ch, v = 255) => {
       let z0 = 1e9, z1 = -1e9; for (const q of poly) { z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); }
@@ -185,15 +189,19 @@ export class Fields {
       }
     };
     const CH = { beach: 0, forest: 1, farm: 2, site: 3 };
-    for (const z of this.world.zones || []) if (CH[z.type] !== undefined) fill(z.poly, CH[z.type], z.type === 'site' ? 110 : 255);
+    for (const z of this.world.zones || []) if (CH[z.type] !== undefined) { fill(z.poly, CH[z.type], z.type === 'site' ? 110 : 255); yield; }
     let out = d;
     for (let it = 0; it < 4; it++) {        // separable 1-2-1 blur → soft, noise-warped transitions in the shader
       const src = out, dst = new Uint8Array(src.length), hor = it % 2 === 0, o = hor ? 4 : w * 4;
-      for (let k = 0; k < src.length; k++) dst[k] = ((src[k - 2 * o] ?? src[k]) + 2 * (src[k - o] ?? src[k]) + 2 * src[k] + 2 * (src[k + o] ?? src[k]) + (src[k + 2 * o] ?? src[k])) >> 3;
+      const n = src.length, step = w * 4 * 40, m = 2 * o;
+      for (let a = 0; a < n; a += step) {
+        for (let k = a, e = Math.min(n, a + step); k < e; k++) { const v = src[k]; dst[k] = ((k >= m ? src[k - m] : v) + 2 * (k >= o ? src[k - o] : v) + 2 * v + 2 * (k + o < n ? src[k + o] : v) + (k + m < n ? src[k + m] : v)) >> 3; }
+        yield;
+      }
       out = dst;
     }
     // the beach runs right down into the water even where its zone stops short
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const x = this.x0 + (i + 0.5) * s, z = this.z0 + (j + 0.5) * s, b = this.coarse(this.beach, x, z); if (b > 0.3 && this.at(this.shore, x, z) < 3) { const k = (j * w + i) * 4; out[k] = Math.max(out[k], 255 * smooth(0.3, 0.7, b) * smooth(3, 1.2, this.at(this.shore, x, z))); } }
+    for (let j = 0; j < h; j++) { if (j % 24 === 0) yield; for (let i = 0; i < w; i++) { const x = this.x0 + (i + 0.5) * s, z = this.z0 + (j + 0.5) * s, b = this.coarse(this.beach, x, z); if (b > 0.3 && this.at(this.shore, x, z) < 3) { const k = (j * w + i) * 4; out[k] = Math.max(out[k], 255 * smooth(0.3, 0.7, b) * smooth(3, 1.2, this.at(this.shore, x, z))); } } }
     // crops stay crisp
     d.fill(0);
     for (const f of this.world.forbid || []) if (f.kind === 'crop') {
@@ -231,15 +239,16 @@ export class Fields {
   }
 
   /** Iso-contours f(x,z)=0 as polylines [{pts:[[x,z]..],closed}], f<0 on the left… orientation is not guaranteed. */
-  contours(f, cell = 1) {
+  *contours(f, cell = 1) {
     const nx = Math.ceil(this.sx / cell), nz = Math.ceil(this.sz / cell), v = new Float32Array((nx + 1) * (nz + 1)), W = nx + 1;
-    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) v[j * W + i] = f(this.x0 + i * cell, this.z0 + j * cell) || 1e-5;
+    for (let j = 0; j <= nz; j++) { if (j % 16 === 0) yield; for (let i = 0; i <= nx; i++) v[j * W + i] = f(this.x0 + i * cell, this.z0 + j * cell) || 1e-5; }
     const pt = new Map(), link = new Map();
     const P = (i, j, dir) => {              // edge id: 2*k horizontal, 2*k+1 vertical
       const k = j * W + i, id = 2 * k + dir; if (!pt.has(id)) { const a = v[k], b = v[dir ? k + W : k + 1], t = a / (a - b); pt.set(id, [this.x0 + (i + (dir ? 0 : t)) * cell, this.z0 + (j + (dir ? t : 0)) * cell]); } return id;
     };
     const add = (a, b) => { (link.get(a) || link.set(a, []).get(a)).push(b); (link.get(b) || link.set(b, []).get(b)).push(a); };
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      if (i === 0 && j % 64 === 0) yield;
       const k = j * W + i, c = (v[k] < 0 ? 1 : 0) | (v[k + 1] < 0 ? 2 : 0) | (v[k + W + 1] < 0 ? 4 : 0) | (v[k + W] < 0 ? 8 : 0);
       if (!c || c === 15) continue;
       const T = () => P(i, j, 0), R = () => P(i + 1, j, 1), B = () => P(i, j + 1, 0), L = () => P(i, j, 1);
@@ -259,10 +268,18 @@ export class Fields {
     for (const [id] of link) if (!seen.has(id)) walk(id, true);
     return out;
   }
+  /** Shorelines at 1 m, computed once. */
+  *shoreLines() { return (this._shoreLines ||= yield* this.contours((x, z) => this.at(this.shore, x, z), 1)); }
   /** Drop the big grids once meshes and textures are baked (height() keeps working). */
   release() { this.asphalt = this.wide = this.cobble = this.street = this.slab = this.gravel = this.dirt = this.build = null; }
 }
 
+/** Discs with the concentric stone pattern, largest first. */
+export function plazaDiscs(world) {
+  const out = [];
+  for (const p of world.plazas || []) if (!['asphalt', 'slab', 'gravel', 'dirt'].includes(p.surface)) { const r = p.shape === 'circle' || !p.poly ? p.r : Math.min(15.4, inradius(p.poly, p.x, p.z) - 0.7); if (r > 2.5) out.push({ x: p.x, z: p.z, r }); }
+  return out.sort((a, b) => b.r - a.r);
+}
 function inradius(p, x, z) {
   let r = 1e9;
   for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length], dx = b[0] - a[0], dz = b[1] - a[1], u = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1e-9), 0, 1); r = Math.min(r, Math.hypot(x - a[0] - dx * u, z - a[1] - dz * u)); }

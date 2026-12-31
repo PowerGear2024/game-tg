@@ -19,35 +19,35 @@
    "note": "мелкое поручение"
   },
   "small": {
-   "money": 40,
+   "money": 45,
    "xp": 22,
    "rep": 2,
    "minutes": [3, 4],
    "note": "короткое дело"
   },
   "medium": {
-   "money": 65,
+   "money": 75,
    "xp": 34,
    "rep": 3,
    "minutes": [5, 7],
    "note": "дело в несколько шагов"
   },
   "large": {
-   "money": 100,
+   "money": 115,
    "xp": 48,
    "rep": 4,
    "minutes": [8, 12],
    "note": "долгое дело или работа с материалами"
   },
   "huge": {
-   "money": 140,
+   "money": 165,
    "xp": 70,
    "rep": 6,
    "minutes": [12, 20],
    "note": "многоэтапное или совместное"
   },
   "story": {
-   "money": 180,
+   "money": 210,
    "xp": 100,
    "rep": 5,
    "minutes": [8, 20],
@@ -157,7 +157,7 @@
    [1500, 0.6],
    [2500, 0.25]
   ],
-  "cityRegionShare": 0.75,
+  "cityRegionShareMax": 0.75,
   "businessOutput": 1.12
  },
  "taxes": {
@@ -169,6 +169,8 @@
  },
  "budget": {
   "start": 6000,
+  "comfort": 11000,
+  "comfortPerPlayer": 20,
   "reserve": 3000,
   "cap": 15000,
   "perPlayerCap": 150,
@@ -177,6 +179,10 @@
   "shopStart": 1500,
   "shopWorkingCapital": 3500,
   "shopLoan": 400,
+  "residentSavings": 1500,
+  "residentSpendShare": 0.3,
+  "residentLocalShare": 0.85,
+  "regionEffortFloor": 0.35,
   "playersPerShelf": 25,
   "governorGrantMaxPerDay": 2000
  },
@@ -195,9 +201,10 @@
  },
  "property": {
   "floorPrice": 5000,
-  "flatPerM2": 80,
+  "starterPool": ["house_31", "house_32", "house_33", "house_34", "house_35", "house_36"],
+  "flatPerM2": 85,
   "housePerM2": 30,
-  "plotPerM2": 10,
+  "plotPerM2": 16,
   "roundTo": 50,
   "conditionShare": 0.3,
   "districts": {
@@ -220,7 +227,38 @@
   "listingDays": 14,
   "suspiciousBelow": 0.6,
   "suspiciousAbove": 2.5,
-  "upkeepPerWeek": {"flat": 25, "house": 45, "plot": 10}
+  "upkeepPerM2Week": {"flat": 0.4, "house": 0.35, "plot": 0.03},
+  "starterUpkeepPerWeek": 25,
+  "townSaleToBudget": 0.3,
+  "starterShare": 0.5,
+  "flatTypes": {
+   "studio": {
+    "name": "Студия",
+    "m2": [26, 34],
+    "rooms": 1
+   },
+   "one": {
+    "name": "Однокомнатная",
+    "m2": [36, 46],
+    "rooms": 2
+   },
+   "two": {
+    "name": "Двухкомнатная",
+    "m2": [50, 64],
+    "rooms": 3
+   },
+   "three": {
+    "name": "Трёхкомнатная",
+    "m2": [68, 90],
+    "rooms": 4
+   },
+   "penthouse": {
+    "name": "Видовая",
+    "m2": [100, 160],
+    "rooms": 5
+   }
+  },
+  "renoBuyback": 0.5
  },
  "permits": {
   "build": {
@@ -250,7 +288,56 @@
    "workshop": 15000,
    "cinema": 26000
   },
-  "rentPerWeek": 0.03,
+  "units": [
+   {"id": "kiosk_1", "kind": "kiosk", "name": "Киоск на площади", "at": "w/kiosk_1"},
+   {"id": "kiosk_2", "kind": "kiosk", "name": "Киоск у озера", "at": "w/kiosk_2"},
+   {"id": "stall_1", "kind": "flowers", "name": "Прилавок цветов и подарков", "at": "w/market_stall_1"}
+  ],
+  "assort": {
+   "kiosk": {
+    "kinds": ["drink"],
+    "items": ["chocolate", "ice_cream", "cookies", "apple", "bun", "umbrella", "postcard", "ball"]
+   },
+   "cafe": {
+    "kinds": ["drink", "food"]
+   },
+   "bakery": {
+    "kinds": [],
+    "items": ["bread", "bun", "croissant", "cookies", "pie_apple", "cake", "milk", "kvass"]
+   },
+   "clothes": {
+    "kinds": ["clothes"],
+    "items": ["umbrella"]
+   },
+   "grocery": {
+    "kinds": ["food", "drink", "ingredient"]
+   },
+   "furniture": {
+    "kinds": ["furniture", "resource", "tool"]
+   },
+   "flowers": {
+    "kinds": ["gift"]
+   },
+   "hairdresser": {
+    "kinds": ["gift"],
+    "max": 40
+   },
+   "workshop": {
+    "kinds": ["tool", "resource"]
+   },
+   "cinema": {
+    "kinds": ["drink"],
+    "items": ["chocolate", "ice_cream", "cookies"]
+   }
+  },
+  "open": [8, 22],
+  "wholesale": 0.62,
+  "shelfPerItem": 60,
+  "shelfTotal": 400,
+  "npcSalesPerDay": 0.08,
+  "clerkShare": 0.006,
+  "shiftOutputPerHour": 64,
+  "rentPerWeek": 0.1,
   "rentDepositWeeks": 2,
   "priceMin": 0.6,
   "priceMax": 1.8,
@@ -260,7 +347,6 @@
   "maxPerPlayer": 2,
   "workingCapital": 1500,
   "bankruptAfterDays": 3,
-  "npcCustomersPerHour": 2.5,
   "withdrawPerDay": 3000
  },
  "services": {
@@ -273,10 +359,13 @@
   },
   "finesPerDayMax": 200,
   "appealHours": 48,
-  "neglectPerDay": 0.12
+  "neglectPerDay": 0.12,
+  "crewLevel": 60,
+  "crewPerDay": 200,
+  "liftPerHour": 1.5
  },
  "social": {"giftItemsPerDay": 10, "transferPerDay": 500, "transferMin": 1, "loan": false},
- "sales": {"wholesale": 0.55, "playerSalesPerDay": 400, "overCapShare": 0.25},
+ "sales": {"wholesale": 0.55, "playerSalesPerDay": 600, "overCapShare": 0.25},
  "prices": {
   "items": {
    "bread": 10,
@@ -394,6 +483,286 @@
   },
   "repairs": {"lamp": 25, "fence": 30, "pipe": 60, "light": 35, "car": 110, "house": 140}
  },
- "bank": {"savingsPerWeek": 0.005, "savingsCap": 10000},
- "limits": {"maxOperation": 1000000, "maxBalance": 10000000, "anomalyPerDay": 4000, "opHistory": 20000}
+ "goods": {
+  "tiers": {
+   "simple": {"name": "Простая", "k": 1.0},
+   "good": {"name": "Хорошая", "k": 2.6},
+   "premium": {"name": "Премиум", "k": 6.5},
+   "master": {"name": "Авторская работа", "k": 15.0}
+  },
+  "resale": 0.4,
+  "cityMargin": 0.3,
+  "maxPieces": 300,
+  "furniture": {
+   "sofa": 180,
+   "sofa_corner": 290,
+   "armchair": 160,
+   "coffee_table": 70,
+   "tv_stand": 85,
+   "tv": 260,
+   "rug": 75,
+   "floor_lamp": 80,
+   "table_lamp": 45,
+   "picture": 65,
+   "plant_big": 70,
+   "plant_small": 35,
+   "bookshelf": 130,
+   "fireplace": 420,
+   "kitchen_base": 110,
+   "kitchen_sink": 130,
+   "kitchen_corner": 120,
+   "kitchen_wall": 80,
+   "stove": 220,
+   "oven_tall": 260,
+   "hood": 90,
+   "fridge": 300,
+   "kitchen_island": 240,
+   "dining_table": 150,
+   "round_table": 110,
+   "chair": 55,
+   "stool": 30,
+   "bar_stool": 45,
+   "pendant": 60,
+   "chandelier": 170,
+   "ceiling_lamp": 50,
+   "wardrobe": 210,
+   "coat_rack": 45,
+   "shoe_rack": 40,
+   "mirror": 70,
+   "umbrella_stand": 25,
+   "console": 85,
+   "bed_double": 280,
+   "bed_single": 170,
+   "bunk_bed": 260,
+   "crib": 140,
+   "nightstand": 55,
+   "dresser": 130,
+   "vanity": 160,
+   "desk": 130,
+   "computer": 320,
+   "office_chair": 95,
+   "toy_chest": 70,
+   "toys": 40,
+   "easel": 80,
+   "guitar_stand": 120,
+   "piano": 900,
+   "toilet": 120,
+   "bath_sink": 110,
+   "bathtub": 260,
+   "shower": 240,
+   "washing_machine": 280,
+   "towel_rail": 35,
+   "laundry_basket": 25,
+   "curtains": 60,
+   "clock_wall": 40,
+   "clock_grandfather": 240,
+   "chest": 90,
+   "aquarium": 320,
+   "bird_cage": 90,
+   "pet_bed": 45,
+   "pet_bowl": 15,
+   "chess_table": 140,
+   "sewing_table": 130,
+   "telescope": 380,
+   "weights": 120,
+   "treadmill": 420,
+   "wine_rack": 110,
+   "globe": 85,
+   "reading_table": 120,
+   "statue_small": 260,
+   "workbench": 180
+  },
+  "renovation": {
+   "walls": {"name": "Стены: обои и краска", "price": 2.6},
+   "floors": {"name": "Полы", "price": 5.0},
+   "ceilings": {"name": "Потолки", "price": 2.0},
+   "tiles": {"name": "Плитка в кухне и ванной", "price": 3.2},
+   "lights": {"name": "Проводка и свет", "price": 2.2},
+   "doors": {"name": "Двери и окна", "price": 4.2},
+   "heating": {"name": "Отопление", "price": 3.0},
+   "facade": {"name": "Фасад", "price": 4.5, "only": "house"},
+   "roof": {"name": "Крыша", "price": 5.5, "only": "house"}
+  },
+  "garden": {
+   "garden_bed": {"name": "Грядка", "price": 120, "prop": "garden_bed", "max": 8},
+   "flower_pot": {"name": "Вазон с цветами", "price": 45, "prop": "flower_pot", "max": 12},
+   "birdhouse": {"name": "Скворечник", "price": 60, "prop": "birdhouse", "max": 4},
+   "birdbath": {"name": "Поилка для птиц", "price": 180, "prop": "birdbath", "max": 2},
+   "gnome": {"name": "Садовый гном", "price": 80, "prop": "gnome", "max": 6},
+   "garden_table": {"name": "Садовый стол", "price": 260, "prop": "garden_table", "max": 2},
+   "garden_chair": {"name": "Садовый стул", "price": 75, "prop": "garden_chair", "max": 8},
+   "bbq": {"name": "Мангал", "price": 480, "prop": "bbq", "max": 1},
+   "swing_bench": {"name": "Садовые качели", "price": 850, "prop": "swing_bench", "max": 2},
+   "trampoline": {"name": "Батут", "price": 1100, "prop": "trampoline", "max": 1},
+   "beehive": {"name": "Улей", "price": 1300, "prop": "beehive", "max": 3},
+   "pergola": {"name": "Пергола", "price": 2400, "prop": "pergola_out", "max": 1},
+   "greenhouse": {"name": "Теплица", "price": 2900, "prop": "greenhouse", "max": 1},
+   "fountain": {"name": "Садовый фонтан", "price": 4200, "prop": "fountain_small", "max": 1},
+   "gazebo": {"name": "Беседка", "price": 5200, "prop": "gazebo", "max": 1}
+  },
+  "vehicles": {
+   "scooter": {"name": "Самокат", "price": 700, "max": 1, "speed": 1.5},
+   "bicycle": {"name": "Городской велосипед", "price": 1600, "prop": "bicycle", "max": 1, "speed": 2.0},
+   "bicycle_sport": {"name": "Спортивный велосипед", "price": 4200, "prop": "bicycle", "max": 1, "speed": 2.4},
+   "bicycle_retro": {"name": "Ретровелосипед с корзиной", "price": 6500, "prop": "bicycle", "max": 1, "speed": 2.1},
+   "boat": {"name": "Своя лодка", "price": 8500, "prop": "boat", "max": 1}
+  },
+  "pets": {
+   "cat": {"name": "Кот из приюта", "price": 150, "max": 2},
+   "dog": {"name": "Пёс из приюта", "price": 150, "max": 2},
+   "rabbit": {"name": "Кролик", "price": 280, "max": 2},
+   "parrot": {"name": "Попугай", "price": 650, "max": 1},
+   "cat_breed": {"name": "Породистая кошка", "price": 1800, "max": 1},
+   "dog_breed": {"name": "Породистая собака", "price": 2400, "max": 1},
+   "pet_house": {"name": "Домик для питомца", "price": 220, "prop": "doghouse", "max": 2},
+   "pet_outfit": {"name": "Наряд для питомца", "price": 130, "max": 6},
+   "pet_school": {"name": "Курс дрессировки", "price": 600, "max": 3}
+  },
+  "events": {
+   "picnic": {"name": "Пикник для друзей", "price": 180, "repeat": 20},
+   "dinner": {"name": "Званый ужин", "price": 420, "repeat": 24},
+   "birthday": {"name": "Большой день рождения", "price": 900, "repeat": 72},
+   "garden_party": {"name": "Праздник двора с музыкой", "price": 1500, "repeat": 72},
+   "photo_day": {"name": "Фотосессия в парке", "price": 350, "repeat": 48},
+   "boat_day": {"name": "Прогулка на катере компанией", "price": 800, "repeat": 48},
+   "fireworks": {"name": "Салют над рекой", "price": 2600, "repeat": 120},
+   "concert": {"name": "Концерт в беседке парка", "price": 3800, "repeat": 168}
+  },
+  "named": {
+   "bench": {"name": "Именная скамейка", "price": 1400, "prop": "bench", "max": 3},
+   "tree": {"name": "Именное дерево", "price": 700, "max": 5},
+   "lamp": {"name": "Именной фонарь", "price": 1900, "prop": "lamp_park", "max": 2},
+   "star": {"name": "Звезда на аллее друзей города", "price": 6000, "max": 1}
+  },
+  "collectionBonus": {"xp": 60, "rep": 5},
+  "collections": [
+   {
+    "id": "sumska_autumn",
+    "name": "Осень на Сумской",
+    "season": "autumn",
+    "pieces": [
+     {"id": "coat", "slot": "top", "name": "Шерстяное пальто", "price": 620},
+     {"id": "trousers", "slot": "bottom", "name": "Брюки со стрелкой", "price": 310},
+     {"id": "boots", "slot": "shoes", "name": "Замшевые ботинки", "price": 380},
+     {"id": "beret", "slot": "hat", "name": "Берет", "price": 140},
+     {"id": "scarf", "slot": "scarf", "name": "Клетчатый шарф", "price": 120},
+     {"id": "bag", "slot": "bag", "name": "Кожаная сумка", "price": 430}
+    ]
+   },
+   {
+    "id": "park_spring",
+    "name": "Весна в парке",
+    "season": "spring",
+    "pieces": [
+     {"id": "trench", "slot": "top", "name": "Светлый тренч", "price": 540},
+     {"id": "dress", "slot": "top", "name": "Платье в цветок", "price": 420},
+     {"id": "jeans", "slot": "bottom", "name": "Светлые джинсы", "price": 240},
+     {"id": "sneakers", "slot": "shoes", "name": "Белые кеды", "price": 260},
+     {"id": "cap", "slot": "hat", "name": "Кепка", "price": 90},
+     {"id": "backpack", "slot": "bag", "name": "Рюкзак", "price": 280}
+    ]
+   },
+   {
+    "id": "river_summer",
+    "name": "Лето у реки",
+    "season": "summer",
+    "pieces": [
+     {"id": "shirt", "slot": "top", "name": "Льняная рубашка", "price": 260},
+     {"id": "shorts", "slot": "bottom", "name": "Льняные шорты", "price": 190},
+     {"id": "sandals", "slot": "shoes", "name": "Сандалии", "price": 180},
+     {"id": "straw_hat", "slot": "hat", "name": "Широкополая шляпа", "price": 150},
+     {"id": "tote", "slot": "bag", "name": "Плетёная сумка", "price": 170},
+     {"id": "sundress", "slot": "top", "name": "Сарафан", "price": 340}
+    ]
+   },
+   {
+    "id": "snow_winter",
+    "name": "Снежный город",
+    "season": "winter",
+    "pieces": [
+     {"id": "parka", "slot": "top", "name": "Тёплая парка", "price": 780},
+     {"id": "sweater", "slot": "top", "name": "Свитер с узором", "price": 360},
+     {"id": "trousers", "slot": "bottom", "name": "Утеплённые брюки", "price": 300},
+     {"id": "boots", "slot": "shoes", "name": "Зимние ботинки", "price": 460},
+     {"id": "hat", "slot": "hat", "name": "Шапка с помпоном", "price": 130},
+     {"id": "mittens", "slot": "scarf", "name": "Шарф и варежки", "price": 150}
+    ]
+   },
+   {
+    "id": "embroidery",
+    "name": "Вышиванка",
+    "season": "any",
+    "pieces": [
+     {"id": "shirt", "slot": "top", "name": "Вышитая рубашка", "price": 690},
+     {"id": "dress", "slot": "top", "name": "Вышитое платье", "price": 880},
+     {"id": "sash", "slot": "scarf", "name": "Тканый пояс", "price": 240},
+     {"id": "skirt", "slot": "bottom", "name": "Юбка с узором", "price": 390},
+     {"id": "shoes", "slot": "shoes", "name": "Кожаные туфли", "price": 420},
+     {"id": "wreath", "slot": "hat", "name": "Венок с лентами", "price": 210}
+    ]
+   },
+   {
+    "id": "opera_night",
+    "name": "Вечер в опере",
+    "season": "any",
+    "pieces": [
+     {"id": "suit", "slot": "top", "name": "Вечерний костюм", "price": 1450},
+     {"id": "gown", "slot": "top", "name": "Вечернее платье", "price": 1650},
+     {"id": "trousers", "slot": "bottom", "name": "Классические брюки", "price": 620},
+     {"id": "shoes", "slot": "shoes", "name": "Лаковые туфли", "price": 840},
+     {"id": "bow", "slot": "scarf", "name": "Бабочка", "price": 220},
+     {"id": "clutch", "slot": "bag", "name": "Вечерняя сумочка", "price": 560}
+    ]
+   },
+   {
+    "id": "sport_city",
+    "name": "Утренняя пробежка",
+    "season": "any",
+    "pieces": [
+     {"id": "jacket", "slot": "top", "name": "Ветровка", "price": 320},
+     {"id": "tee", "slot": "top", "name": "Беговая футболка", "price": 150},
+     {"id": "tights", "slot": "bottom", "name": "Спортивные брюки", "price": 230},
+     {"id": "runners", "slot": "shoes", "name": "Беговые кроссовки", "price": 480},
+     {"id": "band", "slot": "hat", "name": "Повязка", "price": 60},
+     {"id": "bottle", "slot": "bag", "name": "Поясная сумка", "price": 140}
+    ]
+   },
+   {
+    "id": "workshop",
+    "name": "Мастерская",
+    "season": "any",
+    "pieces": [
+     {"id": "overalls", "slot": "top", "name": "Джинсовый комбинезон", "price": 360},
+     {"id": "shirt", "slot": "top", "name": "Фланелевая рубашка", "price": 220},
+     {"id": "apron", "slot": "scarf", "name": "Кожаный фартук", "price": 280},
+     {"id": "boots", "slot": "shoes", "name": "Рабочие ботинки", "price": 390},
+     {"id": "cap", "slot": "hat", "name": "Твидовая кепка", "price": 160},
+     {"id": "bag", "slot": "bag", "name": "Сумка для инструмента", "price": 310}
+    ]
+   }
+  ],
+  "projects": {
+   "flowers": {"name": "Клумбы на главной площади", "price": 15000},
+   "playground": {"name": "Новая детская площадка", "price": 30000},
+   "lights": {"name": "Праздничная иллюминация", "price": 45000},
+   "skate": {"name": "Скейт-парк", "price": 60000},
+   "music": {"name": "Музыкальный фонтан", "price": 120000},
+   "garden": {"name": "Ботанический сад", "price": 250000},
+   "planetarium": {"name": "Планетарий", "price": 500000}
+  },
+  "donateMin": 10
+ },
+ "bank": {
+  "terms": {
+   "week": {"days": 7, "rate": 0.004},
+   "fortnight": {"days": 14, "rate": 0.011},
+   "month": {"days": 30, "rate": 0.03}
+  },
+  "min": 200,
+  "maxPerDeposit": 5000,
+  "maxDeposits": 2,
+  "budgetSharePerDay": 0.05,
+  "earlyExit": "без процентов"
+ },
+ "limits": {"maxOperation": 1000000, "maxBalance": 10000000, "anomalyPerDay": 4000, "opHistory": 5000, "opsInSave": 1500}
 }

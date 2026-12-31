@@ -11,6 +11,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'backend'))
+from world.areas import split  # noqa: E402
 from world.physics import (Physics, Jump, BODY_R, STEP_UP, MAX_DROP, LIFT, HEAD, JUMP_COYOTE, JUMP_REST,  # noqa: E402
                            TOOK_OFF, LANDED, _dist, _segment_hits)
 
@@ -349,9 +350,24 @@ const [phys, worldFile, jobFile] = process.argv.slice(2);
 const { Physics, Jump } = await import(phys);
 const world = JSON.parse(readFileSync(worldFile, 'utf8'));
 let t = performance.now();
-const p = new Physics(world);
+let p = new Physics(world);
 const build = performance.now() - t;
-const jobs = JSON.parse(readFileSync(jobFile, 'utf8'));
+const [jobs, index, parts] = JSON.parse(readFileSync(jobFile, 'utf8'));
+let area = 0;
+if (parts) {                                        // the same questions to a world of areas, loaded in another order
+  const whole = p;
+  p = new Physics(index);
+  for (const q of parts) p.addArea(q);
+  for (let i = 0; i < parts.length; i += 3) p.dropArea(parts[i].id);
+  for (let i = 0; i < parts.length; i += 3) {
+    const t0 = performance.now();
+    p.addArea(parts[i]);
+    area = Math.max(area, performance.now() - t0);
+  }
+  for (const k of ['land', 'cells', 'supCells', 'bCells', 'doors']) if (p[k].size !== whole[k].size) throw new Error(`${k} differ`);
+  const b = world.buildings[0];
+  if (!whole.dropArea(b.id) || whole.dropArea(b.id) || whole.locate(b.x, 0.2, b.z)[0] || whole._parts.has(b.id)) throw new Error('drop');
+}
 const out = [], j = new Jump();
 let n = 0;
 t = performance.now();
@@ -366,7 +382,7 @@ for (const [x, y, z, dx, dz, r, bodies, door, v, b, present] of jobs) {
   row.push([...k, j.h, j.v, j.vx, j.vz, j.want, j.rest, j.coyote], p.headroom(x, y, z, r), p.spread(x, y, z, 0.05, r, bodies));
   out.push(row);
 }
-process.stdout.write(JSON.stringify({ build, ms: performance.now() - t, out }));
+process.stdout.write(JSON.stringify({ build, area, ms: performance.now() - t, out }));
 """
 
 
@@ -531,6 +547,48 @@ def test_jump(ph):
     assert n > 400, n
 
 
+def test_areas(ph, world=None, size=16, spots=3000):
+    """A world put together from areas in any order is the same world; what is dropped leaves nothing behind."""
+    world = world or ph.world
+    whole = Physics(world)
+    index, parts = split(world, size)
+    assert sum(len(p.get('buildings', ())) for p in parts.values()) == len(world['buildings'])
+    rng = random.Random(9)
+    order = list(parts.values())
+    rng.shuffle(order)
+    a = Physics(index)
+    for p in order:
+        assert a.add_area(p) and not a.add_area(p)
+    for p in rng.sample(order, len(order) // 3):            # walk away and come back
+        assert a.drop_area(p['id']) and not a.drop_area(p['id'])
+        a.add_area(p)
+    assert a.land.keys() == whole.land.keys() and a.cells.keys() == whole.cells.keys()
+    assert a.doors.keys() == whole.doors.keys() and a.absent == whole.absent and len(a.colliders) == len(whole.colliders)
+    keys = list(whole.land)
+    for _ in range(spots):
+        k = rng.choice(keys)
+        iz = (k + 2048) % 4096 - 2048
+        x, z, y = (k - iz) // 4096 + rng.random(), iz + rng.random(), rng.choice((0.0, 0.3, 3.2))
+        assert a.ground(x, z, y) == whole.ground(x, z, y) and a.can_stand(x, z, y) == whole.can_stand(x, z, y)
+        assert a.locate(x, y, z) == whole.locate(x, y, z)
+        m, n = a.move(x, y, z, 0.3, 0.2), whole.move(x, y, z, 0.3, 0.2)
+        assert all(abs(p - q) < 1e-9 for p, q in zip(m, n)), (x, y, z, m, n)
+    for p in order:
+        a.drop_area(p['id'])
+    assert not (a.land or a.cells or a.sup_cells or a.b_cells or a.doors or a.door_cells or a.marks or a._parts), 'leftovers'
+    assert not (a.b_index or a.absent or a.areas or a._land_of or a._doors or any(a.buildings))
+    # a house that a player builds on an empty lot
+    c = Physics({k: v for k, v in world.items() if k != 'buildings'})
+    b = world['buildings'][0]
+    x, z, _ = whole.to_world(b['id'], 0.3, 0.2)
+    if c.terrain(x, z) == 0:
+        y = b['levels'][0]['y']
+        c.add_area({'id': 'lot', 'buildings': [{**b, 'initial': 'built'}]})
+        assert c.locate(x, y, z)[0] == b['id'] and c.terrain(x, z) is None and c.ground(x, z, y) == y
+        c.drop_area('lot')
+        assert c.locate(x, y, z)[0] is None and c.terrain(x, z) == 0
+
+
 def seeds_of(world, ph, rng, n):
     """Interesting places to start from: doors, stairs, interacts, bridges, random land."""
     pts = [(d.x + rng.uniform(-1, 1), d.y, d.z + rng.uniform(-1, 1)) for d in ph.doors.values()]
@@ -557,7 +615,7 @@ def seeds_of(world, ph, rng, n):
     return pts
 
 
-def parity(world, world_file, moves=5000):
+def parity(world, world_file, moves=5000, size=0):
     node = shutil.which('node')
     if not node:
         print('  node not found, parity skipped')
@@ -624,7 +682,8 @@ def parity(world, world_file, moves=5000):
         with open(js, 'w', encoding='utf8') as f:
             f.write(JS)
         with open(jf, 'w') as f:
-            json.dump(jobs, f)
+            index, parts = split(world, size) if size else (None, None)
+            json.dump([jobs, index, parts and random.Random(3).sample(list(parts.values()), len(parts))], f)
         res = subprocess.run([node, js, 'file:///' + mod.replace('\\', '/'), world_file, jf],
                              capture_output=True, text=True, encoding='utf8', timeout=120)
         assert res.returncode == 0, res.stderr
@@ -641,7 +700,8 @@ def parity(world, world_file, moves=5000):
                 print('  DIFF', i, jobs[i], w, g)
     assert not bad, f'{bad} of {moves} differ'
     print(f'  parity ok: {moves} moves; python {spent / moves * 1000:.3f} ms/move, '
-          f'js build {data["build"]:.0f} ms, js all queries {data["ms"] / moves:.4f} ms')
+          f'js build {data["build"]:.0f} ms, js all queries {data["ms"] / moves:.4f} ms'
+          + (f'; in {len(parts)} areas, the slowest came in {data["area"]:.1f} ms' if size else ''))
 
 
 def test_real_world():
@@ -657,7 +717,9 @@ def test_real_world():
     if s:
         assert ph.can_stand(s['x'], s['z'], s['y']), 'spawn is not free'
     jumps(world, ph, random.randrange(40), 40)
-    parity(world, WORLD)
+    test_areas(ph, world, 64)
+    print('  areas ok')
+    parity(world, WORLD, size=64)
 
 
 def jumps(world, ph, part, parts):
@@ -696,6 +758,7 @@ def main():
             fn(ph)
             print('ok', name)
     parity(world, None)
+    parity(world, None, 2000, 16)
     test_real_world()
     print('ALL OK')
 

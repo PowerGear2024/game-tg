@@ -317,27 +317,48 @@ class Pet(Mover):
                 yield
                 t += self.dt
 
+    def dist_to_point(self, p: Any) -> float:
+        return math.hypot(p[0] - self.x, p[2] - self.z)
+
     def heel(self, o: Any, keep: Any) -> Act:
         """Trots along the way the leader really walked, so it never cuts through a fence or a wall."""
         trail: list[tuple] = [(o.x, o.y, o.z)]
-        t = 0.0
+        t = held = 0.0
+        at = (self.x, self.z)
         while keep():
             if math.hypot(o.x - trail[-1][0], o.z - trail[-1][2]) > 0.5:
                 trail.append((o.x, o.y, o.z))
             d = self.dist_xz(o)
             if d > 1.1:
-                for did in self.sim.physics.doors_near(self.x, self.y, self.z, 1.5):      # the leader holds the door
-                    if not self.sim.doors.state(did)["target"]:
-                        self.sim.doors.open(did, o.eid)
+                for did in self.sim.physics.doors_near(self.x, self.y, self.z, max(1.5, 4.4 * self.dt + 0.6)):      # the leader holds the door
+                    if not self.sim.doors.state(did)["target"] or self.lod > 1:       # long steps: hold it until the next one
+                        self.sim.doors.open(did, getattr(o, "eid", None) or f"p:{o.pid}") or self.sim.doors.open(did, self.eid)
+                    if self._closed(did) and self.sim.doors.state(did)["target"]:      # the leaf is still moving
+                        self.stop()
+                        t = max(t, 0.2)
+                if math.hypot(self.x - at[0], self.z - at[1]) > 0.3:
+                    at, held = (self.x, self.z), 0.0
+                held += self.dt
+            else:
+                held = 0.0
+            if self.nav_error == "no_path":
+                self.nav_error = ""
+                if self.off_stairs(o.y):
+                    t = 1.5
             if d > 1.1 and t <= 0:
                 t = 0.4
-                if d > 6 or abs(o.y - self.y) > 1.2:
-                    path = self.sim.find_path(self, (trail[-1]))
-                    if path:
-                        self.set_path(path, 4.2)
-                        t = 1.5
+                if d > 6 or abs(o.y - self.y) > 1.2 or held > 2.5:     # far behind or caught by something: a real search
+                    if self._job is None:
+                        self.ask_path(trail[-1], 4.2)
+                    t = 1.5
                 else:
                     k = min(range(len(trail)), key=lambda i: (trail[i][0] - self.x) ** 2 + (trail[i][2] - self.z) ** 2)
+                    if self.dist_to_point(trail[k]) > 1.0 and not self.straight(*trail[k]):     # the leader never walked here
+                        if self._job is None:
+                            self.ask_path(trail[k], 3.0)
+                        t = 1.0
+                        yield
+                        continue
                     way = trail[k + 1:-1] if len(trail) - k > 2 else trail[-1:]
                     trail = trail[k:]
                     if way:

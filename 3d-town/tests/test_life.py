@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+import math
 import sys
 import time
 import unittest
@@ -14,7 +16,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 from sim import vitals as V                       # noqa: E402
 from sim.bus import EventBus                      # noqa: E402
 from sim.campaign import Campaign                 # noqa: E402
-from sim.homes import Homes, genitive             # noqa: E402
+from sim.homes import FREE_HOUSE_CLOSED, FREE_HOUSE_USE, Homes, genitive      # noqa: E402
+from sim.ledger import TABLE, quest_reward        # noqa: E402
 from sim.objects import Doors, Objects, Slots     # noqa: E402
 from sim.vitals import Vitals                     # noqa: E402
 
@@ -90,6 +93,9 @@ class FakeRelations:
 
 
 class FakeNav:
+    def nearest_free(self, x, y, z, r=3.0):
+        return x, y, z
+
     def request(self, start, goal, access=None, cb=None):
         self.access = access
         return NS(done=True, reason=None, path=[(goal[0], start[1], goal[2], None), (*goal, None)])
@@ -341,13 +347,38 @@ class VitalsTest(unittest.TestCase):
         self.assertFalse(self.sim.vitals.clinic(1)["ok"])
 
     def test_condition_changes_wages(self) -> None:
+        """Самочувствие только сообщает долю оплаты; платит Economy, второго удержания нет."""
         self.fill()
+        self.assertEqual(self.sim.vitals.reward_mult(1), 1.0)
+        self.fill(energy=10.0)
+        self.assertEqual(self.sim.vitals.reward_mult(1), 0.85)
+        self.fill(**{k: 5.0 for k in V.KEYS}, sick=50.0)
+        self.assertLess(self.sim.vitals.reward_mult(1), 0.62)              # careers.py: на смену уже не берут
+        self.assertEqual(self.sim.vitals.payload(1)["reward"], TABLE["wages"]["tiredMin"])
         self.p.money = 100
-        self.sim.campaign.state.clear()
-        for energy, money in ((100.0, 110), (10.0, 95)):
-            self.st["energy"], self.p.money = energy, 100
-            self.sim.bus.emit("worked", who="p:1", building="pub_cafe", minutes=60, pay=100 if energy == 100 else 33, final=True)
-            self.assertEqual(self.p.money, money)
+        self.sim.bus.emit("worked", who="p:1", building="pub_cafe", minutes=60, pay=33, final=True)
+        self.assertEqual(self.p.money, 100)
+
+    def test_months_away(self) -> None:
+        """§18: нужды падают медленно, хуже 20 не становится, месяцы отсутствия и перезапуск сервера не убивают (и на пороге смерти)."""
+        self.fill(hunger=90.0, thirst=90.0)
+        self.sim.logout(1)
+        self.sim.clock.abs_hours += 10
+        self.sim.login(1)
+        self.assertGreater(min(self.st["hunger"], self.st["thirst"]), 80)
+        for k in V.KEYS:
+            self.fill(**{k: 0.0}, health=0.5, sick=100.0)
+            self.sim.logout(1)
+            again = Vitals(self.sim)
+            again.load_state(json.loads(json.dumps(self.sim.vitals.to_state())))
+            for _ in range(5):
+                self.sim.clock.abs_hours += 24 * 60
+                again.tick(1.0)
+            st = again.join(1)
+            self.assertFalse(st["dead"], k)
+            self.assertGreaterEqual(min(st["hunger"], st["thirst"], st["energy"], st["health"]), 20, k)
+            self.sim.login(1)
+        self.assertEqual(self.sim.kinds("died"), [])
 
     def test_save_load(self) -> None:
         self.fill(hunger=44.0, health=70.0)
@@ -442,6 +473,49 @@ class HomesTest(unittest.TestCase):
         self.h.unshare(2)
         self.assertEqual(self.h.home_of(2)["bed"], "house_32/bed_main")
         self.assertFalse(self.h.can_enter("p:2", "house_31"))
+
+    def test_free_house_look_only(self) -> None:
+        """§20.1 без настоящего мира: часы осмотра, отказы, стук, выход к закрытию, всё работает после заселения."""
+        p = self.sim.login(1)
+        b, free = next(b for b in WORLD["buildings"] if b["id"] == "house_33"), "house_33"
+        hour = lambda h: self.sim.clock.__dict__.update(abs_hours=h, hour=h % 24)
+        self.assertTrue(self.h.is_free(free) and self.h.card(free, "p:1")["free"])
+        self.assertFalse(any(self.h.is_free(x) for x in ("house_31", "house_12", "pub_shop", "poi_plaza", None)))
+        for h, can in ((7.9, False), (8.0, True), (21.9, True), (22.0, False), (3.0, False)):
+            hour(h)
+            self.assertEqual((self.h.can_enter("p:1", free), self.sim.doors.can_enter("p:1", free)), (can, can), h)
+            self.assertEqual(self.h.enter_refusal("p:1", free), "" if can else FREE_HOUSE_CLOSED)
+            self.assertEqual(self.h.knock("p:1", free)["result"], "public" if can else "closed")
+        hour(12.0)
+        self.assertFalse(self.sim.doors.can_enter("n:maria", free))
+        for it in b["interact"]:
+            self.assertEqual(self.h.may_use("p:1", it["id"]), (False, FREE_HOUSE_USE), it["id"])
+        self.assertEqual((self.h.free_refusal(free), self.h.free_refusal("house_31")), (FREE_HOUSE_USE, ""))
+        p.x, p.y, p.z = b["x"], 0.2, b["z"]
+        hour(21.6)
+        self.sim.bus.drain()
+        for _ in range(3):
+            self.h.tick(1.0)
+        self.assertEqual(sum("закрывают" in m.get("text", "") for _, m in self.sim.bus.drain()), 1)
+        hour(22.0)
+        self.h.tick(1.0)
+        msgs = [m for _, m in self.sim.bus.drain()]
+        self.assertIsNone(self.sim.physics.locate(p.x, p.y, p.z)[0])
+        self.assertEqual([m["type"] for m in msgs], ["correct", "toast"])
+        hour(12.0)
+        p.x, p.y, p.z = b["x"], 0.2, b["z"]
+        self.h.tick(1.0)
+        self.h.homes["1"].update(building=free, bed=f"{free}/bed_main")                    # дом стал своим
+        self.assertTrue(all(self.h.may_use("p:1", it["id"])[0] for it in b["interact"]))
+        self.assertFalse(self.h.may_use("p:2", f"{free}/bed_main")[0])
+        self.assertTrue(self.h.may_use("p:2", f"{free}/sofa_1")[0])
+        self.sim.login(2)
+        q = self.sim.players[2]
+        q.x, q.y, q.z = b["x"], 0.2, b["z"]
+        self.h.viewers["p:2"] = {"b": free, "warned": False}                               # осматривал, пока дом заселяли
+        self.h.tick(1.0)
+        self.assertIsNone(self.sim.physics.locate(q.x, q.y, q.z)[0])
+        self.assertEqual(self.sim.physics.locate(p.x, p.y, p.z)[0], free)
 
     def test_offline_sleep(self) -> None:
         p = self.sim.login(1)
@@ -746,7 +820,7 @@ class CampaignTest(unittest.TestCase):
         self.assertIn("лодка", f["text"])
         self.assertEqual(st["choices"], {"craft": "cook", "path": "own", "truth": "confess", "fund": "boat"})
         self.assertIn("skill_cafe", st["unlocks"])
-        self.assertGreater(self.p.money, 5000)
+        self.assertGreater(self.p.money, 9000)
 
     def test_every_branch_and_ending(self) -> None:
         crafts, funds, seen, variants = ("cook", "trade", "master"), ("clinic", "school", "boat"), {}, set()
@@ -770,6 +844,111 @@ class CampaignTest(unittest.TestCase):
         st = self.play(60, sides=False, craft="cook", path="forest", truth="confess", fund="school")
         self.assertEqual(st["finale"]["id"], "window")
         self.assertEqual({f["id"] for f in self.c.data["finales"]}, set(seen.values()) | {"window"})
+
+    def test_rewards_are_classes_of_the_table(self) -> None:
+        """Ни одной суммы в файле кампании; вещи не дороже половины денег класса (docs/ECONOMY.md)."""
+        raw = json.loads((ROOT / "shared/campaign.json").read_text("utf8"))
+        price = lambda i: TABLE["prices"]["items"].get(i, self.c.items[i]["price"])
+        found = []
+
+        def walk(v: object, where: str) -> None:
+            for k, x in v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ():
+                if k == "reward":
+                    self.assertTrue(set(x) <= {"class", "items"}, where)
+                    coins = quest_reward(x["class"])["money"]
+                    self.assertLessEqual(sum(price(i) * n for i, n in x.get("items", {}).items()), coins / 2, where)
+                    found.append((where, x["class"]))
+                walk(x, f"{where}/{v.get('id', k) if isinstance(v, dict) else k}")
+        walk(raw, "")
+        ends = {c["days"][1] for c in raw["chapters"]}
+        for d in raw["days"]:
+            self.assertEqual(d["reward"]["class"], "chapter" if d["day"] in ends else "story", d["day"])
+            self.assertFalse(any("reward" in t for t in d["side"]))
+        self.assertEqual({f["reward"]["class"] for f in raw["finales"]}, {"finale"})
+        self.assertEqual(self.c.payload(1)["reward"]["money"], quest_reward("story")["money"])
+        self.assertEqual(self.c.payload(1)["tasks"][1]["reward"], quest_reward("tiny"))
+
+    def test_reward_is_paid_once(self) -> None:
+        """Повтор после отката сохранения: Economy видит тот же op."""
+        ops: list = []
+        self.sim.economy = NS(reward=lambda who, op, **k: ops.append(op), balance=lambda w: 0, condition={})
+        self.jump(3)
+        saved = json.loads(json.dumps(self.c.to_state()))
+        for _ in range(2):
+            self.sim.bus.emit("worked", who="p:1", building="pub_cafe", minutes=5, pay=500)
+            self.c.load_state(saved)
+        self.assertEqual([o for o in ops if "d03_main" in o], ["quest:camp:d03_main:p:1"] * 2)
+
+    def test_arrival(self) -> None:
+        """§17: персонаж создан — дом, кровать, короткая сцена, день 1; повтор без сцены."""
+        self.sim.clock.abs_hours = 500.0
+        self.sim.players[7] = NS(pid=7, name="Оля", x=0.0, y=0.0, z=-100.0, rot=0.0, anim="idle", emo="neutral", carry=None, location=None, slot=None,
+                                 money=0, xp=0, level=1, rep=0, items={}, online=True, outfit=None)
+        self.assertNotIn("7", self.sim.vitals.state)                     # пока персонаж создаётся, нужды не тратятся
+        a = self.c.arrive("p:7", "Оля")
+        self.assertEqual((a["type"], a["first"], a["day"], a["home"]["buildingId"]), ("arrival", True, 1, "house_32"))
+        self.assertEqual([s["place"] for s in a["scene"]], ["poi_busstop_1", "poi_plaza", "home"])
+        self.assertLessEqual(sum(s["sec"] for s in a["scene"]), 15)
+        self.assertIn("Оля", a["scene"][0]["text"])
+        self.assertIn("Харьков", a["scene"][0]["text"])
+        self.assertIn(a["home"]["address"], a["scene"][-1]["text"])
+        p = self.sim.players[7]
+        self.assertEqual(self.sim.physics.locate(p.x, p.y, p.z)[0], "house_32")
+        self.assertEqual((self.c.state["7"]["started"], p.items, self.sim.vitals.ensure(7)["online"]), (500.0, {"bread": 1, "water": 2}, True))
+        again = self.c.arrive(7)
+        self.assertEqual((again["first"], again["scene"], again["home"], p.items), (False, [], a["home"], {"bread": 1, "water": 2}))
+        self.assertFalse(self.c.arrive(1)["day"] != 1)
+
+    def test_newcomer_gets_the_starter_flat(self) -> None:
+        """§22: квартира выдаётся сразу, без ожидания в гостинице; в адресе её номер."""
+        flat = {"unit": "block_01/7", "building": "house_05", "bed": "block_01/7/bed_main", "address": "Салтовка, 1, кв. 7"}
+        asked: list = []
+        self.sim.estate = NS(starter_unit=lambda w: asked.append(w) or flat, starter_pool=lambda: [], owner=lambda b: None,
+                             units={"block_01/7": {"kind": "flat", "address": flat["address"]}})
+        h = self.sim.homes.assign(50, "Оля")
+        self.assertEqual((h["building"], h["bed"], asked), ("house_05", flat["bed"], ["p:50"]))
+        self.assertEqual(self.sim.homes.payload(50)["address"], flat["address"])
+        self.assertIn(flat["address"], self.c.arrive(50)["scene"][-1]["text"])
+        self.assertEqual(asked, ["p:50"])                                # второй раз не спрашивают
+        self.sim.estate.starter_unit = lambda w: None                    # квартир ещё нет или кончились
+        self.assertEqual(self.sim.homes.assign(51)["building"], "pub_inn")
+
+    def test_big_city_places_replace_local_ones(self) -> None:
+        """Дело в настоящем месте Харькова появляется вместе с картой, до того проходит в квартале."""
+        raw = json.loads((ROOT / "shared/campaign.json").read_text("utf8"))
+        pairs = {t["id"]: t for d in raw["days"] for t in d["side"] if "city" in t}
+        self.assertEqual({t["city"]["cond"]["poi"] for t in pairs.values()}, {"poi_opera", "poi_derzhprom", "poi_shevchenko", "poi_mirror", "poi_spring", "poi_station"})
+        here = {t["id"]: t for d in self.c.data["days"] for t in d["side"]}
+        self.assertTrue(all(here[i]["text"] == t["text"] and "city" not in here[i] for i, t in pairs.items()))
+        extra = [{"id": x, "kind": "landmark", "name": x, "x": 900.0 + 50 * i, "z": 0.0, "r": 6} for i, x in enumerate(("poi_station", "poi_opera"))]
+        self.sim.world = {**WORLD, "pois": WORLD["pois"] + extra}
+        big = Campaign(self.sim)
+        there = {t["id"]: t for d in big.data["days"] for t in d["side"]}
+        self.assertEqual((there["d04_walk"]["cond"]["poi"], there["d24_poster"]["cond"]["poi"], there["d08_view"]["cond"]["poi"]), ("poi_opera", "poi_station", "poi_square"))
+        self.assertIn("оперы", there["d04_walk"]["text"])
+        self.sim.players[60] = NS(pid=60, name="Оля", x=0.0, y=0.0, z=-100.0, rot=0.0, anim="idle", emo="neutral", carry=None, location=None, slot=None,
+                                  money=0, xp=0, level=1, rep=0, items={}, online=True, outfit=None)
+        s = big.arrive(60, "Оля")["scene"][0]
+        self.assertEqual((s["place"], s["x"]), ("poi_station", 900.0))
+        big.state["60"]["day"] = 4
+        task = next(t for t in big.payload(60)["tasks"] if t["id"] == "d04_walk")
+        self.assertEqual(task["target"]["x"], 950.0)
+
+    def test_texts_are_short_and_about_kharkiv(self) -> None:
+        data, words = self.c.data, lambda s: len(re.findall(r"[\w-]+", s))
+        for d in data["days"]:
+            for v in self.versions(d):
+                recap = max((f["recap"] for f in data["festival"]), key=words) if "{festival}" in v["story"] else ""
+                self.assertLessEqual(words(v["story"].replace("{festival}", recap)), 46, d["day"])
+        long = [x["text"] for x in [*data["pages"], *data["festival"]]] + [data["weekly"]["story"], data["holiday"]["story"], *(s["text"] for s in data["arrival"])]
+        self.assertLessEqual(max(map(words, long)), 46)
+        for f in data["finales"]:
+            tails = [max(data["epilogue"][k].values(), key=words) for k in data["epilogue"] if "{%s}" % k in f["text"]]
+            self.assertLessEqual(max(words(re.sub(r"{\w+}", "", f["text"])), words(" ".join(tails))), 46, f["id"])
+        text = (ROOT / "shared/campaign.json").read_text("utf8") + (ROOT / "docs/GAME_PLAN.md").read_text("utf8")
+        self.assertNotRegex(text.lower(), r"\bостров|парящ|больш\w+ земл|городо?к[а-я]*\b|кра[йю] земли|3d-|войн|воюют|обстрел|бомб|взрыв|фейерверк")
+        for w in ("Харьков", "Лопан", "Старый квартал", "квартир", "ысяч"):
+            self.assertIn(w, data["days"][0]["story"] + data["arrival"][1]["text"])
 
     def test_story_day_is_not_rushed(self) -> None:
         self.jump(3)
@@ -832,7 +1011,7 @@ class CampaignTest(unittest.TestCase):
                     if not g["done"]:
                         self.solver.solve(d, 0, {**d["cond"], "n": need, **({"item": "wood"} if d["cond"]["do"] == "buy" else {})})
                 self.assertTrue(g["done"], d["id"])
-                self.assertGreaterEqual(self.p.money, money + 180)
+                self.assertGreaterEqual(self.p.money, money + quest_reward("story")["money"])
             now[0] += 7 * 86400
         self.assertEqual(len(seen), len(self.c.data["weekly"]["goals"]))
         # вклад двоих складывается, награда ждёт того, кто вышел из игры
@@ -845,7 +1024,7 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(len(self.c.state["2"]["owed"]), 1)
         self.sim.players[2], money = body, body.money
         self.c.join(2)
-        self.assertEqual(body.money, money + 180)
+        self.assertEqual(body.money, money + quest_reward("story")["money"])
 
     def test_new_year_story_only_on_holiday(self) -> None:
         self.assertNotIn("holiday", self.c.payload(1))
@@ -927,7 +1106,7 @@ class CampaignTest(unittest.TestCase):
     def test_offline_sleep_opens_next_day(self) -> None:
         self.c.state["1"]["day"] = 3
         self.c._start_day("1")
-        self.sim.bus.emit("worked", who="p:1", building="pub_cafe", minutes=200, pay=45)
+        self.sim.bus.emit("worked", who="p:1", building="pub_cafe", minutes=200, pay=120)
         self.sim.logout(1)
         self.sim.clock.abs_hours += 17
         self.sim.login(1)
@@ -1005,6 +1184,69 @@ class RealSimTest(unittest.TestCase):
         inn = [b for b in h.beds("pub_inn") if h.bed_place(b) is None]
         if inn and any(b["id"] == "pub_inn" and b["interact"] for b in REAL["buildings"]):
             self.fail(f"в гостинице нет кроватей {inn}")
+
+    def test_free_house_in_the_real_town(self) -> None:
+        """§20.1: каждая вещь каждого свободного дома под запретом, двери и лестницы работают, после заселения всё доступно."""
+        sim = real_sim()
+        h, nav, ph = sim.homes, sim.nav, sim.physics
+        p = real_login(sim, 951, "Марина")
+        sim.clock.abs_hours += (12 - sim.clock.hour) % 24
+        free = [b for b in sim.buildings if h.is_free(b)]
+        self.assertGreaterEqual(len(free), 5)
+        for b in free:
+            for it in sim.slots.items.values():
+                if it["b"] == b and it["kind"] not in ("site", "board", "sale"):
+                    self.assertEqual(h.may_use("p:951", it), (False, FREE_HOUSE_USE), it["id"])
+            for d in sim.doors.doors.values():
+                if d["building"] == b:
+                    self.assertTrue(sim.doors.may_open(d["id"], "p:951"), d["id"])
+            if getattr(sim, "estate", None):
+                self.assertTrue(sim.estate.is_free(b), b)
+        b = free[0]
+        e = next(d for d in sim.doors.doors.values() if d["building"] == b and d["kind"] == "entry")
+        street = nav.nearest_free(e["x"] + math.sin(e["rotY"]) * 3, 0.0, e["z"] + math.cos(e["rotY"]) * 3)
+        up = h.bed_place(f"{b}/bed_main")["stand"]
+        self.assertIsNotNone(nav.find(street, up, {b}), "второй этаж свободного дома недоступен")
+        p.x, p.y, p.z = up
+        sim.clock.abs_hours += 10
+        for _ in range(15):
+            sim.tick(0.1)
+        self.assertIsNone(ph.locate(p.x, p.y, p.z)[0])
+        self.assertLess(math.hypot(p.x - e["x"], p.z - e["z"]), 6)
+        self.assertFalse(sim.doors.can_enter("p:951", b))
+        sim.clock.abs_hours += 14                                      # снова день; выход из игры внутри — сон у себя дома
+        p.x, p.y, p.z = up
+        p.online = False
+        sim.vitals.leave(951)
+        self.assertEqual(h.go_home_offline(951), "bed")
+        self.assertEqual(ph.locate(p.x, p.y, p.z)[0], h.home_of(951)["building"])
+        p.online = True
+        h.homes["951"].update(building=b, bed=f"{b}/bed_main")
+        self.assertTrue(all(h.may_use("p:951", it)[0] for it in sim.slots.items.values() if it["b"] == b))
+
+    def test_chest_moves_with_the_ledger(self) -> None:
+        """Сундук: монеты и вещи меняются одной операцией, переживают сбой между сохранениями, ничего не двоится."""
+        sim = real_sim()
+        p, h, eco = real_login(sim, 961, "Марина"), sim.homes, sim.economy
+        eco.give("p:961", "bread", 3)
+        batches: list = []
+        world = json.loads(json.dumps(sim.to_state()))                 # последнее общее сохранение
+        eco.persist = lambda b: batches.append(json.loads(json.dumps(b)))
+        money = eco.balance("p:961")
+        self.assertTrue(h.chest(961, "put", money=25)["ok"])
+        self.assertTrue(h.chest(961, "put", item="bread", qty=2)["ok"])
+        self.assertFalse(h.chest(961, "put", money=10 ** 6)["ok"])
+        self.assertFalse(h.chest(961, "take", item="bread", qty=5)["ok"])
+        self.assertEqual((eco.balance("p:961"), h.home_of(961)["chest"]), (money - 25, {"money": 25, "items": {"bread": 2}}))
+        eco.persist = lambda b: (_ for _ in ()).throw(OSError("диск"))
+        self.assertFalse(h.chest(961, "take", money=25)["ok"])          # база не записала — ничего не изменилось
+        self.assertFalse(h.chest(961, "take", item="bread")["ok"])
+        eco.persist = None
+        self.assertEqual((eco.balance("p:961"), h.assign(961)["chest"], p.items["bread"]), (money - 25, {"money": 25, "items": {"bread": 2}}, 2))
+        self.assertEqual(eco.audit(), 0)
+        again = real_sim(world)                                         # сервер упал: старое сохранение и записанные операции
+        again.economy.replay(batches)
+        self.assertEqual(again.homes.assign(961)["chest"], {"money": 25, "items": {"bread": 2}})
 
     def test_campaign_places_exist(self) -> None:
         sim = self.sim
@@ -1141,7 +1383,7 @@ class RealSimTest(unittest.TestCase):
         self.assertEqual((again.homes.home_of(941)["building"], again.homes.npc_home["maria"]), (now["building"], h.npc_home["maria"]))
         # гостиница: игрока не подселяют к жительнице, пока есть свободные номера
         h.npc_beds["pub_inn/bed_1"] = ["zoya"]
-        h.player_houses = []
+        h.player_houses, sim.estate = [], None
         self.assertEqual(h._pick_bed(), ("pub_inn", next(b for b in h.beds("pub_inn") if not h.npc_beds.get(b) and b not in h._taken())))
 
     def test_world_events_of_the_story(self) -> None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gc
 import gzip
 import hashlib
 import json
@@ -26,7 +27,7 @@ from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
-from aiohttp import WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import auth
 import backup
@@ -69,7 +70,7 @@ LOGINS_PER_MIN = float(os.environ.get("LOGINS_PER_MIN", "6000" if DEV_MODE else 
 ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
 # Per player parts of these modules travel with the character, the listed shared ones with every purchase
 PLAYER_PARTS = ("vitals", "campaign")
-LIVE_PARTS = ("objects",) + tuple(k for k in SYSTEMS if k not in PLAYER_PARTS + ("events", "holiday"))
+LIVE_PARTS = ("objects",) + tuple(k for k in SYSTEMS if k not in PLAYER_PARTS + ("events", "holiday")) + (("careers",) if "careers" not in SYSTEMS else ())
 
 
 def dumps(obj: Any) -> str:
@@ -114,6 +115,7 @@ class Session:
     def enter(self, user: Dict[str, Any]) -> None:
         self.user, self.pid = user, user["no"]
         self.who = f"p:{self.pid}"
+        self.half, self.turn = self.pid % 2, self.pid // 2
 
     def send(self, payload: Dict[str, Any]) -> None:
         self.send_raw(dumps(payload))
@@ -243,16 +245,19 @@ class TownServer:
         self._task: Optional[asyncio.Task] = None
         self._save_task: Optional[asyncio.Task] = None
         self._backup_task: Optional[asyncio.Task] = None
+        self._letters: Set[asyncio.Future] = set()
         self._release_at: Optional[asyncio.Handle] = None
         self._saved: Dict[int, Any] = {}              # pid -> fingerprint of what the database holds
         self._decided: Any = None
         self._touched: Set[int] = set()
+        self._batches: List[Dict[str, Any]] = []      # operations of the ledger waiting for the commit
         self._no_commit = 0.0
         self.stats = {"ticks": 0, "overruns": 0, "max_ms": 0.0, "avg_ms": 0.0, "lag_ms": 0.0, "commits": 0, "commit_ms": 0.0}
         self.recent: Deque[float] = deque(maxlen=600)
         self._over_log = 0.0
         self.rows: Dict[str, Tuple[str, float, float]] = {}
-        self._cells: Dict[Tuple[int, int], List[str]] = {}
+        self._changes: Tuple[Set[str], Set[str]] = (set(), set())
+        self._cells: Dict[Tuple[int, int], List[Tuple[float, float, str]]] = {}
         self._pass = 0
         self._build_world()
         self.actions = Actions(self)
@@ -285,7 +290,16 @@ class TownServer:
                     module.load_state(part)
                 except Exception:
                     logger.exception("Saved part %s cannot be loaded", name)
-        logger.info("World ready in %.1f s (%s)", time.perf_counter() - t0, "continued" if state else "new")
+        if not hasattr(self.sim, "careers"):                    # until sim.py creates it itself
+            jobs = self.sim.careers = self.sim._make("careers", "Careers")
+            if jobs is not None:
+                jobs.load_state(((state or saved["loose"]) or {}).get("careers"))
+                self.sim._systems.append(jobs)
+        t1 = time.perf_counter()
+        gc.collect()
+        gc.freeze()                                              # the world lives as long as the process: the collector need not walk it again
+        logger.info("World ready in %.1f s (%s; navigation %.1f s, cached %s; gc %.2f s, %d objects frozen)", time.perf_counter() - t0, "continued" if state else "new",
+                    self.nav.build_time, self.nav.from_cache or self.nav.reused, time.perf_counter() - t1, gc.get_freeze_count())
         self.away_seconds = max(0.0, time.time() - saved["savedAt"]) if state else 0.0
 
     # -- outgoing ----------------------------------------------------------
@@ -298,6 +312,8 @@ class TownServer:
             s.send(msg)
 
     def broadcast(self, msg: Dict[str, Any], exclude: Optional[int] = None) -> None:
+        if msg["type"] in ("player_updated", "family_update"):
+            self.actions._texts.clear()
         if not self.sessions:
             return
         text = dumps(msg)
@@ -348,14 +364,40 @@ class TownServer:
                 if s.queue:
                     s.wake.set()
 
+    def on_operation(self, batch: Dict[str, Any]) -> None:
+        """economy.persist. The batch waits for the commit of this very moment, together with everything it changed; nobody hears of it before."""
+        self._batches.append(batch)
+        for who in batch["players"]:
+            if who[2:].isdigit():
+                self._touched.add(int(who[2:]))
+        self.release_soon()
+
+    def tell_mayor(self, text: str) -> None:
+        """A Telegram message about a new application; only when the real bot is configured."""
+        from sim import mayor
+        chat = getattr(mayor, "MAYOR_TG_ID", -1)
+        if auth.BOT_TOKEN and chat > 0 and len(self._letters) < 20:
+            t = asyncio.ensure_future(self._bot_message(chat, str(text)[:1000]))
+            self._letters.add(t)
+            t.add_done_callback(self._letters.discard)
+
+    async def _bot_message(self, chat: int, text: str) -> None:
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=10)) as http:
+                async with http.post(f"https://api.telegram.org/bot{auth.BOT_TOKEN}/sendMessage", json={"chat_id": chat, "text": text}) as r:
+                    if r.status != 200:
+                        logger.warning("Telegram did not take the message: %s", r.status)
+        except Exception as exc:                          # its text may contain the token
+            logger.warning("Telegram is not reachable: %s", type(exc).__name__)
+
     def commit(self, pids: Any) -> bool:
         dirty = {}
-        for pid in pids:
+        for pid in set(pids) | self._touched if self._batches else pids:
             fp = self.actions.fingerprint(pid)
             if fp != self._saved.get(pid):
                 dirty[pid] = fp
         decided = self.actions.decisions()
-        if not dirty and decided == self._decided:
+        if not dirty and decided == self._decided and not self._batches:
             return True
         if self._save_task is not None and not self._save_task.done():
             return False
@@ -374,58 +416,65 @@ class TownServer:
         live = {}
         for name in LIVE_PARTS:
             m = getattr(self.sim, name, None)
-            if m is not None and hasattr(m, "to_state"):
+            if name == "quests" and m is not None:
+                live[name] = self.quests_light()
+            elif m is not None and hasattr(m, "to_state"):
                 live[name] = m.to_state()
-        self.db.commit_live(rows, dumps(live))
+        self.db.commit_live(rows, dumps(live), self._batches)
+        self._batches = []
         self._saved.update(dirty)
         self._decided = decided
         ms = (time.perf_counter() - t0) * 1000
         self.stats["commits"] += 1
         self.stats["commit_ms"] += (ms - self.stats["commit_ms"]) * 0.05
+        self.stats["commit_max"] = max(self.stats.get("commit_max", 0.0), ms)
+        if ms > 50:
+            logger.warning("Slow commit: %.0f ms (%d characters)", ms, len(rows))
         return True
 
     # -- snapshots ---------------------------------------------------------
     def refresh_entities(self) -> Tuple[Set[str], Set[str]]:
         """Rows of all bodies and the grid. Returns (appeared, vanished)."""
         old, self.rows = self.rows, self.actions.rows()
-        cells: Dict[Tuple[int, int], List[str]] = {}
+        cells: Dict[Tuple[int, int], List[Tuple[float, float, str]]] = {}
         for eid, (_, x, z) in self.rows.items():
-            cells.setdefault((int(x // CELL), int(z // CELL)), []).append(eid)
+            cells.setdefault((int(x // CELL), int(z // CELL)), []).append((x, z, eid))
         self._cells = cells
         a, b = self.rows.keys(), old.keys()
         return (set(), set()) if a == b else (a - b, b - a)
 
     def visible(self, x: float, z: float, r: float) -> List[Tuple[float, str]]:
         """(distance², id), closest first."""
-        out, rows, q = [], self.rows, r * r
+        out, q = [], r * r
         for i in range(int((x - r) // CELL), int((x + r) // CELL) + 1):
             for j in range(int((z - r) // CELL), int((z + r) // CELL) + 1):
-                for eid in self._cells.get((i, j), ()):
-                    _, ex, ez = rows[eid]
-                    d = (ex - x) ** 2 + (ez - z) ** 2
-                    if d <= q:
-                        out.append((d, eid))
+                here = self._cells.get((i, j))
+                if here:
+                    out += [(d, eid) for ex, ez, eid in here if (d := (ex - x) * (ex - x) + (ez - z) * (ez - z)) <= q]
         out.sort()
         return out
 
-    def send_snapshots(self) -> None:
-        """Five times a second. The full look around is done once a second per client, at different moments for different clients."""
-        appeared, vanished = self.refresh_entities()
+    def send_snapshots(self, half: int) -> None:
+        """Five times a second to everybody: one half of the clients in the even ticks, the other in the odd ones. The full look
+        around is done once a second per client, at different moments for different clients."""
+        if half == 0:
+            self._changes = self.refresh_entities()
+            self._pass += 1
+        appeared, vanished = self._changes
         rows = self.rows
-        self._pass += 1
         head = '{"type":"snap","t":%d,"e":[' % int(time.monotonic() * 1000)
         for s in self.sessions.values():
             body = self.actions.body(s.pid)
-            if body is None:
+            if s.half != half or body is None:
                 continue
             for eid in vanished & s.known if vanished else ():
                 self._forget(s, eid)
             sent, x, z = s.sent, body.x, body.z
-            if (self._pass + s.pid) % 5 == 0:
+            if (self._pass + s.turn) % 5 == 0:
                 look = self._look_around(s, x, z)
             else:
                 for eid in appeared:
-                    if eid != s.who and eid not in s.known and (rows[eid][1] - x) ** 2 + (rows[eid][2] - z) ** 2 < NEAR_R ** 2:
+                    if eid != s.who and eid in rows and eid not in s.known and (rows[eid][1] - x) ** 2 + (rows[eid][2] - z) ** 2 < NEAR_R ** 2:
                         s.send_raw('{"type":"enter","entity":%s}' % self.actions.full_text(eid))
                         s.known.add(eid)
                         s.near.append(eid)
@@ -513,8 +562,8 @@ class TownServer:
         self._leave_due()
         c = time.perf_counter()
         self.flush_outbox()
-        if n % 2 == 0 and self.sessions:
-            self.send_snapshots()
+        if self.sessions:
+            self.send_snapshots(n % 2)
         if n % 100 == 0:
             self.broadcast(self.actions.clock_msg())
         self.release(self.sim.players)
@@ -522,17 +571,44 @@ class TownServer:
         self.last_parts = {"sim": round((b - a) * 1000, 1), "actions": round((c - b) * 1000, 1), "net": round((d - c) * 1000, 1)}
 
     # -- persistence -------------------------------------------------------
+    def quests_light(self) -> Dict[str, Any]:
+        """Errands without the texts of the offers: what is taken, done and paid, and which offers are still open."""
+        q = self.sim.quests
+        return {"seq": q.seq, "active": q.active, "stats": q.stats, "cool": q.cool, "open": list(q.offers)}
+
     async def save(self) -> None:
         """Serialised on the loop (consistent snapshot, a few ms), written and synced to the disk by a thread."""
         t0 = time.perf_counter()
         try:
             rev = self.db.next_rev()
-            blob = dumps(self.sim.to_state())
+            q, offers = self.sim.quests, {}
+            if q is not None:
+                offers = dict(q.offers)
+                q.to_state = lambda: {}                          # its offers are most of the world by size: written below in slices
+            try:
+                state = self.sim.to_state()
+            finally:
+                if q is not None:
+                    del q.to_state
+            if q is not None:
+                state["quests"] = self.quests_light()
+            if "careers" in LIVE_PARTS and self.sim.careers is not None:
+                state.setdefault("careers", self.sim.careers.to_state())
+            blob = dumps(state)
             players = {int(p): dumps(st) for p, st in self.actions.players_state().items()}
         except Exception:
             logger.exception("World state cannot be serialised; previous save is kept")
             return
         ms = (time.perf_counter() - t0) * 1000
+        texts, t1 = [], time.perf_counter()
+        for i, o in offers.items():
+            texts.append(f'"{i}":{dumps(o)}')
+            if time.perf_counter() - t1 > 0.004:
+                await asyncio.sleep(0.01)
+                t1 = time.perf_counter()
+        self.stats["save_ms"], self.stats["save_kb"] = ms, (len(blob) + sum(map(len, texts))) // 1024
+        if offers:
+            blob = blob[:-1] + ',"offers":{' + ",".join(texts) + "}}"
         if ms > 40:
             logger.warning("Serialising the world took %.0f ms (%d KB)", ms, len(blob) // 1024)
         try:
@@ -554,6 +630,10 @@ class TownServer:
         await asyncio.to_thread(self.static._load, os.path.realpath(os.path.join(SHARED_DIR, "world.json")))
         self._saved = {pid: self.actions.fingerprint(pid) for pid in self.sim.players}
         self._decided = self.actions.decisions()
+        eco = self.sim.economy
+        if hasattr(eco, "persist"):
+            eco.persist, eco.lookup = self.on_operation, self.db.done_op
+            eco.city.notify = self.tell_mayor
         await self.save()
         self._backup_task = asyncio.create_task(self.backups())
         self._task = asyncio.create_task(self.run_loop())
@@ -766,6 +846,10 @@ class TownServer:
         s.sent, s.known, s.near = {}, set(), []
         before = len(s.queue)
         welcome = self.actions.join(s, resumed)
+        scene = self.actions.arrival(s.pid, s.user["nickname"]) if first else None
+        if scene:
+            welcome["self"].update(pos=scene["pos"], rot=scene["rot"], anim=self.actions.body(s.pid).anim)
+            welcome["campaign"] = self.actions.campaign.payload(s.pid)
         welcome["firstEntry"] = first
         self.flush_outbox()
         held = list(s.queue)[before:]         # caused by the login itself; the client must see the welcome first
@@ -779,6 +863,8 @@ class TownServer:
         s.send_raw(dumps(welcome)[:-1] + ',"entities":[' + ",".join(self.actions.full_text(i) for i in seen) + "]}")
         for text in held:
             s.send_raw(text)
+        if scene:
+            s.send(scene)
         self.actions.after_welcome(s)
         self.broadcast({"type": "online_count", "online": self.online()})
         self.release_soon(s.pid)

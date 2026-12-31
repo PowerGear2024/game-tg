@@ -30,8 +30,14 @@ export const leafm = (c = '#5d9a3a', o) => mat(c, { r: 0.75, j: 0.14, sway: 0.03
 class Buf {
   constructor() { this.p = []; this.n = []; this.t = []; this.c = []; this.m = []; this.f = []; this.i = []; }
   get count() { return this.p.length / 3; }
+  /** Drop vertices no triangle uses (faces skipped at range). */
+  _tight() {
+    const n = this.count, to = new Int32Array(n).fill(-1); let k = 0; for (const i of this.i) if (to[i] < 0) to[i] = k++; if (k === n) return;
+    for (const [q, s] of [['p', 3], ['n', 3], ['t', 2], ['c', 3], ['m', 4], ['f', 4]]) { const A = this[q], B = new Array(k * s); for (let i = 0; i < n; i++) if (to[i] >= 0) for (let j = 0; j < s; j++) B[to[i] * s + j] = A[i * s + j]; this[q] = B; }
+    for (let i = 0; i < this.i.length; i++) this.i[i] = to[this.i[i]];
+  }
   geometry() {
-    const g = new THREE.BufferGeometry();
+    this._tight(); const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.n), 3));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.t), 2));
@@ -50,8 +56,8 @@ const U8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
 export class Kit {
   /** signs: SignAtlas used by text(). */
-  constructor({ lod = 0, seed = 1, signs = null } = {}) { // lod 3 = the lod-2 model with only what is visible from 55 m on (merged chunks)
-    this.far = lod > 2; if (this.far) lod = 2; this.lod = lod; this.signs = signs; this.R = rng(seed);
+  constructor({ lod = 0, seed = 1, signs = null, winter = false } = {}) { // lod 3 = the lod-2 model with only what is visible from 55 m on (merged chunks)
+    this.winter = !!winter; this.far = lod > 2; if (this.far) lod = 2; this.lod = lod; this.signs = signs; this.R = rng(seed);
     this.solid = new Buf(); this.clear = new Buf();
     this.stack = [new THREE.Matrix4()]; this.movers = []; this.lights = []; this.emitters = [];
     this.aoH = 0.45; this.ao = 0.74; this.minVis = this.far ? 0.21 : [0, 0.045, 0.13][lod];
@@ -321,6 +327,7 @@ export class Kit {
   // --- plants
   /** Leaf blade from p along dir, folded; normal hint n. */
   leaf(p, dir, len, w, m, o = {}) {
+    if (this.winter) return this;
     if (!o.keep && this.lod && this.R() < (this.far ? 0.88 : [0, 0.35, 0.72][this.lod])) return this;
     const gl = this.lod ? 1 + this.lod * (this.far ? 0.5 : 0.3) : 1; len *= gl; w *= gl;
     this._begin(m, {}); const d = V(dir).normalize(), up = o.n ? V(o.n).normalize() : new THREE.Vector3(0, 1, 0);
@@ -332,6 +339,7 @@ export class Kit {
   }
   /** Open blossom facing n. */
   flower(p, r, m, n = [0, 1, 0], o = {}) {
+    if (this.winter) return this; // nothing blooms in the snow
     if (this.lod === 2 && !o.keep && this.R() < 0.35) return this;
     const N = V(n).normalize(), t = Math.abs(N.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0), A = t.clone().cross(N).normalize(), B = N.clone().cross(A), k = o.petals || 5, P = V(p), k0 = this.R() * 6;
     this._begin(m, {}); if (this.lod) r *= 1.2;
@@ -344,6 +352,7 @@ export class Kit {
   }
   /** Leafy mound with blossoms inside an ellipsoid. o: n leaves, flowers count, colors[], r flower radius */
   foliage(at, rx, ry, rz, o = {}) {
+    if (this.winter) return this._bare(at, rx, ry, rz, o);
     const g = o.greens || ['#4f8a34', '#679f3d', '#3f7a30', '#7fb04a'], R = this.R, sw = o.sway ?? 0.05;
     this.rock(1, plain(o.core || '#3b6e2b', { r: 0.9, sway: sw * 0.5, j: 0.06 }), { at, s: [rx, ry, rz].map((q) => q * (this.lod ? 0.86 : 0.76)), irr: 0.12, smooth: 0.8, top: true, keep: true, detail: rx > 0.35 ? 2 : 1 });
     const pt = () => { const a = R() * 6.283, y = R.range(o.low ?? -0.15, 1), c = Math.sqrt(1 - y * y); return [Math.cos(a) * c, y, Math.sin(a) * c]; };
@@ -353,9 +362,34 @@ export class Kit {
     for (let i = 0; i < (o.flowers || 0); i++) { const d = pt(), c = cs[Math.floor(R() * cs.length)]; this.flower([at[0] + d[0] * rx * 1.02, at[1] + d[1] * ry * 1.02, at[2] + d[2] * rz * 1.02], (o.r ?? 0.045) * R.range(0.8, 1.25), plain(c, { sway: sw, j: 0.1 }), [d[0], d[1] + 0.3, d[2]]); }
     return this;
   }
+  /** What a planting looks like under snow: tubs get a mound with fir sprigs and berry twigs, climbers bare stems, box trees stay green. */
+  _bare(at, rx, ry, rz, o) {
+    const R = this.R, SN = plain('#f3f7ff', { r: 0.85, j: 0.02 }), low = o.low ?? -0.15, L = this.lod; this.winter = false;
+    if (low < -0.5 && o.flowers === 0) { this.foliage(at, rx, ry, rz, { ...o, greens: ['#35603a', '#2c5232', '#40693f'], core: '#27452c' }); this.sphere(1, SN, { at: [at[0], at[1] + ry * 0.62, at[2]], s: [rx * 0.8, ry * 0.5, rz * 0.8], seg: 10, rings: 5, half: true, keep: true }); }
+    else if (low < -0.5) {
+      const W = plain('#6b4a35', { r: 0.9, j: 0.12 }), n = [6, 4, 2][L]; for (let i = 0; i < n; i++) { const a = R() * 6.28, h = R.range(-0.8, 0.5), x = Math.cos(a) * rx, z = Math.sin(a) * rz, b = [at[0] + x * 0.7, at[1] + ry * h, at[2] + z * 0.7], e = [at[0] - x * R.range(0.1, 0.6), at[1] + ry * Math.min(1, h + R.range(0.7, 1.3)), at[2] - z * R.range(0.1, 0.6)]; this.tube([b, [at[0] + x * 0.9, (b[1] + e[1]) / 2, at[2] + z * 0.9], e], L === 2 ? 0.014 : 0.009, W, { seg: 4, r1: 0.004, keep: L < 2 || i === 0 }); if (L < 2 && i % 2) this._berries(e, 3); }
+      this.sphere(1, SN, { at: [at[0], at[1] + ry * 0.55, at[2]], s: [rx * 0.55, Math.min(0.06, ry * 0.3), rz * 0.55], seg: 8, rings: 4, keep: L < 2 });
+    } else {
+      const h = Math.min(0.2, ry * 0.52), W = o.wide || 1, y = at[1] - 0.07; this.lathe([[0.98, 0], [0.95, h * 0.4], [0.8, h * 0.74], [0.52, h * 0.94], [0, h]], SN, { at: [at[0], y, at[2]], s: [rx * W, 1, rz], seg: 18, crease: -1, keep: true });
+      const top = (x, z) => y + h * (1 - (x * x + z * z) * 0.75), n = [7, 5, 3][L], a0 = R() * 6.28;
+      for (let i = 0; i < n; i++) { const a = a0 + i * 2.4, q = 0.12 + 0.4 * (i / n), x = Math.cos(a) * q, z = Math.sin(a) * q; this._sprig([at[0] + x * rx, top(x, z) - 0.02, at[2] + z * rz], [Math.cos(a), 0.62 - 0.3 * (i / n), Math.sin(a)], Math.max(0.17, Math.min(rx, rz) * R.range(0.75, 1))); }
+      const m = [4, 3, 2][L]; for (let i = 0; i < m; i++) { const a = a0 + 1 + i * 1.9, x = Math.cos(a) * 0.3, z = Math.sin(a) * 0.3, b = [at[0] + x * rx, top(x, z) - 0.03, at[2] + z * rz], H = Math.max(0.2, ry * R.range(0.95, 1.4)), e = [b[0] + Math.cos(a) * H * 0.35, b[1] + H, b[2] + Math.sin(a) * H * 0.35]; this.tube([b, [b[0] + (e[0] - b[0]) * 0.3, b[1] + H * 0.55, b[2] + (e[2] - b[2]) * 0.3], e], L === 2 ? 0.012 : 0.007, plain('#6b3f30', { r: 0.9 }), { seg: 4, r1: 0.004, keep: true }); this._berries(e, [7, 5, 2][L], H); }
+    }
+    this.winter = true; return this;
+  }
+  /** Red berries down a twig from its tip. */
+  _berries(e, n, H = 0.2) { const R = this.R, r = [0.017, 0.021, 0.034][this.lod]; for (let i = 0; i < n; i++) { const a = i * 2.4, d = 0.022 + 0.006 * i; this.sphere(r, plain(i % 3 ? '#d3212d' : '#b51522', { r: 0.35 }), { at: [e[0] + Math.cos(a) * d, e[1] - (i / n) * H * 0.55, e[2] + Math.sin(a) * d], seg: 6, rings: 4, keep: true }); } }
+  /** Cut fir branch: stem and two rows of needles; sideways normals keep it green under the snow shader. */
+  _sprig(b, dir, len) {
+    const d = V(dir).normalize(), s = d.clone().cross(new THREE.Vector3(0, 1, 0)).normalize(), P = V(b), L = this.lod, n = [9, 5, 1][L], G = ['#2f5f3c', '#3b7048', '#28523a'], out = [d.x, 0.05, d.z];
+    if (L < 2) this.tube([b, P.clone().addScaledVector(d, len).toArray()], 0.007, plain('#5c4031'), { seg: 4, r1: 0.003, keep: L < 1 });
+    if (L === 2) { this.leaf(b, d.toArray(), len * 0.75, len * 0.32, plain(G[0], { r: 0.8 }), { n: out, double: true, keep: true, droop: 0.05 }); return; }
+    for (let i = 0; i < n; i++) { const t = 0.12 + 0.85 * (i / n), q = P.clone().addScaledVector(d, len * t).toArray(), w = len * (0.42 - 0.26 * t); for (const k of [-1, 1]) this.leaf(q, [d.x * 0.8 + s.x * k, d.y * 0.8 + 0.06, d.z * 0.8 + s.z * k], w, L ? 0.05 : 0.032, plain(G[(i + (k > 0 ? 1 : 0)) % 3], { r: 0.8, j: 0.1 }), { n: out, double: true, keep: true, droop: 0.08 }); }
+    this.leaf(P.clone().addScaledVector(d, len * 0.9).toArray(), d.toArray(), len * 0.2, 0.035, plain(G[1], { r: 0.8 }), { n: out, double: true, keep: true, droop: 0 });
+  }
   /** Result as geometries. */
   build() {
-    const pack = (b) => (b.count ? b.geometry() : null);
+    const pack = (b) => (b.i.length ? b.geometry() : null);
     return { solid: pack(this.solid), clear: pack(this.clear), movers: this.movers.map((m) => ({ ...m, solid: pack(m.solid), clear: pack(m.clear) })), lights: this.lights, emitters: this.emitters };
   }
 }

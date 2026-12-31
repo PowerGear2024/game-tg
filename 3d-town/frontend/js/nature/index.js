@@ -6,9 +6,10 @@ import { clump, CLUMPS, bed, bedPlan, hedge, rock, fern, mushrooms } from './pla
 import { foliageMaterial, foliageDepth, updateSeason, U } from './material.js';
 import { PlantBatch } from './batch.js';
 import { Mask, GroundCover, FOREST } from './ground.js';
-import { PAL } from './geo.js';
+import { PAL, SHOW } from './geo.js';
+import { mound, decor, winterPlan } from './winter.js';
 
-const DIST = { tree: [15, 42], bush: [10, 26, 110], hedge: [10, 26], clump: [9.5], bed: [9.5, 26, 120], rock: [13, 34], fern: [11, 34], mush: [15] };
+const DIST = { tree: [15, 42], bush: [10, 26, 110], hedge: [10, 26], clump: [9.5], bed: [9.5, 26, 120], rock: [13, 34], fern: [11, 34], mush: [15], mound: [16, 120], decor: [8, 60], fir: [7, 16, 110] };
 const SCALE = { high: 1, medium: 0.72, low: 0.42 };
 
 export class Nature {
@@ -36,8 +37,11 @@ export class Nature {
     }
     for (const b of W.beds || []) {
       const plan = bedPlan(b), y = q(b.x, b.z), rot = b.rotY || 0, c = Math.cos(rot), s = Math.sin(rot), l = reg('bed' + b.id, () => bed(b, plan)), r = rng('bt' + b.id), t = tint(r, 0.06);
-      objs.push({ x: b.x, y, z: b.z, rot, sx: 1, sy: 1, sz: 1, tint: t, lods: l, dist: DIST.bed, shadow: null, pal: -1 });
-      for (const p of plan) { const g = reg('clump' + p.t + p.c, () => [clump(p.t, p.c, 0).build()]); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: rot + p.rot, sx: p.s, sy: p.s, sz: p.s, tint: t, lods: g, dist: DIST.clump, shadow: null, pal: -1, cx: b.x, cz: b.z }); }
+      objs.push({ x: b.x, y, z: b.z, rot, sx: 1, sy: 1, sz: 1, tint: t, lods: l, dist: DIST.bed, shadow: null, pal: SHOW.flora });
+      for (const p of plan) { const g = reg('clump' + p.t + p.c, () => [clump(p.t, p.c, 0).build()]); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: rot + p.rot, sx: p.s, sy: p.s, sz: p.s, tint: t, lods: g, dist: DIST.clump, shadow: null, pal: SHOW.flora, cx: b.x, cz: b.z }); }
+      objs.push({ x: b.x, y, z: b.z, rot, sx: 1, sy: 1, sz: 1, tint: [1, 0, 0], lods: reg('mound' + b.id, () => mound(b)), dist: DIST.mound, shadow: null, pal: SHOW.winter });
+      const R = b.shape === 'circle' ? b.r : Math.min(b.w, b.d) / 2, near = (o) => Math.hypot(o.x - b.x, o.z - b.z) < R * 0.7, taken = (W.bushes || []).some(near) ? 0.95 : (W.trees || []).some(near) ? 0.45 : 0;
+      for (const p of winterPlan(b, plan, taken)) { const fir = p.kind === 'fir', g = reg('w' + p.kind + p.v, () => decor(p.kind, p.v)); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: p.rot, sx: p.s, sy: p.s, sz: p.s, tint: tint(r, 0.08), lods: g, dist: fir ? DIST.fir : DIST.decor, shadow: fir ? [g[2], g[2]] : null, pal: SHOW.winter }); }
     }
     for (const k of W.rocks || []) {
       const r = rng('rock' + k.id), v = r.int(0, 5), l = reg('rock' + v, () => rock(v)), s = k.r ? k.r / 0.88 : 0.7 * (k.scale || 1);
@@ -55,7 +59,7 @@ export class Nature {
       for (let i = 0; i < n; i++) {
         const x = r.range(x0, x1), zz = r.range(z0, z1); if (M.at(x, zz) !== FOREST || M.at(x + 0.35, zz) !== FOREST || M.at(x, zz + 0.35) !== FOREST) continue;
         const mush = r.chance(0.24), v = r.int(0, 2), l = mush ? reg('mush' + v, () => mushrooms(v)) : reg('fern' + v, () => fern(v)), s = r.range(0.75, 1.3);
-        objs.push({ x, y: q(x, zz), z: zz, rot: r() * 6.28, sx: s, sy: s, sz: s, tint: [r.range(0.85, 1.1), r() * 0.5, r()], lods: l, dist: mush ? DIST.mush : DIST.fern, shadow: null, pal: mush ? PAL.shrub : PAL.fern });
+        objs.push({ x, y: q(x, zz), z: zz, rot: r() * 6.28, sx: s, sy: s, sz: s, tint: [r.range(0.85, 1.1), r() * 0.5, r()], lods: l, dist: mush ? DIST.mush : DIST.fern, shadow: null, pal: mush ? SHOW.flora : PAL.fern });
       }
     }
   }

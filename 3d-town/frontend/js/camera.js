@@ -297,7 +297,7 @@ export class CameraRig {
       if (!relax || this._clearFor > 0.45) { this.tLift = bl; this.tSqueeze = Math.max(bs, Math.min(1, 3.6 / this.dist)); }
     }
     // Behind a tall house lifting is not enough: drift around it, but never against the user's hand.
-    if (this._swing && this._idle > 1.5) this.tYaw += Math.sign(this._swing) * Math.min(Math.abs(this._swing), 0.9 * dt);
+    if (this._swing && this._idle > 1.5) { const q = Math.sign(this._swing) * Math.min(Math.abs(this._swing), 0.9 * dt); this.tYaw += q; if (!subject.analog) this.chaseTurn += q; } // looking round a corner must not turn the walker
     this.lift = damp(this.lift, this.tLift, this.tLift > this.lift ? 4.5 : 1.8, dt);
     this.squeeze = damp(this.squeeze, this.tSqueeze, this.tSqueeze < this.squeeze ? 4.5 : 1.6, dt);
 

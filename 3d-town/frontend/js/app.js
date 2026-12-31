@@ -3,20 +3,21 @@
  * A visual module that is missing or throws never stops the game: it is logged and replaced by a plain stand-in.
  */
 import * as THREE from 'three';
-import { G, clamp, damp, dampAngle, terrainHeight } from './lib/shared.js';
+import { G, clamp, damp, dampAngle, terrainHeight, weatherize } from './lib/shared.js';
 import { NetworkClient, InterpBuffer } from './network.js';
 import { TelegramBridge } from './tg.js';
 import { TownAudio } from './audio.js';
 import { CameraRig } from './camera.js';
 import { Controls } from './controls.js';
-import { Interactions, findPath } from './interact.js';
+import { Interactions, pathSteps } from './interact.js';
+import { Perf } from './perf/index.js';
 
 const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
 const MOVE_EVERY = 72;               // ms, below the 15 Hz server limit
 const DOOR_TIME = 0.45;
-const QKEY = 'town3d_quality'; const CKEY = 'town3d_chase';
+const CKEY = 'town3d_chase';
 const pid = (v) => (String(v).startsWith('p:') ? String(v) : `p:${v}`);
-const JUMP = { v: 3.15, g: 11, buffer: 0.14, coyote: 0.12, rest: 0.28 }; // 0.45 m high, 0.57 s in the air
+const TOOK_OFF = 1, HOP = { v: 3.15, g: 11 }; // other people's jumps are only drawn
 const LOCO = new Set(['idle', 'walk', 'run', 'fastwalk', 'carry_walk', 'umbrella_walk']);
 const EMOTES = { wave: ['wave', 'happy'], cheer: ['cheer', 'happy'], dance: ['dance', 'happy'], laugh: ['laugh', 'laugh'], heart: ['wave', 'love'], hug: ['hug', 'love'], cry: ['talk', 'sad'], sad: ['talk', 'sad'], angry: ['argue', 'angry'], sit: ['rest', 'neutral'], interact: ['gesture', 'neutral'] };
 const FLOOR_SOUND = { wood: 'wood', parquet: 'wood', tile: 'tile', checker: 'tile', carpet: 'carpet', stone: 'stone' };
@@ -35,6 +36,7 @@ class FallbackPhysics {
   _in(x, z) { const e = this.world.edge || []; let c = e.length < 3; for (let i = 0, j = e.length - 1; i < e.length; j = i++) if ((e[i][1] > z) !== (e[j][1] > z) && x < ((e[j][0] - e[i][0]) * (z - e[i][1])) / (e[j][1] - e[i][1]) + e[i][0]) c = !c; return c; }
   canStand(x, z) { return this._in(x, z); }
   locate() { return [null, 0, null]; }
+  step(j, x, y, z, vx, vz, dt, r, b) { return [...this.move(x, y, z, vx * dt, vz * dt, r, b), 0]; }
   setDoor() {} doorsNear() { return []; } lineClear() { return true; }
   move(x, y, z, dx, dz) { return this._in(x + dx, z + dz) ? [x + dx, terrainHeight(this.world, x + dx, z + dz), z + dz, false] : [x, y, z, true]; }
 }
@@ -91,64 +93,69 @@ class Beacon {
   update(t) { if (this.at) { const k = 1 + Math.sin(t * 2.6) * 0.08; this.ring.scale.set(k, 1, k); this.beam.material.opacity = 0.75 + Math.sin(t * 2.6) * 0.2; } }
 }
 
-// ---------------------------------------------------------------- quality
-class QualityManager {
-  constructor(app) {
-    this.app = app;
-    const nav = navigator, ua = nav.userAgent || '';
-    this.mobile = /Android|iPhone|iPad|Mobile/i.test(ua) || (nav.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
-    let saved = null;
-    try { saved = localStorage.getItem(QKEY); } catch { /* private mode */ }
-    const url = new URLSearchParams(location.search).get('q');
-    this.setting = ['low', 'medium', 'high'].includes(url) ? url : ['low', 'medium', 'high'].includes(saved) ? saved : 'auto';
-    this.level = this.setting === 'auto' ? this._guess() : this.setting;
-    this.dpr = Math.min(this.cap(), this.mobile ? 1.5 : 1.75);
-    this._best = this.setting === 'auto' ? this.level : this._guess(); this.calm = 0;
-    this.t = 0; this.n = 0; this.hold = 4; this.good = 0; this.dead = 0; this.lastFps = 0; this.fps = 60;
-  }
-  _guess() {
-    const nav = navigator, cores = nav.hardwareConcurrency || 4, mem = nav.deviceMemory || 4;
-    let gpu = '';
-    try { const gl = document.createElement('canvas').getContext('webgl2'), x = gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* unknown GPU */ }
-    this.gpu = gpu;
-    if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu)) return 'low';
-    if (this.mobile) return cores >= 8 && mem >= 6 && !/Adreno \(TM\) [3-5]\d\d|Mali-[GT][1-6]\d\b/.test(gpu) ? 'medium' : /Apple/.test(gpu) && cores >= 6 ? 'medium' : 'low';
-    if (/Intel.*(HD|UHD) Graphics/i.test(gpu) || cores <= 4) return 'medium';
-    return 'high';
-  }
-  cap() { return Math.min(window.devicePixelRatio || 1, { low: 1.1, medium: 1.5, high: 2 }[this.level]); }
-  floor() { return { low: 0.65, medium: 0.8, high: 0.9 }[this.level] * Math.min(1, window.devicePixelRatio || 1); }
-  set(setting) {
-    this.setting = ['low', 'medium', 'high'].includes(setting) ? setting : 'auto';
-    try { localStorage.setItem(QKEY, this.setting); } catch { /* private mode */ }
-    this.dead = 0;
-    this.apply(this.setting === 'auto' ? this._guess() : this.setting);
-  }
-  apply(level) { this.level = level; this.dpr = Math.min(this.cap(), Math.max(this.floor(), this.dpr)); this.hold = 3; this.good = 0; this.app.applyQuality(level); }
-  update(rawDt) {
-    if (rawDt > 0.4) { this.t = this.n = 0; return; } // tab switch, not slowness
-    const D = this.dts ||= new Float32Array(256);
-    this.t += rawDt; if (this.n < 256) D[this.n++] = rawDt;
-    if (this.t < 1.5) return;
-    // Judge by the typical frame, not the mean: a hitch while a house is being built says nothing about the GPU.
-    const m = D.subarray(0, this.n).sort()[Math.floor(this.n * 0.6)] || 0.016;
-    this.fps = 1 / m; this.t = this.n = 0;
-    if ((this.hold -= 1.5) > 0) return;
-    const target = this.mobile ? 29 : 45, floorFps = this.mobile ? 24 : 32, fps = this.fps; // below target: fewer pixels; below floorFps as well: a lower level
-    if (fps < target) {
-      this.good = 0; this.calm = 0;
-      if (this.dpr > this.floor() + 0.02 && this.dead < 2) {
-        this.dead = this.lastFps && fps < this.lastFps * 1.06 ? this.dead + 1 : 0; // fewer pixels did not help: CPU bound
-        this.lastFps = fps;
-        this.dpr = Math.max(this.floor(), this.dpr * (fps < target * 0.7 ? 0.8 : 0.9));
-        this.app.resize(); this.hold = 1.5;
-      } else if (this.setting === 'auto' && this.level !== 'low' && (fps < floorFps || this.level === 'high')) { this.lastFps = 0; this.dead = 0; this.apply(this.level === 'high' ? 'medium' : 'low'); this.hold = 6; }
-    } else {
-      this.lastFps = 0;
-      if (fps > (this.mobile ? 50 : 57) && this.dpr < this.cap() - 0.02 && ++this.good >= 4) { this.good = 0; this.dpr = Math.min(this.cap(), this.dpr * 1.08); this.app.resize(); this.hold = 3; }
-      // A hiccup (shader compile, busy laptop) must not leave the player on low for ever: one or two careful tries upwards.
-      if (this.setting === 'auto' && this.level !== this._best && fps > (this.mobile ? 50 : 57) && this.dpr >= this.cap() - 0.02 && (this.ups || 0) < 2 && ++this.calm > 20) { this.ups = (this.ups || 0) + 1; this.calm = 0; this.apply(this.level === 'low' ? 'medium' : 'high'); this.hold = 6; }
+/** A young tree on a stake, planted by players. */
+class Sapling {
+  constructor(st, y) {
+    if (!Sapling.geo) {
+      const P = [], add = (g, c, x, yy, z) => { g.translate(x, yy, z); g.userData.color = c; const n = g.index ? g.toNonIndexed() : g, k = new THREE.Color(c), a = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) k.toArray(a, i); n.setAttribute('color', new THREE.BufferAttribute(a, 3)); P.push(n); };
+      add(new THREE.SphereGeometry(0.34, 14, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.3, 1), '#6b4a30', 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.016, 0.026, 1.15, 7), '#7d5b3c', 0, 0.6, 0);
+      add(new THREE.CylinderGeometry(0.018, 0.018, 1.0, 6), '#c9a877', 0.09, 0.5, 0.02);
+      add(new THREE.BoxGeometry(0.13, 0.03, 0.05), '#d9534a', 0.045, 0.78, 0.01);
+      for (let i = 0; i < 22; i++) { const a = i * 2.4, h = i / 21, r = 0.1 + 0.17 * Math.sin((1 - h) * 2.6 + 0.4), g = new THREE.SphereGeometry(0.075, 6, 4).scale(1, 0.4, 0.62); g.rotateZ(0.5).rotateY(-a); add(g, ['#5f9a45', '#76b052', '#4f8a3e'][i % 3], Math.cos(a) * r, 0.72 + h * 0.62, Math.sin(a) * r); }
+      let n = 0; for (const g of P) n += g.attributes.position.count;
+      const out = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'color']) { const a = new Float32Array(n * 3); let o = 0; for (const g of P) { a.set(g.attributes[k].array, o); o += g.attributes[k].array.length; } out.setAttribute(k, new THREE.BufferAttribute(a, 3)); }
+      Sapling.geo = out; Sapling.mat = weatherize(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { snow: 0.6 });
     }
+    this.group = new THREE.Group(); this.group.position.set(st.x, y, st.z); this.group.rotation.y = st.rotY || st.x * 7 + st.z * 3;
+    const m = new THREE.Mesh(Sapling.geo, Sapling.mat); m.castShadow = m.receiveShadow = true; this.group.add(m); this.setWet(st.watered);
+  }
+  setWet(w) { this.group.scale.setScalar(w ? 1.12 : 1); }
+}
+
+/** The first look at the town: views from `scene` [{x, z, sec, text}], any key or tap on the button skips. */
+class Arrival {
+  constructor(app, scene, done) {
+    Object.assign(this, { app, scene, done, i: -1, t: 0 });
+    const el = (this.el = document.createElement('div')), css = document.createElement('style');
+    css.textContent = `body[data-arrival] #ui>*,body[data-arrival] #labels-layer{visibility:hidden!important}
+      .arrive{position:fixed;inset:0;z-index:40;pointer-events:none;font:600 clamp(17px,2.4vw,24px)/1.4 inherit;color:#fff}
+      .arrive i{position:absolute;inset:0;background:#0c1220;transition:opacity .35s}
+      .arrive p{position:absolute;left:50%;bottom:calc(var(--safe-bottom,0px) + 84px);transform:translateX(-50%);width:min(620px,calc(100% - 40px));margin:0;text-align:center;text-shadow:0 2px 10px rgba(0,0,0,.75),0 0 2px #000;transition:opacity .3s}
+      .arrive::after{content:"";position:absolute;inset:auto 0 0;height:240px;background:linear-gradient(transparent,rgba(8,12,24,.6));z-index:-1}
+      .arrive button{position:absolute;right:calc(var(--safe-right,0px) + 16px);bottom:calc(var(--safe-bottom,0px) + 20px);min-height:44px;padding:0 20px;border:0;border-radius:22px;background:rgba(20,28,44,.78);color:#fff;font:600 16px inherit;font-family:inherit;pointer-events:auto;cursor:pointer}`;
+    this.veil = document.createElement('i'); this.line = document.createElement('p'); this.line.setAttribute('role', 'status');
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Пропустить'; b.onclick = () => this.end();
+    el.className = 'arrive'; el.append(css, this.veil, this.line, b); document.body.append(el); document.body.dataset.arrival = '';
+    this._key = (e) => { if (['Escape', 'Enter', 'Space', 'KeyE'].includes(e.code)) { e.preventDefault(); e.stopPropagation(); this.end(); } }; addEventListener('keydown', this._key, true);
+    this._next();
+  }
+  _next() {
+    const s = this.scene[++this.i]; if (!s) return this.end();
+    this.t = 0; this.sec = Math.max(2, s.sec || 4); this.line.textContent = s.text || '';
+    const app = this.app, home = s.place === 'home', b = home && app._homeB, d = b && [...app.inter.doors.values()].find((q) => q.building === b.id && q.d.kind === 'entry');
+    const tree = !home && app.holiday?.active && Math.hypot(s.x, s.z) < 6; // the New Year tree is the star of the square
+    this.x = d ? d.x : s.x; this.z = d ? d.z : s.z; this.y = terrainHeight(app.world, this.x, this.z) + (tree ? 4.2 : d ? 1.9 : 1.4);
+    this.len = tree ? 17 : d ? 10 : 11; this.pitch = tree ? 0.2 : 0.3;
+    // The side with the longest free view; a house is seen from its door.
+    let best = d ? d.rotY : 0, len = -1; app.rig._near = app.rig.volumes.filter((v) => Math.hypot(v.b.x - this.x, v.b.z - this.z) < v.r + this.len);
+    for (let k = 0; k < 16; k++) { const yaw = d ? d.rotY + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.12 : (k / 16) * Math.PI * 2, c = app.rig._clear(this.x, this.y, this.z, yaw, this.pitch, this.len); if (c > len + 0.4) { len = c; best = yaw; } }
+    this.yaw = best; this.dist = clamp(len, 4.5, this.len);
+    return undefined;
+  }
+  update(dt) {
+    this.t += dt;
+    if (this.t > this.sec) { this._next(); if (this.over) return; }
+    const fade = Math.min(this.t / 0.4, (this.sec - this.t) / 0.4), app = this.app, k = app.reduced ? 0.5 : this.t / this.sec;
+    this.veil.style.opacity = fade < 1 ? 1 : 0; this.line.style.opacity = this.t > 0.3 ? 1 : 0;
+    const yaw = this.yaw + (k - 0.5) * 0.22, d = this.dist * (1.04 - 0.08 * k), c = Math.cos(this.pitch) * d, cam = app.camera;
+    app.rig.focus.set(this.x, this.y, this.z); app.rig.place = null;
+    cam.position.set(this.x + Math.sin(yaw) * c, this.y + Math.sin(this.pitch) * d, this.z + Math.cos(yaw) * c); cam.lookAt(this.x, this.y, this.z);
+  }
+  end() {
+    if (this.over) return; this.over = true;
+    removeEventListener('keydown', this._key, true); delete document.body.dataset.arrival; this.el.style.transition = 'opacity .5s'; this.el.style.opacity = 0; setTimeout(() => this.el.remove(), 520);
+    this.done();
   }
 }
 
@@ -166,28 +173,31 @@ export class TownApp {
     this.residents = new Map();
     this.self = null; this.selfId = null; this.home = null; this.vitals = null; this.clock = null; this.weather = { kind: 'sunny', wind: 0.3 };
     this.quests = null; this.campaign = null;
-    this.me = { x: 0, y: 0, z: 0, rot: 0, building: null, level: 0, room: null, anim: 'idle', emo: 'neutral', vx: 0, vz: 0, seat: null, moving: false, running: false, onStairs: false, jump: 0, vj: 0, ox: 0, oy: 0, oz: 0, slope: 0 };
-    this.mod = {}; this.broken = {}; this.things = new Map();
+    this.me = { x: 0, y: 0, z: 0, rot: 0, building: null, level: 0, room: null, anim: 'idle', emo: 'neutral', vx: 0, vz: 0, seat: null, moving: false, running: false, onStairs: false, jump: 0, ox: 0, oy: 0, oz: 0, slope: 0 };
+    this.mod = {}; this.broken = {}; this.things = new Map(); this.built = new Map(); this.signs = {}; this.arrival = null; this.chunks = new Map();
     this.move = {}; this.walk = null; this.observe = null; this.prompt = null; this.pushT = 0; this.lastSend = 0; this.sentAnim = '';
     this.frame = 0; this.time = 0; this.ready = false; this.dead = false;
     this._v = new THREE.Vector3(); this._ray = new THREE.Raycaster(); this._ndc = new THREE.Vector2();
     this._bodies = []; this._people = []; this._subject = { x: 0, y: 0, z: 0, buildingId: null, level: 0, onStairs: false };
-    this._audio = {}; this._doorCool = 0; this._slowT = 0; this._ms = 0; this._plates = new Map(); this.bstates = new Map(); this._badFrames = 0; this._envFails = 0; this._jumpAsk = 0; this._jumpRest = 0; this._coyote = 0; this.creating = false; this._hidden = null; this._good = { x: 0, y: 0, z: 0 };
+    this._audio = {}; this._doorCool = 0; this._slowT = 0; this._ms = 0; this._plates = new Map(); this.bstates = new Map(); this._badFrames = 0; this._envFails = 0; this.creating = false; this._hidden = null; this._good = { x: 0, y: 0, z: 0 };
   }
 
+  /** Loading times, read by dev/perf-load.mjs. */
+  _mark(k) { (this.marks ||= {})[k] = Math.round(performance.now()); }
   async start() {
-    this.tg.init();
+    this._mark('start'); this.tg.init();
+    if (!this.o.modules) for (const m of ['env', 'terrain', 'buildings', 'characters', 'nature', 'props', 'creatures']) import(`./${m}/index.js`).catch(() => {}); // all downloads at once, not one after another
     await this._loadUI();
     const ui = this.ui;
     try {
-      ui.setSplash(6, 'Открываем ворота городка…');
+      ui.setSplash(6, 'Открываем ворота города…');
       const json = async (u) => { for (let i = 0; ; i++) { try { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return await r.json(); } catch (e) { if (i >= 2) throw e; await sleep(500 * (i + 1)); } } };
       const [world, catalog, residents, auth] = await Promise.all([
         this.o.world || json('/shared/world.json'), this.o.catalog || json('/shared/catalog.json'),
         this.o.residents || json('/shared/residents.json').catch((e) => { console.error('[core] жители:', e); return { residents: [] }; }),
         this.net.authenticate(this.tg.getInitData(), this.tg.getDevKey()),
       ]);
-      this.world = world; this.catalog = catalog; this.dev = Boolean(auth.devMode);
+      this._mark('data'); this.world = world; this.catalog = catalog; this.dev = Boolean(auth.devMode);
       this.residentsData = residents;
       for (const r of Array.isArray(residents) ? residents : residents.residents || []) this.residents.set(r.id, r);
       this.self = auth.user || {}; ui.setSelf(this.self);
@@ -199,17 +209,20 @@ export class TownApp {
       await this._loadVisuals();
       ui.setSplash(90, 'Знакомимся с соседями…');
       await Promise.race([welcome, create]);
-      if (this.creating) { ui.hideSplash(); this.ready = true; await welcome; }
+      await this._loadRest(); // behind the splash: a second of building right after it looked like a freeze
+      if (this.creating) { await this._warm(); await welcome; } // the whole town gets ready while the newcomer dresses
+      this._mark('visuals'); await this._warm(); this._mark('warm');
+      this._safe('env', (m) => m.snapWeather?.()); // the first picture already has today's snow
       this._startLoop();
-      await this._warm();
+      await breathe(); await breathe();
       ui.setSplash(100, 'Добро пожаловать!');
       ui.hideSplash();
       this.ready = true;
-      this._loadRest();
+      this._playArrival();
     } catch (e) {
       console.error('[core] запуск:', e);
       const denied = e.status === 401 || e.status === 403;
-      ui.setSplash(100, denied ? 'Откройте игру через бота в Telegram' : 'Не получается связаться с городком. Пробуем ещё раз…');
+      ui.setSplash(100, denied ? 'Откройте игру через бота в Telegram' : 'Не получается связаться с городом. Пробуем ещё раз…');
       if (!denied) { await sleep(5000); location.reload(); }
     }
   }
@@ -264,20 +277,20 @@ export class TownApp {
   // ---- world ----
   async _initWorld() {
     const { world } = this;
-    this.quality = new QualityManager(this);
+    this.perf = new Perf(this); this.quality = this.perf.quality;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.info.autoReset = false;
-    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
-    this.canvas.addEventListener('webglcontextrestored', () => location.reload());
     this.scene = new THREE.Scene();
     this.reduced = matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
     this.rig = new CameraRig({ world, aspect: innerWidth / innerHeight, reducedMotion: this.reduced });
     try { this.rig.chase = localStorage.getItem(CKEY) !== '0'; } catch { /* private mode */ }
     this.camera = this.rig.camera; this.scene.add(this.camera);
+    this.perf.attach(this.renderer, this.scene, this.camera, this.canvas);
     let Physics = FallbackPhysics;
-    try { Physics = (await import('./physics.js')).Physics; } catch (e) { console.error('[core] physics.js не загрузился, столкновений не будет:', e); }
+    this.hop = { h: 0, v: 0, ask() {}, reset() {} };
+    try { const nav = await import('./physics.js'); Physics = nav.Physics; if (nav.Jump) this.hop = new nav.Jump(); } catch (e) { console.error('[core] physics.js не загрузился, столкновений не будет:', e); }
     try { this.physics = new Physics(world); } catch (e) { console.error('[core] physics:', e); this.physics = new FallbackPhysics(world); }
-    this.ctx = { THREE, scene: this.scene, camera: this.camera, renderer: this.renderer, world, catalog: this.catalog, physics: this.physics, quality: this.quality.level, env: null, focus: this.rig.focus };
+    this.ctx = { THREE, scene: this.scene, camera: this.camera, renderer: this.renderer, world, catalog: this.catalog, physics: this.physics, quality: this.quality.level, env: null, focus: this.rig.focus, jobs: this.perf.jobs, perf: this.perf };
     this.inter = new Interactions({
       world, physics: this.physics, residents: this.residents, home: () => this.home, isGuest: (b) => this._guest?.has(b),
       doorState: (id) => this.doorSt.get(id) || CLOSED, object: (id) => this.objects.get(id), entities: () => this.ents, selfId: () => this.selfId,
@@ -330,12 +343,12 @@ export class TownApp {
     }
     if (!inst && Stand) { inst = new Stand(this.ctx); inst.standIn = true; }
     if (!inst) return null;
-    this.mod[name] = inst;
+    this.mod[name] = inst; this._mark(name);
     if (inst.group && !inst.group.parent) this.scene.add(inst.group);
     return inst;
   }
   async _loadVisuals() {
-    const step = async (p, text, ...a) => { this.ui.setSplash(p, text); await breathe(); return this._load(...a); };
+    const step = async (p, text, ...a) => { this.ui.setSplash(p, text); await breathe(); await this._typing(); return this._load(...a); };
     this.ctx.env = await step(28, 'Зажигаем солнце…', 'env', './env/index.js', 'Environment', FallbackEnv);
     this._applyClock(); this._applyWeather();
     await step(38, 'Насыпаем холмы и пускаем реку…', 'terrain', './terrain/index.js', 'Terrain', FallbackTerrain);
@@ -343,20 +356,36 @@ export class TownApp {
     await step(68, 'Будим жителей…', 'characters', './characters/index.js', 'Characters', FallbackBodies);
     this._readdBodies('characters');
     await step(78, 'Сажаем деревья…', 'nature', './nature/index.js', 'Nature', null);
-    this._replayState();
+  }
+  /** While somebody is typing his name, the next heavy piece of the town waits for a pause. */
+  async _typing() {
+    if (!this.creating) return;
+    if (!this._typed) { this._typed = 1; for (const t of ['keydown', 'input', 'pointerdown']) addEventListener(t, () => { this._typed = performance.now(); }, { capture: true, passive: true }); }
+    for (let i = 0; i < 40 && this.creating && performance.now() - this._typed < 450; i++) await sleep(100);
   }
   async _loadRest() {
-    await breathe(); await this._load('props', './props/index.js', 'Props', null); this._readdBodies('props');
-    await breathe(); await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies); this._readdBodies('creatures');
-    await breathe(); await this._load('holiday', './holiday/index.js', 'Holiday', null, true);
-    await breathe(); await this._load('board', './board/index.js', 'Board', null, true);
+    await breathe(); await this._typing(); await this._load('props', './props/index.js', 'Props', null); this._readdBodies('props');
+    await breathe(); await this._typing(); await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies); this._readdBodies('creatures');
+    await breathe(); await this._typing(); await this._load('holiday', './holiday/index.js', 'Holiday', null, true);
+    await breathe(); await this._typing(); await this._load('board', './board/index.js', 'Board', null, true);
     this._replayState();
-    this.restLoaded = true; this.quality.hold = 6;
+    this.restLoaded = true; this.quality.hold = 6; this.quality.tune();
   }
   async _warm() {
-    this.rig.update(0.016, this._viewSubject());
-    try { await Promise.race([this.renderer.compileAsync(this.scene, this.camera), sleep(5000)]); } catch (e) { this._complain('compile', e); }
-    await breathe(); await breathe();
+    this.rig.update(0.016, this._viewSubject()); this.camera.updateMatrixWorld();
+    await this._settle();
+    try { await this.perf.warm((k) => this.ui.setSplash(90 + k * 9, 'Раскрашиваем город…')); } catch (e) { this._complain('compile', e); this.perf.gate.on = false; }
+  }
+  /** Still behind the splash: put up the house the player wakes in and the people around, so nothing pops up in front of him. */
+  async _settle() {
+    const b = this.mod.buildings, end = performance.now() + 5000, id = this.rig.place?.buildingId, h = id && b?.list?.find?.((x) => x.b?.id === id);
+    this.rig.update(0.016, this._viewSubject()); this.camera.updateMatrixWorld();
+    for (let i = 0; performance.now() < end; i++) {
+      this._safe('buildings', (m) => { m.setFocus(this.rig.place, this.camera.position); m.update(0.016); m.runJobs?.(20); });
+      this._updateRemote(0.016); this._safe('characters', (m) => m.update(0.016));
+      if (i > 3 && (!h || !b.runJobs || (h.inner && h.furn?.length))) break;
+      await breathe();
+    }
   }
   /** Something in the scene cannot be drawn: find whose it is, hide only that for a while, keep the town on screen. */
   _healRender() {
@@ -375,7 +404,7 @@ export class TownApp {
     const me = this.me, ok = Number.isFinite(me.x + me.y + me.z + me.rot + me.vx + me.vz + me.ox + me.oy + me.oz);
     if (ok) { const g = this._good; g.x = me.x; g.y = me.y; g.z = me.z; } else {
       const g = this._good; console.error('[core] сбой координат, возвращаемся', { ...me, seat: null });
-      me.x = g.x; me.y = g.y; me.z = g.z; me.vx = me.vz = me.ox = me.oy = me.oz = me.jump = me.vj = 0; if (!Number.isFinite(me.rot)) me.rot = 0; this.walk = null;
+      me.x = g.x; me.y = g.y; me.z = g.z; me.vx = me.vz = me.ox = me.oy = me.oz = me.jump = 0; this.hop.reset(); if (!Number.isFinite(me.rot)) me.rot = 0; this.walk = null;
     }
     if (!this.rig.sane()) { console.error('[core] сбой камеры, ставим заново'); this.rig.reset(me.x, me.y, me.z, me.rot + Math.PI); }
   }
@@ -391,6 +420,7 @@ export class TownApp {
     if (this.mod.props) { for (const ref of this._seatRefs().keys()) this._occupy(ref); for (const [id, b] of this.things) this._pickup(id, b); }
     for (const [id, st] of this.doorSt) this._safe('buildings', (m) => m.setDoor(id, this.doorAnim.get(id)?.v ?? (st.open ? 1 : 0)));
     if (this.home) this._applyHome();
+    this._safe('props', (m) => m.setSales?.(this.signs));
     for (const id of this.bstates.keys()) this._applyBuilding(id);
     this._applyHoliday(); this._applyBoard();
     this._applyClock(); this._applyWeather();
@@ -466,7 +496,7 @@ export class TownApp {
   _label(e, extra) {
     if (!this.labels || e.kind === 'car') return;
     const npc = plain(e.id), quest = e.kind === 'npc' && (this.quests?.available || []).some((q) => plain(q.npc) === npc);
-    try { this.labels.set(e.id, { name: e.name, job: e.job, quest, self: e.local, kind: e.kind, ...extra }); } catch (x) { this._complain('labels', x); }
+    try { this.labels.set(e.id, { name: e.name, job: e.job, quest, self: e.local, kind: e.kind, mayor: Boolean(e.full.mayor), title: e.full.title || '', ...extra }); } catch (x) { this._complain('labels', x); }
   }
   labelPos(id, v) {
     if (id === 'home') { const b = this._homeB; return b && this.rig.place?.buildingId !== b.id ? v.set(b.x, this._homeTop, b.z) : null; }
@@ -490,8 +520,8 @@ export class TownApp {
     on('snap', (m) => this._snap(m));
     on('enter', (m) => { if (m.entity?.id !== this.selfId) this.addEntity(m.entity); });
     on('leave', (m) => { if (m.id !== this.selfId) this.removeEntity(m.id); });
-    on('clock', (m) => { this.clock = { ...m, at: performance.now() }; this._applyClock(); ui.setClock(this._clockView(m)); });
-    on('weather', (m) => { const w = m.weather || m; this.weather = w; this._applyWeather(); ui.setWeather(this._weatherView(w)); });
+    on('clock', (m) => { this.clock = { ...m, at: performance.now() }; this._applyClock(); });
+    on('weather', (m) => { this.weather = m.weather || m; this._applyWeather(); });
     on('door', (m) => this._doorMsg(m.id, m));
     on('object', (m) => { const { type, id, ...st } = m; if (id.startsWith('q:')) return this._questThing(id, st); const cur = this.objects.get(id) || {}; const was = cur.on; Object.assign(cur, st); this.objects.set(id, cur); this._applyObject(id, cur); if ('on' in st && st.on !== was) this._soundAtObject(id, 'switch'); });
     on('bubble', (m) => this.bubble(m.id, m.text, m.sec, m.emo));
@@ -501,13 +531,13 @@ export class TownApp {
     on('dialog', (m) => { ui.dialog(m); this.audio.play('open'); this._faceTo(this.ents.get(String(m.npc).startsWith('n:') ? m.npc : `n:${m.npc}`)); });
     on('home_owners', (m) => {
       if (!m.buildingId) return;
-      const h = this.home || (this.home = {}); (h.owners ||= {})[m.buildingId] = m.names || [];
+      const h = this.home || (this.home = {}); (h.owners ||= {})[m.buildingId] = m.names || []; for (const k of ['buildings', 'props']) if (this.mod[k]) this.mod[k]._ownersSig = '';
       this._safe('buildings', (b) => b.setOwners?.({ [m.buildingId]: m.names || [] })); this._safe('props', (q) => q.setHome?.({ owners: { [m.buildingId]: m.names || [] } }));
       this._housesUI(); ui.homeOwners(m);
     });
     // Nickname and looks come first: until the server is satisfied nothing reaches the world.
-    on('create', (m) => { this._setCreating(!(m.done || m.step === 'done' || m.step === 'finish')); ui.create(m); });
-    on('holiday', (m) => { this.holiday = m; this._applyHoliday(); ui.holiday(m); this._applyClock(); this._applyWeather(); if (this.clock) ui.setClock(this._clockView(this.clock)); if (this.weather) ui.setWeather(this._weatherView(this.weather)); });
+    on('create', (m) => { this._setCreating(!(this.welcomed && (m.done || m.step === 'done'))); this._season().then(() => { ui.create(m); ui.hideSplash(); }); }); // a newcomer signs his door while the town is being built behind
+    on('holiday', (m) => { this.holiday = m; this._applyHoliday(); this._applyClock(); this._applyWeather(); ui.holiday(m); });
     on('board', (m) => { this.board = m; this._applyBoard(); ui.board(m); });
     on('building_state', (m) => this._buildingState(m));
     on('mayor', (m) => ui.mayor(m));
@@ -535,7 +565,7 @@ export class TownApp {
       const id = pid(p.id ?? p.telegramId), e = this.ents.get(id);
       if (id === this.selfId) { Object.assign(this.self, p); ui.setSelf(this.self); }
       if (!e) return;
-      e.name = p.nickname || p.name || e.name; e.full.name = e.name; e.full.look = p.look || p.avatar || e.full.look; if (p.outfit) e.full.outfit = p.outfit;
+      e.name = p.nickname || p.name || e.name; e.full.name = e.name; e.full.look = p.look || p.avatar || e.full.look; if (p.outfit) e.full.outfit = p.outfit; if (p.mayor !== undefined) e.full.mayor = p.mayor; if (p.title !== undefined) e.full.title = p.title;
       e.full.pos = [e.x, e.y, e.z]; e.full.rot = e.rot;
       this._host(e, (c) => { c.remove(id); c.add(e.full); if (e.local) c.setLocal?.(id); });
       this._label(e);
@@ -546,6 +576,10 @@ export class TownApp {
     // Our own timed action: play it now instead of waiting for the next snapshot.
     on('act', (m) => { const me = this.me, e = this.ents.get(this.selfId); me.srvAnim = null; me.act = m.sec > 0 || m.loop ? m.anim : null; me.actEnd = m.loop ? Infinity : performance.now() + m.sec * 1000; if (e) e.prop = m.prop || null; ui.action(m); this._actSound(m.anim); });
     on('wardrobe', (m) => { if (this._uiHas('wardrobe')) ui.wardrobe(m); else ui.openCustomizer(this.self.look || this.self.avatar, this.buildPreview()); });
+    on('estate_sign', (m) => { if (m.sign) this.signs[m.id] = m.sign; else delete this.signs[m.id]; this._safe('props', (p) => p.setSale?.(m.id, m.sign, m.building)); ui.estateSign(m); });
+    on('arrival', (m) => this._arrive(m));
+    // Everything the town hall, shops, banks and jobs send goes to the screen method of the same name (city_log → ui.cityLog).
+    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
     for (const t of ['chest', 'cook']) on(t, (m) => { ui[t](m); this.audio.play('open'); });
     on('dialog_end', () => ui.closeDialog());
     on('respawned', (m) => { this.dead = false; this._correct(m.pos, m.rot); this.rig.snap(this.me.x, this.me.y, this.me.z, { intro: true }); ui.respawned(m); });
@@ -570,7 +604,7 @@ export class TownApp {
     const far = Math.hypot(pos[0] - this.me.x, pos[2] - this.me.z) > 12;
     Object.assign(this.me, { x: pos[0], y: pos[1], z: pos[2], rot: s.rot ?? s.rotationY ?? mine.rot ?? 0, seat: null, anim: 'idle', vx: 0, vz: 0, ox: 0, oy: 0, oz: 0 });
     this.walk = null; this.pendingStand = 0;
-    this.addEntity({ ...mine, id: this.selfId, kind: 'player', name: s.name || s.nickname || this.self.nickname, look: s.look || s.avatar || mine.look, outfit: s.outfit || mine.outfit, pos, rot: this.me.rot, anim: 'idle' });
+    this.addEntity({ ...mine, id: this.selfId, kind: 'player', name: s.name || s.nickname || this.self.nickname, mayor: s.mayor ?? mine.mayor, title: s.title ?? mine.title, look: s.look || s.avatar || mine.look, outfit: s.outfit || mine.outfit, pos, rot: this.me.rot, anim: 'idle' });
     for (const q of m.slots || []) this._slot(q);
     for (const ref of this._seatRefs().keys()) this._occupy(ref);
     if (s.slot) this._slot({ who: this.selfId, ...(Array.isArray(s.slot) ? { interactId: s.slot[0], slot: s.slot[1] } : s.slot) });
@@ -586,6 +620,7 @@ export class TownApp {
     if (s.items) ui.inventory({ money: s.money, xp: s.xp, level: s.level, rep: s.rep, items: s.items });
     const bs = m.buildingStates || m.building_states || m.buildings;
     if (bs) for (const q of Array.isArray(bs) ? bs : Object.entries(bs).map(([id, v]) => (typeof v === 'string' ? { id, state: v } : { id, ...v }))) if (q?.state) this._buildingState(q);
+    if (m.signs) { this.signs = { ...m.signs }; this._safe('props', (p) => p.setSales?.(this.signs)); }
     if (m.home) this.net.emit('home', m.home);
     for (const k of ['holiday', 'board', 'mayor']) if (m[k] && typeof m[k] === 'object') this.net.emit(k, { type: k, ...m[k] });
     if (m.vitals) this.net.emit('vitals', m.vitals);
@@ -622,8 +657,18 @@ export class TownApp {
     const kind = w.kind === 'rain' || w.kind === 'storm' ? 'snow' : w.kind;
     return { ...w, kind, wet: 0, snow: Math.max(0.85, w.snow || 0), temp: Math.min(-3, w.temp ?? -3) };
   }
-  _applyClock() { const c = this._clockView(this.clock); if (c) for (const k in this.mod) this._safe(k, (m) => m.setClock?.(c)); }
-  _applyWeather() { const w = this._weatherView(this.weather); for (const k in this.mod) this._safe(k, (m) => m.setWeather?.(w)); }
+  /** The only two places where season, hour and weather leave for the scene AND the screen: they cannot disagree. */
+  _applyClock() {
+    const c = this._clockView(this.clock); if (!c) return;
+    for (const k in this.mod) this._safe(k, (m) => m.setClock?.(c));
+    this.ui.setClock(c);
+    for (const [id, b] of this.built) if (b.kind === 'snowman') this._safe('props', (m) => m.setState(id, { hidden: c.season !== 'winter' }));
+  }
+  _applyWeather() {
+    const w = this._weatherView(this.weather); if (!w) return;
+    for (const k in this.mod) this._safe(k, (m) => m.setWeather?.(w));
+    this.ui.setWeather(w);
+  }
   /** A server that does not announce the holiday yet: go by the calendar, 20 December to 14 January. */
   _holidayByDate() {
     if (this.holiday) return;
@@ -675,19 +720,57 @@ export class TownApp {
   }
 
   _applyObject(id, st) {
+    if (/^(build|plant):/.test(id)) return this._built(id, st);
     if (this.inter.rooms.has(id)) { if ('on' in st) this._safe('buildings', (m) => m.setLight(id, Boolean(st.on))); return; }
     this._safe('buildings', (m) => (m.setObject ? m.setObject(id, st) : m.furniture?.setObject?.(id, st)));
     this._safe('props', (m) => m.setState?.(id, st));
+  }
+  /** What players made together: snowmen, benches, birdhouses, flower beds (stage 1..stages) and young trees. */
+  _built(id, st) {
+    if (!this.mod.props || !Number.isFinite(st.x + st.z)) return;
+    const done = !st.stages || (st.stage || 0) >= st.stages, kind = st.gone || (!st.build && !st.plant) ? null : st.plant ? 'sapling' : done || st.stage > 1 ? st.build : 'plank_pile';
+    const old = this.built.get(id), sig = `${kind}|${done}|${st.x}|${st.z}`;
+    if (old?.sig === sig) { if (old.setWet) old.setWet(st.watered); return; }
+    if (old) { if (old.group) this.scene.remove(old.group); else this._safe('props', (m) => m.removeChunk(`built:${id}`)); this.built.delete(id); }
+    if (!kind) return;
+    const y = st.y ?? terrainHeight(this.world, st.x, st.z), b = kind === 'sapling' ? new Sapling(st, y) : { kind };
+    b.sig = sig; b.kind = kind; this.built.set(id, b);
+    if (b.group) { this.scene.add(b.group); return; }
+    this._safe('props', (m) => {
+      m.addChunk(`built:${id}`, { props: [{ id, kind, x: st.x, y, z: st.z, rotY: st.rotY || 0, scale: kind === 'plank_pile' ? 0.6 : 1 }], hills: this.world.hills });
+      m.setState(id, { broken: !done && kind === 'bench', hidden: kind === 'snowman' && this._clockView(this.clock)?.season !== 'winter' });
+    });
   }
   _soundAtObject(id, snd) {
     const it = this.inter.byId.get(id) || this.inter.items.find((i) => i.ref === id || i.ref === `${id}`);
     if (it && Math.hypot(it.x - this.me.x, it.z - this.me.z) < 14) this.audio.play(snd, it);
   }
 
+  /** The wardrobe opens on clothes for today's season, but the clock comes only with the welcome: ask for it once. */
+  _season() {
+    return (this._seasonP ||= Promise.race([sleep(1500), fetch('/api/health').then((r) => r.json()).then((h) => {
+      if (this.clock || !h.clock) return;
+      this._holidayByDate(); this.net.emit('clock', { ...h.clock, type: 'clock' });
+    })]).catch(() => {}));
+  }
   _setCreating(on) {
     this.creating = on; this.walk = null;
     if (this.controls) { this.controls.release(); this.controls.enabled = !on; }
     this.controls?.setJoystick(0, 0);
+  }
+  // ---- first evening in town: a few still views with a line of text, then our own bed ----
+  _arrive(m) {
+    if (m.pos) this._correct(m.pos, m.rot);
+    if (m.first && m.scene?.length) { this._arrivalMsg = m; this._playArrival(); }
+  }
+  _playArrival() {
+    const m = this._arrivalMsg; if (!m || !this.ready || this.arrival) return;
+    this._arrivalMsg = null;
+    this.arrival = new Arrival(this, m.scene, () => {
+      this.arrival = null; if (this.controls) this.controls.enabled = !this.creating;
+      this.rig.snap(this.me.x, this.me.y, this.me.z, { yaw: this.me.rot + Math.PI });
+    });
+    this.walk = null; this.controls.release(); this.controls.enabled = false;
   }
   // ---- town hall: notice board, New Year, houses that are not there yet ----
   _applyHoliday() {
@@ -711,12 +794,28 @@ export class TownApp {
       try { this.physics.setBuilding?.(id, on); } catch (e) { this._complain('physics', e); }
       this.rig.setAbsent(id, !on); this.walk = null;
     }
+    this._safe('props', (p) => p.setBuildingPresent?.(id, on));
     this._safe('buildings', (b) => b.setBuildingState?.(id, s.state, s.progress ?? (s.state === 'built' ? 1 : 0), s.style));
     this._safe('board', (b) => b.setBuildingState?.(s));
     // A plot has a peg to apply at, a site has a place to lend a hand.
     const q = s.spot && !(s.state === 'built' && s.paint == null) ? s.spot : null, work = q && s.state !== 'plot';
     this.inter.setDynamic(`site/${id}`, q ? { kind: 'site', x: q.x, y: 0, z: q.z, rotY: q.rotY, label: work ? 'Помочь на стройке' : 'Свободный участок', hint: work ? [s.label, s.hours ? `осталось ${s.hours} ч` : ''].filter(Boolean).join(', ') : 'Подать заявку на дом' } : { gone: true });
     if (q) this.objects.set(`site/${id}`, { work: Boolean(work) }); else this.objects.delete(`site/${id}`);
+  }
+  // ---- big city: a part of the world comes or goes in ONE place, for every module ----
+  /** part: {id, rect, hills, forbid, colliders, supports, props, fences, gates, buildings, …}, the cut backend/world/areas.py makes. */
+  addChunk(part) {
+    if (this.chunks.has(part.id)) return;
+    this.chunks.set(part.id, part);
+    try { this.physics.addArea?.(part); } catch (e) { this._complain('physics', e); }
+    for (const k in this.mod) this._safe(k, (m) => { if (m.addChunk) m.addChunk(part.id, part); else if (m.addBuildings && part.buildings?.length) m.addBuildings(part.buildings); });
+    for (const b of part.buildings || []) if (this.bstates.has(b.id)) this._applyBuilding(b.id);
+  }
+  removeChunk(id) {
+    const part = this.chunks.get(id); if (!part) return;
+    this.chunks.delete(id);
+    for (const k in this.mod) this._safe(k, (m) => { if (m.removeChunk) m.removeChunk(id); else if (m.removeBuildings && part.buildings?.length) m.removeBuildings(part.buildings.map((b) => b.id)); });
+    try { this.physics.dropArea?.(id); } catch (e) { this._complain('physics', e); }
   }
   _applyHome() {
     const b = this.inter.buildings.get(this.home.buildingId);
@@ -725,8 +824,9 @@ export class TownApp {
     try { this.labels?.set('home', b ? { name: 'Мой дом', own: true, house: true } : null); } catch (e) { this._complain('labels', e); }
     const names = {};
     for (const [id, l] of Object.entries(this.home.owners || {})) { const n = this.inter.ownerNames(id); if (n.length) names[id] = n; }
-    this._safe('buildings', (m) => (m.setOwners ? m.setOwners(names) : m.setHome?.(this.home)));
-    this._safe('props', (m) => m.setHome?.(this.home));
+    // Door plates and mailboxes are redrawn only when a name really changed, not with every message about the home.
+    const sig = JSON.stringify([names, this.home.buildingId]);
+    for (const k of ['buildings', 'props']) { const m = this.mod[k]; if (!m || m._ownersSig === sig) continue; m._ownersSig = sig; this._safe(k, () => (k === 'buildings' && m.setOwners ? m.setOwners(names) : m.setHome?.(this.home))); }
     this._housesUI();
   }
   _housesUI() {
@@ -804,7 +904,7 @@ export class TownApp {
   _shift(x, y, z) {
     const me = this.me, d = Math.hypot(me.x + me.ox - x, me.z + me.oz - z);
     if (d < 5) { me.ox += me.x - x; me.oy += me.y - y; me.oz += me.z - z; } else { me.ox = me.oy = me.oz = 0; if (this.rig.mode === 'follow') { if (d > 45) this.rig.snap(x, y, z); else this.rig.settle = 0; } }
-    me.x = x; me.y = y; me.z = z;
+    me.x = x; me.y = y; me.z = z; this.hop.reset();
   }
   _correct(pos, rot) {
     if (!pos || !pos.every(Number.isFinite)) return;
@@ -839,24 +939,9 @@ export class TownApp {
       tap: (x, y, t) => this.tap(x, y, t), hover: (x, y) => this._hover(x, y),
     });
   }
-  /** Remember the press for a moment: tapped just before landing it still counts. */
-  jump() { this._jumpAsk = JUMP.buffer; }
-  _tickJump(dt) {
-    const me = this.me;
-    this._jumpAsk -= dt; this._jumpRest -= dt;
-    const footing = me.y - (this.physics.ground(me.x, me.z, me.y) ?? me.y) < 0.12;
-    this._coyote = footing ? JUMP.coyote : this._coyote - dt;
-    if (this._jumpAsk > 0 && me.jump === 0 && this._jumpRest <= 0 && this._coyote > 0 && !me.seat && !this.dead && !this.creating && this.rig.mode !== 'free' && !(this.vitals && this.vitals.energy <= 0)) {
-      this._jumpAsk = 0; me.vj = JUMP.v; me.jump = 0.001; me.act = null;
-      this.net.send('jump', {}); this.audio.play('jump'); this.tg.haptic('light');
-    }
-    if (me.vj || me.jump > 0) {
-      me.jump += me.vj * dt - (JUMP.g * dt * dt) / 2; me.vj -= JUMP.g * dt; // exact parabola at any frame rate
-      const L = me.building && this.inter.buildings.get(me.building)?.levels?.[me.level], room = L ? (L.h || 3) - 1.75 : 9; // no heads through ceilings
-      if (me.jump > room) { me.jump = Math.max(0.001, room); me.vj = Math.min(0, me.vj); }
-      if (me.jump <= 0) { me.jump = 0; me.vj = 0; this._jumpRest = JUMP.rest; this.audio.play('land'); }
-    }
-  }
+  /** The press is remembered for a moment (physics.js): tapped just before landing it still counts. */
+  jump() { if (this._mayJump()) this.hop.ask(); }
+  _mayJump() { return !this.me.seat && !this.dead && !this.creating && !this.arrival && this.rig.mode !== 'free' && !(this.vitals && this.vitals.energy <= 0); }
   stand() {
     if (!this.me.seat) return;
     if (!this.pendingStand) { this.net.send('stand'); this.pendingStand = performance.now(); }
@@ -1001,17 +1086,25 @@ export class TownApp {
     if (Math.hypot(s.x - me.x, s.z - me.z) < 0.5) return this.act(this.inter.describe(o, me));
     return this.walkTo(s, run, o);
   }
-  walkTo(goal, run, target) {
+  walkTo(goal, run, target, tries = 0) {
     const at = this.physics.locate(goal.x, (goal.y || 0) + 0.05, goal.z)[0];
     if (at && at !== this.me.building && target?.building !== undefined && target.type !== 'door' && !this.inter.mayEnter(at)) { // somebody else's home: go and knock
       const entry = [...this.inter.doors.values()].find((d) => d.building === at && d.d.kind === 'entry');
       if (entry) return this.approach(entry, run);
     }
-    if (this.me.seat) { this._afterStand = () => this.walkTo(goal, run, target); this.stand(); return; }
-    const path = findPath(this.physics, this.inter, this.me, goal);
+    if (this.me.seat) { this._afterStand = () => this.walkTo(goal, run, target, tries); this.stand(); return; }
+    // A short way is found at once; a long one goes on in the job queue while the player keeps doing what he did.
+    this._seek?.cancel(); this._seek = null;
+    const it = pathSteps(this.physics, this.inter, this.me, goal), t0 = performance.now(); let r;
+    do r = it.next(); while (!r.done && performance.now() - t0 < 5);
+    if (r.done) return this._goPath(r.value, goal, run, target, tries);
+    const job = (this._seek = this.perf.jobs.add(it, { prio: 0, name: 'path', owner: 'core' }));
+    job.done.then((path) => { if (this._seek !== job) return; this._seek = null; if (!this.me.seat && !this.dead && !this.creating) this._goPath(path, goal, run, target, tries); });
+  }
+  _goPath(path, goal, run, target, tries) {
     if (!path) { this.ui.toast('Туда не пройти', 'info'); return; }
     if (!path.length) { if (target) this.act(this.inter.describe(target, this.me)); return; }
-    this.walk = { path, i: 0, run: run || Math.hypot(goal.x - this.me.x, goal.z - this.me.z) > 14, target, goal, stuck: 0, best: Infinity, tries: 0 };
+    this.walk = { path, i: 0, run: run || Math.hypot(goal.x - this.me.x, goal.z - this.me.z) > 14, target, goal, stuck: 0, best: Infinity, tries };
     this.beacons.tap?.set(goal);
   }
 
@@ -1020,7 +1113,7 @@ export class TownApp {
     if (!w) return false;
     if (w.target && w.target.type === undefined) { // moving creature: re-aim when it wanders off
       if (Math.hypot(w.target.x - me.x, w.target.z - me.z) < (w.target.kind === 'pet' ? 1.3 : 1.7)) { this.walk = null; this.act(this.inter.describe(w.target, me)); return false; }
-      if ((w.re = (w.re || 0) + dt) > 1.2) { const s = this.inter.standFor(w.target, me); if (Math.hypot(s.x - w.goal.x, s.z - w.goal.z) > 1) { const t = w.target; if (++w.tries > 12) { this.walk = null; return false; } const n = w.tries; this.walkTo(s, w.run, t); if (this.walk) this.walk.tries = n; return Boolean(this.walk) && this._autoSteer(dt, out); } w.re = 0; }
+      if ((w.re = (w.re || 0) + dt) > 1.2) { const s = this.inter.standFor(w.target, me); if (Math.hypot(s.x - w.goal.x, s.z - w.goal.z) > 1) { const t = w.target; if (++w.tries > 12) { this.walk = null; return false; } w.goal = s; this.walkTo(s, w.run, t, w.tries); if (this.walk !== w) return Boolean(this.walk) && this._autoSteer(dt, out); } w.re = 0; }
     }
     let p = w.path[w.i], dx = p[0] - me.x, dz = p[2] - me.z, d = Math.hypot(dx, dz);
     const last = w.i === w.path.length - 1;
@@ -1030,7 +1123,7 @@ export class TownApp {
     }
     if (d < w.best - 0.05) { w.best = d; w.stuck = 0; } else if ((w.stuck += dt) > 1.1) {
       if (++w.tries > 3) { this.walk = null; return false; }
-      const { goal, run, target, tries } = w; this.walkTo(goal, run, target); if (this.walk) this.walk.tries = tries; return false;
+      w.stuck = 0; w.best = Infinity; this.walkTo(w.goal, w.run, w.target, w.tries); return false;
     }
     const door = this.inter.doorNear(me.x + (dx / d) * 0.5, me.y, me.z + (dz / d) * 0.5, 0.9);
     if (door && door !== w.target) {
@@ -1048,7 +1141,7 @@ export class TownApp {
   // ---- player ----
   _updateSelf(dt) {
     const me = this.me, e = this.ents.get(this.selfId), rig = this.rig, m = this.controls.readMove(this.move);
-    if (this.creating) m.mag = 0;
+    if (this.creating || this.arrival) m.mag = 0;
     this._doorCool -= dt;
     if (rig.mode === 'free') { if (m.mag) rig.fly(m.x * m.mag, m.y * m.mag, dt, m.run); m.mag = 0; }
     else if (rig.mode === 'observe' && m.mag) this.setCamera('follow');
@@ -1060,7 +1153,7 @@ export class TownApp {
     } else {
       if (this._afterStand) { const f = this._afterStand; this._afterStand = null; f(); }
       if (m.mag) {
-        this.walk = null;
+        this.walk = null; if (this._seek) { this._seek.cancel(); this._seek = null; }
         // Keys hold a world direction while the camera swings behind; each new key combination starts from what is on screen.
         const combo = m.analog ? 'j' : `${Math.round(m.x * 2)},${Math.round(m.y * 2)}`;
         if (combo !== this._combo) { this._combo = combo; rig.chaseTurn = 0; }
@@ -1076,30 +1169,33 @@ export class TownApp {
       if (me.onStairs) speed *= 0.72;
       const weak = this.vitals && (this.vitals.energy <= 0 || this.vitals.health < 12);
       if (weak) { speed = Math.min(speed, WALK * 0.75); me.running = false; }
-      const grip = me.jump > 0 ? 2.5 : speed ? 14 : 20; // little control in the air
+      const J = this.hop, air = J.h > 0 || J.v > 0, grip = speed ? 14 : 20;
       me.vx = damp(me.vx, wx * speed, grip, dt); me.vz = damp(me.vz, wz * speed, grip, dt);
       const v = Math.hypot(me.vx, me.vz);
-      me.moving = v > 0.15; me.gx = me.gz = 0;
+      me.moving = v > 0.15; me.gx = me.gz = 0; if (!me.moving) me.vx = me.vz = 0;
       if (!speed) this._combo = '';
       if (me.act && (me.moving || performance.now() > me.actEnd)) { me.act = null; if (e) e.prop = null; this.ui.action(null); }
-      if (me.moving) {
+      if (me.moving || air || J.want > 0) {
         this._gather();
-        const x0 = me.x, y0 = me.y, z0 = me.z, r = this.physics.move(x0, y0, z0, me.vx * dt, me.vz * dt, BODY_R, this._bodies);
+        // (x, y, z) stays the point on the ground, J.h is only drawn: nobody jumps over a rail.
+        const x0 = me.x, y0 = me.y, z0 = me.z, r = this.physics.step(J, x0, y0, z0, me.vx, me.vz, dt, BODY_R, this._bodies, this._mayJump());
         me.x = r[0]; me.y = r[1]; me.z = r[2];
+        if (r[4] & TOOK_OFF) { me.act = null; this.net.send('jump', {}); this.audio.play('jump'); this.tg.haptic('light'); } else if (r[4]) this.audio.play('land');
         me.gx = (me.x - x0) / Math.max(dt, 0.004); me.gz = (me.z - z0) / Math.max(dt, 0.004);
-        me.oy += y0 - me.y; // steps are climbed smoothly
+        if (!air) me.oy += y0 - me.y; // steps are climbed smoothly; in the air J.h already has the difference
         const real = Math.hypot(me.x - x0, me.z - z0) / dt;
         me.slope = damp(me.slope, real > 0.3 ? Math.abs(me.y - y0) / dt / real : me.slope, 8, dt);
         if (speed) me.rot = dampAngle(me.rot, Math.atan2(wx, wz), 13, dt);
-        me.turn = null;
+        if (speed) me.turn = null;
         if (r[3] && speed) {
           this.pushT += dt;
           if (this.pushT > 0.14) { const d = this.inter.doorNear(me.x + wx * 0.45, me.y, me.z + wz * 0.45, 0.75); if (d) this._openDoor(d); }
           if (real < 0.35) { me.moving = false; me.vx *= 0.7; me.vz *= 0.7; }
         } else this.pushT = 0;
-      } else { me.vx = me.vz = 0; me.slope = 0; if (me.turn != null) { me.rot = dampAngle(me.rot, me.turn, 12, dt); if (Math.abs(wrapPi(me.turn - me.rot)) < 0.03) me.turn = null; } }
+      } else { J.rest -= dt; me.slope = 0; if (me.turn != null) { me.rot = dampAngle(me.rot, me.turn, 12, dt); if (Math.abs(wrapPi(me.turn - me.rot)) < 0.03) me.turn = null; } }
     }
-    this._tickJump(dt);
+    if (me.seat || this.dead) this.hop.reset();
+    me.jump = this.hop.h;
     me.rot = wrapPi(me.rot);
     const k = Math.exp(-(me.seat || Math.hypot(me.ox, me.oz) > 0.4 ? 9 : 13) * dt);
     me.ox *= k; me.oy *= k; me.oz *= k;
@@ -1122,13 +1218,14 @@ export class TownApp {
       e.x = me.x; e.y = me.y; e.z = me.z; e.rot = me.rot; e.anim = me.anim;
       s.pos.set(me.x + me.ox, me.y + me.oy + me.jump, me.z + me.oz); s.rot = me.rot; this._rideAlong(e, s);
       s.anim = act ? e.act : me.anim; s.emo = act ? e.actEmo : me.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = Boolean(e.flags & 4); s.lookAt = this._look(e);
+      s.tired = this.vitals ? clamp((40 - this.vitals.energy) / 40, 0, 1) : 0;
       this._host(e, (c) => c.setState(e.id, s));
     }
     if (!me.seat && !this.dead && !this.creating) {
       const now = performance.now(), a = me.jump > 0.02 ? 'jump' : me.moving ? (me.running ? 'run' : 'walk') : 'idle';
       const changed = a !== this.sentAnim || Math.abs(wrapPi(me.rot - (this.sentRot || 0))) > 0.06;
-      if (now - this.lastSend >= MOVE_EVERY && (me.moving || changed)) {
-        this.lastSend = now; this.sentAnim = a; this.sentRot = me.rot;
+      if (now - this.lastSend >= MOVE_EVERY && (me.moving || changed || Math.abs(me.x - this.sentX) + Math.abs(me.z - this.sentZ) > 0.02)) {
+        this.sentX = me.x; this.sentZ = me.z; this.lastSend = now; this.sentAnim = a; this.sentRot = me.rot;
         this.net.send('move', { p: [+me.x.toFixed(3), +me.y.toFixed(3), +me.z.toFixed(3)], r: +me.rot.toFixed(3), a });
       }
     }
@@ -1168,7 +1265,8 @@ export class TownApp {
       e.x = b.x; e.y = b.y; e.z = b.z; e.rot = b.rot;
       if (e.actT > 0) e.actT -= dt;
       const s = e.state, act = e.actT > 0 && LOCO.has(e.anim) && e.anim === 'idle';
-      s.pos.set(b.x, b.y, b.z); s.rot = b.rot; this._rideAlong(e, s); s.anim = act ? e.act : e.anim; s.emo = act ? e.actEmo : e.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = Boolean(e.flags & 4); s.lookAt = this._look(e);
+      if (e.anim === 'jump' && e.kind === 'player') { const t = (e.hopT = (e.hopT || 0) + dt); s.pos.set(b.x, b.y + Math.max(0, HOP.v * t - (HOP.g * t * t) / 2), b.z); } else { e.hopT = 0; s.pos.set(b.x, b.y, b.z); }
+      s.rot = b.rot; this._rideAlong(e, s); s.anim = act ? e.act : e.anim; s.emo = act ? e.actEmo : e.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = Boolean(e.flags & 4); s.lookAt = this._look(e);
       this._host(e, (c) => c.setState(e.id, s));
     }
   }
@@ -1192,7 +1290,7 @@ export class TownApp {
     const me = this.me;
     this._leashes();
     let r = null;
-    if (this.rig.mode === 'follow' && !this.dead && !me.seat) r = this.inter.describe(this.inter.find(me), me);
+    if (this.rig.mode === 'follow' && !this.dead && !me.seat && !this.creating && !this.arrival) r = this.inter.describe(this.inter.find(me), me);
     this.prompt = r;
     const sig = r ? `${r.id}|${r.label}|${r.icon}|${r.hint}` : '';
     if (sig !== this._psig) { this._psig = sig; this.ui.setPrompt(r ? { icon: r.icon, label: r.label, hint: r.hint, blocked: !r.allowed } : null); }
@@ -1231,7 +1329,7 @@ export class TownApp {
       for (let i = 0, j = e.length - 1; i < e.length; j = i++) if ((e[i][1] > me.z) !== (e[j][1] > me.z) && me.x < ((e[j][0] - e[i][0]) * (me.z - e[i][1])) / (e[j][1] - e[i][1]) + e[i][0]) c = !c;
       if (c && z.name) return z.name;
     }
-    let best = 'Городок', bd = 9;
+    let best = 'Мой Харьков', bd = 9;
     for (const r of this.world.roads || []) if (r.name) for (let i = 0; i + 1 < r.points.length; i++) {
       const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1], dx = bx - ax, dz = bz - az, k = clamp(((me.x - ax) * dx + (me.z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1), d = Math.hypot(me.x - ax - dx * k, me.z - az - dz * k);
       if (d < bd) { bd = d; best = r.name; }
@@ -1262,7 +1360,7 @@ export class TownApp {
     this._updateSelf(dt);
     this._updateRemote(dt);
     this._sane();
-    this.rig.update(dt, this._viewSubject());
+    if (this.arrival) { try { this.arrival.update(clamp(raw, 0.001, 0.25)); } catch (e) { this._complain('arrival', e); this.arrival?.end(); } } else this.rig.update(dt, this._viewSubject());
     this.camera.updateMatrixWorld();
     if ((this._slowT -= dt) <= 0) { this._slowT = 0.15; try { this._slow(); } catch (e) { this._complain('slow', e); } }
     this._safe('buildings', (m) => m.setFocus(this.rig.place, this.camera.position));
@@ -1275,11 +1373,12 @@ export class TownApp {
     a.x = this.rig.focus.x; a.z = this.rig.focus.z; a.yaw = this.rig.yaw; a.night = G.night.value; a.weather = this.weather; a.indoor = Boolean(this.rig.place); a.winter = G.winter.value;
     this.audio.update(dt, a);
     const env = this.mod.env;
+    try { this.perf.frame(performance.now() - now); } catch (e) { this._complain('perf', e); }
     try { env.render(); this._badFrames = 0; } catch (e) { this._complain('env.render', e); if (++this._badFrames >= 3) this._healRender(); }
     if (this._hidden && now > this._hidden.until) { const h = this._hidden; this._hidden = null; h.group.visible = true; this._badFrames = 1; }
     if (this.labels) { try { this.labels.update(this.camera, this._posOf); } catch (e) { this._complain('labels.update', e); } }
-    this._ms = this._ms * 0.95 + (performance.now() - now) * 0.05;
-    if (this.ready && !document.hidden) this.quality.update(raw);
+    const spent = performance.now() - now; this._ms = this._ms * 0.95 + spent * 0.05;
+    this.perf.after(raw, spent);
   }
 
   // ---- debug ----
@@ -1304,7 +1403,7 @@ export class TownApp {
       entities: () => [...app.ents.values()].map((e) => ({ id: e.id, name: e.name, x: +e.x.toFixed(2), y: +e.y.toFixed(2), z: +e.z.toFixed(2), anim: e.anim, emo: e.emo, flags: e.flags })),
       walkTo: (x, z, y = 0) => (typeof x === 'string' ? window.__town.use(x) : typeof x === 'object' ? app.walkTo({ y: 0, ...x }, false, null) : app.walkTo({ x, y, z }, false, null)),
       use: (id) => { const o = app.inter.byId.get(id) || app.inter.doors.get(id) || app.ents.get(id); if (o) app.approach(o); return Boolean(o); },
-      perf: () => ({ fps: +app.quality.fps.toFixed(1), cpuMs: +app._ms.toFixed(2), calls: app.renderer.info.render.calls, tris: app.renderer.info.render.triangles, geometries: app.renderer.info.memory.geometries, textures: app.renderer.info.memory.textures, dpr: +app.quality.dpr.toFixed(2), quality: app.quality.level, setting: app.quality.setting, gpu: app.quality.gpu }),
+      perf: () => ({ fps: +app.quality.fps.toFixed(1), cpuMs: +app._ms.toFixed(2), calls: app.renderer.info.render.calls, tris: app.renderer.info.render.triangles, geometries: app.renderer.info.memory.geometries, textures: app.renderer.info.memory.textures, dpr: +app.quality.dpr.toFixed(2), quality: app.quality.level, setting: app.quality.setting, gpu: app.quality.gpu, ...app.perf.stats() }),
     };
   }
 }

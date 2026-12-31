@@ -5,6 +5,10 @@ import { LAYERS } from './textures.js';
 
 export const MAXG = 128, MAXD = 28, MAXR = 28, MAXL = 6;
 
+/** x = share of summer plants gone, y = snow lying in the window boxes (same thresholds as nature/winter.js). */
+export const PLANTS = { value: new THREE.Vector2() };
+export function plantSeason() { const s = G.snow.value, w = G.winter.value, r = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }; PLANTS.value.set(Math.max(r(0.02, 0.15, s), r(0.1, 0.6, w)), r(0.02, 0.15, s)); }
+
 export function makeState() {
   const cut = new Float32Array(MAXG).fill(1e4), doors = new Float32Array(MAXD * 4), rooms = new Float32Array(MAXR * 4), lamps = new Float32Array(MAXL * 4);
   return { cut, doors, rooms, lamps, uCut: { value: cut }, uDoor: { value: doors }, uRoom: { value: rooms }, uLampPos: { value: lamps }, uOpen: { value: 0 } };
@@ -12,7 +16,7 @@ export function makeState() {
 
 const VERT_PARS = `
   attribute vec2 aUv; attribute vec4 aCol; attribute vec4 aMeta;
-  uniform vec4 uCut[${MAXG / 4}]; uniform vec4 uDoor[${MAXD}];
+  uniform vec4 uCut[${MAXG / 4}]; uniform vec4 uDoor[${MAXD}]; uniform vec2 uPlant;
   varying vec2 vUvA; varying vec4 vColA; varying vec3 vLoc; flat varying vec4 vMeta; flat varying float vCut;
   bool bbit(float f, float b){ return mod(floor(f / b + 0.01), 2.0) > 0.5; }
   vec2 brot(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(p.x*c + p.y*s, -p.x*s + p.y*c); }
@@ -21,20 +25,22 @@ const VERT_MOVE = `
   vUvA = aUv; vColA = vec4(aCol.rgb * aCol.rgb, aCol.a); vMeta = floor(aMeta + 0.5); vCut = cutOf(aMeta.y);
   if (bbit(aMeta.z, 2.0)) { vec4 dr = uDoor[int(aMeta.w + 0.5)]; transformed.xz = dr.xy + brot(transformed.xz - dr.xy, dr.z); }
   if (bbit(aMeta.z, 1.0)) transformed.y = min(transformed.y, vCut);
+  if (aMeta.z > 63.5) { float w = aMeta.w / 255.0; bool hid; if (aMeta.z > 191.5) { transformed.y -= 0.12 * (1.0 - uPlant.y); hid = uPlant.y <= 0.0; } else hid = aMeta.z > 127.5 ? uPlant.x <= w : uPlant.x > w; if (hid) transformed = vec3(0.0, -9.0, 0.0); }
   vLoc = transformed;`;
 const VERT_NORMAL = `if (bbit(aMeta.z, 2.0)) objectNormal.xz = brot(objectNormal.xz, uDoor[int(aMeta.w + 0.5)].z);`;
 const VERT_HIDE = `if (vCut < -50.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`;
 const FRAG_CUT = `if (vLoc.y > vCut - 0.0015 && !bbit(vMeta.z, 1.0)) discard;`;
 const HASH = `float bhash(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }`;
 
-/** kind: 'shell' (outdoor, weathered) | 'inner' (indoor surfaces). cut=false compiles without discard for distant houses. */
+/** kind: 'shell' (outdoor, weathered) | 'inner' (indoor surfaces). cut=false compiles without discard for distant houses, cut='cell' = many far houses in one mesh (group and room index = slot of the house). */
 export function makeMaterial(tex, st, kind, cut) {
+  const cell = cut === 'cell', hide = !!cut; if (cell) cut = false;
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   const gains = Array.from(tex.gain, (g) => g.toFixed(3)).join(',');
   const extra = (sh) => {
-    Object.assign(sh.uniforms, { uCut: st.uCut, uDoor: st.uDoor, uRoom: st.uRoom, uLampPos: st.uLampPos, uOpen: st.uOpen, tAlb: { value: tex.albedo }, tNrm: { value: tex.normal }, tSign: { value: tex.sign }, bNight: G.night, bLamps: G.lamps, bSnow: G.snow, bTime: G.time });
+    Object.assign(sh.uniforms, { uCut: st.uCut, uDoor: st.uDoor, uRoom: st.uRoom, uLampPos: st.uLampPos, uOpen: st.uOpen, uPlant: PLANTS, tAlb: { value: tex.albedo }, tNrm: { value: tex.normal }, tSign: { value: tex.sign }, bNight: G.night, bLamps: G.lamps, bSnow: G.snow, bTime: G.time });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + VERT_NORMAL)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_MOVE).replace('#include <project_vertex>', '#include <project_vertex>\n' + (cut ? VERT_HIDE : ''));
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_MOVE).replace('#include <project_vertex>', '#include <project_vertex>\n' + (hide ? VERT_HIDE : ''));
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       precision highp sampler2DArray; uniform sampler2DArray tAlb; uniform sampler2DArray tNrm; uniform sampler2D tSign; uniform vec4 uRoom[${MAXR}]; uniform vec4 uDoor[${MAXD}]; uniform vec4 uLampPos[${MAXL}]; uniform float uOpen, bNight, bLamps, bSnow;
       varying vec2 vUvA; varying vec4 vColA; varying vec3 vLoc; flat varying vec4 vMeta; flat varying float vCut; const float GAIN[${LAYERS}] = float[${LAYERS}](${gains});
@@ -47,7 +53,7 @@ export function makeMaterial(tex, st, kind, cut) {
         diffuseColor.rgb = tx.rgb * GAIN[int(lay + 0.5)] * max(vColA.rgb, 0.0);
         if (bbit(vMeta.z, 32.0)) { diffuseColor.rgb = texture2D(tSign, vUvA).rgb; bN = vec4(0.5, 0.5, 0.55, 1.0); bEmi = diffuseColor.rgb * bLamps * 0.25; }
         else if (isPane) { // vColA.r^.5 / .g^.5 = position inside the whole window, .a = brightness of this window
-          vec2 q = sqrt(clamp(vColA.rg, 0.0, 1.0)); float lit = bbit(vMeta.z, 2.0) ? uDoor[int(vMeta.w + 0.5)].w : uRoom[int(vMeta.w + 0.5)].w;
+          vec2 q = sqrt(clamp(vColA.rg, 0.0, 1.0)); float lit = bbit(vMeta.z, 2.0) ? uDoor[int(vMeta.w + 0.5)].w : uRoom[int(vMeta.w + 0.5)].w;${cell ? ' lit = step(vColA.a, lit);' : ''}
           float side = smoothstep(0.30, 0.42, abs(q.x - 0.5) + 0.07 * sin(q.y * 5.0 + 1.0)), fold = 0.75 + 0.25 * sin(q.x * 46.0), top = smoothstep(0.80, 0.86, q.y);
           vec3 inside = mix(vec3(0.10, 0.075, 0.055) * (0.7 + q.y), vec3(0.55, 0.42, 0.30) * fold, max(side, top) * 0.75);
           vec3 vd = normalize(vViewPosition); float fr = pow(1.0 - clamp(abs(dot(vd, normalize(vNormal))), 0.0, 1.0), 3.0);
@@ -73,7 +79,7 @@ export function makeMaterial(tex, st, kind, cut) {
         if (!isPane) { vec4 rl = vec4(0.0); if (bbit(vMeta.z, 16.0)) rl = uRoom[int(vMeta.w + 0.5)]; else if (bbit(vMeta.z, 2.0)) { rl = uDoor[int(vMeta.w + 0.5)]; rl.xyz = vLoc; }
           vec3 d = rl.xyz - vLoc; totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.64, 0.33) * rl.w * mix(0.08, 0.42, bNight) / (1.0 + dot(d, d) * 0.10); }`);
   };
-  if (kind === 'shell') weatherize(m, { snow: 1, wet: 0.8, extra, extraKey: 'bs' + (cut ? 1 : 0) });
+  if (kind === 'shell') weatherize(m, { snow: 1, wet: 0.8, extra, extraKey: 'bs' + (cell ? 'c' : cut ? 1 : 0) });
   else { m.onBeforeCompile = extra; m.customProgramCacheKey = () => 'bi' + (cut ? 1 : 0); }
   m.userData.isBuilding = true; return m;
 }
@@ -82,7 +88,7 @@ export function makeMaterial(tex, st, kind, cut) {
 export function makeDepth(st) {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uCut: st.uCut, uDoor: st.uDoor, uOpen: st.uOpen });
+    Object.assign(sh.uniforms, { uCut: st.uCut, uDoor: st.uDoor, uOpen: st.uOpen, uPlant: PLANTS });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_MOVE).replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_HIDE);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       uniform float uOpen; varying vec3 vLoc; flat varying vec4 vMeta; flat varying float vCut; bool bbit(float f, float b){ return mod(floor(f / b + 0.01), 2.0) > 0.5; }`)
@@ -95,7 +101,7 @@ export function makeDepth(st) {
 export function makeGlass(st) {
   const m = new THREE.MeshStandardMaterial({ color: '#cfe4ee', roughness: 0.06, metalness: 0, transparent: true, opacity: 1, depthWrite: false });
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uCut: st.uCut, uDoor: st.uDoor, uRoom: st.uRoom, uOpen: st.uOpen, bNight: G.night });
+    Object.assign(sh.uniforms, { uCut: st.uCut, uDoor: st.uDoor, uRoom: st.uRoom, uOpen: st.uOpen, uPlant: PLANTS, bNight: G.night });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + VERT_NORMAL).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_MOVE).replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_HIDE);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       uniform float uOpen, bNight; uniform vec4 uRoom[${MAXR}]; uniform vec4 uDoor[${MAXD}]; varying vec4 vColA; varying vec3 vLoc; flat varying vec4 vMeta; flat varying float vCut; bool bbit(float f, float b){ return mod(floor(f / b + 0.01), 2.0) > 0.5; }`)

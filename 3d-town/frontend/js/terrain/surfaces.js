@@ -1,5 +1,6 @@
-/** Procedural surface library rendered once on the GPU into texture arrays: albedo(gamma)+height, normal+ao, and per-stone centre offsets. */
+/** Procedural surface library rendered once on the GPU into texture arrays: albedo(gamma, relief shade included below L.rock)+height, normal+ao, and per-stone centre offsets. */
 import * as THREE from 'three';
+import { compiled, gpuDone, offscreen } from './slice.js';
 
 export const L = { grass: 0, dirt: 1, sand: 2, forest: 3, cobble: 4, slab: 5, plaza: 6, gravel: 7, asphalt: 8, rock: 9, wood: 10 };
 const N = 11;
@@ -116,41 +117,47 @@ const VS = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,
 
 export class Surfaces {
   constructor(renderer, quality, plazaR = 14) {
-    const S = quality === 'low' ? 512 : 1024, SN = quality === 'high' ? 1024 : 512;
-    this.plazaR = plazaR;
-    const gl = renderer.getContext(), half = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
+    const S = this.size = quality === 'low' ? 512 : 1024, SN = quality === 'high' ? 1024 : 512;
+    this.renderer = renderer; this.plazaR = plazaR;
+    const gl = renderer.getContext(), half = this.half = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
     const arr = (s, n, mip, type = THREE.UnsignedByteType) => {
       const rt = new THREE.WebGLArrayRenderTarget(s, s, n, { depthBuffer: false, type, format: THREE.RGBAFormat });
       const t = rt.texture; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = mip ? THREE.LinearFilter : THREE.NearestFilter; t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter;
       t.anisotropy = mip ? Math.min(quality === 'low' ? 2 : 6, renderer.capabilities.getMaxAnisotropy()) : 1; t.generateMipmaps = false; return rt;
     };
     this.albedo = arr(S, N, true); this.normal = arr(SN, N, true); this.offset = arr(512, 2, false, half ? THREE.HalfFloatType : THREE.UnsignedByteType);
+    this.uniforms = { uAlb: { value: this.albedo.texture }, uNrm: { value: this.normal.texture }, uOff: { value: this.offset.texture } };
+  }
+
+  /** Paints all layers (generator, see slice.js). */
+  *steps() {
+    const { renderer, size: S, half, plazaR } = this;
     const tmp = new THREE.WebGLRenderTarget(S, S, { depthBuffer: false, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
     const scene = new THREE.Scene(), cam = new THREE.Camera(), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; scene.add(quad);
     const mk = (fs, u = {}) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false });
-    const copy = mk('varying vec2 vUv; uniform sampler2D t; void main(){ gl_FragColor=clamp(texture2D(t,vUv),0.,1.); }', { t: { value: tmp.texture } });
-    const norm = mk(`varying vec2 vUv; uniform sampler2D t; uniform vec2 px; uniform vec2 k; float H(vec2 o){ return texture2D(t,vUv+o*px).a; }
+    // relief shade; ground layers get it multiplied into the albedo (one fetch less per pixel)
+    const AO = `varying vec2 vUv; uniform sampler2D t; uniform vec2 px; float H(vec2 o){ return textureLod(t,vUv+o*px,0.).a; }
+      float shade(){ float c=H(vec2(0)), a=0.; for(int i=0;i<8;i++){ float an=float(i)*.785; vec2 d=vec2(cos(an),sin(an)); a+=max(0.,H(d*5.)-c)+max(0.,H(d*12.)-c)*.8; } return clamp(1.-a*.13,0.,1.); }`;
+    const copy = mk(`${AO} uniform float ao; void main(){ vec4 c=clamp(textureLod(t,vUv,0.),0.,1.); if(ao>0.) c.rgb*=pow(mix(1.,shade(),.85),.4545); gl_FragColor=c; }`, { t: { value: tmp.texture }, px: { value: new THREE.Vector2(1 / S, 1 / S) }, ao: { value: 0 } });
+    const norm = mk(`${AO} uniform vec2 k;
       void main(){ vec2 g=vec2((H(vec2(1,0))-H(vec2(-1,0)))*2.+H(vec2(1,1))+H(vec2(1,-1))-H(vec2(-1,1))-H(vec2(-1,-1)),(H(vec2(0,1))-H(vec2(0,-1)))*2.+H(vec2(1,1))+H(vec2(-1,1))-H(vec2(1,-1))-H(vec2(-1,-1)))/8.;
-        vec3 n=normalize(vec3(-g*k,1.)); float c=H(vec2(0)), a=0.; for(int i=0;i<8;i++){ float an=float(i)*.785; vec2 d=vec2(cos(an),sin(an)); a+=max(0.,H(d*5.)-c)+max(0.,H(d*12.)-c)*.8; }
-        gl_FragColor=vec4(n.xy*.5+.5,clamp(1.-a*.13,0.,1.),c); }`, { t: { value: tmp.texture }, px: { value: new THREE.Vector2(1 / S, 1 / S) }, k: { value: new THREE.Vector2() } });
-    const keep = { rt: renderer.getRenderTarget(), auto: renderer.autoClear, sm: renderer.shadowMap.autoUpdate }; renderer.shadowMap.autoUpdate = false;
-    const draw = (m, rt, layer) => { quad.material = m; renderer.setRenderTarget(rt, layer); renderer.render(scene, cam); };
+        vec3 n=normalize(vec3(-g*k,1.)); gl_FragColor=vec4(n.xy*.5+.5,shade(),H(vec2(0))); }`, { t: { value: tmp.texture }, px: { value: new THREE.Vector2(1 / S, 1 / S) }, k: { value: new THREE.Vector2() } });
+    const draw = (m, rt, layer) => offscreen(renderer, () => { quad.material = m; renderer.setRenderTarget(rt, layer); renderer.render(scene, cam); });
     // build every program first: the driver compiles them in parallel
     const gens = LAYER.map((src) => mk(LIB + src + ' void main(){ gl_FragColor=layer(vUv); }', { R: { value: plazaR } }));
     const offs = OFFS.map((src) => mk(LIB + `void main(){ ${src} }`, { R: { value: 1 } }));
-    renderer.setRenderTarget(tmp); for (const m of [...gens, ...offs, copy, norm]) { quad.material = m; renderer.compile(scene, cam); }
-    for (let i = 0; i < N; i++) {
-      const m = gens[i];
-      draw(m, tmp); m.dispose();
-      if (i === N - 1) this.albedo.texture.generateMipmaps = this.normal.texture.generateMipmaps = true;
-      draw(copy, this.albedo, i);
-      const tw = i === L.plaza ? 2 * Math.PI * plazaR * 0.72 / 8 : TILE[i], th = i === L.plaza ? plazaR : TILE[i];
-      norm.uniforms.k.value.set(RELIEF[i] * S / tw, RELIEF[i] * S / th); draw(norm, this.normal, i);
-    }
-    offs.forEach((m, i) => { draw(m, this.offset, i); m.dispose(); });
-    renderer.setRenderTarget(keep.rt); renderer.shadowMap.autoUpdate = keep.sm;
-    tmp.dispose(); copy.dispose(); norm.dispose(); quad.geometry.dispose();
-    this.uniforms = { uAlb: { value: this.albedo.texture }, uNrm: { value: this.normal.texture }, uOff: { value: this.offset.texture } };
+    const all = [copy, norm, ...gens, ...offs];
+    try {
+      for (const m of all) { offscreen(renderer, () => { quad.material = m; renderer.setRenderTarget(tmp); renderer.compile(scene, cam); }); yield gpuDone(renderer); }
+      for (let i = 0; i < N; i++) {
+        yield compiled(renderer, all.slice(0, 7 + i)); draw(gens[i], tmp); yield gpuDone(renderer);
+        if (i === N - 1) this.albedo.texture.generateMipmaps = this.normal.texture.generateMipmaps = true;
+        copy.uniforms.ao.value = i < L.rock ? 1 : 0; draw(copy, this.albedo, i); yield;
+        const tw = i === L.plaza ? 2 * Math.PI * plazaR * 0.72 / 8 : TILE[i], th = i === L.plaza ? plazaR : TILE[i];
+        norm.uniforms.k.value.set(RELIEF[i] * S / tw, RELIEF[i] * S / th); draw(norm, this.normal, i); yield gpuDone(renderer);
+      }
+      for (let i = 0; i < offs.length; i++) { yield compiled(renderer, [offs[i]]); draw(offs[i], this.offset, i); yield gpuDone(renderer); }
+    } finally { tmp.dispose(); all.forEach((m) => m.dispose()); quad.geometry.dispose(); }
   }
   dispose() { this.albedo.dispose(); this.normal.dispose(); this.offset.dispose(); }
 }

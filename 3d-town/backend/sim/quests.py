@@ -134,6 +134,9 @@ class Places:
             self.props.setdefault(p["kind"], []).append(p)
         self.by_id = {p["id"]: p for p in self.world.get("props", ())}
         self._reach: dict[tuple, bool] = {}
+        self._jobs: dict[tuple, Any] = {}
+        self._nav_ver: Any = None
+        self.lazy = self.waiting = False
         self._things: dict[str, Optional[dict]] = {}
         self.fences = {f["id"]: f for f in self.world.get("fences", ()) if f.get("kind") in ("picket", "wood")}
 
@@ -165,21 +168,62 @@ class Places:
         return None if p is None else {"x": round(p[0], 2), "y": round(p[1], 2), "z": round(p[2], 2), "rotY": round(rotY, 2), "label": label}
 
     def reach(self, p: Optional[dict]) -> bool:
-        """Can somebody walk there from the spawn point (a yard may be closed on all sides)."""
+        """Can somebody walk there from the spawn point (a yard may be closed on all sides). The answer is kept for the whole connected
+        piece of floor or ground. While the game runs (`lazy`) an unknown piece is asked from nav in the background: not yet = no."""
         nav, sp = getattr(self.sim, "nav", None), self.world.get("spawn")
         if p is None or nav is None or not sp or not hasattr(nav, "find"):
             return p is not None
-        k = (round(p["x"], 1), round(p["y"], 1), round(p["z"], 1))
+        if getattr(nav, "version", 0) != self._nav_ver:
+            self._nav_ver = getattr(nav, "version", 0)
+            ver, _ = self._nav_ver, self.forget()
+            self._nav_ver = ver
+            self._reach[self._piece(nav, sp)] = True
+        k = self._piece(nav, p)
         if k not in self._reach:
+            path = self.path(sp, p, k)
+            if path is None:
+                return False
             if len(self._reach) > 20000:
                 self._reach.clear()
-            self._reach[k] = bool(nav.find((sp["x"], sp["y"], sp["z"]), (p["x"], p["y"], p["z"])))
+            self._reach[k] = bool(path)
         return self._reach[k]
+
+    def path(self, a: dict, b: dict, key: Any = None) -> Optional[list]:
+        """Way from a to b, [] = there is none, None = still being looked for."""
+        nav = self.sim.nav
+        key = key or ("way", *(round(v, 1) for q in (a, b) for v in (q["x"], q["y"], q["z"])))
+        start, goal = (a["x"], a["y"], a["z"]), (b["x"], b["y"], b["z"])
+        if not self.lazy or not hasattr(nav, "request"):
+            return [tuple(c[:3]) for c in nav.find(start, goal) or ()]
+        j = self._jobs.get(key)
+        if j is None or j.reason == "cancelled":
+            if len(self._jobs) > 400:
+                self._jobs = {k: x for k, x in self._jobs.items() if not x.done}
+            j = self._jobs[key] = nav.request(start, goal)
+        if not j.done:
+            self.waiting = True
+            return None
+        return [tuple(c[:3]) for c in j.path or ()]
+
+    @staticmethod
+    def _piece(nav: Any, p: dict) -> tuple:
+        """Connected piece of a storey or of the open ground that the point stands on."""
+        try:
+            li = nav.layer_of(p["x"], p["y"], p["z"])
+            la = nav.layers[li]
+            i = la.cell(p["x"], p["z"])
+            if i >= 0 and la.cost[i] and abs(la.h[i] - p["y"]) < 0.5:
+                return li, la.comp[i]
+        except Exception:
+            pass
+        return round(p["x"], 1), round(p["y"], 1), round(p["z"], 1)
 
     def forget(self) -> None:
         """The world changed (a house was built or taken down)."""
         self._reach.clear()
         self._things.clear()
+        self._jobs.clear()
+        self._nav_ver = None
 
     def door(self, bid: str) -> Optional[dict]:
         """Free standing point in front of the entrance, outside."""
@@ -248,8 +292,13 @@ class Places:
     def thing(self, oid: str) -> Optional[dict]:
         """Standing point next to a prop, fence or room object."""
         if oid not in self._things:
-            self._things[oid] = self._thing(oid)
-        p = self._things[oid]
+            was, self.waiting = self.waiting, False
+            p = self._thing(oid)
+            if not self.waiting:                     # the answer is final
+                self._things[oid] = p
+            self.waiting |= was
+        else:
+            p = self._things[oid]
         return dict(p) if p else None
 
     def _thing(self, oid: str) -> Optional[dict]:
@@ -374,7 +423,10 @@ class Caster:
         nav = getattr(self.sim, "nav", None)
         if not a or not b:
             return []
-        path = [(a["x"], a["y"], a["z"])] + ([tuple(c[:3]) for c in nav.find((a["x"], a["y"], a["z"]), (b["x"], b["y"], b["z"])) or ()] if nav is not None and hasattr(nav, "find") else [(b["x"], b["y"], b["z"])])
+        way = self.pl.path(a, b) if nav is not None and hasattr(nav, "find") else [(b["x"], b["y"], b["z"])]
+        if not way:
+            return []
+        path = [(a["x"], a["y"], a["z"])] + way
         seg = [math.hypot(q[0] - p[0], q[2] - p[2]) for p, q in zip(path, path[1:])]
         total, out = sum(seg), []
         if total < 2 * n:
@@ -590,9 +642,7 @@ def load_packs() -> dict[str, int]:
     """Import every module of packs/. A broken one is logged and skipped as a whole."""
     out: dict[str, int] = {}
     pkg = __name__.rpartition(".")[0] + ".packs"
-    for f in sorted((Path(__file__).parent / "packs").glob("*.py")):
-        if f.stem.startswith("_"):
-            continue
+    for f in sorted((f for d in importlib.import_module(pkg).__path__ for f in Path(d).glob("[!_]*.py")), key=lambda f: f.stem):
         mod = f"{pkg}.{f.stem}"
         try:
             importlib.import_module(mod)
@@ -601,7 +651,12 @@ def load_packs() -> dict[str, int]:
             for t in [t for t, d in TEMPLATES.items() if d["mod"] == mod]:
                 del TEMPLATES[t]
         out[f.stem] = sum(d["mod"] == mod for d in TEMPLATES.values())
-    miss = [f"{t} needs {n}" for t, d in TEMPLATES.items() for n in d["needs"] if n.split(":")[0] not in TEMPLATES]
+    src = ""
+    for t in TEMPLATES.values():                         # an unlock key must be given by somebody: it occurs outside of `needs` too
+        if any(n.startswith("unlock:") for n in t["needs"]):
+            src = src or "".join(f.read_text(encoding="utf8") for d in importlib.import_module(pkg).__path__ for f in Path(d).glob("*.py")) + Path(__file__).read_text(encoding="utf8")
+    miss = [f"{t} needs {n}" for t, d in TEMPLATES.items() for n in d["needs"]
+            if (f'"{n[7:]}"' not in src and f"'{n[7:]}'" not in src if n.startswith("unlock:") else n.split(":")[0] not in TEMPLATES)]
     if miss:
         log.error("scenarios that can never open: %s", miss)
     return out
@@ -698,7 +753,7 @@ def _near(b):
     return {"x": b["x"], "y": b["y"], "z": b["z"], "rotY": b.get("rotY", 0), "label": b.get("label", ""), "obj": b["id"]}
 
 
-@quest("water_park", "daily", "Полить цветы в парке", weight=1.4, coop=True)
+@quest("water_park", "daily", "Полить цветы в парке", weight=1.4, coop=True, season=("spring", "summer", "autumn"), weather=("sunny", "cloudy", "fog"))
 def _(c):
     if c.weather in ("rain", "storm", "snow") or c.season == "winter":
         return None
@@ -819,7 +874,7 @@ def _(c):
                        give(e["npc"], "laundry", 3, "Отдать бельё {g:d}", "Почти сухое! Вот это выручка. Бегом под крышу!")])
 
 
-@quest("snow_paths", "daily", "Расчистить снег", weight=3, coop=True)
+@quest("snow_paths", "daily", "Расчистить снег", weight=3, coop=True, snow=True)
 def _(c):
     if c.snow < 0.3 and c.weather != "snow":
         return None
@@ -833,7 +888,7 @@ def _(c):
                        talk(g, "Постучаться к {g:d}", "Дорожка чистая!", "Вот теперь и в гости звать не стыдно. Держи какао, пока горячее.")])
 
 
-@quest("firewood", "daily", "Дрова для печки", weight=2.2)
+@quest("firewood", "daily", "Дрова для печки", weight=2.2, season="winter")
 def _(c):
     if c.season != "winter" and c.weather not in ("snow", "storm"):
         return None
@@ -847,7 +902,7 @@ def _(c):
                        talk(g, "Сказать {g:d}, что дрова готовы", "Дрова у крыльца", "Слышишь, как затрещало? Вот оно, счастье. Держи чай, согрейся.")])
 
 
-@quest("snowman", "daily", "Слепить снеговика", weight=2.2, coop=True, cooldown=30)
+@quest("snowman", "daily", "Слепить снеговика", weight=2.2, coop=True, cooldown=30, snow=True)
 def _(c):
     if c.snow < 0.3:
         return None
@@ -864,7 +919,7 @@ def _(c):
                        talk(g, "Показать {g:d}", "Смотри, какой вышел!", "Ого-о-о! Он выше папы! Назову его Пломбир.")])
 
 
-@quest("rake_leaves", "daily", "Листопад", weight=2.2, coop=True)
+@quest("rake_leaves", "daily", "Листопад", weight=2.2, coop=True, season="autumn")
 def _(c):
     if c.season != "autumn" or "khariton" in c.busy:
         return None
@@ -1151,7 +1206,7 @@ def _(c):
                       [give(g, i, n, "Сдать на кухню: {item}", "Отлично, прямо в кастрюлю!", par=True) for i, n in l.items()])
 
 
-@quest("harvest", "work", "Собрать урожай", weight=1.5, coop=True)
+@quest("harvest", "work", "Собрать урожай", weight=1.5, coop=True, season=("spring", "summer", "autumn"))
 def _(c):
     g = c.who("leonid", "yulia", giver=True)
     if not g or c.season == "winter":
@@ -1226,7 +1281,7 @@ def _(c):
                        give("egor", "fish_raw", 3, "Отнести рыбу Егору", "Свежая, аж хвостом бьёт! Вечером заходи на уху.", fx=[["stock", "pub_cafe", "fried_fish", 4], ["back", "rod", 1]])])
 
 
-@quest("plant_trees", "work", "Посадить саженцы", weight=0.9, cooldown=50, coop=True)
+@quest("plant_trees", "work", "Посадить саженцы", weight=0.9, cooldown=50, coop=True, season=("spring", "summer", "autumn"))
 def _(c):
     if "khariton" in c.busy or c.season == "winter":
         return None
@@ -1680,10 +1735,11 @@ class Quests:
             i = self.rng.choices(range(len(pool)), weight)[0]
             t = pool.pop(i)
             weight.pop(i)
+            self.places.waiting = False
             if self.create(t["id"], who=w):
                 self._live[t["id"]] = self._live.get(t["id"], 0) + 1
                 return True
-            self.skip[w][t["id"]] = h + 0.5            # no reason for it in the town now
+            self.skip[w][t["id"]] = h + (0.04 if self.places.waiting else 0.5)      # a way is being looked for / no reason for it now
         return False
 
     def _generate(self) -> None:
@@ -2573,6 +2629,7 @@ class Quests:
             self._t = 0.0
             self._slow()
         self._t_offer += dt
+        self.places.lazy = True
         if self._t_offer >= 4.0:
             self._t_offer = 0.0
             self._generate()
@@ -2582,6 +2639,7 @@ class Quests:
             self._hungry = sorted((w for w in online(self.sim) if len(self.own.get(w, ())) < PERSONAL), key=lambda w: len(self.own.get(w, ())))
         if self._hungry:
             self._serve()
+        self.places.lazy = False
         self._t_tgt += dt
         if self._t_tgt >= 5.0:                         # residents walk, their compass marks follow
             self._t_tgt = 0.0

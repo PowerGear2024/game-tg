@@ -169,12 +169,14 @@ class Mayor:
         self._walls: Dict[str, bool] = {}
         self._spots: Dict[str, Tuple[float, float, float]] = {}
         self._sent: Dict[str, float] = {}
+        self._deputies: Dict[Any, List[str]] = {}
         self._acc = 0.0
         self._last_h: Optional[float] = None
         for bid in self.states:
             self._place(bid)
         self.bus.on("interacted", self._on_interacted)
         self.bus.on("site_work", self._on_builder)
+        self.bus.on("property_sold", self._on_sold)
 
     # ------------------------------------------------------------------ кто мэр
     def is_mayor(self, who: Any) -> bool:
@@ -208,7 +210,8 @@ class Mayor:
         if t != self.title:
             self.title = t
             self._audit(pid, "title", f"Титул: {t}")
-            self.bus.push("all", {"type": "mayor_title", "id": f"p:{_pid(pid)}", "title": t})
+            self.bus.push("all", {"type": "player_updated", "player": {"id": f"p:{_pid(pid)}", "mayor": True, "title": t}})
+            self.bus.push("all", self.board_msg())
         return ""
 
     def first_look(self, pid: Any, look: Any = None) -> Optional[Dict[str, Any]]:
@@ -299,7 +302,7 @@ class Mayor:
         if not self.is_mayor(pid):
             self.denied.append({"t": round(time.time()), "who": _pid(pid), "cmd": cmd[:20]})
             log.warning("mayor command %r refused for %s", cmd[:20], pid)
-            return self._toast(pid, "Это может только мэр", "warn")
+            return self._toast(pid, "Это может только губернатор", "warn")
         fn = {"approve": self._approve, "reject": self._reject, "build": self._direct, "demolish": self._direct, "repaint": self._direct,
               "announce": self._announce, "unannounce": self._unannounce, "title": self._title, "list": self._list}.get(cmd)
         if fn is None:
@@ -356,7 +359,8 @@ class Mayor:
         for a in [a for a in self.apps.values() if a["status"] == "pending" and a["building"] == bid]:
             self._close(a, "rejected", "Мэрия сама начала работы в этом доме")
         self._audit(pid, kind, f"{KIND_TEXT[kind].capitalize()}: {self._address(bid)}")
-        self._start(kind, bid, style, None, None)
+        owner = self._owner(bid) if kind == "build" else None
+        self._start(kind, bid, style, _pid(owner) if owner else None, None)
         return ""
 
     # ------------------------------------------------------------------ заявки
@@ -375,18 +379,30 @@ class Mayor:
             return "Такого дома нет"
         if not _HOUSE.match(bid):
             return "Общественные здания не перестраивают"
-        st = self.state_of(bid)
+        st, est = self.state_of(bid), self._estate
+        if est is not None and est.s.get("held", bid):
+            return "По этому адресу ждёт ответа покупка"
         if kind == "build":
-            return "" if st == "plot" else "Участок уже занят"
+            if st != "plot":
+                return "Участок уже занят"
+            return est.can_build(f"p:{pid}", bid) if est is not None and pid is not None else ""
         if st != "built":
             return "Дома здесь сейчас нет"
         if bid in self.jobs:
             return "Дом сейчас красят, подождите"
         if pid is not None:
-            h = self.sim.homes.home_of(pid)
-            if not h or h["building"] != bid:
+            h, owner = self.sim.homes.home_of(pid), self._owner(bid)
+            if owner != f"p:{pid}" if owner else not h or h["building"] != bid:
                 return "Это не ваш дом"
         return ""
+
+    @property
+    def _estate(self) -> Any:
+        """Собственность (estate.py): чей участок и сколько в дом вложено."""
+        return getattr(self.sim, "estate", None)
+
+    def _owner(self, bid: str) -> Optional[str]:
+        return self._estate.owner_of(bid) if self._estate is not None else None
 
     def at_office(self, pid: Any, bid: Any = None) -> bool:
         """Заявки принимают в ратуше, у доски объявлений и у таблички самого участка."""
@@ -438,7 +454,7 @@ class Mayor:
         if any(a["status"] == "pending" and a["building"] == bid for a in self.apps.values()):
             return "На этот адрес заявка уже подана"
         if sum(a["status"] == "pending" for a in self.apps.values()) >= MAX_QUEUE:
-            return "У мэра слишком много заявок, приходите позже"
+            return "В мэрии слишком много заявок, приходите позже"
         eco, who, cost = self.sim.economy, f"p:{me}", COSTS[kind]
         have = {i: min(n, eco.count(who, i)) for i, n in cost["items"].items()}
         lack = {i: n - have[i] for i, n in cost["items"].items() if n > have[i]}
@@ -456,7 +472,7 @@ class Mayor:
         self.next_app += 1
         self.apps[a["id"]] = a
         self._trim()
-        self._toast(pid, f"Заявка №{a['id']} подана. Мэр рассмотрит её", "good")
+        self._toast(pid, f"Заявка №{a['id']} подана. Мэрия рассмотрит её", "good")
         self.bus.emit("application", who=who, kind=kind, building=bid, status="pending")
         self.send_apps(pid)
         self._to_mayor(f"Новая заявка: {KIND_TEXT[kind]}, {self._address(bid)}")
@@ -486,7 +502,7 @@ class Mayor:
             self._toast(a["pid"], self._verdict(a), "good" if status == "approved" else "info")
 
     def _verdict(self, a: Dict[str, Any]) -> str:
-        head = f"Заявка №{a['id']}: " + {"approved": "мэр согласен, работы начинаются", "rejected": "мэр отказал, всё возвращено",
+        head = f"Заявка №{a['id']}: " + {"approved": "мэрия согласна, работы начинаются", "rejected": "мэрия отказала, всё возвращено",
                                          "cancelled": "отозвана, всё возвращено", "done": "работы закончены"}.get(a["status"], "на рассмотрении")
         return head + (f". {a['comment']}" if a["comment"] else "")
 
@@ -521,10 +537,30 @@ class Mayor:
         me, eco = _pid(pid), self.sim.economy
         mine = sorted((a for a in self.apps.values() if a["pid"] == me), key=lambda a: -a["id"])[:12]
         items = sorted({i for c in COSTS.values() for i in c["items"]})
-        return {"type": "application", "list": [self._app_view(a) for a in mine],
+        return {"type": "application", "list": [self._app_view(a) for a in mine], "lots": self._lots(pid), "buildings": [{k: v for k, v in b.items() if k != "type"} for b in self.building_msgs()],
                 "rules": {"costs": COSTS, "prices": {i: int(eco.items[i].get("price", 0)) for i in items}, "markup": MARKUP, "names": {i: eco.items[i]["name"] for i in items},
                           "palette": {k: [{"c": c, "n": n} for c, n in v] for k, v in PALETTE.items()}, "titleMax": TITLE_MAX, "textMax": TEXT_MAX, "linesMax": LINES_MAX,
                           "commentMax": COMMENT_MAX}}
+
+    def _deed(self, bid: str) -> None:
+        """Участок на месте дома жителя тоже продаётся: без записи в estate.py его застроили бы за одно разрешение."""
+        est, b = self._estate, self.buildings[bid]
+        if est is None or bid in est.units or not _HOUSE.match(bid):
+            return
+        poly = next((l["poly"] for l in self.sim.world.get("lots", ()) if l.get("houseId") == bid and l.get("poly")), None)
+        lot = abs(sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(poly, poly[1:] + poly[:1]))) / 2 if poly else 300
+        floors = int(b.get("floors_count") or 2)
+        est.register({"id": bid, "kind": "house", "building": bid, "district": b.get("district") or est._district(bid), "m2": round(b["w"] * b["d"] * floors),
+                      "floors": floors, "rooms": int(b.get("rooms_count") or 6), "address": b.get("address", ""), "lot": round(lot)})
+
+    def _lots(self, pid: Any) -> Dict[str, Any]:
+        """Участки: мой, свободный с ценой или занятый кем-то."""
+        est, out = self._estate, {}
+        for bid, s in self.states.items():
+            if s["state"] == "plot" and est is not None and bid in est.units:
+                st = est.status(bid)
+                out[bid] = {"own": self._owner(bid) == f"p:{_pid(pid)}", "sale": st in ("free", "listed"), "wait": st == "held", "price": est.price(bid)}
+        return out
 
     def send_apps(self, pid: Any) -> None:
         self.bus.push(("player", pid), self.apps_msg(pid))
@@ -544,6 +580,8 @@ class Mayor:
                 m["paint"] = round(job["progress"], 3)
             if w.get("owner"):
                 m["for"] = self._name(w["owner"])
+        if s["state"] == "plot" and self._owner(bid):
+            m["sold"] = True
         q = self._spots.get(bid)
         if q and not (built and not job):
             m["spot"] = {"x": round(q[0], 3), "z": round(q[1], 3), "rotY": round(q[2], 3)}
@@ -556,6 +594,11 @@ class Mayor:
     def _send_building(self, bid: str) -> None:
         self._sent[bid] = (self.jobs.get(bid) or self.states.get(bid) or {}).get("progress", 1.0)
         self.bus.push("all", self.building_msg(bid))
+
+    def _on_sold(self, building: str = "", **_: Any) -> None:
+        """Табличка на участке: свободен или продан."""
+        if self.state_of(building) == "plot":
+            self._send_building(building)
 
     def _changed(self, bid: str) -> None:
         self.bus.emit("building_state", id=bid, state=self.state_of(bid))
@@ -578,13 +621,36 @@ class Mayor:
             self.send_mayor(pid)
             out += [m for _, m in self.bus.outbox[mark:]]
             del self.bus.outbox[mark:]
+        elif self._deputy(pid):
+            out.append(self._city_apps(pid))
         return out
+
+    # ------------------------------------------------------------------ заместители (права даёт и проверяет city.py)
+    def _deputy(self, pid: Any) -> List[str]:
+        city = getattr(self.sim, "city", None)
+        return city.rights(pid) if city is not None and not self.is_mayor(pid) else []
+
+    def _city_apps(self, pid: Any) -> Dict[str, Any]:
+        mark = len(self.bus.outbox)
+        self.sim.city.send_apps(pid)
+        m = self.bus.outbox[mark][1]
+        del self.bus.outbox[mark:]
+        return m
+
+    def _watch_deputies(self) -> None:
+        """Назначенный или снятый заместитель сразу видит свой кабинет или теряет его."""
+        for pid in list(self.sim.players):
+            r = self._deputy(pid)
+            if r != self._deputies.get(pid, []):
+                self._deputies[pid] = r
+                if self._online(pid) and not self.is_mayor(pid):
+                    self.sim.city.send_apps(pid)
 
     # ------------------------------------------------------------------ доска объявлений
     def board_msg(self) -> Dict[str, Any]:
         b = self.board or {"id": 0, "title": "", "text": "", "by": "", "at": 0}
         view = lambda x: {k: x[k] for k in ("id", "title", "text", "by", "at")}
-        return {"type": "board", **view(b), "pinned": [view(x) for x in self.pinned], "history": [view(x) for x in reversed(self.history)]}
+        return {"type": "board", **view(b), "head": "Объявления мэра" if self.title == TITLES[1] else "Объявления губернатора", "pinned": [view(x) for x in self.pinned], "history": [view(x) for x in reversed(self.history)]}
 
     def open_board(self, pid: Any) -> None:
         """Игрок читает доску: текст, свои заявки, у мэра — очередь."""
@@ -614,7 +680,7 @@ class Mayor:
         self._audit(pid, "announce", f"Объявление: {title}")
         self.bus.push("all", {**self.board_msg(), "fresh": True})
         at = next((i for i in self.sim.slots.items.values() if i.get("ref") == "board_hall"), None)
-        ev = {"type": "event", "id": f"board_{b['id']}", "kind": "announcement", "title": title, "text": "Мэр повесил новое объявление у ратуши", "icon": "scroll", "place": "Доска объявлений"}
+        ev = {"type": "event", "id": f"board_{b['id']}", "kind": "announcement", "title": title, "text": "У ратуши висит новое объявление", "icon": "scroll", "place": "Доска объявлений"}
         if at:
             ev.update(x=at["x"], z=at["z"])
         self.bus.push("all", ev)
@@ -636,7 +702,7 @@ class Mayor:
 
     # ------------------------------------------------------------------ площадка
     def bounds(self, bid: str) -> Tuple[float, float, float, float]:
-        """Дом с крыльцом и пристройками, локальные x0, z0, x1, z1. Так же считает frontend/js/board/site.js."""
+        """Дом с крыльцом и пристройками, локальные x0, z0, x1, z1. Так же считает frontend/js/board/index.js."""
         b = self.buildings[bid]
         x0, z0, x1, z1 = -b["w"] / 2, -b["d"] / 2, b["w"] / 2, b["d"] / 2
         for q in [*b.get("supports", ()), *b.get("colliders", ())]:
@@ -667,17 +733,15 @@ class Mayor:
             return False
         ph, key, b = self.sim.physics, "site:" + bid, self.buildings[bid]
         self._walls[bid] = on
+        if on and key in ph._parts:
+            ph.set_building(key, True)
+            return True
         if on:
             x0, z0, x1, z1 = self.bounds(bid)
             q = {"t": "b", "x": (x0 + x1) / 2, "z": (z0 + z1) / 2, "hw": (x1 - x0) / 2 + FENCE, "hd": (z1 - z0) / 2 + FENCE, "rotY": 0.0, "y0": -0.5, "y1": 1.6}
             ph._add_collider(q, b["x"], b["z"], math.cos(b["rotY"]), math.sin(b["rotY"]), b["rotY"], key)
             return True
-        gone = set()
-        for cells, item, keys in ph._parts.pop(key, ()):
-            gone.add(id(item))
-            for k in keys:
-                cells[k] = [q for q in cells[k] if q is not item]
-        ph.colliders = [q for q in ph.colliders if id(q) not in gone]
+        ph.set_building(key, False)
         return True
 
     def _spot(self, bid: str) -> Tuple[float, float, float]:
@@ -791,6 +855,7 @@ class Mayor:
         for bid in [b for b, s in self.states.items() if s["state"] in STAGES and not s.get("evacuate")] + list(self.jobs):
             self._add(bid, crew)
         self._work_tick(dh, sec)
+        self._watch_deputies()
 
     def _job(self, bid: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(bid, str):
@@ -832,14 +897,18 @@ class Mayor:
                     src[bid] = 100.0
             self._changed(bid)
             if w["owner"] is not None:
-                self._settle(w["owner"], bid, f"{bid}/bed_main")
+                who, est = f"p:{w['owner']}", self._estate
+                stays = est is not None and self._owner(bid) == who and any(r.get("lived") for r in est.mine(who))
+                if est is None or self._owner(bid) != who:     # купленный участок заселяет estate.py по building_finished
+                    self._settle(w["owner"], bid, f"{bid}/bed_main")
                 if self._online(w["owner"]):
-                    self._toast(w["owner"], f"Новоселье! Ваш новый дом: {addr}", "good")
+                    self._toast(w["owner"], f"Ваш второй дом готов: {addr}" if stays else f"Новоселье! Ваш новый дом: {addr}", "good")
             self.bus.emit("building_finished", building=bid, owner=None if w["owner"] is None else f"p:{w['owner']}")
             text = f"Построен новый дом: {addr}"
         else:
             self.states[bid] = {"state": "plot", "progress": 0.0}
             self.styles.pop(bid, None)
+            self._deed(bid)
             self._place(bid)
             self._changed(bid)
             text = f"Участок свободен: {addr}"
@@ -848,6 +917,8 @@ class Mayor:
         self.log.append({"t": round(time.time()), "who": None, "cmd": "finish", "text": text})
         a = self.apps.get(w.get("app") or 0)
         if a:
+            if a["kind"] != "demolish" and self._estate is not None and self._owner(bid) == f"p:{a['pid']}":
+                self._estate.add_spent(bid, a["money"])
             self._close(a, "done", a["comment"])
         else:
             self.bus.push("all", {"type": "toast", "text": text, "kind": "info"})
@@ -1064,6 +1135,8 @@ class Mayor:
         for rid, (building, bed) in (st.get("moved") or {}).items():
             if rid in self.sim.homes.npc_home and building in self.buildings:
                 self._move_npc(rid, building, bed)
+        for bid in [b for b, s in self.states.items() if s["state"] in ("plot", "construction")] + self.player_built:
+            self._deed(bid)
         for bid in before | set(self.states) | set(self.jobs):
             self._place(bid)
         for bid in self.states:

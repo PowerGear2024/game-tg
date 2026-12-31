@@ -1,0 +1,11 @@
+<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Предпросмотр: заставка</title>
+<!-- the real splash block of index.html alone. ?splash=w|s · p=0..100 · t=текст · do=error|denied|offline|gone|run -->
+<body style="margin:0;background:#6d8fae"><script type="module">
+const Q = new URLSearchParams(location.search), html = await (await fetch('/index.html')).text(), b = html.split('<!-- splash')[1].split('<!-- /splash -->')[0].replace(/^[^\n]*\n/, '');
+const d = document.createElement('div'); d.innerHTML = b; for (const n of [...d.childNodes]) { if (n.tagName === 'SCRIPT') { const s = document.createElement('script'); s.textContent = n.textContent; document.body.append(s); } else document.body.append(n); }
+const S = window.S = await import('/js/ui/splash.js'), a = Q.get('do'), sleep = (t) => new Promise((r) => setTimeout(r, t));
+if (Q.get('p')) S.splashProgress(+Q.get('p'), Q.get('t') || 'Строим дома');
+if (a === 'error') S.splashProgress(100, 'Не получается связаться с городком. Пробуем ещё раз'); if (a === 'denied') S.splashProgress(100, 'Откройте игру через бота в Telegram'); if (a === 'offline') dispatchEvent(new Event('offline')); if (a === 'gone') S.hideSplash();
+if (a === 'run') { for (const [p, t] of [[6, 'Открываем ворота городка'], [22, 'Рисуем улицы и дома'], [28, 'Зажигаем солнце'], [38, 'Насыпаем холмы и пускаем реку'], [52, 'Строим дома'], [68, 'Будим жителей'], [78, 'Сажаем деревья'], [90, 'Знакомимся с соседями'], [100, 'Добро пожаловать!']]) { S.splashProgress(p, t); await sleep(1400); } S.hideSplash(); }
+window.ready = 1;
+</script></body></html>

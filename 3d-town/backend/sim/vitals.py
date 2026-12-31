@@ -16,6 +16,8 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
+from .ledger import TABLE, price_of
+
 # --------------------------------------------------------------------------- константы
 KEYS = ("hunger", "thirst", "energy", "hygiene", "warmth")
 
@@ -79,7 +81,8 @@ SICK_START = 100.0
 SICK_HEAL = {"sleep": 14.0, "in": 4.0, "out": 1.5}
 SICK_HEALTH_LOSS = 1.2     # в час, но не ниже SICK_HEALTH_FLOOR: одна болезнь не убивает
 SICK_HEALTH_FLOOR = 25.0
-CLINIC_PRICE = 60
+CLINIC_PRICE = price_of("clinic_treatment")
+TIRED_MIN = float(TABLE["wages"]["tiredMin"])
 CURE = {"syrup": 100.0, "herbal_tea": 50.0, "vitamins": 30.0}   # сколько болезни снимает средство (из 100)
 CLOTHES_WARMTH = 16.0      # градусов за единицу `warm` одежды из items.json; лучшая вещь в каждом слоте считается надетой
 
@@ -220,25 +223,17 @@ def slot_id(p: Any) -> Optional[str]:
     return None
 
 
-def add_money(sim: Any, pid: Any, amount: int, why: str, other: str = "treasury") -> None:
-    """Начислить (+) или списать (−) деньги игрока; other — вторая сторона перевода (казна или 'world')."""
+def add_money(sim: Any, pid: Any, amount: int, why: str, other: str = "treasury") -> bool:
+    """Начислить (+) или списать (−) деньги игрока; other — вторая сторона перевода. Деньги ведёт только Economy, без неё (тесты) — тело."""
     if not amount:
-        return
-    eco, p = getattr(sim, "economy", None), player_of(sim, pid)
-    who = who_of(pid)
+        return True
+    eco, p, who = getattr(sim, "economy", None), player_of(sim, pid), who_of(pid)
     if eco is not None:
-        try:
-            before = eco.balance(who)
-            if amount > 0:
-                eco.transfer(other, who, amount, why)
-            else:
-                eco.transfer(who, other, -amount, why)
-            if eco.balance(who) != before:
-                return
-        except Exception:
-            pass
-    if p is not None:
-        pset(p, "money", max(0, (pget(p, "money", 0) or 0) + amount))
+        return bool(eco.transfer(other, who, amount, why) if amount > 0 else eco.transfer(who, other, -amount, why))
+    if p is None or (pget(p, "money", 0) or 0) + amount < 0:
+        return False
+    pset(p, "money", (pget(p, "money", 0) or 0) + amount)
+    return True
 
 
 def balance(sim: Any, pid: Any) -> int:
@@ -283,7 +278,6 @@ class Vitals:
         for kind, stat in (("quest_done", "quests"), ("delivered", "deliveries"), ("repaired", "repairs"), ("gathered", "gathered")):
             listen(b, kind, lambda d, st=stat: self._count(d, st))
         listen(b, "talked", self._on_talked)
-        listen(b, "worked", self._on_worked)
 
     # ---- жизненный цикл
     def _new(self, now: float) -> Dict[str, Any]:
@@ -626,8 +620,7 @@ class Vitals:
             return {"ok": False, "text": ""}
         if st["health"] >= 99 and st["sick"] <= 0:
             return {"ok": False, "text": "Вы здоровы, лечение не нужно", "price": 0}
-        if balance(self.sim, pid) >= CLINIC_PRICE:
-            add_money(self.sim, pid, -CLINIC_PRICE, "лечение в клинике")
+        if balance(self.sim, pid) >= CLINIC_PRICE and add_money(self.sim, pid, -CLINIC_PRICE, "лечение в клинике"):
             st.update(health=100.0, sick=0.0, risk=0.0)
             self.send(pid)
             return {"ok": True, "text": "Вы снова здоровы", "price": CLINIC_PRICE}
@@ -663,34 +656,20 @@ class Vitals:
         return st["energy"] > 5 and st["health"] > 15
 
     def reward_mult(self, pid: Any) -> float:
-        """Множитель оплаты за работу: уставшему и голодному платят меньше, полному сил — чуть больше."""
-        st = self.ensure(pid)
-        if min(st[k] for k in KEYS) >= 60 and st["sick"] <= 0:
-            return 1.1
-        m = 1.0
+        """Доля оплаты смены (1.0 — в форме): Economy и careers передают её в pay_shift(tired=...), та платит не меньше TIRED_MIN; здесь деньги не двигаются."""
+        st, m = self.ensure(pid), 1.0
         for k, low in (("energy", 0.85), ("hunger", 0.9), ("thirst", 0.9), ("hygiene", 0.92), ("warmth", 0.95)):
             if st[k] <= (DIRTY_ON if k == "hygiene" else STATUS_ON):
                 m *= low
         if st["sick"] > 0:
             m *= 0.85
-        return round(max(0.6, m), 3)
-
-    def _on_worked(self, d: Dict[str, Any]) -> None:
-        """Economy уже выплатила смену; здесь доплата за отличную форму или вычет за усталость, голод, грязь и болезнь."""
-        p, pay = pid_str(d.get("who")), int(d.get("pay") or 0)
-        if p not in self.state or not pay or d.get("final") is False:
-            return
-        diff = round(pay * (self.reward_mult(p) - 1))
-        if diff:
-            add_money(self.sim, p, diff, "надбавка за бодрость" if diff > 0 else "вычет за самочувствие")
-            toast(self.sim, p, f"Вы в отличной форме: +{diff} монет к смене" if diff > 0 else f"Самочувствие подвело: смена принесла на {-diff} монет меньше",
-                  "good" if diff > 0 else "warn")
+        return round(m, 3)
 
     def payload(self, pid: Any) -> Dict[str, Any]:
         st = self.ensure(pid)
         out: Dict[str, Any] = {k: round(st[k]) if st[k] <= 0 or st[k] >= 1 else 1 for k in KEYS + ("health",)}
         out.update(type="vitals", status=self.statuses(pid), speed=self.speed_mult(pid), canRun=self.can_run(pid),
-                   reward=self.reward_mult(pid), dead=st["dead"])
+                   reward=max(TIRED_MIN, self.reward_mult(pid)), dead=st["dead"])
         return out
 
     def send(self, pid: Any) -> None:

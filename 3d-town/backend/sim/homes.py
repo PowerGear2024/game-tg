@@ -14,6 +14,7 @@ import math
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from .ledger import Store, fail, ok
 from .vitals import abs_hours, add_money, balance, pget, pid_str, player_of, pset, push, shared_json, who_of
 
 GUEST_HOURS = 2.0
@@ -31,6 +32,7 @@ CONDITION_DECAY = 0.35          # единиц в игровой день
 VIEW_HOURS = (8, 22)
 VIEW_WARN = 0.5                 # за сколько игровых часов до закрытия предупредить гостя
 FREE_HOUSE_USE = "Дом свободен. Можно осмотреть, пользоваться можно после покупки"
+FREE_ALLOWED = {"site", "board", "sale"}      # табличка о продаже и доска — не вещи дома
 FREE_HOUSE_CLOSED = "Дом свободен. Осмотреть его можно с 8 до 22 часов"
 
 COMFORT_STAR = 6.0             # столько очков уюта стоит одна звезда
@@ -102,7 +104,9 @@ class Homes:
         self.viewers: Dict[str, Dict[str, Any]] = {}       # who -> {b, warned}: кто сейчас осматривает свободный дом
         doors = getattr(sim, "doors", None)
         if doors is not None and hasattr(doors, "access_rules"):
-            doors.access_rules += [self.lives_in, self.can_view]
+            doors.access_rules += [self.lives_in, self.owns, self.can_view]
+        eco = getattr(sim, "economy", None)
+        self.store = Store(eco, "homes", ("chest",)) if hasattr(eco, "stores") else None     # сундуки сохраняются вместе с монетами
         sim.bus.on("building_state", self._on_building)
 
     # ---- справочники
@@ -158,12 +162,25 @@ class Homes:
             out.setdefault(h["bed"], []).append(pid)
         return out
 
+    def _new_bed(self, pid: str) -> Tuple[str, str]:
+        """Новичку — его стартовая квартира (реестр ведёт estate.py); пока квартир в мире нет — дом или гостиница."""
+        fn = getattr(getattr(self.sim, "estate", None), "starter_unit", None)
+        u = fn("p:" + pid) if fn else None
+        return (u["building"], u["bed"]) if u else self._pick_bed()
+
+    def address_of(self, pid: Any) -> str:
+        """Адрес жилья игрока, у квартиры — с номером."""
+        h, estate = self.home_of(pid) or {}, getattr(self.sim, "estate", None)
+        unit = (getattr(estate, "units", None) or {}).get(str(h.get("bed") or "").rsplit("/", 1)[0]) or {}
+        return (unit.get("kind") == "flat" and unit.get("address")) or (self.buildings.get(h.get("building")) or {}).get("address", "")
+
     def _pick_bed(self) -> Tuple[str, str]:
-        taken = self._taken()
-        for h in self.player_houses:                                  # пустые дома
+        taken, estate = self._taken(), getattr(self.sim, "estate", None)
+        houses = estate.starter_pool() if hasattr(estate, "starter_pool") else self.player_houses      # остальные дома продаются
+        for h in houses:                                              # пустые дома
             if not any(b in taken for b in self.beds(h)):
                 return h, self.beds(h)[0]
-        for h in self.player_houses:                                  # вторые кровати
+        for h in houses:                                              # вторые кровати
             for b in self.beds(h):
                 if b not in taken:
                     return h, b
@@ -188,12 +205,14 @@ class Homes:
             cur["seen"] = time.time()
             if name:
                 cur["name"] = name
+            self._sync_chest(p)
             return cur
         self.release_inactive()
-        building, bed = self._pick_bed()
+        building, bed = self._new_bed(p)
         chest = (cur or {}).get("chest") or {"money": 0, "items": {}}
         self.homes[p] = {"building": building, "bed": bed, "name": name or self.name_of(p), "seen": time.time(),
                          "since": abs_hours(self.sim), "chest": chest}
+        self._sync_chest(p)
         self._announce(p)
         return self.homes[p]
 
@@ -231,7 +250,7 @@ class Homes:
         h.pop("family", None)
         h["bed"] = None
         if own["bed"] in self._taken():
-            own["building"], own["bed"] = self._pick_bed()
+            own["building"], own["bed"] = self._new_bed(p)
         h.update(building=own["building"], bed=own["bed"])
         self.sim.bus.push("all", {"type": "home_owners", "buildingId": old, "names": self.owner_names(old)})
         self._announce(p)
@@ -268,7 +287,17 @@ class Homes:
 
     def owners_of(self, building: str) -> List[str]:
         own = ["n:" + o for o in pget(self.buildings.get(building), "owners") or []]
-        return own or self.residents_of(building)
+        deed = self.deed_of(building)
+        return own or self.residents_of(building) or ([deed] if deed else [])
+
+    def deed_of(self, building: str) -> Optional[str]:
+        """Кто купил дом (реестр ведёт estate.py); None — никто."""
+        fn = getattr(getattr(self.sim, "estate", None), "owner", None)
+        return fn(building) if fn else None
+
+    def owns(self, who: Any, building: str) -> bool:
+        """Купленный дом, даже если игрок живёт в другом."""
+        return str(who).startswith("p:") and self.deed_of(building) == str(who)
 
     def lives_in(self, who: Any, building: str) -> bool:
         s = str(who)
@@ -295,7 +324,7 @@ class Homes:
         h = self.assign(pid)
         b = self.buildings.get(h["building"]) or {}
         return {"type": "home", "buildingId": h["building"], "bed": h["bed"], "x": b.get("x", 0.0), "z": b.get("z", 0.0),
-                "address": b.get("address", ""), "owners": self.labels(), "chest": h["chest"]}
+                "address": self.address_of(pid), "owners": self.labels(), "chest": h["chest"]}
 
     # ---- состояние и уют
     @property
@@ -347,12 +376,7 @@ class Homes:
     # ---- свободные дома (§20.1)
     def is_free(self, building: Optional[str]) -> bool:
         """Построен, никем не куплен и не заселён."""
-        b = self.buildings.get(building or "")
-        if b is None or str(building).startswith("pub_") or not self.is_built(building) or self.owners_of(building):
-            return False
-        estate = getattr(self.sim, "estate", None)
-        owner = getattr(estate, "owner_of", None)
-        return not (owner and owner(building))
+        return building in self.buildings and not building.startswith("pub_") and self.is_built(building) and not self.owners_of(building)
 
     def _view_open(self) -> bool:
         return VIEW_HOURS[0] <= abs_hours(self.sim) % 24 < VIEW_HOURS[1]
@@ -413,7 +437,7 @@ class Homes:
     def can_enter(self, who: Any, building: str) -> bool:
         w = str(who)
         doors = getattr(self.sim, "doors", None)
-        if self.lives_in(w, building) or self.can_view(w, building):
+        if self.lives_in(w, building) or self.owns(w, building) or self.can_view(w, building):
             return True
         if doors is not None:
             return bool(doors.can_enter(w, building))
@@ -468,13 +492,13 @@ class Homes:
         if it is None:
             return False, "Этого предмета больше нет"
         building = it.get("b") or it.get("building") or str(it.get("id", "")).split("/")[0]
-        if self.is_free(building):
+        if it.get("kind") not in FREE_ALLOWED and self.is_free(building):
             return False, FREE_HOUSE_USE
         if "own" not in (it.get("tags") or []):
             return True, ""
         kind = self._own_kind(it)
         what, rule = OWN_NOUN[kind]
-        mine = self.lives_in(w, building)
+        mine = self.lives_in(w, building) or self.owns(w, building)
         if kind == "bed":
             owners = self.bed_owners(it)
             if w in owners:
@@ -605,6 +629,44 @@ class Homes:
         return {"ok": True, "text": f"{self.name_of(g)} теперь ваш гость"}
 
     # ---- сундук
+    def _sync_chest(self, p: str) -> Dict[str, Any]:
+        """Монеты сундука лежат на счёте chest:p:<no>, вещи — в строке Store; h["chest"] — их отражение для чтения."""
+        box = self.homes[p]["chest"]
+        if self.store is None:
+            return box
+        eco, acc = self.sim.economy, f"chest:{who_of(p)}"
+        row = self.store.get("chest", p)
+        if row is None:                                       # сундук из старого сохранения: его монеты числились за 'world'
+            def move() -> Any:
+                eco.transfer("world", acc, int(box["money"]), "перенос сундука")
+                self.store.put("chest", p, {"items": dict(box["items"])})
+                return ok()
+            eco.run(f"chest_init:{who_of(p)}", "chest", who_of(p), move)
+            row = self.store.get("chest", p) or {"items": box["items"]}
+        box["money"], box["items"] = int(eco.balance(acc)), dict(row["items"])
+        return box
+
+    def _chest_move(self, p: str, put: bool, money: int, item: Optional[str], qty: int) -> Any:
+        eco, w, acc = self.sim.economy, who_of(p), f"chest:{who_of(p)}"
+
+        def go() -> Any:
+            if money and not eco.transfer(w if put else acc, acc if put else w, money, "домашний сундук"):
+                return fail("Столько денег у вас нет" if put else "В сундуке меньше денег")
+            if item:
+                things = dict(self.store.get("chest", p)["items"])
+                if put and item not in things and len(things) >= CHEST_SLOTS:
+                    return fail("Сундук полон")
+                if put and not eco.take(w, item, qty) or not put and things.get(item, 0) < qty:
+                    return fail("Такой вещи здесь нет")
+                things[item] = things.get(item, 0) + (qty if put else -qty)
+                if things[item] <= 0:
+                    del things[item]
+                if not put:
+                    eco.give(w, item, qty)
+                self.store.put("chest", p, {"items": things})
+            return ok()
+        return eco.run(None, "chest", w, go)
+
     def chest(self, pid: Any, action: str, money: int = 0, item: Optional[str] = None, qty: int = 1) -> Dict[str, Any]:
         """put/take. Расстояние до сундука проверяет сервер, дом — здесь."""
         h, body = self.assign(pid), player_of(self.sim, pid)
@@ -617,6 +679,12 @@ class Homes:
             money, qty = max(0, int(money or 0)), max(1, int(qty or 1))
         except (TypeError, ValueError):
             return {"ok": False, "text": "Сундук не открылся"}
+        if self.store is not None:
+            p = pid_str(pid) or str(pid)
+            r = self._chest_move(p, action == "put", money, item if isinstance(item, str) else None, qty)
+            if not r:
+                return {"ok": False, "text": r["error"]}
+            box, money, item = self._sync_chest(p), 0, None
         if money:
             if action == "put":
                 if balance(self.sim, pid) < money:

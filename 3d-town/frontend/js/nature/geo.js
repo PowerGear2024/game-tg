@@ -4,7 +4,9 @@ import { uvOf } from './atlas.js';
 
 export const PAL = { oak: 0, maple: 1, birch: 2, pine: 3, spruce: 4, willow: 5, apple: 6, cherry: 7, linden: 8, box: 9, shrub: 10, berry: 11, juniper: 12, herb: 13, fern: 14, grass: 15 };
 /** uGrow slots: 0 = constant, 1..16 = leaf density of palette i-1, then seasonal growth of parts */
-export const GROW = { none: 0, bare: 17, cherryBlossom: 18, appleBlossom: 19, fruit: 20, shrubFlower: 21, berries: 22, tulip: 23, rose: 24, daisy: 25, lavender: 26, sunflower: 27, pansy: 28, hydrangea: 29, aster: 30, herb: 31 };
+export const GROW = { none: 0, bare: 17, cherryBlossom: 18, appleBlossom: 19, fruit: 20, shrubFlower: 21, berries: 22, tulip: 23, rose: 24, daisy: 25, lavender: 26, sunflower: 27, pansy: 28, hydrangea: 29, aster: 30, herb: 31, winter: 32, flora: 33, snow: 34 };
+/** Seasonal presence for whole batch objects (not leaf palettes): winter dress, warm-season plants */
+export const SHOW = { winter: 31, flora: 32 };
 
 const _c = new THREE.Color(), V = THREE.Vector3;
 const _n = new V(), _t = new V(), _b = new V(), _p = new V(), _q = new V();
@@ -38,6 +40,8 @@ export class Geo {
     this.col.push(Math.min(255, s.r * 255), Math.min(255, s.g * 255), Math.min(255, s.b * 255));
     return this.count - 1;
   }
+  /** Point every uv at the plain white tile */
+  solid() { const [u0, v0, u1, v1] = uvOf('solid'); for (let i = 0; i < this.uv.length; i += 2) { this.uv[i] = (u0 + u1) / 2; this.uv[i + 1] = (v0 + v1) / 2; } return this; }
   tri(a, b, c) { this.idx.push(a, b, c); }
   /** Flat card facing dir n; anchor 0 = centred, 1 = grows from its bottom edge */
   card(cx, cy, cz, nx, ny, nz, roll, w, h, tile, { anchor = 0, up = null, dome = 0, bb = false } = {}) {

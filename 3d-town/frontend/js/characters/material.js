@@ -79,10 +79,11 @@ export function characterMaterial() {
           else if (cKind == 2.0) { vec3 up = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
             float b = dot(normal, normalize(vd * 0.75 + up)) + (cTx.g - 0.5) * 0.35; float ring = smoothstep(0.80, 0.93, b) * smoothstep(1.06, 0.95, b) * (1.0 - smoothstep(0.6, 0.95, vRs.x));
             diffuseColor.rgb = diffuseColor.rgb * (1.0 + ring * 1.1) + ring * vec3(0.028, 0.022, 0.018); }
-          else if (cKind == 0.0 || cKind == 7.0) diffuseColor.rgb *= 1.0 + fr * 0.45; }`)
+          else if (cKind == 0.0 || cKind == 7.0) { diffuseColor.rgb *= 1.0 + fr * 0.45; diffuseColor.rgb += fr * vec3(0.05, 0.06, 0.085) * (1.0 - smoothstep(0.03, 0.2, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)))); } } // dark cloth keeps a readable edge
+`)
       .replace('#include <emissivemap_fragment>', `if (cKind == 6.0) totalEmissiveRadiance += diffuseColor.rgb * 0.85; else if (cKind == 1.0) totalEmissiveRadiance += diffuseColor.rgb * vec3(0.085, 0.05, 0.035) * (1.0 - 0.85 * uNight); else if (cKind == 3.0) totalEmissiveRadiance += diffuseColor.rgb * 0.10;`);
   };
-  m.customProgramCacheKey = () => 'chr3';
+  m.customProgramCacheKey = () => 'chr4';
   shared = m;
   return m;
 }

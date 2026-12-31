@@ -190,3 +190,10 @@ def('kiosk', (k, p) => {
   k.box(1.7, 0.36, 0.06, T.oakD, { at: [0, 1.95, D / 2 + 0.03] }); k.text(tt, 1.62, 0.28, { at: [0, 2.13, D / 2 + 0.063], bg: '#4a2d1b', fg: '#ffe2a6', style: 'board', res: 112, e: 0.15 });
   k.light([0, 1.7, 1.1], { range: 6, intensity: 0.6, halo: 0.4 });
 }, { variants: 2 });
+/** Estate sign beside a gate: post with an arm, a hanging board with price and size on both sides. */
+def('sale_sign', (k, p) => {
+  const W = T.white, x0 = -0.42; k.box(0.1, 1.86, 0.1, W, { at: [x0, 0, 0], b: 0.01, keep: true }).box(0.14, 0.05, 0.14, T.oakD, { at: [x0, 1.86, 0], b: 0.01 }).box(0.1, 0.07, 0.1, T.oakD, { at: [x0, 1.91, 0], tx: 0.2, tz: 0.2, b: 0 }).box(0.17, 0.12, 0.17, T.stone, { at: [x0, -0.02, 0], irr: 0.02 });
+  k.box(1.02, 0.07, 0.06, W, { at: [0.06, 1.66, 0], b: 0.008, keep: true }).bar([x0 + 0.03, 1.4, 0], [x0 + 0.26, 1.67, 0], 0.035, 0.045, W);
+  for (const x of [-0.2, 0.42]) k.rod([x, 1.67, 0], [x, 1.55, 0], 0.007, T.iron);
+  k.box(0.84, 0.56, 0.036, T.oakD, { at: [0.11, 1.0, 0], b: 0.008, keep: true }); for (const s of [1, -1]) k.text(p.label || 'Продаётся', 0.8, 0.52, { at: [0.11, 1.28, s * 0.0195], rot: s < 0 ? [0, PI, 0] : null, style: 'sale', res: 150, r: 0.55 });
+});

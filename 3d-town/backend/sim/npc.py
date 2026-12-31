@@ -55,6 +55,7 @@ class Mover:
         self.talk = False
         self.seated: Optional[str] = None          # interact id while in a slot
         self.jump = Jump()
+        self._job: Optional[tuple] = None          # (search in the queue, pace)
         self.lod = 1                                # 1 watched, 3 far, 5 very far: steps between two decisions
         self._exit: Optional[tuple] = None         # where a body getting up is heading
         self.near_player = True
@@ -74,6 +75,7 @@ class Mover:
 
     # -- path ---------------------------------------------------------------
     def set_path(self, path: Optional[list], pace: float = WALK) -> None:
+        self._drop_job()
         self.path = list(path or ())
         self.pi = 0
         self.pace = pace
@@ -82,15 +84,39 @@ class Mover:
         if self.path and math.hypot(self.path[0][0] - self.x, self.path[0][2] - self.z) < 0.3 and not self._door_at(0):
             self.pi = 1
 
+    def ask_path(self, goal: Any, pace: float) -> None:
+        """A new way to the same goal. The search waits in the queue of the navigator, the old way is used until then."""
+        self._drop_job()
+        self._job = (self.sim.request_path(self, tuple(goal[:3])), pace)
+
+    def _drop_job(self) -> None:
+        if self._job is not None:
+            if not self._job[0].done:
+                self._job[0].cancel()
+            self._job = None
+
+    def _take_job(self) -> None:
+        job, pace = self._job
+        if not job.done:
+            return
+        self._job = None
+        if job.path:
+            n, bt = self._replans, self._block_t
+            self.set_path(job.path, pace)
+            self._replans, self._block_t = n, bt
+        elif self.pi >= len(self.path):
+            self.nav_error = "no_path"
+
     def _door_at(self, i: int) -> Optional[str]:
         p = self.path[i]
         return p[3] if len(p) > 3 else None
 
     @property
     def moving(self) -> bool:
-        return self.pi < len(self.path)
+        return self.pi < len(self.path) or self._job is not None
 
     def stop(self) -> None:
+        self._drop_job()
         self.path, self.pi, self.speed = [], 0, 0.0
 
     def _doors(self) -> bool:
@@ -141,7 +167,9 @@ class Mover:
 
     def advance(self, dt: float) -> None:
         """One movement step along the path."""
-        if not self.moving:
+        if self._job is not None:
+            self._take_job()
+        if self.pi >= len(self.path):
             if self._jumping():
                 self._air(dt)
             self.speed = max(0.0, self.speed - BRAKE * dt)
@@ -298,13 +326,7 @@ class Mover:
         if self._block_t >= 2.4 and self._replans < 4:
             self._replans += 1
             self.stats["replan"] += 1
-            goal = self.path[-1]
-            path = self.sim.find_path(self, goal)
-            if path:
-                pace, n = self.pace, self._replans
-                bt = self._block_t
-                self.set_path(path, pace)
-                self._replans, self._block_t = n, bt
+            self.ask_path(self.path[-1], self.pace)
         if self._block_t >= 3.6 and self._ghost <= 0:
             self._ghost = 1.6
             self.stats["ghost"] += 1
@@ -358,6 +380,10 @@ class Mover:
                     if not job.done:                # changed the mind: do not burden the queue
                         job.cancel()
                 path = job.path
+            if not path and attempt < 2 and self.off_stairs(y):
+                while self.moving:
+                    yield
+                continue
             if not path:
                 near = self.sim.nav.nearest_free(x, y, z) if attempt == 0 else None
                 if near and math.hypot(near[0] - x, near[2] - z) < 1.5:
@@ -378,6 +404,31 @@ class Mover:
             if self.nav_error == "locked":
                 raise ActFail("locked")
         raise ActFail(self.nav_error or "stuck")
+
+    def off_stairs(self, y: float) -> bool:
+        """No search can start in the middle of a flight of stairs: go straight to its end, the one closer to height y."""
+        ph, nav, best = self.sim.physics, self.sim.nav, None
+        if nav.nearest_free(self.x, self.y, self.z, 0.6) is not None:
+            return False
+        for k in range(32):
+            a, h = k * PI2 / 32, self.y
+            for i in range(1, 32):
+                d = i * 0.15
+                x, z = self.x + math.sin(a) * d, self.z + math.cos(a) * d
+                g = ph.ground(x, z, h)
+                if g is None or abs(g - h) > 0.3 or not ph.can_stand(x, z, g, self.r * 0.8):
+                    break
+                h = g
+                p = nav.nearest_free(x, h, z, 0.3)
+                if p is not None and abs(p[1] - h) < 0.1:
+                    c = abs(h - y) * 3 + d
+                    if best is None or c < best[0]:
+                        best = (c, (x, h, z, None))
+                    break
+        if best is None:
+            return False
+        self.set_path([best[1]], WALK)
+        return True
 
     def pause(self, sec: float) -> Act:
         t = 0.0
@@ -569,6 +620,8 @@ class Npc(Mover):
             self._think = (3.0 + self.rng.random() * 2) * self.lod
             self._reconsider()
         if self.act is None:
+            if not sim.may_think():                 # a whole crowd got free at once (an event is over): one after another
+                return
             self._start(sim.planner.choose(self))
         self.advance(dt)
         try:
@@ -1364,7 +1417,7 @@ class Npc(Mover):
             t = 0.0
             lesson = self.rng.uniform(80, 110)
             while t < lesson and self._working():
-                self.anim = self.vary(("sit_read", "type", "sit", "sit_talk")) if self.seated else "read"
+                self.anim = self.vary(("sit_read", "type", "sit", "sit_talk")) if self.seated else self.vary(("read", "idle", "gesture"))
                 d = self.rng.uniform(6, 13)
                 if self.rng.random() < 0.05:
                     self.say(self.line("work"))
@@ -1760,28 +1813,39 @@ class Npc(Mover):
     def follow(self, lead: Any, keep: Any, dist: float = 0.85) -> Act:
         """Keeps beside `lead`; straight steps when the way is clear, nav otherwise."""
         side = 1.0 if self.rng.random() < 0.5 else -1.0
-        t_path = 0.0
+        t_path, still = 0.0, 0.0
         while keep():
+            still = 0.0 if self.moving else still + self.dt
             a = lead.rot + side * 1.45
             tx, tz = lead.x + math.sin(a) * dist, lead.z + math.cos(a) * dist
             d = math.hypot(tx - self.x, tz - self.z)
-            if d < 0.45 and getattr(lead, "speed", 0.0) < 0.3:
+            if getattr(lead, "speed", 0.0) < 0.3 and (d < 0.45 or d < 1.2 and still > 2):
                 self.stop()
-                if not self.convo:
+                if self.anim in ("walk", "run") or still < 5:
                     self.anim = "idle"
                     self.face_to(lead.x, lead.z)
+                elif self.rng.random() < 0.12:              # the leader rests: do not stand like a post
+                    self.anim = self.vary(("idle", "stretch", "gesture", "phone") if self.age >= 12 else ("idle", "stretch", "play"))
                 yield from self.pause(0.6)
+                still += 0.6
                 continue
+            if self.moving and self.anim != "idle":
+                self.anim = "idle"
             if d > 0.3 and t_path <= 0:
                 t_path = 0.5
-                if d < 5 and abs(lead.y - self.y) < 0.5 and self.sim.physics.line_clear(self.x, self.y + 0.5, self.z, tx, lead.y + 0.5, tz, self.r) \
-                        and self.sim.physics.can_stand(tx, tz, lead.y):
+                if d < 5 and self.straight(tx, lead.y, tz):
                     self.set_path([(tx, lead.y, tz, None)], min(RUN, max(1.2, (getattr(lead, "speed", 0) or 1.0) + (d - 0.3) * 1.2)))
                 elif d > 1.2:
                     job = self.sim.request_path(self, (lead.x, lead.y, lead.z))
-                    while not job.done:
-                        yield
-                    if job.path and len(job.path) > 1:
+                    try:
+                        while not job.done:
+                            yield
+                    finally:
+                        if not job.done:
+                            job.cancel()
+                    if not job.path and self.off_stairs(lead.y):
+                        t_path = 1.6
+                    if job.path:                    # one point = a straight way, just as good
                         self.set_path(job.path, FAST if d < 8 else RUN * 0.8)
                         t_path = 1.6
             t_path -= self.dt
@@ -1877,10 +1941,11 @@ class Npc(Mover):
             pass
         t, doc = 0.0, None
         while t < 60 and doc is None:
-            self.anim = "sit" if self.seated else "idle"
-            yield from self.pause(4)
-            t += 4
-            doc = next((n for n in sim.npcs.values() if n.work == "pub_clinic" and n.building == "pub_clinic" and n.kind_out == "work" and not n.convo), None)
+            t0 = sim.clock.abs_hours
+            yield from self.micro(sec=self.rng.uniform(3, 6), anims=("sit_phone", "sit_read", "rest") if self.seated else ("phone", "stretch"))
+            self.prop = None
+            t += (sim.clock.abs_hours - t0) * sim.clock.hour_seconds / sim.clock.speed
+            doc = next((n for n in sim.npcs.values() if n is not self and n.work == "pub_clinic" and n.building == "pub_clinic" and n.act_name == "work" and not n.convo), None)
         if doc is None and t >= 60:
             raise ActFail("closed")
         self.label = "На приёме у врача"

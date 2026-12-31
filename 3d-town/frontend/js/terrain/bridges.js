@@ -9,15 +9,16 @@ const C = (h) => new THREE.Color(h);
 const DECK = ['#a8744a', '#9a6840', '#b28052', '#8f6240', '#a97b50'].map(C), BEAM = C('#7a4d2e'), POST = C('#87573a'), RAIL = C('#a06c43'), IRON = C('#2b2826'), ROPE = C('#b79a6b'), STONEC = new THREE.Color(0.66, 0.64, 0.64), PAR = [[0.86, 0.82, 0.80], [0.76, 0.74, 0.76], [0.92, 0.85, 0.79]];
 export const deckY = (b, z) => 0.05 + b.rise * (1 - (2 * z / b.length) ** 2);
 
+const DECKUV = 620;         // uv.x above 300 marks deck planks (a whole number of grain tiles)
 /** Chamfered beam between two points; w = across, h = along `up`. Grain runs along the beam. */
 const _d = new THREE.Vector3(), _s = new THREE.Vector3(), _u = new THREE.Vector3();
-export function beam(bag, a, b, w, h, col, { up = [0, 1, 0], bev = 0.18, k = 1, seed = 0, ends = true, lite = false } = {}) {
+export function beam(bag, a, b, w, h, col, { up = [0, 1, 0], bev = 0.18, k = 1, seed = 0, ends = true, lite = false, sq = false } = {}) {
   _d.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); const len = _d.length(); _d.divideScalar(len || 1);
   _s.set(up[0], up[1], up[2]).cross(_d).normalize(); _u.crossVectors(_d, _s);
   const W = w / 2, H = h / 2, c = Math.min(W, H) * bev * 2;
-  const sec = lite ? [[W, -H], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H]] : [[W, -H + c], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H + c], [-W + c, -H], [W - c, -H]], n = sec.length;
+  const sec = sq ? [[W, -H], [W, H], [-W, H], [-W, -H]] : lite ? [[W, -H], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H]] : [[W, -H + c], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H + c], [-W + c, -H], [W - c, -H]], n = sec.length;
   const P = (q, e) => [e[0] + _s.x * q[0] + _u.x * q[1], e[1] + _s.y * q[0] + _u.y * q[1], e[2] + _s.z * q[0] + _u.z * q[1]];
-  let run = seed * 0.37; const v0 = seed * 0.61;
+  let run = seed * 0.37 + (lite ? DECKUV : 0); const v0 = seed * 0.61;
   for (let i = 0; i < n; i++) {
     if (lite && i === n - 1) continue;           // underside of a plank
     const p = sec[i], q = sec[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
@@ -39,7 +40,7 @@ function post(bag, x, y0, y1, z, w, col, yaw, seed, k = 1) {
 const IRONUV = -100;      // uv.x below -50 switches the wood grain off
 function iron(bag, a, b, w, h, up = [0, 0, 1], ends = true) { const n = bag.count; beam(bag, a, b, w, h, IRON, { up, ends }); for (let i = n; i < bag.count; i++) bag.u[i * 2] = IRONUV; }
 
-function nail(bag, x, y, z) { const r = 0.013, u = [[IRONUV, 0], [IRONUV, 0], [IRONUV, 0], [IRONUV, 0]]; bag.quad([x - r, y, z], [x, y, z + r], [x + r, y, z], [x, y, z - r], IRON, u); }
+function nail(bag, x, y, z) { const r = 0.013, u = [[IRONUV, 0], [IRONUV, 0], [IRONUV, 0], [IRONUV, 0]]; bag.quad([x - r, y, z - r * 0.7], [x, y, z + r * 1.2], [x + r, y, z - r * 0.7], [x + r, y, z - r * 0.7], IRON, u); bag.i.length -= 3; }
 
 /** Lantern standing on (x,y,z): iron cage, hipped roof, glowing glass in a separate bag. */
 export function lantern(bag, glow, x, y, z, yaw, s = 1) {
@@ -54,7 +55,7 @@ export function lantern(bag, glow, x, y, z, yaw, s = 1) {
 }
 
 /** Wooden bridge; returns lantern positions. */
-function woodBridge(b, bag, glow, F, lights, hi) {
+function* woodBridge(b, bag, glow, F, lights, hi) {
   const R = rng(b.id), HL = b.length / 2, W = b.width, at = (x, y, z) => { const p = toWorld(b, x, z); return [p[0], y, p[1]]; }, dir = (a) => a + b.rotY;
   // planks: every board its own width, length, tone and slight tilt
   let z = -HL + 0.01, i = 0;
@@ -63,14 +64,15 @@ function woodBridge(b, bag, glow, F, lights, hi) {
     const n = [0, 1, -sl], q = Math.hypot(1, sl), top = R.range(-0.006, 0.004), a = at(-l, y - t / 2 + top + R.range(-0.004, 0.004), m - yw * l), c = at(l2, y - t / 2 + top + R.range(-0.004, 0.004), m + yw * l2), u0 = at(0, 0, 0), u1 = at(n[0], 0, n[2]);
     beam(bag, a, c, (w - 0.014) * q, t, R.pick(DECK), { up: [(u1[0] - u0[0]) / q, 1 / q, (u1[2] - u0[2]) / q], seed: i * 1.7 + R(), k: R.range(0.80, 1.14), bev: 0.16, lite: true });
     if (hi) for (const s of [-1, 1]) { const p = at(s * (W / 2 - 0.27), 0, m + R.range(-0.02, 0.02)); nail(bag, p[0], y + top + 0.003, p[2]); }
-    z += w; i++;
+    z += w; if (i++ % 12 === 0) yield;
   }
   const N = hi ? 12 : 8, seg = (f) => { for (let k = 0; k < N; k++) f(-HL + b.length * k / N, -HL + b.length * (k + 1) / N, k); };
   // arched side girders, under-stringers and a fascia rim
   for (const s of [-1, 1]) {
     seg((z0, z1, k) => { beam(bag, at(s * (W / 2 - 0.02), deckY(b, z0) - 0.19, z0), at(s * (W / 2 - 0.02), deckY(b, z1) - 0.19, z1), 0.13, 0.27, BEAM, { seed: k + s, ends: k === 0 || k === N - 1 }); });
-    seg((z0, z1, k) => { beam(bag, at(s * W * 0.22, deckY(b, z0) - 0.20, z0), at(s * W * 0.22, deckY(b, z1) - 0.20, z1), 0.16, 0.24, BEAM, { seed: k, k: 0.8, ends: false }); });
+    seg((z0, z1, k) => { beam(bag, at(s * W * 0.22, deckY(b, z0) - 0.20, z0), at(s * W * 0.22, deckY(b, z1) - 0.20, z1), 0.16, 0.24, BEAM, { seed: k, k: 0.8, ends: false, sq: true }); });
   }
+  yield;
   // trestles in the water
   const trest = b.length > 7.5 ? [-0.27, 0.27] : [0]; for (const f of trest) {
     const z0 = f * b.length, y = deckY(b, z0) - 0.33, p = [];
@@ -79,21 +81,21 @@ function woodBridge(b, bag, glow, F, lights, hi) {
     beam(bag, at(p[0], y - 0.12, z0 + 0.09), at(p[1], -0.62, z0 + 0.09), 0.05, 0.12, POST, { seed: 5, k: 0.85 }); beam(bag, at(p[1], y - 0.12, z0 - 0.09), at(p[0], -0.62, z0 - 0.09), 0.05, 0.12, POST, { seed: 6, k: 0.85 });
   }
   // railing
-  const n = Math.max(4, Math.round((b.length - 0.5) / 1.35)), zs = Array.from({ length: n + 1 }, (_, k) => -HL + 0.22 + (b.length - 0.44) * k / n);
+  yield; const n = Math.max(4, Math.round((b.length - 0.5) / 1.35)), zs = Array.from({ length: n + 1 }, (_, k) => -HL + 0.22 + (b.length - 0.44) * k / n);
   for (const s of [-1, 1]) {
     const x = s * (W / 2 - 0.1);
     zs.forEach((zz, k) => { const end = k === 0 || k === n, p = at(x, 0, zz), y = deckY(b, zz); post(bag, p[0], y - (end ? 0.75 : 0.32), y + (end ? 1.10 : 0.99), p[2], end ? 0.2 : 0.125, POST, dir(0), k * 2.3 + s, R.range(0.9, 1.08));
       if (end) { lantern(bag, glow, p[0], y + 1.10 + 0.05, p[2], dir(0), 1.0); lights.push({ x: p[0], y: y + 1.38, z: p[2] }); beam(bag, at(x, y + 0.02, zz), at(x, y + 0.12, zz), 0.27, 0.27, POST, { up: [Math.sin(b.rotY), 0, Math.cos(b.rotY)], seed: k, k: 0.8 }); }
       else beam(bag, at(x + s * 0.02, y - 0.24, zz), at(x + s * 0.30, y - 0.10, zz), 0.07, 0.09, BEAM, { seed: k });   // outrigger foot
     });
-    for (let k = 0; k < n; k++) for (const [h, w, t, c, ov] of [[0.955, 0.13, 0.065, RAIL, 0], [0.62, 0.05, 0.085, RAIL, 0], [0.32, 0.05, 0.085, RAIL, 0]]) {
+    yield; for (let k = 0; k < n; k++) for (const [h, w, t, c, ov] of [[0.955, 0.13, 0.065, RAIL, 0], [0.62, 0.05, 0.085, RAIL, 0], [0.32, 0.05, 0.085, RAIL, 0]]) {
       const sub = h > 0.9 && b.rise > 0.3 ? 2 : 1; for (let q = 0; q < sub; q++) { const z0 = zs[k] + (zs[k + 1] - zs[k]) * q / sub, z1 = zs[k] + (zs[k + 1] - zs[k]) * (q + 1) / sub; const j = h > 0.9 ? 0 : 0.012; beam(bag, at(x + ov, deckY(b, z0) + h + R.range(-j, j), z0), at(x + ov, deckY(b, z1) + h + R.range(-j, j), z1), w, t, c, { seed: k * 3.1 + h * 7 + q, k: R.range(0.92, 1.1), ends: false }); }
     }
   }
 }
 
 /** Masonry arch bridge. Its paving belongs to the ground mesh (deck strip in `ground`), so roads run on uninterrupted. */
-function stoneBridge(b, rock, wood, glow, F, lights, ground, hi) {
+function* stoneBridge(b, rock, wood, glow, F, lights, ground, hi) {
   const R = rng(b.id), HL = b.length / 2, W = b.width, at = (x, y, z) => { const p = toWorld(b, x, z); return [p[0], y, p[1]]; }, road = -F.at(F.asphalt, b.x, b.z);
   const isRoad = road > 1, rw = isRoad ? Math.min(road, W / 2 - 0.4) : 0;
   // deck
@@ -109,12 +111,14 @@ function stoneBridge(b, rock, wood, glow, F, lights, ground, hi) {
   for (const s of [-1, 1]) {
     const x = s * (W / 2 + 0.06);
     for (let k = 0; k < S; k++) { const z0 = -HL - 0.5 + (b.length + 1) * k / S, z1 = -HL - 0.5 + (b.length + 1) * (k + 1) / S, t = (z) => deckY(b, clamp(z, -HL, HL)) + 0.02, a = at(x, arch(z0), z0), d = at(x, arch(z1), z1), e = at(x, t(z1), z1), f = at(x, t(z0), z0), j = R.range(0.86, 1.0); if (s > 0) rock.quad(d, a, f, e, c, null, j); else rock.quad(a, d, e, f, c, null, j); }
+    yield;
     // voussoirs
     const V = Math.round(sp * 2.6 / 0.5); for (let k = 0; k <= V; k++) { const an = Math.PI * k / V, z = -Math.cos(an) * (sp + 0.12), y = spring + (crown + 0.12 - spring) * Math.sin(an), nz = -Math.cos(an) * (crown - spring), ny = Math.sin(an) * sp, ro = Math.atan2(nz, ny); if (y < -0.95) continue; const p = at(x + s * 0.03, y, z); stone(rock, R, p[0], p[1], p[2], 0.10, k === Math.round(V / 2) ? 0.27 : 0.21, 0.235, { yaw: b.rotY, pitch: ro, round: 0.10, jit: 0.04, wet: 1, col: R.pick(PAR) }); }
+    yield;
     // parapet: coursed blocks under rounded copings; end piers carry lanterns
     const px = s * (W / 2 - 0.1), n = Math.round((b.length - 0.7) / 0.9), dz = (b.length - 0.7) / n;
     for (let k = 0; k < n; k++) {
-      const z = -HL + 0.35 + dz * (k + 0.5), y = deckY(b, z), pt = Math.atan(8 * b.rise * z / (b.length * b.length)), g = at(px, 0, z);
+      if (k % 4 === 0) yield; const z = -HL + 0.35 + dz * (k + 0.5), y = deckY(b, z), pt = Math.atan(8 * b.rise * z / (b.length * b.length)), g = at(px, 0, z);
       { const w = 0.10, z0 = z - dz / 2, z1 = z + dz / 2, a = at(px - w, deckY(b, z0) - 0.1, z0), d = at(px - w, deckY(b, z1) - 0.1, z1), e = at(px + w, deckY(b, z0) - 0.1, z0), f = at(px + w, deckY(b, z1) - 0.1, z1), up = (p) => [p[0], p[1] + 0.96, p[2]]; rock.quad(a, d, up(d), up(a), c, null, 0.62); rock.quad(f, e, up(e), up(f), c, null, 0.62); }   // mortar core
       stone(rock, R, g[0], y + 0.17, g[2], 0.14, 0.27, dz * 0.53, { yaw: b.rotY, pitch: pt, round: 0.06, open: true, jit: 0.035, col: R.pick(PAR) });
       const off = k % 2 ? 0 : dz * 0.25, g2 = at(px, 0, z + off); stone(rock, R, g2[0], deckY(b, clamp(z + off, -HL, HL)) + 0.59, g2[2], 0.135, 0.235, dz * 0.53, { yaw: b.rotY, pitch: pt, round: 0.06, open: true, jit: 0.035, col: R.pick(PAR) });
@@ -151,20 +155,23 @@ export function woodMaterial(surf) {
   return weatherize(m, { extraKey: 'terrain-wood', extra(sh) {
     Object.assign(sh.uniforms, surf.uniforms);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n varying vec2 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vW=uv;').replace(/^/, '#define USE_UV\n');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n precision highp sampler2DArray; uniform sampler2DArray uAlb,uNrm; varying vec2 vW; vec2 wdN;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n precision highp sampler2DArray; uniform sampler2DArray uAlb,uNrm; varying vec2 vW; vec2 wdN; float wdH=0.;')
       .replace('#include <color_fragment>', `diffuseColor.rgb*=vColor*${COLOR_SCALE.toFixed(1)}; wdN=vec2(0.); float wdOn=step(-50.,vW.x);
-        { vec2 q=vW/vec2(.62,1.9); vec4 a=texture(uAlb,vec3(q,${L.wood}.)), b=texture(uNrm,vec3(q,${L.wood}.)); if(wdOn>.5){ diffuseColor.rgb*=pow(a.rgb,vec3(1.7))*1.25*mix(.6,1.,b.b); wdN=b.xy*2.-1.; float g=wzNoise(vWzPos.xz*1.3+vW.x*3.); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.36)))*vec3(1.05,1.,.92),g*.28); } }
+        { vec2 q=vW/vec2(.62,1.9); vec4 a=texture(uAlb,vec3(q,${L.wood}.)), b=texture(uNrm,vec3(q,${L.wood}.)); if(wdOn>.5){ diffuseColor.rgb*=pow(a.rgb,vec3(1.7))*1.25*mix(.6,1.,b.b); wdN=b.xy*2.-1.; wdH=a.a; float g=wzNoise(vWzPos.xz*1.3+vW.x*3.); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.36)))*vec3(1.05,1.,.92),g*.28); } }
         diffuseColor.rgb*=mix(vec3(1.),vec3(.52,.60,.50),smoothstep(-.18,-.45,vWzPos.y)*wdOn);`)
       .replace('#include <normal_fragment_maps>', '{ vec3 dp1=dFdx(vWzPos), dp2=dFdy(vWzPos); vec2 d1=dFdx(vW), d2=dFdy(vW); vec3 t=dp1*d2.y-dp2*d1.y; float l=dot(t,t); if(l>1e-14){ t=normalize(t)*sign(d1.x*d2.y-d1.y*d2.x); normal=normalize(normal+mat3(viewMatrix)*t*wdN.x*.9); } }');
+    // people tread the deck clear: snow stays in the grain, between the boards and in patches
+    sh.fragmentShader = sh.fragmentShader.replace('diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93', `if(vW.x>300.&&wzUp>.6){ float a=wzNoise(vWzPos.xz*.83), b=wzNoise(vWzPos.xz*2.7+7.), sa=smoothstep(0.,.9,gSnow*1.35-a*.35); wzS=smoothstep(0.,.42,sa-(.38+.55*wdH+.75*(a-.5)+.35*(b-.5))*.93)*smoothstep(.80,.97,wzUp)*.86; }
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <metalnessmap_fragment>', 'float metalnessFactor=wdOn>.5?0.:.55;');
   } });
 }
 
 /** ground = {pos,nrm,kind,s,idx}: receives the paving of stone bridges. */
-export function buildBridges(world, F, rockOf, wood, glow, ground, quality) {
+export function* buildBridges(world, F, rockOf, wood, glow, ground, quality) {
   const lights = [], hi = quality !== 'low';
-  for (const b of world.bridges || []) { if (b.material === 'stone') stoneBridge(b, rockOf(b.x, b.z), wood, glow, F, lights, ground, hi); else woodBridge(b, wood, glow, F, lights, hi); }
-  for (const p of world.piers || []) pier(p, wood, glow, F, lights, hi);
+  for (const b of world.bridges || []) { yield; if (b.material === 'stone') yield* stoneBridge(b, rockOf(b.x, b.z), wood, glow, F, lights, ground, hi); else yield* woodBridge(b, wood, glow, F, lights, hi); }
+  for (const p of world.piers || []) { yield; pier(p, wood, glow, F, lights, hi); }
   return lights;
 }
 export { Bag };

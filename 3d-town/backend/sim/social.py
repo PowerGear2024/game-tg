@@ -376,13 +376,13 @@ class Social:
     def _enter(self, t: Talk, n: Any) -> None:
         if n not in t.m:
             t.m.append(n)
-        t.saved[n.eid] = (n.path, n.pi, n.pace, n.anim, n.prop)
+        t.saved[n.eid] = (n.path, n.pi, n.pace, n.anim, n.prop, n.x, n.z)
         n.path, n.pi, n.speed = [], 0, 0.0
         n.convo = t
         n.look_at = None
 
     def _leave(self, t: Talk, n: Any) -> None:
-        path, i, pace, anim, prop = t.saved.pop(n.eid, ([], 0, 1.9, "idle", None))
+        path, i, pace, anim, prop, x0, z0 = t.saved.pop(n.eid, ([], 0, 1.9, "idle", None, n.x, n.z))
         n.convo = None
         n.talk = False
         n.look_at = None
@@ -392,8 +392,8 @@ class Social:
         n.stop()
         if i < len(path):
             p = path[i]
-            if not self.sim.physics.line_clear(n.x, n.y + 0.5, n.z, p[0], p[1] + 0.5, p[2], n.r) or abs(p[1] - n.y) > 0.5:
-                path, i = self.sim.find_path(n, path[-1]) or path[i:], 0
+            if math.hypot(n.x - x0, n.z - z0) > 0.1 and not n.straight(p[0], p[1], p[2]):        # stepped off the way
+                return n.ask_path(path[-1], pace)
             n.set_path(path[i:], pace)
 
     def _center(self, t: Talk) -> tuple[float, float]:
@@ -764,7 +764,7 @@ class Social:
         path, i, pace, anim, prop = (d or {}).get("saved", ([], 0, 1.9, "idle", None))
         n.anim, n.prop = anim if anim not in ("talk", "gesture") else "idle", prop
         if i < len(path):
-            n.set_path(self.sim.find_path(n, path[-1]) or [], pace)
+            n.ask_path(path[-1], pace)
 
     def player_talk(self, pid: Any, npc_id: str, option: Optional[str]) -> Optional[dict]:
         sim = self.sim

@@ -11,6 +11,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
@@ -31,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from database import default_look                 # noqa: E402
 from sim.actions import Actions                  # noqa: E402
-from sim.objects import Slots, to_world          # noqa: E402
+from sim.objects import Doors, Slots, to_world          # noqa: E402
 from world.physics import Physics                # noqa: E402
 
 
@@ -52,8 +53,13 @@ BASE = f"http://127.0.0.1:{PORT}"
 WORLD = json.loads((ROOT / "shared" / "world.json").read_text(encoding="utf-8"))
 SLOTS = Slots(WORLD)
 PHYS = Physics(WORLD)
+SERVER_DOORS = list(Doors(WORLD).doors.values())
+V2 = (ROOT / "backend" / "town.db").exists()
 BUILDINGS = {b["id"]: b for b in WORLD["buildings"]}
 results: list[tuple[bool, str]] = []
+SECRET_IDS: set[str] = set()                     # Telegram ids of everybody in the database: none may ever be sent to a client
+LEAKS: list[tuple[str, str]] = []
+CLIENTS: list["Client"] = []
 
 
 def check(ok: Any, name: str, info: Any = "") -> bool:
@@ -67,10 +73,11 @@ class Server:
         self.db = tmp / "town.db"
         self.log = tmp / "server.log"
         self.proc: Optional[subprocess.Popen] = None
+        self.env: dict[str, str] = {}
 
     def start(self) -> None:
         env = {**os.environ, "DEV_MODE": "1", "PORT": str(PORT), "HOST": "127.0.0.1", "TOWN_DB_PATH": str(self.db), "DISCONNECT_GRACE": "1.5",
-               "SAVE_EVERY": "5", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "SESSION_SECRET": ""}
+               "SAVE_EVERY": "5", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "SESSION_SECRET": "", "TELEGRAM_BOT_TOKEN": "", "BACKUP_DIR": str(self.db.parent / "backups"), **self.env}
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         self.proc = subprocess.Popen([sys.executable, os.environ.get("TEST_ENTRY", "server.py")], cwd=ROOT / "backend", env=env, creationflags=flags,
                                      stdout=open(self.log, "ab"), stderr=subprocess.STDOUT)
@@ -90,6 +97,10 @@ class Server:
             await asyncio.sleep(0.3)
         raise SystemExit("server did not start")
 
+    def kill(self) -> None:
+        self.proc.kill()
+        self.proc.wait()
+
     def stop(self) -> int:
         self.proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
         try:
@@ -103,6 +114,7 @@ class Client:
     def __init__(self, http: aiohttp.ClientSession, key: str) -> None:
         self.http, self.key = http, key
         self.msgs: list[dict] = []
+        self.heard = 0
         self.ent: dict[str, dict] = {}
         self.last_row: dict[str, list] = {}
         self.pos = [0.0, 0.0, 0.0]
@@ -112,14 +124,28 @@ class Client:
         async with self.http.post(BASE + "/api/auth/session", json={"initData": "", "devKey": self.key}) as r:
             d = await r.json()
         self.token, self.user = d["token"], d["user"]
-        self.pid = self.user["telegramId"]
-        self.id = f"p:{self.pid}"
+        self.known_as(self.user["no"])
         return self
 
-    async def connect(self) -> dict:
+    def known_as(self, no: Optional[int]) -> None:
+        self.pid, self.id = no, f"p:{no}"
+
+    async def open(self) -> dict:
+        """Connects and returns the first message: `create` for a new account, else `welcome`."""
         self.msgs.clear()
         self.ws = await self.http.ws_connect(URL(f"{BASE.replace('http', 'ws')}/ws?token={quote(self.token, safe='')}", encoded=True), max_msg_size=0)
         self.reader = asyncio.create_task(self._read())
+        CLIENTS.append(self)
+        await self.until(lambda: self.msgs, 10)
+        return self.msgs[0]
+
+    async def connect(self, name: str = "") -> dict:
+        m = await self.open()
+        if m["type"] == "create":
+            await self.send("create", cmd="finish", name=name or f"Игрок {self.key}")
+            done = await self.wait("create", lambda m: m.get("done"))
+            assert done, self.msgs[-1]
+            self.known_as(done["no"])
         self.welcome = w = await self.wait("welcome", timeout=10)
         self.pos, self.rot = list(w["self"]["pos"]), w["self"]["rot"]
         self.ent = {e["id"]: dict(e) for e in w["entities"]}
@@ -132,6 +158,9 @@ class Client:
                 continue
             d = json.loads(m.data)
             t = d["type"]
+            if any(i in m.data for i in SECRET_IDS):
+                LEAKS.append((self.key, m.data[:300]))
+            self.heard += 1
             if t == "snap":
                 for i, x, y, z, rot, anim, emo, flags, prop, look in d["e"]:
                     self.last_row[i] = [i, x, y, z, rot, anim, emo, flags, prop, look]
@@ -140,6 +169,8 @@ class Client:
                 self.ent[d["entity"]["id"]] = d["entity"]
             elif t == "leave":
                 self.ent.pop(d["id"], None)
+            elif t == "home":
+                self.home = d
             elif t == "correct" or t in ("slot", "unslot") and d.get("who") == self.id:
                 self.pos, self.rot = list(d["pos"]), d["rot"]
             self.msgs.append(d)
@@ -157,7 +188,7 @@ class Client:
                 return None
             await asyncio.sleep(0.02)
 
-    async def ask(self, kind: str, answer: str, pred: Callable[[dict], bool] = lambda m: True, timeout: float = 4, /, **data: Any) -> Optional[dict]:
+    async def ask(self, kind: str, answer: str, pred: Callable[[dict], bool] = lambda m: True, /, timeout: float = 4, **data: Any) -> Optional[dict]:
         n = len(self.msgs)
         await self.send(kind, **data)
         return await self.wait(answer, pred, timeout, n)
@@ -193,6 +224,8 @@ class Client:
 
     async def set_hour(self, hour: float) -> None:
         """Waits for the jump itself: the periodic `clock` may arrive before the town has lived through the skipped hours."""
+        if 0 <= (await self.where())["clock"]["hour"] - hour < 0.5:
+            return
         m = await self.ask("dev", "clock", lambda m: 0 <= m["hour"] - hour < 0.5, 90, cmd="time", hour=hour)
         check(m, f"clock set to {hour}:00", m)
 
@@ -242,10 +275,11 @@ async def rest_checks(http: aiohttp.ClientSession, a: Client) -> None:
         check(r.headers.get("Content-Encoding") == "gzip" and json.loads(body)["version"] == 3, "world.json gzipped")
     async with http.get(BASE + "/shared/world.json", headers={"If-None-Match": etag}) as r:
         check(r.status == 304, "ETag -> 304")
-    for path in ("/", "/style.css", "/js/network.js", "/dev/serve.py"):
+    for path in ("/", "/style.css", "/js/network.js"):
         async with http.get(BASE + path) as r:
             check(r.status == 200, f"GET {path}", r.status)
-    for path in ("/js/..%2f..%2fbackend%2ftown.db", "/shared/../backend/auth.py", "/js/%2e%2e/%2e%2e/backend/auth.py"):
+    for path in ("/js/..%2f..%2fbackend%2ftown.db", "/shared/../backend/auth.py", "/js/%2e%2e/%2e%2e/backend/auth.py",
+                 "/dev/serve.py", "/shared/../backend/mayor_id.txt", "/.env", "/js/%00.js", "/backend/town.db"):
         async with http.get(URL(BASE + path, encoded=True)) as r:
             check(r.status == 404, f"traversal {path} -> 404", r.status)
 
@@ -272,6 +306,16 @@ async def movement(a: Client, b: Client) -> None:
         await asyncio.sleep(1 / 15)
     st = await a.where()
     check(dist(st["pos"], p0) < 5.2 * 1.18 * 1.35 + 9.8 and await a.wait("correct", since=n), "speed cheat limited", dist(st["pos"], p0))
+    await a.ask("dev", "vitals", cmd="vitals", energy=50)
+    st, n = await a.where(), len(b.msgs)
+    for _ in range(12):                      # a jumping machine: 12 in 0.6 s
+        await a.send("jump")
+        await asyncio.sleep(0.05)
+    up = await b.until(lambda: b.ent[a.id].get("anim") == "jump", 1)
+    st2 = await a.where()
+    used = st["vitals"]["energy"] - st2["vitals"]["energy"] if st.get("vitals") else None
+    check(up and dist(st["pos"], st2["pos"]) < 0.01, "a jump is seen by others and moves nobody", (up, st["pos"], st2["pos"]))
+    check(used is not None and 0.35 < used < 1.7, "as many jumps as legs can do, each costs energy", used)
     for bad in ([1, 2], ["x", 0, 0], [float("nan"), 0, 0], None, [1e300, 0, 0]):
         await a.ws.send_str(json.dumps({"type": "move", "p": bad}))
     await a.ws.send_str("not json")
@@ -348,9 +392,10 @@ async def tired(a: Client) -> None:
     d = free_dir(a.pos, 3.0)
     check(await a.walk(d[0] * 3, d[1] * 3, speed=3.0 * v["speed"]), "but walks at the allowed pace")
     await a.ask("dev", "vitals", cmd="vitals", energy=90)
-    bodies = {i: SimpleNamespace(hidden=i == 1, location=None, carry=None) for i in (1, 2)}
-    fake = SimpleNamespace(sim=SimpleNamespace(entity_list=list, players=bodies), public=lambda i: {"id": f"p:{i}"})
-    check([e["id"] for e in Actions.entities(fake)] == ["p:2"], "hidden bodies are not sent")
+    bodies = {i: SimpleNamespace(hidden=i == 1, location=None, carry=None, prop=None, x=1.0, y=0.0, z=-0.001, rot=0.5, anim="idle", emo=None) for i in (1, 2)}
+    fake = SimpleNamespace(sim=SimpleNamespace(entity_list=list, players=bodies), _flags=Actions._flags)
+    rows = Actions.rows(fake)
+    check(list(rows) == ["p:2"] and json.loads(rows["p:2"][0]) == ["p:2", 1.0, 0.0, 0.0, 0.5, "idle", "neutral", 0, None, None], "hidden bodies are not sent, rows are valid", rows)
 
 
 async def doors_and_homes(a: Client, b: Client) -> None:
@@ -459,10 +504,10 @@ async def social(a: Client, b: Client) -> None:
     look = json.loads(json.dumps(a.welcome["self"]["look"]))
     look["hair"]["color"], look["skin"], look["outfits"]["spring"]["top"] = "#ff0000", "<script>", "bomb"
     n = len(b.msgs)
-    await a.send("update_avatar", avatar=look, nickname="Проверка")
+    await a.send("update_avatar", avatar=look)
     m = await b.wait("player_updated", since=n)
     lk = m and m["player"]["look"]
-    check(lk and lk["hair"]["color"] == "#ff0000" and lk["skin"][0] == "#" and lk["outfits"]["spring"]["top"] != "bomb" and m["player"]["name"] == "Проверка",
+    check(lk and lk["hair"]["color"] == "#ff0000" and lk["skin"][0] == "#" and lk["outfits"]["spring"]["top"] != "bomb",
           "avatar update sanitised", lk)
     m = await a.ask("family_create", "family_update", name="Тестовы")
     check(m and m["family"]["name"] == "Тестовы", "family created", m)
@@ -474,6 +519,62 @@ async def social(a: Client, b: Client) -> None:
     check(m and len(m["family"]["members"]) == 2, "family invitation accepted", m)
     h = await b.wait("home", lambda m: m["buildingId"] == a.home["buildingId"], timeout=2)
     check(h, "family member moves into the family house", b.home)
+
+
+async def friendship(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
+    print("Friends, presents, invitations, own money")
+    c = await Client(http, "far").login()
+    await c.connect("Далёкий")
+    n = len(b.msgs)
+    await a.send("friend", cmd="add", id=b.pid)
+    m = await b.wait("friend_request", since=n)
+    check(m and m["from"]["no"] == a.pid and m["from"]["online"] and m["from"]["look"] and m["from"]["home"]["address"], "the other one is asked", m)
+    m = await b.ask("friend", "friends", lambda m: m["friends"], cmd="accept", id=a.pid)
+    check(m and m["friends"][0]["no"] == a.pid and not m["in"], "friends now", m)
+    m = await a.ask("friend", "friends", cmd="list")
+    check([p["no"] for p in m["friends"]] == [b.pid], "on both sides", m)
+    m = await a.ask("friend", "toast", cmd="accept", id=c.pid)
+    check(m and m["kind"] == "warn", "nobody becomes a friend without asking", m)
+    await c.send("friend", cmd="add", id=a.pid)
+    await a.wait("friends", lambda m: m["in"])
+    await asyncio.sleep(1.2)
+    await a.send("friend", cmd="decline", id=c.pid)
+    m = await c.wait("friends", lambda m: not m["out"] and not m["friends"])
+    check(m, "declined")
+    m = await c.ask("gift", "toast", to=a.pid, item="bread", n=1, op="x")
+    check(m and "3 дня" in m["text"], "a new account gives nothing away", m)
+    await a.send("dev", cmd="veteran")
+    await a.send("dev", cmd="item", id="candy_box", n=3)
+    await a.send("dev", cmd="money", n=300)
+    st, other = await a.where(), await b.where()
+    n = len(b.msgs)
+    for _ in range(3):
+        await a.send("gift", to=b.pid, item="candy_box", n=2, op="gift-1")
+    m = await b.wait("gift_in", since=n)
+    check(m and m["item"] == "candy_box" and m["n"] == 2 and m["from"]["no"] == a.pid, "the present is told", m)
+    s1, s2 = await a.where(), await b.where()
+    check(st["items"]["candy_box"] - s1["items"].get("candy_box", 0) == 2 and s2["items"]["candy_box"] - other["items"].get("candy_box", 0) == 2, "sent three times, given once", (s1["items"], s2["items"]))
+    m = await a.ask("gift", "toast", to=b.pid, item="candy_box", n=9, op="gift-2")
+    check(m and "10" in m["text"], "daily limit", m)
+    n = len(b.msgs)
+    await asyncio.gather(*(a.send("pay", to=b.pid, amount=30, op="pay-1") for _ in range(2)))
+    m = await b.wait("gift_in", lambda m: m.get("money"), since=n)
+    await asyncio.sleep(0.3)
+    check(m and m["money"] == 30 and (await b.where())["money"] - other["money"] == 30, "coins arrive once", m)
+    await c.close()
+    for key in ("friend", "money"):
+        await asyncio.sleep(0.3)
+    m = await a.ask("money", "money_page", cmd="mine")
+    check(m and m["today"]["out"] >= 30 and any(x["n"] == -30 for x in m["last"]) and all(re.search("[а-я]|dev", x["why"]) for x in m["last"]) and m["gift"]["left"] == 470, "the page about own money", m)
+    n = len(b.msgs)
+    await a.send("invite_home", to=b.pid)
+    m = await b.wait("home_invite", since=n)
+    check(m and m["buildingId"] == a.home["buildingId"] and m["address"], "invitation home", m)
+    m = await b.ask("invite_home_reply", "toast", **{"from": a.pid, "ok": True})
+    door = next(d for d in SERVER_DOORS if d["building"] == a.home["buildingId"] and d["kind"] == "entry")
+    await b.tp([door["x"] + math.sin(door["rotY"]), door["y"], door["z"] + math.cos(door["rotY"])])
+    m = await b.ask("door", "door", lambda m: m["id"] == door["id"] and m["open"], id=door["id"])
+    check(m, "the guest may enter", m)
 
 
 async def shopping(a: Client) -> None:
@@ -608,22 +709,60 @@ async def play_quest(a: Client, offer: dict) -> bool:
     return False
 
 
+def guess(m: dict) -> Any:
+    k = m["kind"]
+    if k == "pick":
+        return m["want"]
+    if k == "sort":
+        return [0] * len(m["items"])
+    if k == "bar":
+        return [(z[0] + z[1]) / 2 * m["ms"] for z in m["zones"][:1]]
+    if k == "hold":
+        return (m["lo"] + m["hi"]) / 2 * m["ms"]
+    if k == "seq":
+        return m["show"]
+    if k == "order":
+        return list(range(len(m["items"])))
+    if k == "change":
+        return [10]
+    return 0 if k == "ask" else []
+
+
 async def work_and_life(http: aiohttp.ClientSession, a: Client) -> None:
     print("Work, guests, death")
     await a.set_hour(12)
+    await a.ask("dev", "vitals", cmd="vitals", energy=95, hunger=95, thirst=95, warmth=95, health=100)
     desk = next((i for i in SLOTS.items.values() if i["b"] == "pub_shop" and "anim:pickup" in i["tags"]), None)
     if check(desk, "a work place in the shop"):
         await a.tp(desk["id"])
-        m0 = (await a.where())["money"]
-        m = await a.ask("use", "act", lambda m: m["loop"], id=desk["id"])
-        check(m, "shift started", [x for x in a.msgs[-8:] if x["type"] in ("toast", "act")])
-        await a.send("dev", cmd="speed", x=20)
-        await asyncio.sleep(6)
-        await a.send("dev", cmd="speed", x=1)
-        await a.send("stand")
-        await asyncio.sleep(0.5)
-        m1 = (await a.where())["money"]
-        check(m1 > m0, "wage paid for the time at work", (m0, m1))
+        m = await a.ask("work", "job", lambda m: m["what"] == "board", id=desk["id"])
+        job = m and next((j["id"] for j in m["jobs"] if j["here"] and j["open"]), None)
+        m = await a.ask("job", "job", lambda m: m["what"] == "shift", cmd="start", id=job) if job else m
+        if check(m and m["what"] == "shift", "shift started", (job, [x for x in a.msgs[-8:] if x["type"] in ("toast", "job")])):
+            m0, t0 = (await a.where())["money"], time.monotonic()
+            n = len(a.msgs)
+            await a.send("job", cmd="answer", n=1, a=0)
+            steps = 0
+            while steps < 4 and time.monotonic() - t0 < 40:
+                q = m["step"].get("target")
+                if q:
+                    await a.tp([q["x"], q["y"], q["z"]])
+                n = len(a.msgs)
+                await a.send("job", cmd="act")
+                r = await a.wait("job", lambda x: x["what"] in ("mini", "step"), 6, since=n)
+                if r and r["what"] == "mini":
+                    await asyncio.sleep(1.5)
+                    r = await a.ask("job", "job", lambda x: x["what"] in ("step", "shift"), cmd="answer", n=r["n"], a=guess(r))
+                steps += bool(r)
+                m = await a.wait("job", lambda x: x["what"] == "shift", 6, since=n) or m
+            n = len(a.msgs)
+            await a.send("job", cmd="stop")
+            m = await a.wait("job", lambda x: x["what"] == "end", since=n)
+            m1 = (await a.where())["money"]
+            check(steps >= 1 and m and m["net"] > 0 and m1 - m0 == m["net"], "wage paid for the finished work", (steps, m0, m1, m))
+            await a.send("job", cmd="stop")
+            await asyncio.sleep(0.3)
+            check((await a.where())["money"] == m1, "the shift is not paid twice")
     tree = next((i for i in SLOTS.items.values() if i["kind"] == "wood"), None)
     await a.tp(tree["id"])
     m = await a.ask("use", "inventory", lambda m: m["items"].get("wood"), timeout=7, id=tree["id"])
@@ -668,7 +807,8 @@ import hashlib, hmac, json, sys, time, urllib.parse
 sys.path.insert(0, "backend")
 import auth
 from sim.mayor import MAYOR_TG_ID, Mayor
-is_mayor = lambda i: Mayor.is_mayor(None, i)
+from types import SimpleNamespace
+is_mayor = lambda i: Mayor.is_mayor(SimpleNamespace(tg_of=lambda no: i), 7)
 def sign(uid, token):
     d = {"auth_date": str(int(time.time())), "user": json.dumps({"id": uid, "first_name": "X", "mayor": True})}
     key = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
@@ -702,15 +842,16 @@ async def mayor(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
     # a normal player who sends everything that could look like a role
     forged = {"initData": "", "devKey": "alice", "telegramId": boss_id, "telegram_id": boss_id, "id": boss_id, "uid": boss_id, "mayor": True, "user": {"id": boss_id}}
     async with http.post(BASE + "/api/auth/session", json=forged) as r:
-        check((await r.json())["user"]["telegramId"] == a.pid, "forged login fields change nothing")
-    body, sig = a.token.rsplit(".", 1)
-    bad = quote(body.replace(str(a.pid), str(boss_id)) + "." + sig, safe="")
-    async with http.get(URL(f"{BASE}/ws?token={bad}", encoded=True)) as r:
-        check(r.status == 401, "a token with the id replaced is refused", r.status)
-    me = {"mayor": True, "pid": boss_id, "telegramId": boss_id, "who": f"p:{boss_id}", "from": boss_id, "id": 1, "role": "mayor"}
+        d = (await r.json())["user"]
+        check(d["no"] == a.pid and not d["mayor"], "forged login fields change nothing")
+    bad = a.token[:-1] + ("A" if a.token[-1] != "A" else "B")
+    async with http.get(URL(f"{BASE}/ws?token={quote(bad, safe='')}", encoded=True)) as r:
+        check(r.status == 401, "a changed token is refused", r.status)
+    me = {"mayor": True, "pid": 1, "no": 1, "telegramId": boss_id, "who": "p:1", "from": "p:1", "id": 1, "role": "mayor"}
     await a.tp("w/board_hall")
     for cmd, extra in (("announce", {"title": "Взлом", "text": "Я мэр"}), ("approve", {}), ("reject", {}), ("build", {"buildingId": "house_43"}),
-                       ("demolish", {"buildingId": "house_12"}), ("repaint", {"buildingId": "house_12", "style": {"wallColor": "#4f86a8"}}), ("unannounce", {}), ("list", {})):
+                       ("demolish", {"buildingId": "house_12"}), ("repaint", {"buildingId": "house_12", "style": {"wallColor": "#4f86a8"}}), ("unannounce", {}), ("list", {}),
+                       ("rename", {"id": b.pid}), ("mute", {"id": b.pid}), ("ban", {"id": b.pid})):
         n = len(a.msgs)
         m = await a.ask("mayor", "toast", **{**me, "cmd": cmd, **extra})
         await asyncio.sleep(0.3)
@@ -718,14 +859,19 @@ async def mayor(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
         check(m and m["kind"] == "warn" and not got, f"forged mayor command refused: {cmd}", (m, got))
     look = {**a.welcome["self"]["look"], "mayor": True}
     n = len(b.msgs)
-    await a.send("update_avatar", avatar=look, nickname="Проверка", mayor=True)
+    for o in look["outfits"].values():
+        o.update(top="mayor_suit", hat="mayor_fedora", shoes="mayor_shoes", glasses="mayor_shades", chain="mayor_chain", watch="mayor_watch", cane="mayor_cane")
+    await a.send("update_avatar", avatar=look, mayor=True, title="Мэр")
     m = await b.wait("player_updated", lambda m: m["player"]["id"] == a.id, since=n)
-    check(m and "mayor" not in json.dumps(m), "no role through the profile", m)
+    check(m and "mayor" not in json.dumps(m) and "Мэр" not in json.dumps(m, ensure_ascii=False), "neither the role nor the mayor's clothes through the profile", m)
     check("mayor" not in a.welcome["self"] and not a.welcome.get("mayor"), "no role in the welcome")
 
     boss = await Client(http, "mayor").login()
-    w = await boss.connect()
-    check(w["self"].get("mayor") is True, "the mayor has the flag")
+    w = await boss.connect("Главный")
+    check(w["self"].get("mayor") is True and w["self"].get("title"), "the mayor has the flag and the title")
+    check(boss.pid == 1, "the mayor has town ID 1", boss.pid)
+    prepared = json.loads((ROOT / "shared" / "mayor_look.json").read_text(encoding="utf8"))["look"]
+    check(w["self"]["look"]["hair"] == prepared["hair"] and w["self"]["look"]["outfits"]["winter"]["top"] == prepared["outfits"]["winter"]["top"], "the governor starts in the prepared look", w["self"]["look"]["hair"])
     check(await b.until(lambda: b.ent.get(boss.id, {}).get("mayor") is True), "others see the flag")
     states = {x["id"]: x["state"] for x in w["buildingStates"]}
     check(states.get("house_43") == "plot", "empty plots are in the welcome", states)
@@ -734,7 +880,17 @@ async def mayor(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
     await boss.send("mayor", cmd="announce", title="С Новым годом", text=text)
     m = await b.wait("board", since=n)
     check(m and m["title"] == "С Новым годом" and "ждёт" in m["text"], "the announcement reaches everybody", m)
-    await a.send("dev", cmd="money", n=5000)
+    await a.send("dev", cmd="money", n=60000)
+    m = await a.ask("apply", "toast", kind="build", buildingId="house_43", cash=True)
+    check(m and "купите" in m["text"], "no building on a plot that is not bought", m)
+    await a.send("estate", cmd="buy", id="house_43", op="buy-plot")
+    m = await boss.wait("city_apps", lambda m: any(x["status"] == "wait" for x in m["apps"]), since=nb)
+    deal = m and next(x for x in m["apps"] if x["status"] == "wait")
+    if check(deal and deal["who"] == a.id and deal["amount"] > 0, "the governor gets the purchase of the plot", m):
+        m = await a.ask("city", "toast", cmd="approve", id=deal["id"])
+        check(m and "губернатор" in m["text"], "nobody approves his own purchase", m)
+        await boss.send("city", cmd="approve", id=deal["id"])
+        await asyncio.sleep(0.3)
     m = await a.ask("apply", "application", kind="build", buildingId="house_43", cash=True)
     app = m and next((x for x in m["list"] if "house_43" in x.values()), None)
     check(app and app["status"] == "pending", "application filed at the board", m)
@@ -745,7 +901,271 @@ async def mayor(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
         m = await b.wait("building_state", lambda m: m["id"] == "house_43" and m["state"] == "construction", since=n)
         check(m, "approved: everybody sees the building site", m)
         check(await a.wait("application", lambda m: m.get("status") == "approved"), "the applicant is told")
+    # the mayor's order: a bad nickname, silence, a closed door
+    c = await Client(http, "rude").login()
+    await c.connect("Грубиян")
+    n = len(c.msgs)
+    await boss.send("mayor", cmd="rename", id=f"ID {c.pid}")
+    m = await b.wait("player_updated", lambda m: m["player"]["id"] == c.id and m["player"]["name"] == f"Горожанин {c.pid}", timeout=3)
+    check(m, "forced rename seen by everybody")
+    m = await c.ask("rename", "rename", name="Грубиян")
+    check(m and not m["ok"], "the name taken away does not come back", m)
+    m = await c.ask("rename", "rename", name="Вежливый")
+    check(m and m["ok"] and m["price"] == 0, "after that a new name is free", m)
+    await boss.ask("mayor", "toast", cmd="mute", id=c.pid, hours=1)
+    n = len(b.msgs)
+    m = await c.ask("chat", "toast", lambda m: "запрещено" in m["text"], text="Меня слышно?")
+    check(m and not any(x["type"] == "chat_message" and "слышно" in x["message"]["text"] for x in b.msgs[n:]), "a muted player is not heard", m)
+    await boss.send("mayor", cmd="ban", id=c.pid, hours=1)
+    check(await c.until(lambda: c.ws.closed, 4), "a banned player is disconnected")
+    async with http.get(URL(f"{BASE}/ws?token={quote(c.token, safe='')}", encoded=True)) as r:
+        check(r.status == 401, "his token is dead", r.status)
+    async with http.post(BASE + "/api/auth/session", json={"devKey": "rude"}) as r:
+        check(r.status == 403, "and he cannot log in", r.status)
     await boss.close()
+
+
+async def creation(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
+    print("First entry: nickname, character, town ID")
+    c, d = await Client(http, "newbie").login(), await Client(http, "rival").login()
+    check(c.user["no"] is None and c.user["id"] is None, "no town ID before the creation is finished", c.user)
+    m = await c.open()
+    check(m["type"] == "create" and m["step"] == "name" and m["name"] and m["look"]["outfits"], "a new account starts with the nickname", m)
+    await d.open()
+    n = len(c.msgs)
+    for kind, data in (("move", {"p": [0, 0, 5]}), ("chat", {"text": "Я призрак"}), ("dev", {"cmd": "money", "n": 9}), ("use", {"id": "w/board_hall"}), ("buy", {"shop": "pub_shop", "item": "bread"}),
+                       ("mayor", {"cmd": "list"}), ("dm", {"recipientId": a.pid, "text": "бу"}), ("respawn", {})):
+        await c.send(kind, **data)
+    await asyncio.sleep(0.6)
+    check(len(c.msgs) == n and not any("призрак" in json.dumps(x, ensure_ascii=False) for x in a.msgs[-50:]), "nothing but `create` works before that", c.msgs[n:])
+    async with http.get(f"{BASE}/api/dm", headers={"Authorization": "Bearer " + c.token}) as r:
+        check(r.status == 401, "no REST either", r.status)
+    for name in ("Мэр", "Гу6ернатор", "Анна", "ab", "<b>x</b>", "хуйня", "х" * 17, "admin1", 5, None, {"a": 1}, "Tеst\u200b"):
+        m = await c.ask("create", "create", cmd="name", name=name)
+        check(m and not m["ok"] and m["error"] and m["step"] == "name", f"refused nickname {name!r}", m)
+    m = await c.ask("create", "create", cmd="finish", name="Мэр")
+    check(m and not m.get("done"), "finish does not bypass the rules", m)
+    m = await c.ask("create", "create", cmd="check", name="Чистый Лист")
+    check(m and m["free"], "a free nickname", m)
+    # one name, two players, the same moment
+    nc, nd = len(c.msgs), len(d.msgs)
+    await asyncio.gather(c.send("create", cmd="name", name="Соня Ёлка"), d.send("create", cmd="name", name="CОНЯ  ЕЛКА"))
+    x, y = await c.wait("create", since=nc), await d.wait("create", since=nd)
+    check(bool(x["ok"]) != bool(y["ok"]), "two players race for one nickname: exactly one gets it", (x, y))
+    win, lose = (c, d) if x["ok"] else (d, c)
+    m = y if win is c else x
+    check(m["suggest"] and m["error"], "the other one gets suggestions", m)
+    look = json.loads(json.dumps(m.get("look") or (x if win is c else y)["look"]))
+    look["hair"]["color"], look["outfits"]["spring"]["top"] = "#123456", "mayor_suit"
+    m = await win.ask("create", "create", cmd="look", look=look)
+    check(m and m["step"] == "look" and m["look"]["hair"]["color"] == "#123456" and "mayor_" not in json.dumps(m["look"]), "the look is saved without the mayor's clothes", m)
+    await win.close()
+    again = await Client(http, win.key).login()
+    m = await again.open()
+    check(m["step"] == "look" and m["look"]["hair"]["color"] == "#123456" and m["name"].upper().split()[0] in ("СОНЯ", "CОНЯ"), "another device continues at the same step", m)
+    n = len(again.msgs)
+    await asyncio.gather(*(again.send("create", cmd="finish") for _ in range(3)))
+    done = await again.wait("create", lambda m: m.get("done"), since=n)
+    w = await again.wait("welcome", timeout=8)
+    again.known_as(done["no"])
+    check(w and w["firstEntry"] and w["self"]["no"] == done["no"] and w["self"]["look"]["hair"]["color"] == "#123456" and w["home"]["buildingId"], "creation leads into the world, into an own home", w and w["self"])
+    check(w["self"]["money"] == 1000, "1000 coins once", w["self"]["money"])
+    m = await again.wait("arrival", timeout=3)
+    check(m and m["first"] and m["scene"] and m["day"] == 1 and dist(m["pos"], w["self"]["pos"]) < 0.01, "the arrival scene comes once, day 1", m and {k: m[k] for k in ("first", "day", "pos")})
+    check(sum(m.get("done", False) for m in again.msgs) == 1, "three clicks on «Начать» make one character")
+    check(await b.until(lambda: again.id in b.ent), "others see the new neighbour")
+    await again.close()
+    await lose.close()
+    # numbers are unique and stay
+    many = [Client(http, f"crowd{i}") for i in range(12)]
+    await asyncio.gather(*(x.login() for x in many))
+    twins = [Client(http, "crowd0"), Client(http, "crowd0")]
+    await asyncio.gather(*(x.login() for x in twins))
+    await asyncio.gather(*(x.connect(f"Толпа {i}") for i, x in enumerate(many)))
+    nos = [x.pid for x in many]
+    check(len(set(nos)) == 12 and all(isinstance(i, int) and i > 1 for i in nos), "12 parallel entries, 12 different town IDs", nos)
+    m = await twins[0].login()
+    check(m.pid == many[0].pid, "the same account has the same ID on another device", (m.pid, many[0].pid))
+    m = await many[1].ask("rename", "rename", name="Новое Имя")
+    check(m and m["ok"] and m["price"] > 0, "a rename costs coins", m)
+    m = await many[1].ask("rename", "rename", name="Ещё Новее")
+    check(m and not m["ok"] and "30 дней" in m["error"], "once in 30 days", m)
+    m = await many[2].ask("rename", "rename", name="Толпа 1")
+    check(m and not m["ok"], "the old name waits for its owner", m)
+    m = await a.ask("ask", "card", what="player", id=f"ID {many[1].pid}")
+    check(m and m["found"] and m["nickname"] == "Новое Имя" and m["no"] == many[1].pid, "found by town ID, the ID stays after the rename", m)
+    m = await a.ask("ask", "online_list", what="online")
+    check(m and {x["no"] for x in m["players"]} >= {a.pid, b.pid}, "list of players online", m)
+    await asyncio.gather(*(x.close() for x in many))
+
+
+async def free_house(c_http: aiohttp.ClientSession, a: Client) -> None:
+    print("A free house: look, don't touch")
+    await a.set_hour(12)
+    await a.send("respawn")
+    await a.ask("dev", "vitals", cmd="vitals", energy=90, hunger=90, thirst=90, warmth=90, health=100)
+    owned = {h for h, names in a.welcome["home"]["owners"].items() if names}
+    n = len(a.msgs)
+    states = {x["id"]: x["state"] for x in a.welcome["buildingStates"]}
+    free = None
+    for h in sorted((b for b in BUILDINGS if b.startswith("house_") and b not in owned and states.get(b, "built") == "built"), reverse=True):
+        card = await a.ask("ask", "house", what="house", id=h)
+        if card and not card["owners"]:
+            free = h
+            break
+    if not check(free, "there is a free house"):
+        return
+    door = next(d for d in SERVER_DOORS if d["building"] == free and d["kind"] == "entry")
+    await a.tp([door["x"] + math.sin(door["rotY"]) * 1.0, door["y"], door["z"] + math.cos(door["rotY"]) * 1.0])
+    m = await a.ask("door", "door", lambda m: m["id"] == door["id"], id=door["id"])
+    check(m and m["open"] == 1, "the door opens without a key", m)
+    PHYS.set_door(door["id"], 1.0)
+    await asyncio.sleep(0.5)
+    ok = await a.walk(-math.sin(door["rotY"]) * 2.4, -math.cos(door["rotY"]) * 2.4, speed=2.6)
+    st = await a.where()
+    PHYS.set_door(door["id"], 0.0)
+    check(st["location"][0] == free, "a visitor walks in", (ok, st["location"]))
+    things = [i for i in SLOTS.items.values() if i["b"] == free and i["kind"] not in ("site", "board", "sale")]
+    used = []
+    for i in things:
+        await a.tp([i["x"], i["y"], i["z"]])
+        n = len(a.msgs)
+        m = await a.ask("use", "toast", id=i["id"])
+        if not m or "Дом свободен" not in m["text"] or any(x["type"] in ("act", "slot", "chest", "cook", "wardrobe", "object") and x.get("who", a.id) == a.id for x in a.msgs[n:]):
+            used.append((i["id"], m))
+        await asyncio.sleep(0.18)
+    check(not used, f"{free}: none of {len(things)} things can be used", used[:4])
+    inner = next((d for d in SERVER_DOORS if d["building"] == free and d["kind"] not in ("entry", "back")), None)
+    if inner:
+        await a.tp([inner["x"] + math.sin(inner["rotY"]) * 0.9, inner["y"], inner["z"] + math.cos(inner["rotY"]) * 0.9])
+        m = await a.ask("door", "door", lambda m: m["id"] == inner["id"], id=inner["id"])
+        check(m, "inner doors work", m)
+    room = BUILDINGS[free]["levels"][0]["rooms"][0]["id"]
+    m = await a.ask("light", "toast", roomId=room)
+    check(m and "Дом свободен" in m["text"], "no light switches either", m)
+    inside = next(i for i in things if PHYS.locate(i["x"], i["y"] + 0.05, i["z"])[0] == free)
+    await a.tp([inside["x"], inside["y"], inside["z"]])
+    check((await a.where())["location"][0] == free, "inside again shortly before closing")
+    n = len(a.msgs)
+    await a.set_hour(22.2)
+    m = await a.wait("toast", lambda m: "Осмотр закончен" in m["text"], since=n)
+    st = await a.where()
+    check(m and st["location"][0] != free, "led out at closing time", (m, st["location"]))
+    await a.tp([door["x"] + math.sin(door["rotY"]) * 1.0, door["y"], door["z"] + math.cos(door["rotY"]) * 1.0])
+    m = await a.ask("door", "toast", id=door["id"])
+    check(m and "8 до 22" in m["text"], "closed at night", m)
+    await a.set_hour(11)
+
+
+async def defence(http: aiohttp.ClientSession, a: Client) -> None:
+    print("Defence")
+    async with http.get(BASE + "/") as r:
+        check("script-src 'self'" in r.headers.get("Content-Security-Policy", "") and "sha256-" in r.headers["Content-Security-Policy"], "content security policy")
+    for origin, want in (("https://evil.example", 403), (BASE, 200)):
+        async with http.post(BASE + "/api/auth/session", json={"devKey": "alice"}, headers={"Origin": origin}) as r:
+            check(r.status == want, f"login from {origin} -> {want}", r.status)
+    async with http.get(URL(f"{BASE}/ws?token={quote(a.token, safe='')}", encoded=True), headers={"Origin": "https://evil.example"}) as r:
+        check(r.status == 403, "socket from another site refused", r.status)
+    for extra, why in (({"TELEGRAM_BOT_TOKEN": "1:x"}, "with a bot token"), ({"HOST": "0.0.0.0"}, "on an open address")):
+        env = {**os.environ, "DEV_MODE": "1", "TELEGRAM_BOT_TOKEN": "", "HOST": "127.0.0.1", "PORT": "0", **extra}
+        p = await asyncio.to_thread(subprocess.run, [sys.executable, "server.py"], cwd=ROOT / "backend", env=env, capture_output=True, text=True, timeout=60)
+        check(p.returncode != 0 and "DEV_MODE" in p.stderr, f"DEV_MODE does not start {why}", p.stderr[-200:])
+    st = await a.where()
+    for raw in ('{"type":"buy","shop":"pub_shop","item":"bread","qty":NaN}', '{"type":"chest","action":"take","money":1e999}', '{"type":"move","p":[Infinity,0,0]}', "[" * 5000, '{"type":' + '{"a":' * 40 + "1" + "}" * 41,
+                '{"type":"buy","shop":"pub_shop","item":"bread","qty":-5}', '{"type":"chest","action":"put","money":-100}', '{"type":"chest","action":"put","money":true}', '{"type":["buy"]}', "null", "\u0000"):
+        await a.ws.send_str(raw)
+    st2 = await a.where()
+    check(st2 and st2["money"] == st["money"] and st2["items"] == st["items"], "garbage changes nothing", (st["money"], st2 and st2["money"]))
+    f = await Client(http, "flood").login()
+    await f.connect()
+    with contextlib.suppress(ConnectionError, aiohttp.ClientError):
+        for _ in range(3000):
+            await f.ws.send_str('{"type":"chat","text":"x"}')
+    check(await f.until(lambda: f.ws.closed, 6), "a flood is cut off")
+    g = await Client(http, "big").login()
+    await g.connect()
+    with contextlib.suppress(ConnectionError, aiohttp.ClientError):
+        await g.ws.send_str(json.dumps({"type": "chat", "text": "x" * 100_000}))
+    check(await g.until(lambda: g.ws.closed, 6), "a huge message closes the connection")
+    n = len(a.msgs)
+    for _ in range(4):
+        await a.send("chat", text="Купите слона")
+        await asyncio.sleep(1.4)
+    check(sum(m["type"] == "chat_message" and "слона" in m["message"]["text"] for m in a.msgs[n:]) == 2, "the same words again and again are not repeated")
+
+
+async def kill_test(srv: Server, http: aiohttp.ClientSession) -> None:
+    """kill -9 between purchases: what the client was told is what the database has (§18)."""
+    print("Sudden death of the server")
+    for turn in range(3):
+        c = await Client(http, "shopper").login()
+        w = await c.connect("Покупатель")
+        await c.set_hour(12)
+        till = next(i for i in SLOTS.items.values() if i["b"] == "pub_shop" and i["kind"] in ("shop", "counter", "work") or i["b"] == "pub_shop")
+        await c.tp([till["x"], till["y"], till["z"]])
+        for k in range(12):
+            await c.send("buy", shop="pub_shop", item="bread" if k % 2 else "water", qty=1, op=f"t{turn}-{k}")
+            if k % 3 == 0:
+                await c.send("buy", shop="pub_shop", item="water", qty=1, op=f"t{turn}-{k}")     # an impatient second click
+            await asyncio.sleep(0.12)
+        srv.kill()
+        await asyncio.sleep(0.3)
+        inv = next((m for m in reversed(c.msgs) if m["type"] == "inventory"), None)
+        bought = sum(m["type"] == "toast" and m["text"].startswith("Куплено") for m in c.msgs)
+        c.reader.cancel()
+        srv.start()
+        await srv.ready(http)
+        d = await Client(http, "shopper").login()
+        w2 = await d.connect()
+        same = inv and w2["self"]["money"] == inv["money"] and w2["self"]["items"] == inv["items"]
+        check(bought >= 5 and same, f"kill -9 #{turn + 1} after {bought} purchases: coins and things as the player saw them", (inv, w2["self"]["money"], w2["self"]["items"], w["self"]["money"]))
+        check(d.pid == c.pid and w2["home"]["buildingId"] == w["home"]["buildingId"], "same ID and home")
+        await d.tp([till["x"], till["y"], till["z"]])
+        await d.set_hour(12)
+        st = await d.where()
+        n = len(d.msgs)
+        await d.send("buy", shop="pub_shop", item="water", qty=1, op=f"t{turn}-0")
+        await asyncio.sleep(0.5)
+        st2 = await d.where()
+        check(st2["money"] == st["money"] and st2["items"] == st["items"], "an operation done before the crash is not repeated after it", (st["money"], st2["money"], d.msgs[n:]))
+        check(st["audit"] == 0, "no coin appeared or vanished", st["audit"])
+        await d.close()
+
+
+async def damaged(srv: Server, http: aiohttp.ClientSession) -> None:
+    print("Backups")
+    d = srv.db.parent / "backups"
+    names = sorted(f.name for f in d.glob("*.db"))
+    check(any("upgrade" in n for n in names) or not V2, "a copy was made before the upgrade", names)
+    env = {**os.environ, "TOWN_DB_PATH": str(srv.db), "BACKUP_DIR": str(d), "PYTHONIOENCODING": "utf-8"}
+
+    def tool(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "backend" / "backup.py"), *args], env=env, capture_output=True, text=True, encoding="utf-8")
+    p = await asyncio.to_thread(tool, "now")
+    check(p.returncode == 0, "one-command backup of the running town", p.stderr)
+    p = await asyncio.to_thread(tool, "restore")
+    check(p.returncode == 1 and "in use" in p.stdout, "restore refuses while the server runs", p.stdout + p.stderr)
+    c = await Client(http, "shopper").login()
+    w = await c.connect()
+    await c.close()
+    srv.kill()
+    for ext in ("-wal", "-shm"):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(str(srv.db) + ext)
+    raw = bytearray(srv.db.read_bytes())
+    raw[0:4096] = b"\x00garbage" * 512
+    srv.db.write_bytes(raw)
+    srv.start()
+    await srv.ready(http)
+    c = await Client(http, "shopper").login()
+    w2 = await c.connect()
+    check(w2["self"]["money"] == w["self"]["money"] and w2["self"]["no"] == w["self"]["no"] and w2["self"]["items"] == w["self"]["items"], "damaged database: the town goes on from the latest copy",
+          (w["self"]["money"], w2["self"]["money"]))
+    check(list(srv.db.parent.glob("town.db.damaged-*")), "the damaged file is kept")
+    await c.close()
+    check(await asyncio.to_thread(srv.stop) == 0, "graceful stop")
+    p = await asyncio.to_thread(tool, "restore", "latest")
+    check(p.returncode == 0, "one-command restore", p.stdout + p.stderr)
 
 
 async def own_home(http: aiohttp.ClientSession) -> None:
@@ -756,18 +1176,16 @@ async def own_home(http: aiohttp.ClientSession) -> None:
     for key in ("dave", "erin", "frank", "gina", "hugo", "ivy", "jack", "kate", "liam", "mona", "nick"):
         c = await Client(http, key).login()
         await c.connect()
-        if c.home["buildingId"] == "house_31":
+        if c.home["buildingId"] >= "house_31" and not c.home["buildingId"].startswith("pub_"):
             break
         await c.close()
-        if c.home["buildingId"] > "house_31" and key == "nick":
-            break
     house = c.home["buildingId"]
     if c.ws.closed:
         await c.connect()
     things = [i for i in SLOTS.items.values() if i["b"] == house and PHYS.locate(i["x"], i["y"] + 0.05, i["z"])[0] == house]
     far = []
     for i in things:
-        await c.send("dev", cmd="vitals", energy=80, hunger=60, thirst=60, hygiene=60, warmth=80, health=100)
+        await c.ask("dev", "vitals", cmd="vitals", energy=80, hunger=60, thirst=60, hygiene=60, warmth=80, health=100)
         await c.tp([i["x"], i["y"], i["z"]])
         n = len(c.msgs)
         await c.send("use", id=i["id"])
@@ -819,12 +1237,13 @@ async def offline(a: Client, b: Client) -> dict:
     await asyncio.sleep(0.4)
     m = await a.ask("dev", "dev_state", cmd="state")
     check(m, "first window becomes active again")
-    await b.tp("poi_beach")
+    door = next(d for d in SERVER_DOORS if d["building"] == a.home["buildingId"] and d["kind"] == "entry")
+    await b.tp([door["x"] + math.sin(door["rotY"]) * 3, 0, door["z"] + math.cos(door["rotY"]) * 3])
     st = await a.where()
     await a.close()
     bed = SLOTS.interact(a.home["bed"])
     ok = await b.until(lambda: b.ent.get(a.id, {}).get("anim") == "sleep" and dist(b.ent[a.id]["pos"], [bed["x"], 0, bed["z"]]) < 3, 8)
-    check(ok, "after disconnect the body sleeps in its own bed", b.ent.get(a.id))
+    check(ok, "after disconnect the body sleeps in its own bed", b.ent.get(a.id) and [b.ent[a.id].get(k) for k in ("anim", "pos")] + [bed["x"], bed["z"]])
     return st
 
 
@@ -838,6 +1257,7 @@ async def main() -> int:
                 shutil.copy2(src.parent / f, tmp / f)
         with contextlib.closing(sqlite3.connect(tmp / "town.db")) as c:
             v2 = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "families", "chat_messages", "direct_messages")}
+            orphans = c.execute("SELECT (SELECT COUNT(*) FROM chat_messages WHERE sender_id NOT IN (SELECT telegram_id FROM users)) + (SELECT COUNT(*) FROM families WHERE owner_id NOT IN (SELECT telegram_id FROM users))").fetchone()[0]
     srv = Server(tmp)
     srv.start()
     try:
@@ -847,9 +1267,14 @@ async def main() -> int:
                 with contextlib.closing(sqlite3.connect(tmp / "town.db")) as c:
                     now = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in v2}
                     looks = c.execute("SELECT COUNT(*) FROM users WHERE look_json IS NULL").fetchone()[0]
+                    rows = c.execute("SELECT telegram_id, no, created FROM users ORDER BY created_at").fetchall()
+                    bad = c.execute("SELECT (SELECT COUNT(*) FROM chat_messages WHERE sender_id NOT IN (SELECT no FROM users)) + (SELECT COUNT(*) FROM families WHERE owner_id NOT IN (SELECT no FROM users))").fetchone()[0]
                 check(now == v2 and looks == 0, "v2 database migrated without losses", (v2, now, looks))
+                check(len({x[1] for x in rows}) == len(rows) and all(x[1] for x in rows) and not any(x[2] for x in rows), "old players have town IDs and pass the creation once", len(rows))
+                check(bad <= orphans, "chat and families belong to the same people", (bad, orphans))
+                SECRET_IDS.update(str(x[0]) for x in rows)
             a, b = await Client(http, "alice").login(), await Client(http, "bob").login()
-            w = await a.connect()
+            w = await a.connect("Проверка")
             need = {"self", "entities", "clock", "weather", "doors", "objects", "quests", "events", "recentChat", "online", "vitals", "home", "campaign"}
             check(need <= set(w), "welcome is complete", need - set(w))
             print("          welcome", len(json.dumps(w, ensure_ascii=False).encode()) // 1024, "KB,", len(w["entities"]), "entities")
@@ -857,7 +1282,7 @@ async def main() -> int:
             check(await a.until(lambda: b.id in a.ent), "the other player appears")
             await a.set_hour(11)
             await rest_checks(http, a)
-            for part in (movement(a, b), tired(a), doors_and_homes(a, b), sitting(a, b), social(a, b), shopping(a), people_and_quests(a), work_and_life(http, a), mayor(http, a, b), own_home(http)):
+            for part in (movement(a, b), tired(a), doors_and_homes(a, b), sitting(a, b), social(a, b), friendship(http, a, b), shopping(a), people_and_quests(a), work_and_life(http, a), mayor(http, a, b), creation(http, a, b), free_house(http, a), defence(http, a), own_home(http)):
                 try:
                     await part
                 except Exception as e:           # a crashed section is a failure, the rest still runs
@@ -886,17 +1311,23 @@ async def main() -> int:
             check(w["board"]["title"] == "С Новым годом", "announcement kept", w["board"])
             st = {x["id"]: x["state"] for x in w["buildingStates"]}
             check(st.get("house_43") in ("construction", "built"), "building site kept", st)
+            check(w["signs"] is not None, "signs of what is for sale", w.get("signs"))
             bed = SLOTS.interact(w["home"]["bed"])
             check(dist(w["self"]["pos"], [bed["x"], 0, bed["z"]]) < 2.5, "wakes up at home", (w["self"]["pos"], seen_a.get("pos")))
             e = next((e for e in w["entities"] if e["id"] == b.id), None)
             check(e and e["anim"] == "sleep", "the other player sleeps at home after the restart", e and (e["anim"], e["pos"]))
             inside = [e for e in w["entities"] if e["id"].startswith("n:")]
-            check(len(inside) == 40, "40 residents after the restart", len(inside))
+            check((await a.where())["residents"] == 40 and len(inside) >= 25, "40 residents after the restart, those in sight are sent", len(inside))
             bad = [(e["id"], e["anim"], e["pos"]) for e in inside if not (e["anim"] in ("sit", "sleep") or PHYS.locate(*e["pos"])[0]
                                                                           or PHYS.ground(e["pos"][0], e["pos"][2], e["pos"][1] + 0.3) is not None)]
             check(not bad, "residents stand in valid places", bad)
             await a.close()
-            check(await asyncio.to_thread(srv.stop) == 0, "graceful stop again")
+            await kill_test(srv, http)
+            with contextlib.closing(sqlite3.connect(srv.db)) as c:
+                ids = {str(x[0]) for x in c.execute("SELECT telegram_id FROM users")}
+            leaks = [m for x in CLIENTS for m in x.msgs if any(i in json.dumps(m) for i in ids)] + LEAKS
+            check(not leaks, f"no Telegram id in any of {sum(x.heard for x in CLIENTS)} messages", leaks[:2])
+            await damaged(srv, http)
     finally:
         if srv.proc.poll() is None:
             srv.proc.kill()

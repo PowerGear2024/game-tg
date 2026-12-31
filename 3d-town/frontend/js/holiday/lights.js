@@ -12,19 +12,19 @@ export class Bulbs {
     list.forEach((b, i) => { P.set([...b.p, b.r], i * 4); C.set([b.c.r, b.c.g, b.c.b, (i * 0.61803) % 1], i * 4); T.set([b.u, b.s], i * 2); });
     g.setAttribute('iP', new THREE.InstancedBufferAttribute(P, 4)); g.setAttribute('iC', new THREE.InstancedBufferAttribute(C, 4)); g.setAttribute('iT', new THREE.InstancedBufferAttribute(T, 2)); g.instanceCount = n;
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
-      uniforms: { gTime: G.time, gNight: G.night, uRes: { value: 800 }, uFogD: { value: 0.004 }, ...HU },
-      vertexShader: `attribute vec4 iP, iC; attribute vec2 iT; uniform float gTime, uOn, uRes, uFogD; uniform vec4 uPulse, uMode; varying vec2 q; varying vec3 vC; varying float vK, vS; varying float vL;
-        void main(){ vec4 mv = modelViewMatrix * vec4(iP.xyz, 1.0); float d = max(-mv.z, 0.1), t = gTime, ph = iC.a * 6.2831;
+      uniforms: { gTime: G.time, gNight: G.night, uRes: { value: 800 }, uFogD: { value: 0.004 }, uHide: (this.hide = { value: 0 }), ...HU },
+      vertexShader: `attribute vec4 iP, iC; attribute vec2 iT; uniform float gTime, uOn, uRes, uFogD, uHide; uniform vec4 uPulse, uMode; varying vec2 q; varying vec3 vC; varying float vK, vS; varying float vL;
+        void main(){ float grp = floor(iT.y / 10.0 + 0.001), iS = iT.y - grp * 10.0; if (grp > 0.5 && abs(grp - uHide) < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } vec4 mv = modelViewMatrix * vec4(iP.xyz, 1.0); float d = max(-mv.z, 0.1), t = gTime, ph = iC.a * 6.2831;
           float tw = 0.72 + 0.28 * sin(t * (1.3 + 1.7 * iC.a) + ph) + 0.35 * pow(max(0.0, sin(t * (0.7 + iC.a) + ph * 3.0)), 24.0);
           float chase = 0.22 + 0.95 * pow(0.5 + 0.5 * cos(6.2831 * (iT.x * 26.0 - t * 0.55)), 3.0);
           float wave = 0.3 + 0.8 * smoothstep(-0.2, 0.7, sin(iP.y * 1.3 - t * 1.6));
           float blink = 0.25 + 0.85 * smoothstep(-0.25, 0.25, sin(t * 2.2 + floor(iC.a * 3.0) * 2.0944));
           float k = tw;
-          if (iT.y < 2.5) { float p = iT.y < 0.5 ? uPulse.r : iT.y < 1.5 ? uPulse.g : uPulse.b; k = (tw * uMode.x + chase * uMode.y + wave * uMode.z + blink * uMode.w) * (0.35 + 0.65 * p); }
-          else if (iT.y > 3.5) k = 0.9 + 0.1 * sin(t * 1.7);
+          if (iS < 2.5) { float p = iS < 0.5 ? uPulse.r : iS < 1.5 ? uPulse.g : uPulse.b; k = (tw * uMode.x + chase * uMode.y + wave * uMode.z + blink * uMode.w) * (0.35 + 0.65 * p); }
+          else if (iS > 3.5) k = 0.9 + 0.1 * sin(t * 1.7);
           float px = iP.w * projectionMatrix[1][1] * uRes * 0.5 / d;           // core radius in pixels
           float grow = max(1.0, 0.85 / max(px, 1e-3)); k *= mix(1.0, 1.0 / (grow * grow), 0.72);
-          vS = step(3.5, iT.y); float halo = mix(3.4, 6.5, uOn) * (iT.y > 3.5 ? 1.35 : 1.0); q = position.xy * halo;
+          vS = step(3.5, iS); float halo = mix(3.4, 6.5, uOn) * (iS > 3.5 ? 1.35 : 1.0); q = position.xy * halo;
           mv.xyz *= 1.0 - min(0.05, 0.02 * d) / d; mv.xy += position.xy * halo * iP.w * grow;
           vC = iC.rgb; vK = k; vL = exp(-d * d * uFogD * uFogD); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `varying vec2 q; varying vec3 vC; varying float vK, vS; varying float vL; uniform float uOn, gNight;

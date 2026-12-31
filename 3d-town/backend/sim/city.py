@@ -23,8 +23,8 @@ TAXES = TABLE["taxes"]
 AP = TABLE["approval"]
 TAX_NAMES = {"income": "Подоходный налог", "sales": "Налог с продаж", "property": "Налог на имущество", "business": "Налог на прибыль",
              "deals": "Налог на сделки с жильём"}
-KINDS = ("shop", "property", "business")
-RIGHTS = ("shop", "property", "business", "appeals")
+KINDS = ("shop", "goods", "property", "business")
+RIGHTS = KINDS + ("appeals",)
 HOUR = 3600.0
 KEEP_DONE = 400
 
@@ -63,6 +63,15 @@ class City:
     @property
     def funding(self) -> float:
         return float(self.s.get("set", "funding", 1.0))
+
+    def region_share(self) -> float:
+        """The region pays a part of the city wages only while the budget is short: the full part at the reserve, nothing at a comfortable balance.
+        It does not pay for tax cuts: below the usual rates its part shrinks, and the town feels it in the services."""
+        B = TABLE["budget"]
+        lo, hi = B["reserve"], B["comfort"] + B["comfortPerPlayer"] * len(self.s.ledger.priv.t["start"])
+        t = (self.eco.balance("treasury") - lo) / (hi - lo)
+        effort = sum(min(1.0, self.rate(k) / TAXES[k]["default"]) for k in ("income", "sales")) / 2
+        return TABLE["wages"]["cityRegionShareMax"] * max(0.0, min(1.0, 1 - t)) * max(B["regionEffortFloor"], effort)
 
     def burden(self) -> float:
         """How much heavier than usual the taxes are, 0 at the default rates; about +0.8 at the top."""
@@ -125,7 +134,7 @@ class City:
                 "week": {"in": total(week, "in"), "out": total(week, "out")}, "history": [[d["day"], d["balance"]] for d in list(self.days)[-30:]],
                 "taxes": [{"id": k, "name": TAX_NAMES[k], "rate": self.rate(k), "next": self.s.get("next", k), "min": v["min"], "max": v["max"]} for k, v in TAXES.items()],
                 "threshold": self.s.get("set", "threshold"), "timeout": self.s.get("set", "timeout"), "onTimeout": self.s.get("set", "onTimeout"),
-                "wages": self.wage_factor, "funding": self.funding, "supply": self.eco.supply(),
+                "regionShare": round(self.region_share(), 2), "wages": self.wage_factor, "funding": self.funding, "supply": self.eco.supply(),
                 "districts": [{"id": k, "name": v["name"], "factor": self.district_factor(k)} for k, v in TABLE["property"]["districts"].items()],
                 "services": self.eco.services.summary()}
 
@@ -146,6 +155,8 @@ class City:
         was = self.eco.locked(w)
         if not self.eco.transfer(w, "reserve", amount, "резерв по заявке"):
             return fail(f"Нужно {amount} монет")
+        if was and payload.get("seller"):                # paid with earned coins (checked by the caller): start coins stay start coins
+            self.eco.priv.put("locked", w, was)
         n, now = int(self.s.get("set", "nextId", 1)), self.eco.now()
         self.s.put("set", "nextId", n + 1)
         app = {"id": n, "who": w, "name": self.eco.name_of(w), "kind": kind, "title": title, "amount": amount, "data": payload, "t": round(now),
@@ -154,7 +165,7 @@ class City:
         auto = self.s.get("auto", kind)
         if self.is_governor(w) or (auto is not None and amount <= auto):
             r = self._decide(n, True, "governor" if self.is_governor(w) else "auto", "Одобрено автоматически")
-            return r
+            return r if r.get("approved") else fail(r.get("error") or "Сделка не состоялась")
         self.eco.emit("application_new", id=n, kind=kind, amount=amount)
         self._after(lambda: self._tell_governor(app))
         return ok(pending=True, application=n, text=f"Заявка №{n} отправлена губернатору. {amount} монет отложены до ответа")

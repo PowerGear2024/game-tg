@@ -35,12 +35,12 @@ export class Animator {
     if (this.moving) this.ph += (this.v * dt * (this.back ? -1 : 1)) / (cycleLength(this.D, Math.max(0.35, this.v)) * this.stepK()); else if (Math.abs(this.turn) > 0.9) this.ph += dt * Math.min(2.2, 0.9 + Math.abs(this.turn) * 0.3);
     this.ph -= Math.floor(this.ph);
     // --- base
-    let fn, key; if (def.lie) { fn = def.b; key = s.anim; } else if (this.moving) { fn = loco; key = 'loco'; } else if (def.b) { fn = def.b; key = s.anim + (this.seated ? 's' : ''); } else if (this.seated) { fn = sit; key = 'sit'; } else if (Math.abs(this.turn) > 1.1 && s.anim !== 'hug') { fn = loco; key = 'turn'; } else { fn = idle; key = 'idle'; }
+    this.meet = s.meet; let fn, key; if (def.lie) { fn = def.b; key = s.anim; } else if (this.moving) { fn = loco; key = 'loco'; } else if (def.b) { fn = def.b; key = s.anim + (this.seated ? 's' : ''); } else if (this.seated) { fn = sit; key = 'sit'; } else if (Math.abs(this.turn) > 1.1 && s.anim !== 'hug') { fn = loco; key = 'turn'; } else { fn = idle; key = 'idle'; }
     if (key !== this.baseKey) { const was = this.baseKey; this.snapQ.set(this.lastQ); this.snapT.set(this.lastT); this.snapS.set(this.lastS); this.fade = this.first ? 1 : 0; const slow = def.lie || was === 'sleep' || was === 'wake'; this.fadeT = slow ? 0.55 : key === 'loco' || was === 'loco' || key === 'turn' || was === 'turn' ? 0.2 : fn === sit || was.startsWith('sit') ? 0.35 : 0.28; this.base = fn; this.baseKey = key; this.tb = 0; }
     p.reset(); const loop = key === 'idle' || key === 'sit' || key === 'loco' || key === 'sleep'; this.base(p, loop ? this.t : def.once ? Math.min(this.tb, def.once) : this.tb, this);
     if (this.fade < 1) { this.fade = Math.min(1, this.fade + dt / this.fadeT); const w = smooth(0, 1, this.fade); blendQ(p.q, this.snapQ, p.q, w); for (let i = 0; i < p.t.length; i++) p.t[i] = lerp(this.snapT[i], p.t[i], w); for (let i = 0; i < NB; i++) p.sy[i] = lerp(this.snapS[i], p.sy[i], w); }
     this.lastQ.set(p.q); this.lastT.set(p.t); this.lastS.set(p.sy);
-    const baseProp = p.propSet && this.fade > 0.4; if (this.air > 0.01 && !this.seated && !def.lie) this.jump(p, this.air); if (!this.seated && !def.lie) this.plant(dt, s.terrain); else this.pel = this.land = 0;
+    const baseProp = p.propSet && this.fade > 0.4; if (this.air > 0.01 && !this.seated && !def.lie) this.jump(p, this.air); if (!this.seated && !def.lie) this.plant(dt, s.terrain, s.gy || 0); else this.pel = this.land = 0;
 
     // --- additive: breathing, gaze driven head and chest
     const lie = !!def.lie, br = Math.sin(this.t * (this.moving ? 3.4 : 1.7) + this.seed * 6); p.add(B.chest, -0.012 * br, 0, 0); p.add(B.head, 0.007 * br, 0, 0);
@@ -73,11 +73,13 @@ export class Animator {
   }
 
   /** feet follow stairs, slopes and kerbs; the pelvis gives way; the knees take a landing */
-  plant(dt, ter) {
+  plant(dt, ter, y) {
+    this.s0y = ter ? y : 0; if (!ter) this.fby = undefined;
     const p = this.p, D = this.D, g = (this.fg ||= [0, 0, 0, 0]); this.land = (this.land || 0) * Math.exp(-7.5 * dt); this.pel ||= 0; const ld = this.land * Math.min(1, (this.landT = (this.landT || 0) + dt) * 14), w = 1 - this.air;
     let any = ld > 0.004 || Math.abs(this.pel) > 0.002; const H = (this.fh ||= [0, 0, 0, 0]); p.bone(B.hips); p.range(B.thighL, B.toeR);
-    for (let i = 0; i < 2; i++) { const j = (i ? B.footR : B.footL) * 3, x = p.P[j], z = p.P[j + 2], lift = p.P[j + 1] - D.ank; let h = 0, sl = 0; if (ter && w > 0.05) { const a = ter(x, z - 0.05), b = ter(x, z + D.foot * 0.55), sw = smooth(0.02, 0.07, lift); h = lerp(Math.abs(b - a) > 0.13 ? a : (a + b) / 2, Math.max(a, b), sw) * w; sl = Math.abs(b - a) > 0.13 ? 0 : Math.atan2(b - a, D.foot * 0.55 + 0.05) * (1 - 0.5 * sw) * w; } H[i] = h; H[i + 2] = sl; }
-    for (let i = 0; i < 4; i++) { g[i] = this.first ? H[i] : damp(g[i], H[i], i < 2 ? 20 : 14, dt); if (Math.abs(g[i]) > 0.003) any = true; }
+    for (let i = 0; i < 2; i++) { const j = (i ? B.footR : B.footL) * 3, x = p.P[j], z = p.P[j + 2], lift = p.P[j + 1] - D.ank; let h = 0, sl = 0; if (ter && w > 0.05) { const a = ter(x, z - 0.05), b = ter(x, z + D.foot * 0.55), fz = (this.fz ||= [0, 0]), fwd = this.moving && z > fz[i] + 1e-4, c = ter(x, z), sw = fwd ? 1 : smooth(0.004, 0.03, lift), step = Math.abs(b - a) > 0.1; h = lerp(step ? c : (a + b) / 2, Math.max(a, b, c, fwd ? ter(x, z + 0.16) : c), sw) * w; fz[i] = z; sl = step ? 0 : Math.atan2(b - a, D.foot * 0.55 + 0.05) * (1 - 0.5 * sw) * w; } H[i] = h; H[i + 2] = sl; }
+    const by = this.s0y || 0, dy = by - (this.fby ?? by); this.fby = by; g[0] -= dy; g[1] -= dy; // heights are kept in the world while the body rises
+    for (let i = 0; i < 4; i++) { g[i] = this.first || Math.abs(g[i]) > 0.5 ? H[i] : damp(g[i], H[i], i > 1 ? 14 : H[i] > g[i] ? 45 : 22, dt); if (Math.abs(g[i]) > 0.003) any = true; }
     this.pel = damp(this.pel, Math.max(-0.2, Math.min(g[0], g[1], 0)), 12, dt); if (!any) return;
     const T = this.fT ||= [new THREE.Vector3(), new THREE.Vector3()], R = this.fR ||= [new THREE.Quaternion(), new THREE.Quaternion()]; for (let i = 0; i < 2; i++) { p.getP(i ? B.footR : B.footL, T[i]); p.getQ(i ? B.footR : B.footL, R[i]); }
     p.t[1] += this.pel - 0.13 * ld * p.s; p.add(B.spine, 0.28 * ld, 0, 0); p.add(B.head, -0.16 * ld, 0, 0); p.bone(B.hips);
@@ -86,9 +88,10 @@ export class Animator {
 
   /** a free hand rests on a rail or takes a door handle; t = {side, pos, dir, up} in model space */
   touch(dt, t, free) {
-    const p = this.p, on = t && free(t.side); if (on) { this.tc ||= { pos: new THREE.Vector3(), dir: new THREE.Vector3(), k: 0 }; if (this.tc.k < 0.02 || this.tc.side === t.side) { this.tc.side = t.side; this.tc.door = t.door; if (this.tc.k < 0.02) this.tc.pos.copy(t.pos); else this.tc.pos.lerp(t.pos, 1 - Math.exp(-18 * dt)); this.tc.dir.copy(t.dir); } }
-    const c = this.tc; if (!c) return; c.k = damp(c.k, on && c.side === t.side ? 1 : 0, 8, dt); if (c.k < 0.02) return; const b = SIDE[c.side]; p.torso(); p.getP(b.arm, V1); if (V1.distanceTo(c.pos) > this.D.upper + this.D.fore + this.D.hand * 0.55) { c.k *= 0.8; if (c.k < 0.02) return; }
-    p.mix(c.side, smooth(0, 1, c.k), () => { p.clav(c.side, 0.05, 0.12); p.grip(c.side, c.pos, c.dir, V2.set(-b.sg * (c.door ? 0.5 : 0.15), c.door ? -0.4 : -1, c.door ? 0.4 : 0), V3.set(0.7, -0.7, -0.4)); p.curl(c.side, c.door ? 0.7 : 0.42, 0.4); });
+    const p = this.p, sh = (this.shk = damp(this.shk || 0, t?.shake && free('R') ? 1 : 0, 7, dt)); if (sh > 0.01) { const l = (this.shl = t?.shake ? smooth(0.78, 1.05, t.gap) : this.shl || 0) * sh; p.add(B.spine, 0.16 * l, 0.2 * sh, 0); p.add(B.chest, 0.08 * l, 0.22 * sh, 0); p.add(B.head, -0.26 * l, -0.38 * sh, 0); } // the right shoulder goes to the partner
+    const R = this.D.upper + this.D.fore + this.D.hand * 0.55; let on = t && free(t.side); if (on) { p.torso(); p.getP(SIDE[t.side].arm, V1); on = V1.distanceTo(t.pos) < R * (this.tc?.k > 0.3 ? 1.06 : 0.98); } if (on) { this.tc ||= { pos: new THREE.Vector3(), dir: new THREE.Vector3(), n: new THREE.Vector3(), k: 0 }; if (this.tc.k < 0.02 || this.tc.side === t.side) { this.tc.side = t.side; this.tc.door = t.door; this.tc.curl = t.curl; this.tc.n.copy(t.n); if (this.tc.k < 0.02) this.tc.pos.copy(t.pos); else this.tc.pos.lerp(t.pos, 1 - Math.exp(-18 * dt)); this.tc.dir.copy(t.dir); } }
+    const c = this.tc; if (!c) return; c.k = damp(c.k, on && c.side === t.side ? 1 : 0, 8, dt); if (c.k < 0.02) return; const b = SIDE[c.side]; 
+    p.mix(c.side, smooth(0, 1, c.k), () => { p.clav(c.side, 0.05, 0.12); p.grip(c.side, c.pos, c.dir, V2.copy(c.n), V3.set(0.7, -0.7, -0.4)); p.curl(c.side, c.curl, 0.4); });
   }
 
   jump(p, k) { const D = p.D, s = p.s; const rise = clamp((this.vy || 0) / 2.6, -1, 1), tk = 1 - Math.abs(rise) * 0.75, up = rise > 0; for (const [S, g] of [['L', 1], ['R', -1]]) { const a = SIDE[S]; Q.setFromAxisAngle(V1.set(1, 0, 0), -(0.12 + 0.62 * tk) * k - (g > 0 ? 0.22 : -0.1) * k * (up ? 1 : 0.4)); mulq(p.q, a.thigh, Q); Q.setFromAxisAngle(V1, (0.2 + 1.05 * tk) * k); mulq(p.q, a.shin, Q); Q.setFromAxisAngle(V1, (up ? 0.6 : 0.1) * k); mulq(p.q, a.foot, Q); p.add(a.arm, (up ? -0.75 * rise - 0.25 : -0.3) * k, 0, g * (up ? 0.3 : 0.75) * k); p.add(a.fore, -0.35 * k, 0, 0); } }
@@ -105,6 +108,7 @@ export class Animator {
   }
 
   fidget(dt, s, o, def) {
+    if (s.touch?.busy) { this.fid = null; return; } // the hand is taken: handshake, wall
     if (this.fid) { this.fid[1] -= dt; if (this.fid[1] <= 0 || o || this.moving || this.seated || s.talk) this.fid = null; return; }
     if (s.anim !== 'idle' || o || this.moving || this.child || s.umbrella || s.talk || s.still) return; this.fidT -= dt;
     if (this.fidT < 0) { this.fidT = 7 + Math.random() * 13; const i = Math.floor(Math.random() * FIDGETS.length); this.fid = [FIDGETS[i][0], FIDGETS[i][1] * (0.8 + Math.random() * 0.5), i]; if (i === 0 || i === 4) this.fid[1] = FIDGETS[i][1]; }
@@ -122,6 +126,7 @@ export class Animator {
   face(dt, s, def) {
     const p = this.p, D = this.D, hs = D.hs, F = this.F; let em = s.emo && s.emo !== 'neutral' ? s.emo : def.emo || 'neutral'; const e = EMO[em] || EMO.neutral, lie = def.lie && s.anim === 'sleep';
     for (let i = 0; i < 9; i++) F[i] = this.first ? e[i] : damp(F[i], e[i], 9, dt);
+    if (em === 'neutral' && (this.boss ??= !!D.look.outfits?.spring?.top?.startsWith('mayor'))) { F[0] = 0.09; F[1] = 0.13; F[3] = 0.1; } // calm confident look
     this.blink -= dt; if (this.blink < 0) { this.blink = Math.random() < 0.15 ? 0.22 : 1.8 + Math.random() * 3.6; this.blinkK = 1; } this.blinkK = Math.max(0, this.blinkK - dt / 0.17); const bl = Math.sin(Math.PI * Math.min(1, this.blinkK)) ** 0.6 || 0;
     const talk = s.talk || def.talk; let vu = 0, vd = 0, vw = 0, vj = 0; this.visT -= dt;
     if (talk) { if (this.visT < 0) { this.visT = 0.085 + Math.random() * 0.09; const r = Math.random(), pause = Math.sin(this.t * 1.3 + this.seed * 9) > 0.82; const q = pause ? [0, 0, 0, 0] : r < 0.24 ? [0.05, 0.75, 0.0, 0.6] : r < 0.45 ? [0.1, 0.42, 0.35, 0.25] : r < 0.65 ? [0.2, 0.55, -0.55, 0.35] : r < 0.82 ? [0.0, 0.2, 0.15, 0.1] : [0, 0, 0, 0]; this.vis = q; } }
@@ -134,7 +139,7 @@ export class Animator {
         const h = Math.max(-0.02, up) * -0.5, z = g * 0.15 * F[3] * (1 - Math.max(0, bl)), i = B['lidU' + S] * 4, sx = Math.sin(h), cx = Math.cos(h), sz = Math.sin(z), cz = Math.cos(z), q = p.q; q[i] = sx * cz; q[i + 1] = sx * sz; q[i + 2] = cx * sz; q[i + 3] = cx * cz; } p.r(B['lidL' + S], Math.max(-0.72, lo), 0, 0); p.r(B['eye' + S], clamp(gz[1], -0.3, 0.34), clamp(gz[0] - g * (D.eye.tilt * 0.92), -0.55, 0.55), 0);
       const b = B['brow' + S] * 3, asym = g > 0 ? 0.1 * Math.max(0, Math.sin(this.t * 0.7 + this.seed * 9) - 0.7) : 0; const by = (0.024 * (F[2] + asym) - 0.008 * Math.max(0, F[3]) + 0.004 * Math.max(0, -F[3])) * hs, bx = -g * 0.009 * Math.max(0, F[3]) * hs; p.t[b + 1] = by; p.t[b] = bx; p.t[b + 2] = D.faceZ(D.brow.x, D.brow.y + by) - D.faceZ(D.brow.x, D.brow.y) + 0.0025 * hs * Math.max(0, -F[2]); p.r(B['brow' + S], 0, 0, g * 0.42 * F[3]);
       const ck = clamp((F[4] - 0.7) * 0.75 + (em === 'love' ? 0.5 : 0), 0, 1), cb = B['cheek' + S] * 3; p.t[cb] = g * 0.003 * ck * hs; p.t[cb + 1] = 0.012 * ck * hs * (em === 'laugh' ? 1 : 0.6); p.t[cb + 2] = 0.0095 * smooth(0, 0.3, ck) * hs;
-      const m = B['mouth' + S] * 3, wide = F[5] + vw * 0.7 + 0.1 * Math.max(0, F[4]), mw = D.mouth.w, dx = 0.011 * wide * hs, dy = 0.0125 * F[4] * hs; p.t[m] = g * dx; p.t[m + 1] = dy; p.t[m + 2] = D.faceZ(mw + dx, D.mouth.y + dy) - D.faceZ(mw, D.mouth.y) + 0.0022 * hs * Math.max(0, wide);
+      const m = B['mouth' + S] * 3, wide = F[5] + vw * 0.7 + 0.1 * Math.max(0, F[4]), mw = D.mouth.w, dx = 0.011 * wide * hs, dy = 0.0125 * (F[4] + (this.boss && em === 'neutral' ? (g > 0 ? 0.6 : -0.1) : 0)) * hs; p.t[m] = g * dx; p.t[m + 1] = dy; p.t[m + 2] = D.faceZ(mw + dx, D.mouth.y + dy) - D.faceZ(mw, D.mouth.y) + 0.0022 * hs * Math.max(0, wide);
     }
     const u = B.lipU * 3, d = B.lipD * 3, open = clamp(F[7] + vd * (1 - 0.4 * F[7]) + lap, 0, 1.9), dn = -(0.026 * open + 0.004 * Math.max(0, F[4])) * hs * (D.look.face.mouth === 'small' ? 0.86 : 1), uy = (0.0075 * (F[6] + vu) - 0.0035 * Math.max(0, F[4])) * hs, my = D.mouth.y;
     p.t[u + 1] = uy; p.t[u + 2] = D.faceZ(0, my + uy) - D.faceZ(0, my) + 0.004 * open * hs; p.t[d + 1] = dn; p.t[d + 2] = D.faceZ(0, my + dn) - D.faceZ(0, my) + (0.0006 + 0.009 * Math.min(1.2, open)) * hs; const j = B.jaw * 3, jw = clamp(F[8] + vj * 0.8 + lap, 0, 1.2); p.t[j + 1] = -0.016 * jw * hs; p.t[j + 2] = -0.004 * jw * hs;

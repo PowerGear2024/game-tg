@@ -6,7 +6,7 @@ import { B, armMatrix } from './rig.js';
 import { skinTones } from './head.js';
 
 const V = THREE.Vector3;
-export const seg = (n, lod, min = 3) => Math.max(min, Math.round(n * [0.85, 0.52, 0.28][lod]));
+export const seg = (n, lod, min = 3) => Math.max(min, Math.round(n * [0.6, 0.52, 0.28][lod]));
 
 /** Weights of a torso point: hips→spine→chest→neck, shoulders share with the clavicles and arms. */
 export const torsoW = (D) => (u, v, p) => {

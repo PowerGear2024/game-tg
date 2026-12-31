@@ -2,11 +2,13 @@
 import * as THREE from 'three';
 import { SCALE } from './textures.js';
 
-export const F = { CAP: 1, DOOR: 2, PANE: 4, LAMP: 8, ROOM: 16 };
+export const F = { CAP: 1, DOOR: 2, PANE: 4, LAMP: 8, ROOM: 16, SUMMER: 64, WINTER: 128, SNOW: 192 }; // SUMMER/WINTER/SNOW: seasonal plants, aux = when this piece changes
 const _c = new THREE.Color();
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** Polygon normal from all edges: safe when the first points lie on one line. */
+const newell = (p) => { let x = 0, y = 0, z = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; x += (a[1] - b[1]) * (a[2] + b[2]); y += (a[2] - b[2]) * (a[0] + b[0]); z += (a[0] - b[0]) * (a[1] + b[1]); } return norm([x, y, z]); };
 export const V = { sub, cross, norm };
 
 export class Mesher {
@@ -54,7 +56,7 @@ export class Mesher {
   tri3(a, b, c) { this.idx[this.ni++] = a; this.idx[this.ni++] = b; this.idx[this.ni++] = c; }
   /** Convex polygon given in building space, ccw seen from outside. uvs = [[u,v]..] metres; aos optional. */
   polyW(pts, uvs, aos, n) {
-    const k = pts.length; if (k < 3) return; this.grow(k, (k - 2) * 3); n = n || norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
+    const k = pts.length; if (k < 3) return; this.grow(k, (k - 2) * 3); n = n || newell(pts);
     const s = this.n; for (let i = 0; i < k; i++) this.vert(pts[i], n, uvs[i][0], uvs[i][1], aos ? aos[i] : this.ao); for (let i = 2; i < k; i++) this.tri3(s, s + i - 1, s + i);
   }
   /** Quad in the local frame, ccw from outside. uv = [u0,v0,u1,v1] (metres) mapped a→b along u, a→d along v; grain swaps axes. */

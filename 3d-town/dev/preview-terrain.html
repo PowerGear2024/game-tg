@@ -11,7 +11,7 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(+q.get('fo
 camera.position.copy(v3('p', '0,26,62')); camera.lookAt(focus);
 const ctx = { THREE, scene, camera, renderer, world, catalog: {}, physics: null, quality: q.get('q') || 'high', env: null, focus };
 const env = ctx.env = new Environment(ctx); env.setClock({ hour: +(q.get('h') ?? 15.4), season: q.get('s') || 'summer', day: 1 }); env.setWeather({ kind: q.get('w') || 'sunny', ...(q.get('snow') ? { snow: +q.get('snow') } : {}), ...(q.get('wet') ? { wet: +q.get('wet') } : {}) }); env.snapWeather(); env.setIndoor(false); env.autoTime = false;
-const terrain = new Terrain(ctx); scene.add(terrain.group); const phys = ctx.physics = new Physics(world);
+const terrain = new Terrain(ctx); await terrain.ready; scene.add(terrain.group); const phys = ctx.physics = new Physics(world);
 if (q.get('bodies')) {      // capsules standing exactly where the physics puts a body
   const g = new THREE.CapsuleGeometry(0.25, 1.0, 6, 14).translate(0, 0.75, 0), spots = [];
   const push = (x, z, y0 = 3) => { const y = phys.ground(x, z, y0); if (y !== null && y !== undefined) spots.push([x, y, z]); };

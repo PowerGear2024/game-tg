@@ -1170,7 +1170,7 @@ class Town(Core):
         self.prop('kiosk', *P(17.0, 66), math.radians(66 + 180), params=dict(goods='icecream', color='#3f7f8c', color2='#f6ead2'))
         q = self.bld['pub_hall']
         zf = q['site']['d'] / 2 + q['site']['clear']['front']
-        self.prop('notice_board_out', *l2w(q['x'], q['z'], q['rot'], q['door'][0] + 3.1, zf + 0.15), q['rot'], id='board_hall', params=dict(text='Объявления мэра'), label='Прочитать объявления')
+        self.prop('notice_board_out', *l2w(q['x'], q['z'], q['rot'], q['door'][0] + 3.1, zf + 0.15), q['rot'], id='board_hall', params=dict(text='Объявления губернатора'), label='Прочитать объявления')
         self.prop('clock_post', *P(15.6, 197), 0)
         self.prop('signpost', *P(12.8, 90), 0, params=dict(arms=['Торговая ул.', 'Парк', 'Озеро', 'Ферма']))
         self.prop('post_box', *l2w(q['x'], q['z'], q['rot'], q['door'][0] - 3.1, zf + 0.2), q['rot'])
