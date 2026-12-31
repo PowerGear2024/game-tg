@@ -329,3 +329,14 @@ Data: `shared/world/index.json` + `shared/world/c_<x>_<z>.json` per chunk (≤ 6
 
 ## 23. Name of the game
 User: «название пусть будет про Харьков». Name: **«Мой Харьков»** (splash, page title, Telegram texts, notice board, README). The old name «3D-Городок» disappears everywhere players see it; technical ids (folder, logger, DB) stay. «Старый квартал» is the present part of the map.
+
+## 24. Joining the big city to the game (1 Jan 2027 — binding, stage plan)
+Goal: a player walks from «Старый квартал» to Freedom Square in the real game, without a loading screen, on hills, past real buildings.
+- Switch: env `TOWN_WORLD=city|quarter` on the server (default `quarter` until the orchestrator has seen `city` work; then `city` becomes the default). `/api/health` returns `world`. Both must start at any moment.
+- SERVER: reads `shared/world/index.json` + all `c_*.json`, gives `Sim`/`Nav`/`City` one merged world (`blocks, plots, districts, buildings, lots, ...`); serves `/world/index.json`, `/world/<chunk>.json`, `/world/templates.json`, `/world/arch/<id>.json` gzip-compressed with content-hash ETag and long cache; sends entities only within ~120 m of the player.
+- NAV: `relief`, `y`, lazy interiors, routes over the city, server physics on hills.
+- CLIENT (app.js, new `frontend/js/stream.js`): loads `index.json`, then chunks around the player by distance and view direction with hysteresis; one chunk = `terrain`, `buildings`, `props`, `nature`, `landmarks`, `physics` add/remove, time-sliced through `ctx.perf.slice` / `ctx.jobs`; far = `cityfar` + impostors. Limits on a phone: ≤ 9 full chunks, ≤ 350 MB, ≤ 120k triangles on low.
+- BUILD: compact buildings (`arch:'block'`, `expand` in js identical to `tools/worldgen/city/sections.py`), interiors only for the storey where the player is.
+- CITY: data only; every format change goes into docs/CITY.md first and raises `version`.
+- `physics.js` ground height = relief bilinear + hills + building floors; the server and the client must agree within 5 cm.
+- Everyone: own port 83xx and own DB, stop own processes, port 8090 belongs to the user. Files of others: message the owner. Before stopping write docs/PROGRESS_<NAME>.md (done / not done / next).
