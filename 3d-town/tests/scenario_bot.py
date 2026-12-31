@@ -415,10 +415,17 @@ OLD = re.compile(r"парящ|летающ\w* остров|остров\w* в н
 ALLOW = ("Р-рекс, ты слышал", "Эмма, что ты затеяла", "город допел сам, ты заметил")             # read by eye: said to a dog, to Emma, about the city
 
 
+def trace_kinds():
+    """Names of the models that the client can put at a quest place (frontend/js/props)."""
+    j = [(ROOT / "frontend/js/props" / f).read_text(encoding="utf8") for f in ("kinds/traces.js", "pickups.js")]
+    return set(re.findall(r"^  (\w+)(?:\(k\b|: )", "\n".join(j), re.M)), dict(re.findall(r"'?([^\s',{]+)'?: '(\w+)'", j[0].split("TRACE_ALIAS = {")[1].split("};")[0]))
+
+
 def exam_part(k, n, out, seed=5):
     """Play every n-th authored scenario starting from k, all outcomes; results go to a file."""
     logging.getLogger("quests").setLevel(logging.ERROR)
     sim, res = real_sim(seed=seed + k), {}
+    kinds = trace_kinds()[0]
     for tid in sorted(t for t, d in Q.TEMPLATES.items() if ".packs." in d["mod"])[k::n]:
         r, t0 = res.setdefault(tid, {"ends": 0}), time.time()
         try:
@@ -431,6 +438,8 @@ def exam_part(k, n, out, seed=5):
             c = next((s for s in q["steps"] if s["k"] == "choice"), None)
             r["choice"] = bool(c)
             assert r["steps"] >= 2, "меньше двух шагов"
+            bad = [Q.look(s) for s in Q.walk_steps(q["steps"]) if s["k"] == "points" and Q.look(s) and Q.look(s) not in kinds]
+            assert not bad, f"клиент не умеет рисовать след: {bad}"
             box = [s["label"] for s in Q.walk_steps(q["steps"]) if s.get("dyn") == "pickup" and s["k"] == "points" and not s.get("item")]
             assert not box, f"pick без вещи рисуется посылкой, нужен work(..., 'examine'): {box}"
             for o in c["options"][1:] if c else ():
@@ -511,7 +520,7 @@ if __name__ == "__main__":
     if what[0] == "--part":
         exam_part(int(what[1]), int(what[2]), what[3], int(what[4]))
     elif what[0] == "--exam":
-        sys.exit(not exam(int(what[1]) if len(what) > 1 else 10, int(what[2]) if len(what) > 2 else 5))
+        sys.exit(not exam(min(int(what[1]), 12) if len(what) > 1 else 10, int(what[2]) if len(what) > 2 else 5))
     elif len(what[0]) == 1:
         check_pack(what[0], log=print if "-v" in what else None)
     else:

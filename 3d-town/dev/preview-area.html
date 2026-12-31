@@ -10,5 +10,13 @@ window.fetch = async (u, o) => {
   w.spawn = w.area_spawn; return new Response(JSON.stringify(w));
 };
 const html = await (await real('/dev/preview-core.html')).text();
-document.open(); document.write(html); document.close();
+const more = `<script type="module">
+while (!window.__ready) await new Promise((r) => setTimeout(r, 100));
+const app = window.__town.app; if (app.landmarks) window.LM = app.landmarks; else {   // until app.js draws the landmarks itself
+  const { Landmarks } = await import('/js/landmarks/index.js'), ctx = { ...(app.ctx || {}), scene: app.scene, camera: app.camera, renderer: app.renderer, world: app.world, env: app.env || app.mods?.env, quality: app.quality || 'high', focus: app.camera.position };
+  const lm = window.LM = new Landmarks(ctx); await lm.load().catch((e) => console.error('landmarks', e.message)); let t = performance.now();
+  (function f() { const n = performance.now(); lm.update(Math.min(0.1, (n - t) / 1000), app.camera.position); t = n; requestAnimationFrame(f); })();
+}
+window.__area = true;<` + `/script>`;
+document.open(); document.write(html.replace('</body>', () => more + '</body>')); document.close();
 </script>

@@ -14,7 +14,7 @@ API for other modules (pid = '5' | 5 | 'p:5', npc = 'anna' | 'n:anna'):
   log(pid) -> QuestLog, sent as {type:'quests', ...}      unlocked(pid, key)      markers() -> resident ids with offers
   force(template_id, pid=None) -> qid | None              dev command
 Quest things in the world are object states `q:<quest>:<step>:<n>` with
-  {quest:1, dyn:'pickup'|'spot', item, icon, label, model, x,y,z, rotY, anim, sec, players:[pid]|None}, later {gone:true}.
+  {quest:1, dyn:'pickup'|'spot', item, icon, label, trace, x,y,z, rotY, anim, sec, players:[pid]|None}, later {gone:true}.
 Scenarios live in packs/*.py and are loaded at import; how to write them: docs/SCENARIOS.md. A template with an event or a `prep` is a
 shared offer (one errand for the whole town); every other one is offered personally, each player gets an own mix that does not repeat.
 Listens: talked item_bought interacted gathered cooked worked relation_changed event_ended.

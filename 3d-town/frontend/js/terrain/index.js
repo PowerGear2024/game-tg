@@ -14,7 +14,7 @@ import { Surfaces } from './surfaces.js';
 import { Ground, upload, warmUp } from './ground.js';
 import { Water } from './water.js';
 import { Clouds } from './clouds.js';
-import { Bag, bankStones, cliffs, islets, rockMaterial } from './rocks.js';
+import { Bag, bankStones, cliffs, rockMaterial } from './rocks.js';
 import { buildBridges, woodMaterial } from './bridges.js';
 import { City, parseKey } from './city.js';
 
@@ -39,7 +39,7 @@ class Build {
 
     const decks = [...(world.bridges || []), ...(world.piers || [])].map((b) => [b.x, b.z, Math.cos(b.rotY), Math.sin(b.rotY), b.width / 2, b.length / 2, b.material === 'stone']);
     const blocked = (x, z) => { for (const [bx, bz, c, s, w, l, st] of decks) { const u = Math.abs((x - bx) * c - (z - bz) * s), v = Math.abs((x - bx) * s + (z - bz) * c); if (u < w + 0.35 && v < l + 0.5) return st ? 2 : 1; } return 0; };
-    yield* mix(bankStones(F, rockOf, blocked, q)); yield* mix(cliffs(F, far, q)); yield* mix(islets(world, far, q));
+    yield* mix(bankStones(F, rockOf, blocked, q)); yield* mix(cliffs(F, far, q));
     const rm = this.rockMat = rockMaterial(surfaces, this.uni), wm = this.woodMat = woodMaterial(surfaces);
     const mesh = function* (bag, mat, name, cast) { const g = yield* bag.build(); if (!g) return; const m = add(new THREE.Mesh(g, mat)); m.name = name; m.castShadow = cast; m.receiveShadow = true; m.matrixAutoUpdate = false; };
     for (let i = 0; i < 4; i++) yield* mix(mesh(rock[i], rm, 'stones' + i, q !== 'low')); yield* mix(mesh(far, rm, 'cliffs', false)); yield* mix(mesh(wood, wm, 'bridges', true));
@@ -57,7 +57,7 @@ class Build {
     return this;
   }
   dispose() {
-    this._undo?.(); this.lights.forEach((l) => l.remove?.()); this.ground?.dispose(); this.water?.dispose(); this.clouds?.dispose(); this.surfaces.dispose();
+    this._undo?.(); this.lights.forEach((l) => l.remove?.()); this.ground?.dispose(); this.water?.dispose(); this.clouds?.dispose(); this.surfaces?.dispose();
     for (const p of this.parts) p.geometry?.dispose(); this.group.removeFromParent(); this.rockMat?.dispose(); this.woodMat?.dispose(); this.glowMat?.dispose();
   }
 }

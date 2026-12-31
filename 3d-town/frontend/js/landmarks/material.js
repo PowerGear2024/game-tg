@@ -21,7 +21,7 @@ const S = {
   fest: [[0, 0, 0, 0], [0, 0, 0, 4], [0, 0, 0, 0], [0, 0, 0, 0.6]],
   festG: [[0, 0, 0, 0], [0, 0, 0, 4], [1.0, 0.62, 0.18, 2.6], [0, 0, 0, 0.5]],
   festW: [[0, 0, 0, 0], [0, 0, 0, 4], [0.92, 0.96, 1.0, 2.2], [0, 0, 0, 0.5]],
-  leaf: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0.16, 0.12, 0.05, 1]],
+  leaf: [[0, 0, 0, 0], [0, 0, 0, 10], [0, 0, 0, 0], [0, 0, 0, 1]],
   summer: [[0, 0, 0, 0], [0, 0, 0, 9], [0, 0, 0, 0], [0, 0, 0, 0.9]],
   line: [[0, 0, 0, 0], [0, 0, 0, 4], [1.0, 0.74, 0.42, 2.0], [0, 0, 0, 0.5]],
   // Derzhprom
@@ -80,7 +80,7 @@ const VPARS = `
   varying vec2 vUvA; varying vec4 vColA; flat varying vec4 vDim; flat varying vec4 vA, vB, vC, vD, vL, vF;`;
 const VMAIN = `
   { float lm = floor(aDim.z / 64.0 + 0.001), st = aDim.z - lm * 64.0; int i = int(st + 0.5), l = int(lm + 0.5); vA = texelFetch(tStyle, ivec2(0, i), 0); vB = texelFetch(tStyle, ivec2(1, i), 0); vC = texelFetch(tStyle, ivec2(2, i), 0); vD = texelFetch(tStyle, ivec2(3, i), 0); vL = texelFetch(tLight, ivec2(0, l), 0); vF = texelFetch(tLight, ivec2(1, l), 0);
-    vUvA = aUv; vColA = vec4(aCol.rgb * aCol.rgb, aCol.a); vDim = aDim; if (vB.w > 3.5 && vB.w < 4.5 && vL.z * uHoli.x < 0.01 || vB.w > 8.5 && uHoli.y > 0.4) transformed = vec3(0.0, -50.0, 0.0); }`;
+    vUvA = aUv; vColA = vec4(aCol.rgb * aCol.rgb, aCol.a); vDim = aDim; if (vB.w > 3.5 && vB.w < 4.5 && vL.z * uHoli.x < 0.01 || vB.w > 8.5 && vB.w < 9.5 && uHoli.y > 0.4) transformed = vec3(0.0, -50.0, 0.0); }`;
 const FPARS = `
   uniform sampler2D tNoise; uniform float bNight, bLamps, bSnow;
   varying vec2 vUvA; varying vec4 vColA; flat varying vec4 vDim; flat varying vec4 vA, vB, vC, vD, vL, vF; vec3 lEmi; float lGlass, lRough;
@@ -96,6 +96,7 @@ const FMAP = `
   if (vD.z > 0.0) { vec2 b = mm / vD.xy; b.x += step(0.5, fract(floor(b.y) * 0.5)) * 0.5; vec2 e = min(fract(b), 1.0 - fract(b)) * vD.xy; float j = 1.0 - lin(min(e.x, e.y) - vD.z * 0.5, max(px, 0.006)); float fade = 1.0 - smoothstep(vD.y * 0.18, vD.y * 0.5, px);
     wall *= (1.0 - 0.42 * j * fade * smoothstep(0.0, 0.03, vD.z)) * (1.0 + (lh(floor(b) + 7.0) - 0.5) * 0.09 * fade); }
   if (kind > 6.5 && kind < 8.5) { float b = fract(mm.y / 1.0); float s = smoothstep(0.5 - px, 0.5 + px, b) * (1.0 - smoothstep(1.0 - px, 1.0, b)); wall = mix(wall, vec3(0.80, 0.68, 0.50) * (0.9 + 0.15 * nz.r), mix(s, 0.5, smoothstep(0.3, 1.0, px)) * 0.85); }
+  if (kind > 9.5) { vec2 u = abs(Nw.y) > 0.7 ? vWzPos.xz : vec2(vWzPos.x + vWzPos.z, vWzPos.y); vec4 a = texture2D(tNoise, u * 0.42), b = texture2D(tNoise, u * 1.3 + 0.4); wall *= 0.42 + 0.75 * a.r + 0.6 * mix(0.5, b.g, nearK) ; wall = mix(wall, wall * vec3(1.35, 1.12, 0.7), b.r * 0.5); wall = mix(wall, vec3(0.84, 0.88, 0.95), smoothstep(0.05, 0.6, bSnow) * (Nw.y > 0.7 ? 0.95 : smoothstep(0.55, 0.85, b.g) * 0.28)); }
   float wallN = 1.0;
   if (kind > 2.5 && kind < 4.5) { diffuseColor.rgb = kind < 3.5 ? mix(vec3(0.9), vC.rgb, 0.25) : wall; lEmi = vC.rgb * (kind < 3.5 ? mix(0.05, 3.2, bLamps) : vC.w * mix(0.12, 1.0, bLamps)); }
   else if (kind > 0.5 && kind < 8.5) {
@@ -118,14 +119,15 @@ const FMAP = `
     vec3 warm = mix(vec3(1.0, 0.56, 0.20), vec3(1.0, 0.78, 0.48), step(0.62, r2)); float on = lit * mix(0.02, 1.0, bLamps);
     float isG = open * glass * (1.0 - fr); wallN = 1.0 - open * glass;
     vec3 inner = mix(rev, mix(pane, vC.rgb, fr), glass); diffuseColor.rgb = mix(wall * (1.0 - 0.18 * nearK * smoothstep(0.12, 0.0, -e) * step(e, 0.0)), inner, open);
-    lEmi = warm * on * back * (1.0 - 0.35 * blind) * 1.25 * isG + warm * wall * on * open * (1.0 - glass) * 0.35; lGlass = isG;
+    float r3 = lh(id * 2.3 + seed * 0.7 + 5.1), dim = mix(0.38, 1.35, r3 * r3); if (r3 > 0.86) warm = vec3(0.80, 0.88, 1.0); vec2 lp = (g - vec2(0.5, 0.95)) * vec2(1.0, 1.5); back *= mix(0.72 + 0.75 * exp(-dot(lp, lp) * 5.0), 1.0, far); dim = mix(dim, 0.75, far);
+    lEmi = warm * on * dim * back * (1.0 - 0.35 * blind) * 1.25 * isG + warm * wall * on * open * (1.0 - glass) * 0.35; lGlass = isG;
   } else diffuseColor.rgb = wall;
   diffuseColor.a = 1.0;
   if (vF.a > 0.0) { float a = vColA.a; lEmi += diffuseColor.rgb * vF.rgb * vF.a * a * a * (0.25 + 0.75 * wallN) * bLamps; }`;
 
 export function makeMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide });
-  weatherize(m, { snow: 1, wet: 0.7, extraKey: 'landmark3', extra: (sh) => {
+  weatherize(m, { snow: 1, wet: 0.7, extraKey: 'landmark6', extra: (sh) => {
     Object.assign(sh.uniforms, { tStyle: { value: tStyle ||= tex(FLAT, 4, N) }, tLight: { value: tLight ||= tex(LD, 2, MAXL) }, uHoli: HOLI, tNoise: { value: noiseTexture() }, bNight: G.night, bLamps: G.lamps, bSnow: G.snow });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VPARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VMAIN);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FPARS).replace('#include <map_fragment>', FMAP)

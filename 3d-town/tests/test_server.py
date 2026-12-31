@@ -1196,7 +1196,7 @@ async def own_home(http: aiohttp.ClientSession) -> None:
             for m in c.msgs[n:]:
                 if m["type"] == "toast" and m["text"] in ("Подойдите ближе", "Здесь ничего нет"):
                     ok = False
-                elif m["type"] in ("act", "slot", "chest", "cook", "wardrobe", "object", "shop") or m["type"] == "toast":
+                elif m["type"] in ("act", "slot", "chest", "cook", "wardrobe", "object", "shop", "job") or m["type"] == "toast":
                     ok = True
             await asyncio.sleep(0.03)
         if not ok or abs(c.pos[1] - i["y"]) > 1.2:

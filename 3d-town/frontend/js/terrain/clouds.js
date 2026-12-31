@@ -49,5 +49,5 @@ export class Clouds {
     if (ctx.scene.fog) u.uFog.value.copy(ctx.scene.fog.color); if (ctx.env?.lightDir) u.uSun.value.copy(ctx.env.lightDir);
     if (!l) { const n = 1 - 0.9 * G.night.value; u.uCl.value.setRGB(n, n, n); u.uCs.value.setRGB(0.5 * n, 0.6 * n, 0.78 * n); }
   }
-  dispose() { this.sea.geometry.dispose(); this.sea.material.dispose(); this.puffs.geometry.dispose(); this.puffs.material.dispose(); this.rt.dispose(); }
+  dispose() { for (const m of [this.sea, this.puffs]) { m?.geometry.dispose(); m?.material.dispose(); } this.rt?.dispose(); }
 }

@@ -167,7 +167,8 @@ export class Ground {
       else if (w.jobs.every((j) => j.done())) { w.jobs.forEach((j) => j.scene.clear()); this.warming = null; (this.warm ||= [])[w.wx] = true; }
     } else if (want !== this.wx) { if (this.warm?.[want]) { this.warm[this.wx] = true; this.wx = want; this.mesh.material = this.sets[want]; } else this.warming = { wx: want, i: 0, jobs: [] }; }
   }
-  dispose() { this.mesh.geometry.dispose(); this.sets.forEach((s) => s?.forEach((m) => m.dispose())); this.tex.forEach((t) => t.dispose()); this.maps.forEach((t) => t.dispose()); if (this.decals) { this.decals.geometry.dispose(); this.decals.material.dispose(); } }
+  /** Also called for a build that was abandoned half-way: any part may be missing. */
+  dispose() { this.mesh?.geometry.dispose(); this.sets?.forEach((s) => s?.forEach((m) => m.dispose())); this.tex?.forEach((t) => t.dispose()); this.maps?.forEach((t) => t.dispose()); if (this.decals) { this.decals.geometry.dispose(); this.decals.material.dispose(); } }
 }
 
 /** Starts compiling an object's materials exactly as the frame will use them; done() tells when the driver is ready. */

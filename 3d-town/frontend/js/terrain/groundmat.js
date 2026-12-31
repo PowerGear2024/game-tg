@@ -43,13 +43,14 @@ export function* bakeMaps(renderer, tex, rect, quality) {
   const scene = new THREE.Scene(), cam = new THREE.Camera(), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; scene.add(quad);
   const ms = BAKES.map((fs) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false }));
   const sizes = quality === 'low' ? [512, 1024, 256] : [1024, 2048, 256], aniso = Math.min(quality === 'low' ? 1 : 4, renderer.capabilities.getMaxAnisotropy());
-  const out = sizes.map((s, i) => { const wrap = i === 2 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; return new THREE.WebGLRenderTarget(s, s, { depthBuffer: false, wrapS: wrap, wrapT: wrap, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: aniso }); });
+  let whole = false; const out = sizes.map((s, i) => { const wrap = i === 2 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; return new THREE.WebGLRenderTarget(s, s, { depthBuffer: false, wrapS: wrap, wrapT: wrap, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: aniso }); });
   try {
     for (const m of ms) { offscreen(renderer, () => { quad.material = m; renderer.setRenderTarget(out[0]); renderer.compile(scene, cam); }); yield; }
     for (const t of tex) { renderer.initTexture(t); yield; }
     yield compiled(renderer, ms);
     for (let i = 0; i < ms.length; i++) { offscreen(renderer, () => { quad.material = ms[i]; renderer.setRenderTarget(out[i]); renderer.render(scene, cam); }); yield gpuDone(renderer); }
-  } finally { ms.forEach((m) => m.dispose()); quad.geometry.dispose(); noi.dispose(); }
+    whole = true;
+  } finally { ms.forEach((m) => m.dispose()); quad.geometry.dispose(); noi.dispose(); if (!whole) out.forEach((t) => t.dispose()); }
   return out;
 }
 

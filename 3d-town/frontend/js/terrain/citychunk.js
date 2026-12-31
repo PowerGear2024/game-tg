@@ -52,7 +52,8 @@ function* groundGrid(F, ox, oz, fine, classOf, walls) {
     for (let k = 0; k < s; k++) if (used[key(i + k, j + s)]) ring.push(V(i + k, j + s));
     for (let k = 0; k < s; k++) if (used[key(i + s, j + s - k)]) ring.push(V(i + s, j + s - k));
     for (let k = 0; k < s; k++) if (used[key(i + s - k, j)]) ring.push(V(i + s - k, j));
-    if (ring.length === 4) { if ((i + j) / s & 1) idx.push(ring[0], ring[1], ring[2], ring[0], ring[2], ring[3]); else idx.push(ring[1], ring[2], ring[3], ring[1], ring[3], ring[0]); }
+    // a twisted cell gets a centre vertex: two triangles would leave the walked surface by a quarter of the twist
+    if (ring.length === 4 && !(s === 4 && Math.abs(H(i, j) + H(i + 4, j + 4) - H(i + 4, j) - H(i, j + 4)) > 0.03)) { if ((i + j) / s & 1) idx.push(ring[0], ring[1], ring[2], ring[0], ring[2], ring[3]); else idx.push(ring[1], ring[2], ring[3], ring[1], ring[3], ring[0]); }
     else { const c = pos.length / 3; pos.push(ox + i + s / 2, F.height(ox + i + s / 2, oz + j + s / 2), oz + j + s / 2); for (let k = 0; k < ring.length; k++) idx.push(c, ring[k], ring[(k + 1) % ring.length]); }
   }
   return { pos, parts };

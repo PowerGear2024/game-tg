@@ -64,8 +64,10 @@ def test_templates_usable():
     for t in 'ABC':
         b = next(b for b in W['buildings'] if b.get('type') == t)
         full = sections.expand(b, TPL, ARCH)
-        ids = [e['id'] for k in sections.LISTS for e in full[k]]
-        assert len(ids) == len(set(ids))
+        for k in sections.LISTS:                       # furniture and its interact share the id, as in the old houses
+            own = [e['id'] for e in full[k]]
+            assert len(own) == len(set(own)), (b['id'], k)
+        ids = {e['id'] for k in sections.LISTS for e in full[k]}
         for f in sections.flats_of(b):
             assert f'{f}/bed_main' in ids and f'{f}/door_flat' in ids
         rooms = {r['id'] for l in full['levels'] for r in l['rooms']}

@@ -1,4 +1,4 @@
-/** Everything made of rock: bank walls, boulders, cliffs with roots, distant islets. One triplanar material, merged geometry. */
+/** Everything made of rock: bank walls, boulders, cliffs with roots. One triplanar material, merged geometry. */
 import * as THREE from 'three';
 import { rng, weatherize, clamp } from '../lib/shared.js';
 import { walkLine, smoothLine, noise2, smooth } from './fields.js';
@@ -173,21 +173,4 @@ export function tube(bag, pts, rad, sides, col, tex = 0) {
     if (prev) for (let k = 0; k < sides; k++) { const n = (k + 1) % sides; bag.tri(prev[k], prev[n], row[n]); bag.tri(prev[k], row[n], row[k]); }
     prev = row;
   });
-}
-
-/** Floating islets on the horizon: turf cap, crag, a few clumped trees. */
-export function* islets(world, bag, quality) {
-  const R = rng('islets'); let rad = 0; for (const [x, z] of world.edge) rad = Math.max(rad, Math.hypot(x, z)); const c = new THREE.Color();
-  const n = quality === 'low' ? 4 : 6;
-  for (let i = 0; i < n; i++) {
-    yield; const a = i / n * 6.283 + R.range(-0.25, 0.25), d = rad + R.range(55, 130), r = R.range(7, 17), X = Math.cos(a) * d, Z = Math.sin(a) * d, Y = R.range(-14, 9), S = 17;
-    // lobed outline shared by all rings, blocky ledges only on the rock part (w > 0)
-    const ring = (k, f, y, w) => Array.from({ length: S }, (_, n) => {
-      const t = n / S * 6.2832, c = Math.cos(t), q = Math.sin(t), lobe = 1 + 0.6 * (noise2(c * 1.7 + i * 9, q * 1.7) - 0.5), ledge = w ? 0.42 * (Math.floor(noise2(c * 2.6 + i * 5 + k * 3, q * 2.6 + k * 7) * 4) / 4 - 0.4) : 0, d = r * f * (lobe + ledge);
-      return [X + c * d, Y + y + (noise2(t * 2 + k, i) - 0.5) * w * 2, Z + q * d];
-    });
-    const rings = [ring(0, 0.5, 0.9, 0), ring(0, 1, 0, 0), ring(0, 1.03, -0.7, 0), ring(1, 1.0, -r * 0.16, 0.5), ring(2, 0.93, -r * 0.30, 0.6), ring(3, 0.80, -r * 0.36, 0.6), ring(4, 0.74, -r * 0.62, 1), ring(5, 0.50, -r * 0.72, 1), ring(6, 0.42, -r * 1.05, 1.2), ring(7, 0.20, -r * 1.22, 1.2), ring(8, 0.04, -r * 1.7, 0)];
-    for (let k = -1; k + 1 < rings.length; k++) for (let s = 0; s < S; s++) { const m = (s + 1) % S; if (k < 0) { c.setRGB(0.20, 0.26, 0.07); const t = [X, Y + 1.1, Z]; bag.quad(rings[0][m], rings[0][s], t, t, c, [[0, 0], [0, 0], [0, 0], [0, 0]]); continue; } const g = k < 2, tx = g ? 0 : 1, uv = [[tx, 0], [tx, 0], [tx, 0], [tx, 0]], j = R.range(0.9, 1.1); if (g) c.setRGB(0.19 * j, 0.25 * j, 0.07); else c.setRGB(1.0 * j, 0.94 * j, 0.9 * j); bag.quad(rings[k][s], rings[k][m], rings[k + 1][m], rings[k + 1][s], c, uv); }
-    for (let t = 0, q = quality === 'low' ? 2 : 4; t < q; t++) { const an = R() * 6.28, w = r * 0.75 * Math.sqrt(R()), x = X + Math.cos(an) * w, z = Z + Math.sin(an) * w, h = R.range(1.6, 2.8); c.setRGB(0.24, 0.16, 0.1); tube(bag, [[x, Y, z], [x, Y + h + 1, z]], () => 0.22, 5, c, 0); const k = R.range(0.8, 1.15), col = [0.17 * k, 0.27 * k, 0.07 * k]; for (let b = 0; b < 3; b++) { const s = R.range(0.9, 1.6), n0 = bag.count; stone(bag, R, x + R.range(-0.9, 0.9), Y + h + 1 + b * 0.55, z + R.range(-0.9, 0.9), s, s * 0.8, s, { round: 1, seg: 2, jit: 0.12, col }); for (let v = n0; v < bag.count; v++) bag.u[v * 2] = 0; } }
-  }
 }

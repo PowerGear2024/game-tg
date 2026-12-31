@@ -13,9 +13,9 @@ import { CityData, TILE_M } from './citydata.js';
 import { Far, riverStrips } from './cityfar.js';
 import { buildChunk, chunkGrid } from './citychunk.js';
 
-/** near: detailed ground up to this distance (m) from the camera; detail: raised walks, kerbs, paint, rails, stones; layers: chunks held at once. */
-const RANGE_Q = { high: { near: 224, detail: 135, layers: 64 }, medium: { near: 176, detail: 100, layers: 46 }, low: { near: 112, detail: 60, layers: 26 } };
-const BUDGET = 3.5, _c = new THREE.Vector3();
+/** near: detailed ground up to this distance (m) from the camera; detail: raised walks, kerbs, paint, rails; small: stones, wooden bridges, lilies; layers: chunks held at once. */
+const RANGE_Q = { high: { near: 224, detail: 135, small: 85, layers: 64 }, medium: { near: 176, detail: 100, small: 70, layers: 46 }, low: { near: 112, detail: 60, small: 36, layers: 26 } };
+const BUDGET = 3, _c = new THREE.Vector3();
 export const parseKey = (k) => { const m = /^(-?\d+):(-?\d+)$/.exec(k); return m && [+m[1], +m[2]]; };
 
 export class City {
@@ -55,7 +55,7 @@ export class City {
       const F = new Fields(W, quality, { x0, z0, w, h, step }); yield* F.steps(); const u = { ...uni, uRect: { value: new THREE.Vector4(x0 - step / 2, z0 - step / 2, 1 / F.sx, 1 / F.sz) } };
       yield* this.water.steps({ ...ctx, world: W }, F, this.surfaces, u); this.hole = new THREE.Vector4(x0 + F.sx / 2, z0 + F.sz / 2, F.sx / 2 - 0.5, F.sz / 2 - 0.5); this.group.add(this.water.group);
     } else this.hole = new THREE.Vector4(0, 0, -1, -1);
-    const g = yield* riverStrips(city, level), m = this.riverMat = waterMaterial({ ...uni, uRect: { value: null }, uHole: { value: this.hole } }, this.surfaces, this.water.waves, null, true);
+    const g = yield* riverStrips(city, level, quality === 'low' ? 2 : 1), m = this.riverMat = waterMaterial({ ...uni, uRect: { value: null }, uHole: { value: this.hole } }, this.surfaces, this.water.waves, null, true);
     const mesh = this.rivers = new THREE.Mesh(g, m); mesh.name = 'rivers'; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; this.group.add(mesh);
   }
 
@@ -106,13 +106,13 @@ export class City {
     if (this.job?.key === key) this._abort(); const c = this.live.get(key); if (!c) return;
     for (const o of c.list) { o.removeFromParent(); o.geometry.dispose(); } c.lights.forEach((l) => l.remove?.()); this.maps.free.push(c.layer); this.live.delete(key); this.far.hide(c.ix, c.iz, false);
   }
-  _lod(c) { const near = this._dist(c.ix, c.iz) < this.q.detail; if (c.detail) c.detail.visible = near; for (const o of c.small) o.visible = near; }
+  _lod(c) { const d = this._dist(c.ix, c.iz); if (c.detail) c.detail.visible = d < this.q.detail; for (const o of c.small) o.visible = d < this.q.small || (o.name === 'bridges' && d < this.q.detail); }
   ready(key) { const p = this.parts.get(key); return Boolean(p && this.up && (!p.at || this.live.has(key) || this._dist(...p.at) >= this.q.near)); }
 
   update(dt = 0) {
     if (!this.up) return; const c = this.ctx; c.camera ? _c.setFromMatrixPosition(c.camera.matrixWorld) : _c.set(0, 0, 0); if (c.focus) _c.lerp(c.focus, 0.35);
     this.glowMat.emissiveIntensity = 0.12 + 3.2 * G.lamps.value; this.water.update(this.uni.uSeason.value); this._swap();
-    if ((this.lodT -= dt) <= 0) { this.lodT = 0.25; for (const [key, o] of this.live) { if (this._dist(o.ix, o.iz) > this.q.near + 48) this.drop(key); else this._lod(o); } this._rush(); }
+    if ((this.lodT -= dt) <= 0) { this.lodT = 0.25; for (const [key, o] of this.live) { if (this._dist(o.ix, o.iz) > this.q.near + 48) this.drop(key); else this._lod(o); } if (this.water.plants) { const h = this.hole; this.water.plants.visible = Math.hypot(Math.max(Math.abs(_c.x - h.x) - h.z, 0), Math.max(Math.abs(_c.z - h.y) - h.w, 0)) < this.q.small; } this._rush(); }
     this._pump(dt);
   }
   /** Up to a fifth of the frame time, cut into short slices with room for the browser in between. */
@@ -131,6 +131,6 @@ export class City {
   shoreDistance(x, z) { const c = this.live.get(`${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`); return c ? c.F.at(c.F.shore, x, z) : this.waterAt(x, z) === null ? 7 : -2; }
   dispose() {
     this.gone = true; this.up = false; this._undo?.(); this._abort(); for (const k of [...this.live.keys()]) this.drop(k);
-    this.water?.map && this.water.dispose(); this.rivers?.geometry.dispose(); this.riverMat?.dispose(); this.far?.dispose(); this.maps?.dispose(); this.probe?.dispose(); this.sets.forEach((s) => s?.forEach((m) => m.dispose())); this.rockMat?.dispose(); this.woodMat?.dispose(); this.glowMat?.dispose(); this.surfaces?.dispose(); this.group.removeFromParent();
+    this.water?.dispose(); this.rivers?.geometry.dispose(); this.riverMat?.dispose(); this.far?.dispose(); this.maps?.dispose(); this.probe?.dispose(); this.sets.forEach((s) => s?.forEach((m) => m.dispose())); this.rockMat?.dispose(); this.woodMat?.dispose(); this.glowMat?.dispose(); this.surfaces?.dispose(); this.group.removeFromParent();
   }
 }

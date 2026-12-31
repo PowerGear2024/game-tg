@@ -13,34 +13,34 @@ All facts are from encyclopedia articles (links below), the plan is an own drawi
 | id | name | type | flats | free plots | houses |
 |---|---|---|---|---|---|
 | old | Старый квартал | old | 0 | 6 | 42 |
-| centre | Сумская и Нагорный район | center | 597 | 0 | 0 |
-| const | Площадь Конституции и крепость | center | 183 | 0 | 0 |
-| freedom | Площадь Свободы | stalin | 940 | 0 | 0 |
-| nauky_s | Шатиловка | stalin | 574 | 0 | 0 |
-| shat | Шатиловка | khru | 100 | 0 | 0 |
-| kloch | Клочковская | khru | 247 | 0 | 0 |
-| podil | Подол и Журавлёвка | center2 | 473 | 0 | 0 |
-| zalop | Залопань | center2 | 733 | 0 | 0 |
-| stationd | Вокзал | stalin | 34 | 0 | 0 |
-| levadad | Левада и цирк | khru | 464 | 0 | 0 |
-| pavlpole | Павлово Поле | khru | 258 | 0 | 0 |
-| oleks | Алексеевка | panel | 851 | 0 | 0 |
-| saltivka | Салтовка | panel | 1189 | 0 | 0 |
-| saltivka2 | Салтовка | panel | 142 | 0 | 0 |
-| newhomesd | Новые Дома | khru | 585 | 0 | 0 |
+| centre | Сумская и Нагорный район | center | 587 | 0 | 0 |
+| const | Площадь Конституции и крепость | center | 186 | 0 | 0 |
+| freedom | Площадь Свободы | stalin | 911 | 0 | 0 |
+| nauky_s | Шатиловка | stalin | 588 | 0 | 0 |
+| shat | Шатиловка | khru | 99 | 0 | 0 |
+| kloch | Клочковская | khru | 260 | 0 | 0 |
+| podil | Подол и Журавлёвка | center2 | 513 | 0 | 0 |
+| zalop | Залопань | center2 | 766 | 0 | 0 |
+| stationd | Вокзал | stalin | 39 | 0 | 0 |
+| levadad | Левада и цирк | khru | 457 | 0 | 0 |
+| pavlpole | Павлово Поле | khru | 300 | 0 | 0 |
+| oleks | Алексеевка | panel | 825 | 0 | 0 |
+| saltivka | Салтовка | panel | 1286 | 0 | 0 |
+| saltivka2 | Салтовка | panel | 144 | 0 | 0 |
+| newhomesd | Новые Дома | khru | 616 | 0 | 0 |
 | industry | Индустриальный район | industry | 0 | 0 | 0 |
-| konny | Конный рынок | khru | 189 | 0 | 0 |
-| bazhanov | Подол | center2 | 55 | 0 | 0 |
-| ivanivka | Ивановка | private | 0 | 55 | 9 |
-| shyshkivka | Шишковка | private | 0 | 41 | 7 |
-| zhuravl | Журавлёвка | private | 0 | 16 | 2 |
-| danylivka | Большая Даниловка | private | 0 | 26 | 4 |
-| nemyshlia | Немышля | private | 0 | 19 | 3 |
-| nemyshlia2 | Немышля | private | 0 | 13 | 2 |
+| konny | Конный рынок | khru | 199 | 0 | 0 |
+| bazhanov | Подол | center2 | 54 | 0 | 0 |
+| ivanivka | Ивановка | private | 0 | 63 | 10 |
+| shyshkivka | Шишковка | private | 0 | 43 | 7 |
+| zhuravl | Журавлёвка | private | 0 | 15 | 3 |
+| danylivka | Большая Даниловка | private | 0 | 28 | 5 |
+| nemyshlia | Немышля | private | 0 | 18 | 3 |
+| nemyshlia2 | Немышля | private | 0 | 12 | 2 |
 | panasivka | Панасовка | private | 0 | 9 | 2 |
-| honcharivka | Гончаровка | private | 0 | 20 | 4 |
-| khgora | Холодная Гора | private | 0 | 36 | 6 |
-| **all** | | | **7614** | **241** | **81** |
+| honcharivka | Гончаровка | private | 0 | 31 | 5 |
+| khgora | Холодная Гора | private | 0 | 35 | 6 |
+| **all** | | | **7830** | **260** | **85** |
 
 Districts of `property.districts` (docs/ECONOMY.md): blocks are `center` or `estate`, plots `private`. Starter flats (`starter` 0.5) are only one-room flats in `estate`.
 
@@ -69,13 +69,13 @@ Districts of `property.districts` (docs/ECONOMY.md): blocks are `center` or `est
 TERRAIN relief, parapets, railways, steps, plazas with `pattern`. PROPS new kinds `metro_entrance, garage_row, garage_pair, sale_sign, city_sign, goal`; `bus_stop` with params.kind `tram_stop|trolley_stop`; `road_sign` params.kind `crossing|stop`. BUILD compact buildings, families center, center2, stalin, khru, panel; LANDMARK `landmarks`. NATURE 20 000 trees by chunk. NAV relief, `y`, lazy interiors, transit legs. SCALE streaming by chunk, impostors from `blocks` + `landmarks`.
 
 ## 4. Transport
-- `t6` Трамвай 6 Вокзал — Салтовка: Вокзал - Улица Коцарская - Дмитриевская улица - Благовещенский собор - Университетская улица - Дом со шпилем - Улица Шевченко - Улица Фесенковская - Плехановская улица - Салтовское шоссе - Юбилейный проезд - Улица Академика Павлова - Улица Академика Павлова — Улица Академика Павлова - Улица Валентиновская - Улица Веснина
+- `t6` Трамвай 6 Вокзал — Салтовка: Вокзал - Улица Коцарская - Дмитриевская улица - Благовещенский собор - Университетская улица - Дом со шпилем - Улица Кооперативная - Улица Фесенковская - Плехановская улица - Салтовское шоссе - Юбилейный проезд - Улица Академика Павлова - Улица Академика Павлова — Улица Академика Павлова - Улица Валентиновская - Улица Веснина
 - `t20` Трамвай 20 Вокзал — Клочковская — проспект Победы: Вокзал - Улица Коцарская - Дмитриевская улица - Благовещенский собор - Резиденция губернатора - Бурсацкий спуск - Клочковская улица - Клочковская улица — Клочковская улица - Лесная улица - Пойменная улица - Клочковская улица — Клочковская улица - Улица 23 Августа - Улица Ахсарова - Улица Ахсарова — Проспект Победы
 - `t12` Трамвай 12 Вокзал — Центральный парк — Лесопарк: Вокзал - Улица Коцарская - Дмитриевская улица - Благовещенский собор - Резиденция губернатора - Бурсацкий спуск - Клочковская улица - Клочковская улица — Клочковская улица - Лесная улица - Пойменная улица - Спуск Пассионарии - Проспект Науки - Динамовская улица - Канатка - Канатка — Проспект Независимости
 - `tb2` Троллейбус 2 Проспект Победы — Госпром — площадь Конституции: Улица Ахсарова — Проспект Победы - Улица Ахсарова - Улица 23 Августа - Тобольская улица - Улица 23 Августа — Проспект Науки - Улица Отакара Яроша - Северный корпус - Канцелярия губернатора - Зеркальная струя - Госбанк - Театр Шевченко
 - `metro` Метро : Вокзальная - Площадь Конституции - Университет - Ботанический сад - Академика Барабашова - Салтовская - Центральный рынок - Спортивная
 - `cable` Канатная дорога Парк — Саржин Яр — Павлово Поле: Канатка «Парк» - Канатка «Павлово Поле»
-23 new bridges, seven old ones. The real network is much larger; lines were chosen by the real direction of trams 6, 20, 12 and three metro lines with their real transfers (merged where the stations lie together).
+24 new bridges, seven old ones. The real network is much larger; lines were chosen by the real direction of trams 6, 20, 12 and three metro lines with their real transfers (merged where the stations lie together).
 
 ## 5. Governor
 `lm_oda` = office «Канцелярия губернатора» on Freedom Square; `lm_university_old` = residence, the former governor's palace on University hill.
@@ -208,7 +208,7 @@ V = facts from the linked article, V/M = partly general knowledge, M = general k
 - **Городской совет** `lm_horsovet` (V/M): x 481.0, z 366.0, y 4.93, rotY 3.142 (front to N), footprint 22 x 13 m, height 24 m. City council on Constitution Square: old city duma, rebuilt after 1945 in Stalinist style; 5-6 storeys, corner tower part with a small dome and clock, light facade, columns.
 - **Дворец труда** `lm_pratsi` (V/M): x 484.19, z 405.06, y 4.93, rotY 0.147 (front to S), footprint 34 x 24 m, height 23 m. Palace of Labour (former insurance company «Russia»), 1914-16: huge neoclassical apartment block with three inner courts and tall arched passages from the square through to the river side; 6-7 storeys, grey-beige, giant half-columns.
 - **Дом со шпилем** `lm_shpil` (V/M): x 527.59, z 439.42, y 0.0, rotY -3.025 (front to N), footprint 20 x 14 m, height 38 m. «House with a spire», 1950s Stalinist high-rise at the corner of the square: 8-11 storeys stepping up to a square turret with a thin metal spire; light ceramic cladding.
-- **Театр кукол** `lm_puppet` (V/M): x 494.23, z 322.37, y 5.95, rotY -1.321 (front to W), footprint 20 x 13 m, height 19 m. Puppet theatre (former Volga-Kama bank), 1907, architects Beketov and others: heavy early-modern bank palace, 4 storeys, dark grey stone, large arched windows, sculptural attic.
+- **Театр кукол** `lm_puppet` (V/M): x 494.23, z 322.37, y 5.94, rotY -1.321 (front to W), footprint 20 x 13 m, height 19 m. Puppet theatre (former Volga-Kama bank), 1907, architects Beketov and others: heavy early-modern bank palace, 4 storeys, dark grey stone, large arched windows, sculptural attic.
 - **Хоральная синагога** `lm_synagogue` (V): x 524.65, z 290.85, y 5.97, rotY -2.254 (front to NW), footprint 16 x 22 m, height 21 m. Choral synagogue, 1913, Pushkinska / Skovoroda 12: the largest in Ukraine, brick, one great flattened dome about 30 m high on a high drum, tall arched portal with a horseshoe arch, Moorish-Romanesque details, reddish walls, silver-grey dome.
 - **Государственный банк** `lm_derzhbank` (V): x 500.13, z 190.38, y 6.0, rotY -1.865 (front to W), footprint 17 x 14 m, height 15 m. State Bank, 1900, Sumska 12 (Theatre Square side), architect Beketov: two-to-three-storey neo-Renaissance palace, rusticated grey-beige stone, rows of arched windows, balustrade.
 - **Театр Шевченко** `lm_shev_theatre` (V): x 461.55, z 204.45, y 6.0, rotY 1.276 (front to E), footprint 24 x 18 m, height 14 m. Shevchenko drama theatre, Sumska 9, west side, 1841 / 1893: neo-Renaissance facade, 3 storeys, light yellow and white, three arched central doors, balcony with columns, small dome.

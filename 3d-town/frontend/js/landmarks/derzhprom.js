@@ -1,6 +1,6 @@
 /** Derzhprom: three blocks of radial concrete slabs on an arc, 7 to 13 storeys, tied by bridges over two streets. Local origin 76 m from the centre of the round square, front +z. */
 import { balcony } from './parts.js';
-const R0 = 76, W = '#bdb8ac', W2 = '#aba69b', T = '#cfcabe', ROOF = '#5a5d61', GR = '#6f625e', FH = 2.66, PL = 0.7, rad = Math.PI / 180;
+const R0 = 76, W = '#c0b7a4', W2 = '#ada391', T = '#d2cab8', ROOF = '#5a5d61', GR = '#6f625e', FH = 2.66, PL = 0.7, rad = Math.PI / 180;
 const top = (f) => PL + f * FH + 0.75;
 // radial slabs: angle, then parts [r from, r to, storeys, width, sideways shift (+ = away from the axis)]
 const FINS = [
@@ -55,7 +55,7 @@ export function* build(P) {
   for (const s of [-1, 1]) for (const F of FINS) {
     k.push(...polar3(s * F.a), -s * F.a * rad); c.push(...polar3(s * F.a), -s * F.a * rad); f.push(...polar3(s * F.a), -s * F.a * rad);
     F.p.forEach(([r0, r1, fl, w, dt], i) => {
-      const x = s * dt, z = R0 - (r0 + r1) / 2, d = r1 - r0; slab(P, x, z, w, d, fl, { col: ['#bdb8ac', '#c2bdb1', '#b6b1a5'][(i + (F.a | 0)) % 3], nf: w > 8 ? 3 : w < 4.5 ? 1 : 2, line: d > 5, st: F.k === 'm' ? { l: 'dzLong', r: 'dzLong' } : F.k === 'o' ? { f: 'dzLong' } : i > 2 ? { b: 'dzPair', l: 'dzPair', r: 'dzPair' } : i === 0 && F.k === 'i' ? { f: 'dzPair' } : null });
+      const x = s * dt, z = R0 - (r0 + r1) / 2, d = r1 - r0; slab(P, x, z, w, d, fl, { col: ['#c0b7a4', '#c6bda9', '#b8ae9b'][(i + (F.a | 0)) % 3], nf: w > 8 ? 3 : w < 4.5 ? 1 : 2, line: d > 5, st: F.k === 'm' ? { l: 'dzLong', r: 'dzLong' } : F.k === 'o' ? { f: 'dzLong' } : i > 2 ? { b: 'dzPair', l: 'dzPair', r: 'dzPair' } : i === 0 && F.k === 'i' ? { f: 'dzPair' } : null });
       if (fl > 8) roofKit(c, x, z, top(fl) - 0.4, w, d, i + F.a | 0);
       if (F.k === 'c' && i === 1) { // the two 13-storey towers: set-back top storey, mast on the northern one
         k.box(x, z - 0.6, w - 2.6, d - 3.4, top(13) - 0.4, top(13) + 2.5, W, { s: 'dz', nf: 2, bay: 2.4, fh: 2.8, top: ROOF }); c.box(x, z - 0.6, w - 2.3, d - 3.1, top(13) + 2.3, top(13) + 2.5, T, { bot: true }); railing(f, x, z, w, d, top(13));
@@ -64,7 +64,7 @@ export function* build(P) {
       if (F.k === 'i' && i === 1) { k.box(x, z - 1.5, w - 2.2, d - 5, top(11) - 0.4, top(11) + 2, W, { s: 'dz', nf: 2, fh: 2.4, top: ROOF }); railing(f, x, z, w, d, top(11)); }
       // balconies of the setbacks and stair towers standing out of the long walls
       if (F.k !== 'o' && i === 2 && F.k !== 'm') for (let q = 2; q < fl; q += 2) balcony(P, x, z + d / 2, w * 0.72, 0.8, PL + q * FH + 0.08, T, { solid: q % 4 ? T : null, rail: '#55585c' });
-      if ((F.k === 'm' || F.k === 'o') && i === 0) { const X = x + s * (F.k === 'o' ? 1 : -1) * (w / 2 + 0.35), Z = z - d * 0.12, h = top(fl) + 2.1; k.box(X, Z, 1, 3, 0.02, h, '#c2bdb1', { s: { f: 'plain', b: 'plain', l: 'plain', r: 'plain' }, top: ROOF, glow: [0.9, 0] }); const u = X + s * (F.k === 'o' ? 1 : -1) * 0.53; k.wall(...((F.k === 'o' ? s : -s) > 0 ? [u, Z + 1.1, u, Z - 1.1] : [u, Z - 1.1, u, Z + 1.1]), PL + FH, h - 0.6, '#c2bdb1', { s: 'dzStair', n: 1, m: fl }); c.box(X, Z, 1.24, 3.24, h - 0.1, h + 0.1, T, { bot: true }); }
+      if ((F.k === 'm' || F.k === 'o') && i === 0) { const X = x + s * (F.k === 'o' ? 1 : -1) * (w / 2 + 0.35), Z = z - d * 0.12, h = top(fl) + 2.1; k.box(X, Z, 1, 3, 0.02, h, '#c6bda9', { s: { f: 'plain', b: 'plain', l: 'plain', r: 'plain' }, top: ROOF, glow: [0.9, 0] }); const u = X + s * (F.k === 'o' ? 1 : -1) * 0.53; k.wall(...((F.k === 'o' ? s : -s) > 0 ? [u, Z + 1.1, u, Z - 1.1] : [u, Z - 1.1, u, Z + 1.1]), PL + FH, h - 0.6, '#c6bda9', { s: 'dzStair', n: 1, m: fl }); c.box(X, Z, 1.24, 3.24, h - 0.1, h + 0.1, T, { bot: true }); }
       // tall stair glazing on the flank of the towers
       if (i === 1 && (F.k === 'c' || F.k === 'i')) k.wall(...(s > 0 ? [x - w / 2 - 0.05, z + d / 2 - 2.6, x - w / 2 - 0.05, z + d / 2 - 0.6] : [x + w / 2 + 0.05, z + d / 2 - 0.6, x + w / 2 + 0.05, z + d / 2 - 2.6]), PL, top(fl) - 1.2, W, { s: 'dzStair', n: 1, m: fl });
     });

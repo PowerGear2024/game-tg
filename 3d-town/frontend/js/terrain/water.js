@@ -188,6 +188,6 @@ export class Water {
   }
   /** Lilies sink and reeds turn to straw in winter and under lying snow. */
   update(season) { this.dead.value = season.w; }
-  dispose() { this.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); this.map.dispose(); this.waves.dispose(); }
+  dispose() { this.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); this.map?.dispose(); this.waves?.dispose(); }
 }
 export { SHORE_RANGE };

@@ -78,7 +78,7 @@ export class Far {
 }
 
 /** Rivers (outline = one bank forth, the other back) and ponds as strips; aEdge = distance to the bank, walled bank or not. */
-export function* riverStrips(city, level) {
+export function* riverStrips(city, level, every = 1) {
   const pos = [], fl = [], ed = [], idx = [], bodies = city.bodies.filter((b) => b.natural), walls = []; for (const t of city.tiles.values()) for (const g of t.granite) walls.push(g.pts);
   const dist = (p, x, z) => { let d = 1e9; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length], dx = b[0] - a[0], dz = b[1] - a[1], u = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1e-9), 0, 1); d = Math.min(d, (x - a[0] - dx * u) ** 2 + (z - a[1] - dz * u) ** 2); } return Math.sqrt(d); };
   const box = new Map(bodies.map((b) => { let q = [1e9, 1e9, -1e9, -1e9]; for (const [x, z] of b.poly) q = [Math.min(q[0], x), Math.min(q[1], z), Math.max(q[2], x), Math.max(q[3], z)]; return [b, q]; }));
@@ -88,7 +88,7 @@ export function* riverStrips(city, level) {
     const put = (x, z, t, fx, fz, w) => { for (const o of others) { const q = box.get(o); if (x > q[0] && x < q[2] && z > q[1] && z < q[3] && inPoly(o.poly, x, z)) t = Math.max(t, dist(o.poly, x, z)); } pos.push(x, y, z); ed.push(t, w); fl.push(fx, fz, 0); return pos.length / 3 - 1; };
     const p = b.poly, n = p.length; let prev = null;
     if (b.kind === 'river') { const h = n >> 1, sp = b.id.includes('yar') ? 0.6 : 0.8; for (let i = 0; i < h; i++) {
-      if (i % 12 === 0) yield; const a = p[i], c = p[n - 1 - i], w = Math.hypot(a[0] - c[0], a[1] - c[1]), i0 = Math.max(0, i - 1), i1 = Math.min(h - 1, i + 1), dx = (p[i1][0] + p[n - 1 - i1][0] - p[i0][0] - p[n - 1 - i0][0]), dz = (p[i1][1] + p[n - 1 - i1][1] - p[i0][1] - p[n - 1 - i0][1]), l = Math.hypot(dx, dz) || 1, fx = dx / l * sp, fz = dz / l * sp, wa = isW(a), wc = isW(c), row = [0, 0.5, 1].map((t) => put(a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, Math.min(t, 1 - t) * w, fx * (t === 0.5 ? 1 : 0.4), fz * (t === 0.5 ? 1 : 0.4), t < 0.5 ? wa : t > 0.5 ? wc : (wa + wc) / 2));
+      if (i % 12 === 0) yield; if (i % every && i < h - 1) continue; const a = p[i], c = p[n - 1 - i], w = Math.hypot(a[0] - c[0], a[1] - c[1]), i0 = Math.max(0, i - 1), i1 = Math.min(h - 1, i + 1), dx = (p[i1][0] + p[n - 1 - i1][0] - p[i0][0] - p[n - 1 - i0][0]), dz = (p[i1][1] + p[n - 1 - i1][1] - p[i0][1] - p[n - 1 - i0][1]), l = Math.hypot(dx, dz) || 1, fx = dx / l * sp, fz = dz / l * sp, wa = isW(a), wc = isW(c), row = [0, 0.5, 1].map((t) => put(a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, Math.min(t, 1 - t) * w, fx * (t === 0.5 ? 1 : 0.4), fz * (t === 0.5 ? 1 : 0.4), t < 0.5 ? wa : t > 0.5 ? wc : (wa + wc) / 2));
       if (prev) for (let k = 0; k < 2; k++) idx.push(prev[k], row[k], row[k + 1], prev[k], row[k + 1], prev[k + 1]); prev = row; } }
     else { let cx = 0, cz = 0; for (const [x, z] of p) { cx += x / n; cz += z / n; } const c = put(cx, cz, dist(p, cx, cz), 0, 0, 0), rim = p.map(([x, z]) => put(x, z, 0, 0, 0, 0)), mid = p.map(([x, z]) => put((x + cx) / 2, (z + cz) / 2, dist(p, (x + cx) / 2, (z + cz) / 2), 0, 0, 0)); for (let i = 0; i < n; i++) { const o = (i + 1) % n; idx.push(c, mid[i], mid[o], mid[i], rim[i], rim[o], mid[i], rim[o], mid[o]); } yield; }
   }

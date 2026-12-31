@@ -3,7 +3,7 @@
  * so distance and quality only move the end of the draw range.
  *   const l = new Landmarks(ctx)            ctx {scene, camera, world?, env?, focus?, quality}
  *   await l.load()                          everything in ctx.world.landmarks
- *   l.addChunk(key, list) → Promise         list = `landmarks` records of a world chunk;  l.removeChunk(key)
+ *   l.addChunk(key, part) → Promise         part = world chunk {landmarks} or the list itself;  l.removeChunk(key)
  *   l.setClock(clock) · l.setHoliday(bool|null) · l.setQuality(q) · l.update(dt, camPos) · l.dispose()
  *   l.colliders(id) → Collider[]            world coordinates, shared/world.json format
  *   l.doors(id) → [{id, x, y, z, rotY, w, h, kind}]   threshold in the world, rotY looks out of the building
@@ -31,8 +31,8 @@ export class Landmarks {
     this.material = makeMaterial(); this.stat = {}; this._v = new THREE.Vector3(); ctx.scene?.add(this.group);
   }
   load() { return this.addChunk('world', this.ctx.world?.landmarks || []); }
-  async addChunk(key, list) {
-    if (this.chunks.has(key)) return; const all = [...(list || [])]; for (const r of list || []) if (r.id === 'lm_derzhprom' && !all.some((q) => q.id === 'lm_svobody')) all.push({ id: 'lm_svobody', kind: 'landmark', name: 'Площадь Свободы', x: 428, z: -138, y: r.y, rotY: 1.248, w: 100, d: 100, h: 7 }); const mine = all.filter((r) => known(r.id) && !this.items.has(r.id)); this.chunks.set(key, mine.map((r) => r.id));
+  async addChunk(key, part) {
+    if (this.chunks.has(key)) return; const list = Array.isArray(part) ? part : part?.landmarks; const all = [...(list || [])]; for (const r of list || []) if (r.id === 'lm_derzhprom' && !all.some((q) => q.id === 'lm_svobody')) all.push({ id: 'lm_svobody', kind: 'landmark', name: 'Площадь Свободы', x: 428, z: -138, y: r.y, rotY: 1.248, w: 100, d: 100, h: 7 }); const mine = all.filter((r) => known(r.id) && !this.items.has(r.id)); this.chunks.set(key, mine.map((r) => r.id));
     for (const rec of mine) { this.items.set(rec.id, { rec, mesh: null }); } for (const rec of mine) await this._build(rec, () => this.items.get(rec.id)?.rec === rec);
   }
   removeChunk(key) { for (const id of this.chunks.get(key) || []) this._remove(id); this.chunks.delete(key); }

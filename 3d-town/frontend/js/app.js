@@ -364,10 +364,11 @@ export class TownApp {
     this._resize = false;
     const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
     const dpr = this.perf.pixels();
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h);
+    // Each setSize/setPixelRatio makes the browser allocate the canvas anew, so both are set in one go; env sizes its targets from the renderer.
+    const r = this.renderer, c = r.domElement;
+    if (c.width !== Math.floor(w * dpr) || c.height !== Math.floor(h * dpr) || r.getPixelRatio() !== dpr) r.setDrawingBufferSize(w, h, dpr);
+    c.style.width = `${w}px`; c.style.height = `${h}px`;
     this.rig.resize(w / h);
-    this._safe('env', (m) => (m.resize ? m.resize(w, h, dpr) : m.setSize?.(w, h, dpr)));
   }
   /** Another level means other shaders and another target: the last picture stays on screen until they are built. */
   applyQuality(q) {
@@ -666,7 +667,7 @@ export class TownApp {
     on('estate_sign', (m) => { if (m.sign) this.signs[m.id] = m.sign; else delete this.signs[m.id]; this._safe('props', (p) => p.setSale?.(m.id, m.sign, m.building)); ui.estateSign(m); });
     on('arrival', (m) => this._arrive(m));
     // Everything the town hall, shops, banks and jobs send goes to the screen method of the same name (city_log → ui.cityLog).
-    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
+    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
     for (const t of ['chest', 'cook']) on(t, (m) => { ui[t](m); this.audio.play('open'); });
     on('dialog_end', () => ui.closeDialog());
     on('respawned', (m) => { this.dead = false; this._correct(m.pos, m.rot); this.rig.snap(this.me.x, this.me.y, this.me.z, { intro: true }); ui.respawned(m); });
@@ -770,20 +771,14 @@ export class TownApp {
     if (!this.inter.setDynamic(id, st, [plain(this.selfId), this.self.telegramId])) return;
     this._safe('props', (m) => m.setState?.(id, st));
     const o = this.inter.byId.get(id); let b = this.things.get(id);
-    if (!o) { if (b) { this.scene.remove(b.group); this.things.delete(id); } return; }
+    if (!o) { if (b) { this.scene.remove(b.group); this.things.delete(id); this._safe('props', (m) => m.removeTrace?.(id)); } return; }
     if (!b) { b = new Beacon('#ffe08a'); b.group.scale.set(0.45, 0.5, 0.45); this.scene.add(b.group); this.things.set(id, b); }
     b.st = st; b.set(o); this._pickup(id, b);
   }
   /** The thing to pick up, drawn as itself inside the glow. */
   _pickup(id, b) {
-    const st = b.st; if (!st) return;
-    if (st.dyn !== 'pickup') { if (b.model) { b.group.remove(b.model); b.model = null; } return; }
-    if (b.model || !this.mod.props) return;
-    if (!this._buildPickup) {
-      if (this._buildPickup === undefined) { this._buildPickup = null; import('./props/index.js').then((m) => { this._buildPickup = m.buildPickup; for (const [i, q] of this.things) this._pickup(i, q); }).catch(() => {}); }
-      return;
-    }
-    try { b.model = this._buildPickup(st.model || st.item || 'parcel'); b.model.scale.set(1 / 0.45, 1 / 0.5, 1 / 0.45); b.model.rotation.y = st.rotY || 0; b.group.add(b.model); } catch (e) { this._complain('pickup', e); }
+    const s = b.st; if (!s) return;
+    this._safe('props', (m) => m.trace?.(s.trace || (s.dyn === 'pickup' && (s.model || s.item || s.icon || 'parcel')), s.x, s.y, s.z, s.rotY || 0, id));
   }
 
   _doorMsg(id, m, instant) {

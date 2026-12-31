@@ -9,6 +9,7 @@ const C = (h) => new THREE.Color(h);
 const DECK = ['#a8744a', '#9a6840', '#b28052', '#8f6240', '#a97b50'].map(C), BEAM = C('#7a4d2e'), POST = C('#87573a'), RAIL = C('#a06c43'), IRON = C('#2b2826'), ROPE = C('#b79a6b'), STONEC = new THREE.Color(0.66, 0.64, 0.64), PAR = [[0.86, 0.82, 0.80], [0.76, 0.74, 0.76], [0.92, 0.85, 0.79]];
 export const deckY = (b, z) => 0.05 + b.rise * (1 - (2 * z / b.length) ** 2);
 
+let plain = false;           // low quality in the big city: square beams everywhere
 const DECKUV = 620;         // uv.x above 300 marks deck planks (a whole number of grain tiles)
 /** Chamfered beam between two points; w = across, h = along `up`. Grain runs along the beam. */
 const _d = new THREE.Vector3(), _s = new THREE.Vector3(), _u = new THREE.Vector3();
@@ -16,7 +17,7 @@ export function beam(bag, a, b, w, h, col, { up = [0, 1, 0], bev = 0.18, k = 1, 
   _d.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); const len = _d.length(); _d.divideScalar(len || 1);
   _s.set(up[0], up[1], up[2]).cross(_d).normalize(); _u.crossVectors(_d, _s);
   const W = w / 2, H = h / 2, c = Math.min(W, H) * bev * 2;
-  const sec = sq ? [[W, -H], [W, H], [-W, H], [-W, -H]] : lite ? [[W, -H], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H]] : [[W, -H + c], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H + c], [-W + c, -H], [W - c, -H]], n = sec.length;
+  const sec = sq || plain ? [[W, -H], [W, H], [-W, H], [-W, -H]] : lite ? [[W, -H], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H]] : [[W, -H + c], [W, H - c], [W - c, H], [-W + c, H], [-W, H - c], [-W, -H + c], [-W + c, -H], [W - c, -H]], n = sec.length;
   const P = (q, e) => [e[0] + _s.x * q[0] + _u.x * q[1], e[1] + _s.y * q[0] + _u.y * q[1], e[2] + _s.z * q[0] + _u.z * q[1]];
   let run = seed * 0.37 + (lite ? DECKUV : 0); const v0 = seed * 0.61;
   for (let i = 0; i < n; i++) {
@@ -169,9 +170,9 @@ export function woodMaterial(surf) {
 
 /** ground = {pos,nrm,kind,s,idx}: receives the paving of stone bridges. */
 export function* buildBridges(world, F, rockOf, wood, glow, ground, quality) {
-  const lights = [], hi = quality !== 'low';
-  for (const b of world.bridges || []) { yield; if (b.material === 'stone') yield* stoneBridge(b, rockOf(b.x, b.z), wood, glow, F, lights, ground, hi); else yield* woodBridge(b, wood, glow, F, lights, hi); }
-  for (const p of world.piers || []) { yield; pier(p, wood, glow, F, lights, hi); }
+  const lights = [], hi = quality !== 'low', flat = Boolean(!hi && world.reliefAt);
+  for (const b of world.bridges || []) { yield; if (b.material === 'stone') yield* stoneBridge(b, rockOf(b.x, b.z), wood, glow, F, lights, ground, hi); else { const g = woodBridge(b, wood, glow, F, lights, hi); for (;;) { plain = flat; const s = g.next(); plain = false; if (s.done) break; yield; } } }
+  for (const p of world.piers || []) { yield; plain = flat; pier(p, wood, glow, F, lights, hi); plain = false; }
   return lights;
 }
 export { Bag };
