@@ -4,6 +4,7 @@
   sim.homes = Homes(sim); каждый тик sim.homes.tick(dt)
   assign(pid, name) при первом входе · wake_at_home(pid) при каждом входе · go_home_offline(pid) при выходе
   may_use(who, interact) -> (можно, текст отказа) перед каждым `use` · knock(who, building) · invite_reply(...)
+  free_refusal(building) -> FREE_HOUSE_USE или '' — для действий без предмета (свет, подобрать, поставить) в свободном доме
 События: home_assigned(who, building, bed), knocked(who, building, result, host).
 """
 
@@ -25,6 +26,12 @@ CHEST_SLOTS = 40
 INN = "pub_inn"
 INN_BEDS = 8
 CONDITION_DECAY = 0.35          # единиц в игровой день
+
+# §20.1: свободный дом можно осмотреть, но не пользоваться им
+VIEW_HOURS = (8, 22)
+VIEW_WARN = 0.5                 # за сколько игровых часов до закрытия предупредить гостя
+FREE_HOUSE_USE = "Дом свободен. Можно осмотреть, пользоваться можно после покупки"
+FREE_HOUSE_CLOSED = "Дом свободен. Осмотреть его можно с 8 до 22 часов"
 
 COMFORT_STAR = 6.0             # столько очков уюта стоит одна звезда
 COMFORT_POINTS = {
@@ -91,9 +98,11 @@ class Homes:
         self.player_houses = self._player_houses()
         self._last_day: Optional[int] = None
         self._acc = 0.0
+        self._view_acc = 0.0
+        self.viewers: Dict[str, Dict[str, Any]] = {}       # who -> {b, warned}: кто сейчас осматривает свободный дом
         doors = getattr(sim, "doors", None)
         if doors is not None and hasattr(doors, "access_rules"):
-            doors.access_rules.append(self.lives_in)
+            doors.access_rules += [self.lives_in, self.can_view]
         sim.bus.on("building_state", self._on_building)
 
     # ---- справочники
@@ -332,14 +341,79 @@ class Homes:
                 "rooms": b.get("rooms_count") or sum(len(lv.get("rooms", [])) for lv in b.get("levels", [])),
                 "floors": b.get("floors_count") or len(b.get("levels", [])) or 2,
                 "condition": round(self.condition.get(building, 80)), "comfort": self.comfort(building),
-                "furniture": len(self.furniture_of(building)), "own": bool(viewer) and self.lives_in(viewer, building),
+                "furniture": len(self.furniture_of(building)), "own": bool(viewer) and self.lives_in(viewer, building), "free": self.is_free(building),
                 "canEnter": self.can_enter(viewer, building) if viewer else None, "x": b.get("x"), "z": b.get("z")}
+
+    # ---- свободные дома (§20.1)
+    def is_free(self, building: Optional[str]) -> bool:
+        """Построен, никем не куплен и не заселён."""
+        b = self.buildings.get(building or "")
+        if b is None or str(building).startswith("pub_") or not self.is_built(building) or self.owners_of(building):
+            return False
+        estate = getattr(self.sim, "estate", None)
+        owner = getattr(estate, "owner_of", None)
+        return not (owner and owner(building))
+
+    def _view_open(self) -> bool:
+        return VIEW_HOURS[0] <= abs_hours(self.sim) % 24 < VIEW_HOURS[1]
+
+    def can_view(self, who: Any, building: str) -> bool:
+        """Осмотр без ключа — только для игроков; жители в чужих пустых домах не живут и не отдыхают."""
+        return str(who).startswith("p:") and self._view_open() and self.is_free(building)
+
+    def free_refusal(self, building: Optional[str]) -> str:
+        return FREE_HOUSE_USE if self.is_free(building) else ""
+
+    def _watch_viewers(self) -> None:
+        """Гость свободного дома выходит к закрытию, а если дом заселили при нём — сразу."""
+        hour, seen = abs_hours(self.sim) % 24, {}
+        for key, body in list((getattr(self.sim, "players", None) or {}).items()):
+            w = who_of(key)
+            if not self._online(key):
+                continue
+            b = self._building_at(body)
+            v = self.viewers.get(w)
+            if b is None or not (self.is_free(b) or (v and v["b"] == b)):
+                continue
+            if self.is_free(b) and self._view_open():
+                v = v if v and v["b"] == b else {"b": b, "warned": False}
+                if not v["warned"] and hour >= VIEW_HOURS[1] - VIEW_WARN:
+                    v["warned"] = True
+                    push(self.sim, w, {"type": "toast", "text": "Осмотр скоро закончится: дом закрывают в 22:00", "kind": "info"})
+                seen[w] = v
+            elif not self.can_enter(w, b):
+                self.lead_out(w, b, "Осмотр закончен. Приходите завтра с 8 до 22" if self.is_free(b) else "Дом больше не свободен, осмотр закончен")
+        self.viewers = seen
+
+    def lead_out(self, who: Any, building: str, text: str = "") -> bool:
+        """Вывести игрока на улицу к входной двери этого дома."""
+        w, body = who_of(who), player_of(self.sim, who)
+        doors, phys, nav = (getattr(self.sim, k, None) for k in ("doors", "physics", "nav"))
+        d = next((d for d in doors.doors.values() if d["building"] == building and d["kind"] == "entry"), None) if doors else None
+        if body is None or d is None:
+            return False
+        out = None
+        for k in (1.6, -1.6, 2.4, -2.4):
+            x, z = d["x"] + math.sin(d["rotY"]) * k, d["z"] + math.cos(d["rotY"]) * k
+            p = nav.nearest_free(x, 0.0, z) if nav is not None else (x, 0.0, z)
+            if p and (phys is None or phys.locate(*p[:3])[0] is None):
+                out = p[:3]
+                break
+        if out is None:
+            return False
+        self._release_slot(pid_str(who) or str(who))
+        self._move(body, out, pget(body, "rot", 0.0), "idle")
+        pset(body, "location", phys.locate(*out) if phys is not None else None)
+        push(self.sim, w, {"type": "correct", "pos": [round(v, 3) for v in out], "rot": round(pget(body, "rot", 0.0), 3)})
+        if text:
+            push(self.sim, w, {"type": "toast", "text": text, "kind": "info"})
+        return True
 
     # ---- правила доступа
     def can_enter(self, who: Any, building: str) -> bool:
         w = str(who)
         doors = getattr(self.sim, "doors", None)
-        if self.lives_in(w, building):
+        if self.lives_in(w, building) or self.can_view(w, building):
             return True
         if doors is not None:
             return bool(doors.can_enter(w, building))
@@ -352,9 +426,11 @@ class Homes:
         b = self.buildings.get(building) or {}
         if building.startswith("pub_"):
             return f"{b.get('name') or 'Здание'}: сейчас закрыто"
+        if self.is_free(building):
+            return FREE_HOUSE_CLOSED
         owners = self.owners_of(building)
         if not owners:
-            return "Дом пока ничей. Ключ получит новый житель"
+            return "Хозяев нет дома" if self.is_built(building) else "Здесь пока участок без дома"
         g = self.genitive_of(owners[0])
         return f"Это дом {g}. Постучите — если хозяева дома, вам откроют" if g else f"Здесь живёт {self.name_of(owners[0])}. Сначала постучите"
 
@@ -387,13 +463,15 @@ class Homes:
         return out + ["p:" + p for p, h in self.homes.items() if h.get("bed") in ids]
 
     def may_use(self, who: Any, interact: Any) -> Tuple[bool, str]:
-        """Можно ли пользоваться предметом. Ограничены только интерактивы с тегом own."""
+        """Можно ли пользоваться предметом. В свободном доме нельзя ничем, в остальных ограничены интерактивы с тегом own."""
         it, w = self._interact(interact), str(who)
         if it is None:
             return False, "Этого предмета больше нет"
+        building = it.get("b") or it.get("building") or str(it.get("id", "")).split("/")[0]
+        if self.is_free(building):
+            return False, FREE_HOUSE_USE
         if "own" not in (it.get("tags") or []):
             return True, ""
-        building = it.get("b") or it.get("building") or str(it.get("id", "")).split("/")[0]
         kind = self._own_kind(it)
         what, rule = OWN_NOUN[kind]
         mine = self.lives_in(w, building)
@@ -466,6 +544,9 @@ class Homes:
         elif building.startswith("pub_"):
             closed = self.enter_refusal(w, building)
             out.update(result="closed" if closed else "public", text=closed or "Здесь не заперто, входите")
+        elif self.is_free(building):
+            closed = self.enter_refusal(w, building)
+            out.update(result="closed" if closed else "public", text=closed or "Дом свободен, дверь открыта. Заходите осмотреться")
         else:
             self._knock_private(w, building, out)
         self.sim.bus.emit("knocked", who=w, building=building, result=out["result"], host=out["host"])
@@ -611,7 +692,7 @@ class Homes:
         place = self.bed_place(h["bed"], who_of(p))
         nav = getattr(self.sim, "nav", None)
         if place and nav is not None and self._watched(p, body):
-            job = nav.request((pget(body, "x"), pget(body, "y"), pget(body, "z")), place["stand"], access={h["building"]})
+            job = nav.request((pget(body, "x"), pget(body, "y"), pget(body, "z")), place["stand"], access={h["building"], self._building_at(body)} - {None})
             self.walkers[p] = {"job": job, "i": 0, "t": 0.0}
             return "walk"
         return self._lay(p)
@@ -653,6 +734,10 @@ class Homes:
     def tick(self, dt: float) -> None:
         for p in list(self.walkers):
             self._walk(p, self.walkers[p], dt)
+        self._view_acc += dt
+        if self._view_acc >= 1.0:
+            self._view_acc = 0.0
+            self._watch_viewers()
         self._acc += dt
         if self._acc < 30:
             return

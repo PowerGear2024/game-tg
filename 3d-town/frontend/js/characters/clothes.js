@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { TAU, KIND, lerp, sat, smooth, gauss, rgb, mixc, mulc, lum } from './meshkit.js';
 import { LAYER } from './material.js';
 import { B, armMatrix } from './rig.js';
-import { seg, torsoW, armW, legW, armLoft, legLoft, hand, foot, buildSkin } from './body.js';
+import { seg, torsoW, armW, legW, armLoft, elbowRows, legLoft, hand, foot, buildSkin } from './body.js';
 
 const V = THREE.Vector3, PI = Math.PI;
 /** soft folds, -1..1 */
@@ -55,7 +55,7 @@ export function dress(g, D, outfit, lod) {
   const waistIn = T.belt || T.sash ? 0.006 * k : 0;
   const off = (a, f) => { const x = Math.abs(Math.sin(a)); let r = eas + hemEase(f) + 0.0028 * k * fold(a, f, 1) * (0.35 + smooth(0.5, 0.1, f)) - waistIn * gauss(f - 0.33, 0.07); if (T.rib) { r += 0.011 * k * gauss(f - hemF - 0.2, 0.09); r -= 0.006 * k * smooth(hemF + 0.12, hemF + 0.05, f); } return r + 0.002 * k * x; };
   const lowF = Math.max(hemF, T.skirt || longCoat ? 0.3 : -9), nu = seg(34, lod, 10), nv = seg(20, lod, 6);
-  D.shell = off; // accessories (bags, straps) sit on top of it
+  D.sleeveOn = T.sl > 0.6; D.skirtOff = null; D.shell = off; // accessories (bags, straps) sit on top of it
   g.grid((u, v, p) => {
     if (v === 0) v = -1; // folded hem
     const f = v < 0 ? lowF + 0.012 : lerp(lowF, topF, v), G = gap(f), a = G + u * (TAU - 2 * G);
@@ -123,7 +123,7 @@ export function dress(g, D, outfit, lod) {
   // ---- sleeves ----------------------------------------------------------
   const slc = T.inner === 2 ? c2 : tc, sst = T.inner === 2 ? { ...base, c: c2, c2: undefined, layer: LAYER.fabric } : tst, se = T.inner === 2 ? eas * 0.55 : eas * 0.86;
   for (const s of ['L', 'R']) {
-    const end = T.sl, y1 = -end * L, cuffed = T.cuff || T.rib || (T.puff && T.sl > 0.5), nvS = seg(18, lod, 5);
+    const end = T.sl, y1 = -end * L, cuffed = T.cuff || T.rib || (T.puff && T.sl > 0.5), nvS = seg(T.sl > 0.6 ? 22 : 15, lod, 5), rows = elbowRows(D, 0, end);
     const puff = (t) => (T.puff ? T.puff * 0.014 * k * (T.sl > 0.5 ? gauss(t - 0.72, 0.16) * 1.2 + 0.6 * gauss(t - 0.1, 0.12) : Math.sin(PI * sat(t / end) * 0.9) * 1.3) : 0);
     const r = (t, a, v) => {
       const R0 = D.armR(0) + se, cap = t < 0 ? Math.sqrt(sat(1 - Math.pow((-t * L) / (R0 * 1.02), 2))) : 1;
@@ -131,8 +131,8 @@ export function dress(g, D, outfit, lod) {
       if (!cuffed) R += 0.007 * k * smooth(end - 0.2, end, t) * (T.sl < 0.6 ? 1 : 0.5); else R += 0.008 * k * gauss(t - end + 0.13, 0.06) - 0.004 * k * smooth(end - 0.05, end, t);
       return v > 0.999 ? R - 0.009 * k : R;
     };
-    const rowY = (v) => (v > 0.999 ? y1 + 0.004 : (() => { const w0 = Math.min(1, v / (1 - 1 / nvS)), R0 = D.armR(0) + se, c = 0.22; return w0 < c ? R0 * Math.cos((w0 / c) * PI / 2) : lerp(0, y1, (w0 - c) / (1 - c)); })());
-    armLoft(g, D, s, 0, 0, r, seg(17, lod, 6), nvS, { ...sst, us: hasPat && T.inner !== 2 ? Math.max(1, Math.round(body.us * 0.4)) : 4, vs: hasPat && T.inner !== 2 ? body.vs * 0.75 : 5, shade: (u, v) => 1 - 0.2 * gauss(v - 1, 0.03) - 0.1 * smooth(0.3, 0.05, v) }, { rowY, out: (u, v, p, q) => { const sg = s === 'L' ? 1 : -1, t = lerp(0, y1, v), cx = sg * D.shX + -t * Math.sin(0.55) * sg, cy = D.shY + t * Math.cos(0.55); q.set(p.x - cx, p.y - cy, p.z); } });
+    const rowY = (v) => (v > 0.999 ? y1 + 0.004 : (() => { const w0 = Math.min(1, v / (1 - 1 / nvS)), R0 = D.armR(0) + se, c = 0.22; return w0 < c ? R0 * Math.cos((w0 / c) * PI / 2) : lerp(0, y1, rows((w0 - c) / (1 - c))); })());
+    armLoft(g, D, s, 0, 0, r, seg(17, lod, 6), nvS, { ...sst, us: hasPat && T.inner !== 2 ? Math.max(1, Math.round(body.us * 0.4)) : 4, vs: hasPat && T.inner !== 2 ? body.vs * 0.75 : 5, shade: (u, v) => 1 - 0.2 * gauss(v - 1, 0.03) - 0.1 * smooth(0.3, 0.05, v) }, { rowY, capA: true, out: (u, v, p, q) => { const sg = s === 'L' ? 1 : -1, t = lerp(0, y1, v), cx = sg * D.shX + -t * Math.sin(0.55) * sg, cy = D.shY + t * Math.cos(0.55); q.set(p.x - cx, p.y - cy, p.z); } });
     if (cuffed && lod < 2) armLoft(g, D, s, y1 + (T.rib ? 0.032 : 0.034) * k, y1 - 0.004, (t, a, v) => D.armR(t) + se * 0.55 + 0.0052 * k * Math.sin(PI * Math.pow(v, 0.6) * 0.92), seg(17, lod, 6), 4, { ...trim, c: T.rib ? mulc(slc, 0.88) : mulc(slc, 1.02), layer: T.rib ? LAYER.rib : LAYER.fabric, us: T.rib ? 4 : 3, vs: 1 });
     cover.arm = Math.max(0, end - 0.08);
   }
@@ -225,6 +225,7 @@ function apron(g, D, lod, c, tw, front, k, over) {
 export function skirt(g, D, lod, { f0, f1, ease, flare, pleats = 0, open = 0, st, part = 0, wave = 7, hemC }) {
   const k = D.kg, nu = pleats ? (lod === 0 ? pleats * 6 : lod === 1 ? pleats * 3 : 14) : seg(40, lod, 12), nv = seg(12, lod, 4), hipW = 0.148 * k;
   const w = (u, v, p) => { const d = smooth(0.02, -0.3, D.torsoF(p.y)), x = p.x / (0.07 * k), l = smooth(-1, 1, x), t = 0.86 * d, sk = 0.3 * d, lo = smooth(-0.35, -0.9, D.torsoF(p.y)) * 0; return [B.hips, (1 - t) * (1 - sk), B.thighL, t * l, B.thighR, t * (1 - l), B.skirt, (1 - t) * sk + lo]; };
+  if (!part) D.skirtOff = (f) => ease + flare * Math.pow(sat((f0 - Math.max(f, f1)) / (f0 - f1)), 1.15) + 0.006 * k;
   g.grid((u, v, p) => {
     const inner = v > 0.999, vv = inner ? 1 : Math.min(1, v * (1 + 1 / nv)), f = lerp(f0, f1, vv), a = part ? lerp(-part, part, u) : open * vv + u * (TAU - 2 * open * vv);
     const saw = pleats ? (() => { const t = (((a / TAU) * pleats) % 1 + 1) % 1; return t < 0.72 ? t / 0.72 : (1 - t) / 0.28; })() - 0.5 : 0, wv = pleats ? 0 : Math.sin(a * wave + 0.6) * 0.5;

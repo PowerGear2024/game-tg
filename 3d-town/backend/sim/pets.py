@@ -325,6 +325,10 @@ class Pet(Mover):
             if math.hypot(o.x - trail[-1][0], o.z - trail[-1][2]) > 0.5:
                 trail.append((o.x, o.y, o.z))
             d = self.dist_xz(o)
+            if d > 1.1:
+                for did in self.sim.physics.doors_near(self.x, self.y, self.z, 1.5):      # the leader holds the door
+                    if not self.sim.doors.state(did)["target"]:
+                        self.sim.doors.open(did, o.eid)
             if d > 1.1 and t <= 0:
                 t = 0.4
                 if d > 6 or abs(o.y - self.y) > 1.2:

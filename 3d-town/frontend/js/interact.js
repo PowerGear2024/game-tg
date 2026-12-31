@@ -124,7 +124,7 @@ export class Interactions {
   }
   /** Quest things appear and vanish at run time: object messages with ids 'q:...'. Returns true when the set changed. */
   setDynamic(id, st, pid) {
-    const old = this.byId.get(id), on = !st.gone && st.x != null && (!st.players || st.players.map(String).includes(String(pid)));
+    const old = this.byId.get(id), on = !st.gone && st.x != null && (!st.players || st.players.some((q) => [].concat(pid).some((v) => String(v) === String(q).replace(/^p:/, ''))));
     if (old) {
       if (on && old.x === st.x && old.z === st.z && old.label === st.label) return false;
       this.byId.delete(id); this.items.splice(this.items.indexOf(old), 1);
@@ -133,6 +133,8 @@ export class Interactions {
     if (on) { const o = this._add({ id, kind: st.kind || `quest_${st.dyn || 'spot'}`, label: st.label, x: st.x, y: st.y || 0, z: st.z, rotY: st.rotY || 0, ref: id, tags: st.kind ? [] : ['quest'] }, null); o.quest = !st.kind; if (st.kind) o.hint = st.hint || ''; o.ox = o.x; o.oz = o.z; this._cell(o, o.x, o.z); }
     return on || Boolean(old);
   }
+  /** A thing that is not there for now (the fountain under the New Year tree) offers nothing. */
+  hideRef(ref, on) { for (const o of this.items) if (o.ref === ref) o.off = on; }
   _cell(o, x, z) {
     const k = key(Math.floor(x / CELL), Math.floor(z / CELL));
     if (!this.grid.has(k)) this.grid.set(k, []);
@@ -169,7 +171,7 @@ export class Interactions {
     for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) {
       const list = this.grid.get(key(i, j));
       if (list) for (const o of list) {
-        if (Math.abs(o.y - p.y) > 1.1 || (o.building && this.absent.has(o.building))) continue;
+        if (o.off || Math.abs(o.y - p.y) > 1.1 || (o.building && this.absent.has(o.building))) continue;
         if (o.type === 'door') {
           const d = Math.hypot(o.x - p.x, o.z - p.z);
           if (d < REACH + 0.1) rate(o, d, o.x, o.z, this.doorState(o.id).open ? 0.75 : -0.06, REACH);
@@ -253,6 +255,7 @@ export class Interactions {
       if (st.locked) { r.icon = 'lock'; r.label = 'Закрыто'; r.allowed = false; r.why = `${o.b.name || 'Здание'}: сейчас закрыто, приходите в рабочие часы`; }
       return r;
     }
+    if (this.isFree(o.building)) { r.hint = 'Свободный дом, можно осмотреть'; return r; }
     if (!this.mayEnter(o.building)) {
       const names = this.ownerNames(o.building);
       r.icon = 'knock'; r.label = 'Постучать'; r.sound = 'knock'; r.send = 'knock'; r.payload = { buildingId: o.building };
@@ -260,9 +263,14 @@ export class Interactions {
     }
     return r;
   }
+  /** Built, nobody's: anyone may walk in and look around by day, nothing inside may be used. */
+  isFree(bid) {
+    const b = this.buildings.get(bid);
+    return Boolean(b) && b.access !== 'public' && /^house_/.test(bid) && !this.absent.has(bid) && this.home()?.buildingId !== bid && !this.ownerNames(bid).length;
+  }
   mayEnter(bid) {
     const b = this.buildings.get(bid);
-    return !b || b.access === 'public' || this.home()?.buildingId === bid || Boolean(this.isGuest?.(bid));
+    return this.isFree(bid) || !b || b.access === 'public' || this.home()?.buildingId === bid || Boolean(this.isGuest?.(bid));
   }
 
   _use(o, p, r) {
@@ -272,6 +280,10 @@ export class Interactions {
     if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; r.label = o.label || 'Участок'; r.hint = o.hint || 'Участок под дом'; return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
     if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления мэру'; r.hint = 'Стройка, снос, покраска'; return r; }
+    if (o.building && o.indoor && this.isFree(o.building)) {
+      r.allowed = false; r.icon = 'lock'; r.label = 'Свободный дом'; r.hint = 'Можно только осмотреть'; r.why = 'Дом свободен. Можно осмотреть, пользоваться можно после покупки';
+      return r;
+    }
     if (isLight(o.kind)) {
       r.send = 'light'; r.payload = { roomId: o.ref }; r.label = this.object(o.ref)?.on ? 'Выключить свет' : 'Включить свет';
     } else if (/^(tv|computer|fireplace)$/.test(o.kind)) {
@@ -305,7 +317,7 @@ export class Interactions {
     };
     const vb = view?.buildingId || null;
     for (const o of this.items) {
-      if (Math.abs(o.x - p.x) + Math.abs(o.z - p.z) > 36 || (o.building && this.absent.has(o.building))) continue;
+      if (o.off || Math.abs(o.x - p.x) + Math.abs(o.z - p.z) > 36 || (o.building && this.absent.has(o.building))) continue;
       if (o.indoor && (o.building !== vb || o.level !== view.level)) continue;
       if (!o.slots.length) test(o, o.ox, o.y + 0.7, o.oz, 0);
       else for (const s of o.slots) test(o, s.x, s.y + 0.35, s.z, 0);

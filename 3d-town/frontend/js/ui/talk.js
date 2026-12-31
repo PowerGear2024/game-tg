@@ -50,12 +50,12 @@ export function showKnock(ui, { title, text, look, ic = 'knock', sec = 25, yes, 
   const end = (f) => { if (done) return; done = true; clearTimeout(tm); el.remove(); if (ui.knock === el) ui.knock = null; f?.(); }, tm = setTimeout(() => end(onNo), sec * 1000);
   const p = h('span.pic', icon(ic)); if (look) { p.classList.add('face-pic'); p.replaceChildren(faceEl(ui, normalizeLook(look))); }
   const el = ui.knock = h('section.knock', { role: 'alertdialog', 'aria-label': title }, h('div.knock__t', p, h('div.grow', h('h3', title), h('p', text))), h('div.row', btn(yes, () => end(onYes), { cls: 'btn--sm' }), btn(no, () => end(onNo), { kind: 'quiet', cls: 'btn--sm' })), h('div.knock__time', h('i', { style: { animationDuration: `${sec}s` } })));
-  ui.el.append(el);
+  ui.el.append(el); const off = ui.lay.dock(el, { want: 370, min: 250, prio: 1, must: true, fit: false }), rm = el.remove.bind(el); el.remove = () => { off(); rm(); };
 }
 
 export function showEvent(ui, e) {
   ui.eventEnd(e.id); const el = h('div.event', { data: { id: e.id } }, icon(e.icon || 'cheer'), h('div.grow', h('h4', e.title || e.name), h('p', e.text || e.desc || '')), e.x != null ? round2('pin', 'Показать путь', () => { ui.locate({ x: e.x, z: e.z, label: e.place || e.title }); el.remove(); }) : null, round2('close', 'Скрыть', () => el.remove()));
-  ui.el.querySelector('.event')?.remove(); ui.el.append(el); ui.events.set(e.id, e); setTimeout(() => el.remove(), 14000);
+  ui.el.querySelector('.event')?.remove(); ui.el.append(el); ui.events.set(e.id, e); { const off = ui.lay.dock(el, { want: 420, min: 200, prio: 2 }), rm = el.remove.bind(el); el.remove = () => { off(); rm(); }; } setTimeout(() => el.remove(), 14000);
 }
 const round2 = (ic, label, click) => h('button.round', { click, 'aria-label': label }, icon(ic));
 

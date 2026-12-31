@@ -12,7 +12,7 @@ export class Chat {
     this.bAll = h('button.on', { role: 'tab', click: () => this.show('all') }, 'Общий'); this.dmBadge = h('span.dot', { hidden: true }); this.bDm = h('button', { role: 'tab', click: () => this.show('dm') }, 'Личный', this.dmBadge);
     this.log = h('div.chat__log.scroll', { 'aria-live': 'off' }); this.dms = h('div.chat__log.scroll', { hidden: true });
     this.input = h('input', { type: 'text', maxlength: '240', placeholder: 'Написать сообщение', 'aria-label': 'Сообщение', enterkeyhint: 'send', autocomplete: 'off', on: {
-      focus: () => document.body.classList.add('typing'), blur: () => setTimeout(() => { if (document.activeElement !== this.input) document.body.classList.remove('typing'); }, 120),
+      focus: () => { document.body.classList.add('typing'); ui.lay?.request(); }, blur: () => setTimeout(() => { if (document.activeElement !== this.input) { document.body.classList.remove('typing'); ui.lay?.request(); } }, 120),
       keydown: (e) => { e.stopPropagation(); if (e.key === 'Escape') this.input.blur(); } } });
     this.form = h('form.chat__form', { on: { submit: (e) => { e.preventDefault(); this.submit(); } } }, this.input, round('smile', 'Смайлы', () => { this.emo.hidden = !this.emo.hidden; }), h('button.round.go', { type: 'submit', 'aria-label': 'Отправить' }, icon('send')));
     this.emo = h('div.chat__emo', { hidden: true }, SMILES.map((s) => h('button', { on: { pointerdown: (e) => e.preventDefault() }, click: () => { this.input.value += s; } }, s)));
@@ -23,7 +23,7 @@ export class Chat {
     ui.hud.el.append(this.el);
     this.toggle(store.get('chat', ui.fine), true);
   }
-  toggle(on, silent) { this.open = on; this.el.classList.toggle('open', on); if (!silent) store.set('chat', on); if (on) { this._seen(); this._end(this.log); } }
+  toggle(on, silent) { this.open = on; this.el.classList.toggle('open', on); if (!silent) store.set('chat', on); this.ui.lay?.run(); if (on) { this._seen(); this._end(this.log); } }
   _end(el) { el.scrollTop = el.scrollHeight; }
   _seen() { if (this.open && this.tab === 'all') this.unread = 0; this._badges(); }
   _badges() {

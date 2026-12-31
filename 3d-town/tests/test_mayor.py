@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-os.environ.pop("MAYOR_TG_ID", None)
+os.environ["MAYOR_TG_ID"] = "700700700"       # выдуманный id: настоящий живёт только на сервере
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import auth                                    # noqa: E402
@@ -21,7 +21,7 @@ from sim.sim import PlayerBody, Sim            # noqa: E402
 from world.nav import Nav                      # noqa: E402
 from world.physics import Physics              # noqa: E402
 
-BOSS = M.DEFAULT_MAYOR
+BOSS = M.MAYOR_TG_ID
 WORLD = json.loads((ROOT / "shared" / "world.json").read_text(encoding="utf-8"))
 PEOPLE = json.loads((ROOT / "shared" / "residents.json").read_text(encoding="utf-8"))
 
@@ -120,6 +120,17 @@ class Town(unittest.TestCase):
             self.assertFalse(m.is_mayor(dev))
         finally:
             auth.DEV_MODE = was
+        try:
+            m.tg_of = {1: BOSS, 27: 555}.get          # id игрока — городской номер
+            self.assertTrue(m.is_mayor(1) and m.is_mayor("p:1"))
+            self.assertFalse(m.is_mayor(27) or m.is_mayor(BOSS) or m.is_mayor(3))
+        finally:
+            m.tg_of = None
+        try:
+            real, M.MAYOR_TG_ID = M.MAYOR_TG_ID, -1   # сервер без файла с id: мэра нет вообще
+            self.assertFalse(m.is_mayor(-1) or m.is_mayor(real))
+        finally:
+            M.MAYOR_TG_ID = real
 
     def test_id_is_secret(self) -> None:
         self.join(502, "Гость")
@@ -130,14 +141,14 @@ class Town(unittest.TestCase):
     # ---------------------------------------------------------------- титул и образ
     def test_title(self) -> None:
         self.join(514, "Эмма")
-        self.m.handle(514, {"type": "mayor", "cmd": "title", "title": "Губернатор", "mayor": True})
-        self.assertEqual((self.m.title_of(BOSS), self.m.title_of(514)), ("Мэр", None))
+        self.m.handle(514, {"type": "mayor", "cmd": "title", "title": "Мэр", "mayor": True})
+        self.assertEqual((self.m.title_of(BOSS), self.m.title_of(514)), ("Губернатор", None))
         for bad in ("Царь", None, ["Мэр"], {"a": 1}):
             self.cmd(BOSS, cmd="title", title=bad)
-        self.assertEqual(self.m.title, "Мэр")
-        self.cmd(BOSS, cmd="title", title="Губернатор")
-        self.assertEqual(self.m.title_of(BOSS), "Губернатор")
-        self.assertEqual(self.said(BOSS, "mayor")[-1]["title"], "Губернатор")
+        self.assertEqual(self.m.title, "Губернатор")
+        self.cmd(BOSS, cmd="title", title="Мэр")
+        self.assertEqual(self.m.title_of(BOSS), "Мэр")
+        self.assertEqual(self.said(BOSS, "mayor")[-1]["title"], "Мэр")
 
     def test_exclusive_items(self) -> None:
         look = {"hair": {"style": "short"}, "outfits": {"winter": {"top": "mayor_coat", "bottom": "mayor_trousers", "shoes": "mayor_shoes", "hat": "mayor_fedora", "glasses": "mayor_shades",
@@ -175,7 +186,7 @@ class Town(unittest.TestCase):
         self.apply(503, kind="build", buildingId=plot, cash=True)
         a = max(self.m.apps.values(), key=lambda a: a["id"])
         self.assertEqual((a["status"], a["building"], eco.count(who, "plank")), ("pending", plot, 0))
-        self.assertEqual(eco.balance(who), money - 600 - self.m._price({"plank": 14, "brick": 30, "nails": 20}))
+        self.assertEqual(eco.balance(who), money - M.COSTS["build"]["money"] - self.m._price({"plank": 14, "brick": 30, "nails": 20}))
         self.apply(503, kind="build", buildingId=plot, cash=True)
         self.assertIn("уже подана", self.said(503, "toast")[-1]["text"])
         self.cmd(BOSS, cmd="reject", id=a["id"], comment="Не сейчас")

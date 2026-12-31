@@ -14,21 +14,25 @@ export const torsoW = (D) => (u, v, p) => {
   const sh = 0.6 * smooth(0.5, 1.05, Math.abs(p.x) / D.shX) * smooth(0.62, 0.8, f) * (1 - c);
   const th = 0.5 * smooth(0.06, -0.12, f) * smooth(0.02, 0.05, Math.abs(p.x) / D.kg);
   if (th > 0.01) return [B.hips, 1 - th, B['thigh' + s], th];
-  if (sh > 0.01) return [B.chest, b * (1 - sh), B.spine, (1 - b) * (1 - sh), B['clav' + s], sh * 0.5, B['arm' + s], sh * 0.5];
+  if (sh > 0.01) return [B.chest, b * (1 - sh), B.spine, (1 - b) * (1 - sh), B['clav' + s], sh * 0.45, B['shr' + s], sh * 0.55];
   if (c > 0) return [B.chest, 1 - c, B.neck, c];
   return [B.hips, 1 - a, B.spine, a * (1 - b), B.chest, a * b];
 };
 
 /** Arm weights for a point given in "hanging" space (y from 0 at the shoulder down). */
 export const armW = (D, s) => (y) => {
-  const t = -y / D.upper, sh = smooth(0.42, -0.12, t), el = smooth(0.8, 1.2, t), wr = smooth(0.86, 1.06, (-y - D.upper) / D.fore);
-  return [B['clav' + s], sh * 0.55, B['arm' + s], (1 - sh * 0.55) * (1 - el), B['fore' + s], el * (1 - wr), B['hand' + s], wr];
+  const t = -y / D.upper, u = (-y - D.upper) / D.fore;
+  if (t < 0.6) { const sh = smooth(0.55, -0.15, t) * 0.92; return [B['shr' + s], sh, B['arm' + s], 1 - sh]; }
+  if (u < 0.3) { const a = smooth(1.02, 0.72, t), f = smooth(0.98, 1.28, t); return [B['arm' + s], a, B['elb' + s], Math.max(0, 1 - a - f), B['fore' + s], f]; }
+  const w = smooth(0.3, 0.88, u), h = smooth(0.9, 1.06, u); return [B['fore' + s], 1 - w, B['twi' + s], w * (1 - h), B['hand' + s], h];
 };
 export const legW = (D, s) => (y) => { // y absolute, bind space
   const t = (D.hipY - y) / D.thigh, hp = smooth(0.42, -0.3, t), kn = smooth(0.8, 1.2, t), an = smooth(D.ank * 1.5, D.ank * 0.8, y);
   return [B.hips, hp, B['thigh' + s], (1 - hp) * (1 - kn), B['shin' + s], (1 - hp) * kn * (1 - an), B['foot' + s], an];
 };
 
+/** arm rows gather at the elbow: 0..1 → 0..1 between the arm fractions t0 and t1 */
+export const elbowRows = (D, t0, t1) => { const e = D.upper / (D.upper + D.fore), n = 40, c = [0]; for (let i = 0; i < n; i++) c.push(c[i] + 1 + 2.4 * gauss(lerp(t0, t1, (i + 0.5) / n) - e, 0.085)); return (v) => { const x = v * c[n]; let i = 0; while (i < n - 1 && c[i + 1] < x) i++; return (i + (x - c[i]) / (c[i + 1] - c[i])) / n; }; };
 /** Limb lofts. t: 0..1 along; r(t,a) radius. */
 export function armLoft(g, D, s, y0, y1, r, nu, nv, st, o = {}) {
   const sg = s === 'L' ? 1 : -1, w = armW(D, s), M = armMatrix(D, sg), yv = [];
@@ -54,7 +58,7 @@ export function buildSkin(g, D, lod, cover) {
   for (const s of ['L', 'R']) {
     // arm from the sleeve end to the wrist
     const L = D.upper + D.fore, y0 = -(cover.arm ?? 0) * L;
-    if ((cover.arm ?? 0) < 0.93) armLoft(g, D, s, y0, -L * 1.0, (t, a) => D.armR(t) * (1 + 0.05 * gauss(t - 0.62, 0.1)), seg(14, lod, 6), seg(12, lod, 4), skin);
+    if ((cover.arm ?? 0) < 0.93) armLoft(g, D, s, y0, -L * 1.0, (t, a) => D.armR(t) + 0.0045 * D.kg * gauss(t - 0.53, 0.035) * Math.max(0, -Math.cos(a)), seg(14, lod, 6), seg(17, lod, 5), skin, { rowY: ((f) => (v) => lerp(y0, -L, f(v)))(elbowRows(D, cover.arm ?? 0, 1)) });
     if (!cover.gloves) hand(g, D, s, lod, { ...skin, c: (u, v, p) => T.base });
     if ((cover.leg ?? 0) < 0.97) legLoft(g, D, s, lerp(D.hipY, D.ank, cover.leg ?? 0), D.ank * 0.8, (t) => D.legR(t) * 0.97, seg(16, lod, 6), seg(12, lod, 4), skin);
     if (cover.bareFoot) foot(g, D, s, lod, skin);

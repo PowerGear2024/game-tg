@@ -11,7 +11,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'backend'))
-from world.physics import Physics, BODY_R, STEP_UP  # noqa: E402
+from world.physics import (Physics, Jump, BODY_R, STEP_UP, MAX_DROP, LIFT, HEAD, JUMP_COYOTE, JUMP_REST,  # noqa: E402
+                           TOOK_OFF, LANDED, _dist, _segment_hits)
 
 WORLD = os.environ.get('TOWN_WORLD') or os.path.join(ROOT, 'shared', 'world.json')
 
@@ -345,22 +346,189 @@ def test_building_absent(ph):
 JS = """
 import { readFileSync } from 'node:fs';
 const [phys, worldFile, jobFile] = process.argv.slice(2);
-const { Physics } = await import(phys);
+const { Physics, Jump } = await import(phys);
 const world = JSON.parse(readFileSync(worldFile, 'utf8'));
 let t = performance.now();
 const p = new Physics(world);
 const build = performance.now() - t;
 const jobs = JSON.parse(readFileSync(jobFile, 'utf8'));
-const out = [];
+const out = [], j = new Jump();
+let n = 0;
 t = performance.now();
 for (const [x, y, z, dx, dz, r, bodies, door, v, b, present] of jobs) {
   if (b) p.setBuilding(b, present);
   if (door) p.setDoor(door, v);
-  out.push([p.move(x, y, z, dx, dz, r, bodies), p.ground(x, z, y), p.canStand(x, z, y), p.locate(x, y, z),
-    p.lineClear(x, y + 1, z, x + dx * 9, y + 1.2, z + dz * 9, 0.1), p.doorsNear(x, y, z, 2)]);
+  const row = [p.move(x, y, z, dx, dz, r, bodies), p.ground(x, z, y), p.canStand(x, z, y), p.locate(x, y, z),
+    p.lineClear(x, y + 1, z, x + dx * 9, y + 1.2, z + dz * 9, 0.1), p.doorsNear(x, y, z, 2)];
+  if (n % 20 === 0) j.reset();
+  if (n++ % 3 === 0) j.ask();
+  const k = p.step(j, x, y, z, dx * 20, dz * 20, 0.05, r, bodies);
+  row.push([...k, j.h, j.v, j.vx, j.vz, j.want, j.rest, j.coyote], p.headroom(x, y, z, r), p.spread(x, y, z, 0.05, r, bodies));
+  out.push(row);
 }
 process.stdout.write(JSON.stringify({ build, ms: performance.now() - t, out }));
 """
+
+
+def jump_run(ph, x, y, z, ux, uz, target=None, speed=4.2, frames=36, dt=1 / 30, bodies=()):
+    """Runs and jumps without a pause; the body must stand on something and outside everything on every frame."""
+    j = Jump()
+    top = 0.0
+    free = ph.can_stand(x, z, y)
+    for i in range(frames):
+        j.ask()
+        px, py, pz = x, y, z
+        x, y, z, _, _ = ph.step(j, x, y, z, ux * speed, uz * speed, dt, bodies=bodies)
+        top = max(top, j.h)
+        g = ph.ground(x, z, y)
+        assert g is not None and abs(g - y) < 1e-6, ('no ground', x, y, z, g)
+        assert py - y < MAX_DROP * 2 + 1e-6 and y - py < STEP_UP * 2 + 1e-6, ('fell or climbed', px, py, pz, y)
+        assert not free or ph.can_stand(x, z, y, BODY_R - 0.003), ('inside', x, y, z)
+        assert j.h <= ph.headroom(x, y, z) + 1e-9, ('head in the ceiling', x, y, z, j.h)
+        if target is not None:
+            assert not _segment_hits(target, px, py + LIFT + 0.01, pz, x - px, y - py, z - pz, 0.0), ('crossed', x, y, z)
+    return x, y, z, top
+
+
+def barrier_runs(ph, q, dirs=12):
+    """Runs at a rail or a fence from both sides, at several places and from many angles -> number of runs."""
+    n = 0
+    half = max(q[2], 0.0)
+    if q[3] > half:
+        half, wx, wz = q[3], q[5], q[4]
+    else:
+        wx, wz = q[4], -q[5]
+    spots = (0.0,) if half < 0.6 else (-half + 0.3, 0.0, half - 0.3)
+    for t in spots:
+        cx, cz = q[0] + wx * t, q[1] + wz * t
+        for i in range(dirs):
+            a = 2 * math.pi * (i + 0.37) / dirs
+            ux, uz = math.sin(a), math.cos(a)
+            for y in {q[6] + 0.02, max(q[6], q[7] - 1.05)}:
+                for back in (0.35, 0.6, 1.0):
+                    x, z = cx - ux * back, cz - uz * back
+                    g = ph.ground(x, z, y)
+                    if g is None or not q[6] - 0.3 < g < q[7] - LIFT or not ph.can_stand(x, z, g):
+                        continue
+                    jump_run(ph, x, g, z, ux, uz, q)
+                    n += 1
+                    break
+    return n
+
+
+def barriers(world, ph):
+    """World boxes of all fences and rails: yards, bridges, piers, balconies, stairs."""
+    out = []
+    for c in world['colliders']:
+        if c.get('tag') in ('fence', 'site_fence', 'rail', 'post'):
+            out.append((c['x'], c['z'], c['t'] == 'b' and c['hw'], c))
+    for b in world['buildings']:
+        for c in b['colliders']:
+            if c.get('tag') in ('rail', 'post', 'fence') and b['id'] not in ph.absent:
+                x, z, _ = ph.to_world(b['id'], c['x'], c['z'])
+                out.append((x, z, 0, c))
+    near = {}
+    for q in ph.colliders:
+        near.setdefault((round(q[0], 2), round(q[1], 2)), []).append(q)
+    boxes = []
+    for x, z, _, c in out:
+        for q in near.get((round(x, 2), round(z, 2)), ()):
+            if q[6] == c['y0'] and q[7] == c['y1']:
+                boxes.append(q)
+                break
+    return boxes
+
+
+def shore_runs(world, ph, rng, n):
+    """Runs into water, flower beds and over the edge of the island."""
+    polys = [world['edge']] + [f['poly'] for f in world.get('forbid') or () if f['shape'] == 'poly']
+    done = 0
+    for _ in range(n):
+        poly = rng.choice(polys)
+        i = rng.randrange(len(poly))
+        (x0, z0), (x1, z1) = poly[i][:2], poly[i - 1][:2]
+        t = rng.random()
+        x, z = x0 + (x1 - x0) * t, z0 + (z1 - z0) * t
+        for _ in range(12):
+            a = rng.uniform(0, 6.283)
+            sx, sz = x - math.sin(a) * 0.7, z - math.cos(a) * 0.7
+            g = ph.ground(sx, sz, 1.0)
+            if g is not None and ph.can_stand(sx, sz, g):
+                jump_run(ph, sx, g, sz, math.sin(a), math.cos(a))
+                done += 1
+    return done
+
+
+def test_jump(ph):
+    dt = 1 / 60
+    for dt in (1 / 120, 1 / 60, 1 / 20, 0.1):         # the same height and length at any frame rate
+        j = Jump()
+        x, y, z = -30.0, 0.0, 12.0
+        j.ask()
+        top = flight = 0.0
+        ev = 0
+        while not ev & LANDED:
+            x, y, z, _, ev = ph.step(j, x, y, z, 0.0, 3.0, dt)
+            top = max(top, j.h)
+            flight += dt
+            assert flight < 1, 'never lands'
+        assert abs(top - 0.451) < 0.03 + dt * 0.25 and abs(flight - 0.573) <= dt + 1e-9, (dt, top, flight)
+        assert abs(z - 12 - 3 * flight) < 1e-6 and y == 0 and 2.9 < j.impact < 4.3
+    # rest after landing, buffer: a press shortly before the end of the rest counts, an early one is forgotten
+    dt = 0.01
+    j.ask()
+    assert not ph.step(j, x, y, z, 0, 0, dt)[4]
+    for _ in range(int(JUMP_REST / dt)):
+        assert not ph.step(j, x, y, z, 0, 0, dt)[4]
+    assert not ph.step(j, x, y, z, 0, 0, dt)[4]
+    j.ask()
+    assert not ph.step(j, x, y, z, 0, 0, dt, can=False)[4] and ph.step(j, x, y, z, 0, 0, dt)[4] == TOOK_OFF
+    for _ in range(20):                              # no second jump in the air
+        j.ask()
+        assert ph.step(j, x, y, z, 0, 0, dt)[4] == 0
+    # little control in the air: standing jump gains at most 3.5 m/s2, a running one cannot turn back
+    j = Jump()
+    j.ask()
+    x, y, z, _, _ = ph.step(j, x, y, z, 0, 0, dt)
+    x0 = x
+    for _ in range(50):
+        x, y, z, _, _ = ph.step(j, x, y, z, 4.0, 0, dt)
+    assert 0.1 < x - x0 < 0.5 and j.h > 0, x - x0
+    # a drop of 0.45 m is a fall, the jump button still works right after the edge
+    w = dict(edge=[[-9, -9], [9, -9], [9, 9], [-9, 9]], supports=[flat('box', -2, -2, 2, 2, 0.45)])
+    p2 = Physics(w)
+    j = Jump()
+    x, y, z = 0.0, 0.45, 0.0
+    feet = []
+    while x < 3:
+        x, y, z, _, ev = p2.step(j, x, y, z, 2.0, 0, dt)
+        feet.append(y + j.h)
+    assert max(abs(a - b) for a, b in zip(feet, feet[1:])) < 0.05 and y == 0 and j.h == 0, 'the fall is not smooth'
+    j = Jump()
+    x, y, z = 1.9, 0.45, 0.0
+    while not j.airborne:
+        x, y, z, _, ev = p2.step(j, x, y, z, 2.0, 0, dt)
+    for _ in range(int(JUMP_COYOTE / dt) - 4):
+        p2.step(j, x, y, z, 0, 0, dt)
+    j.ask()
+    assert p2.step(j, x, y, z, 0, 0, dt)[4] & TOOK_OFF, 'no coyote time'
+    # ceilings and stairs
+    X, Y, Z, _ = (*ph.to_world('house_01', 2.0, 0.0)[:2], 0, 0)
+    assert abs(ph.headroom(X, 0.2, Y) - (3.2 - 0.25 - 0.2 - HEAD)) < 1e-6
+    assert abs(ph.headroom(X, 3.2, Y) - (6.0 - 3.2 - HEAD)) < 1e-6
+    X, Z, _ = ph.to_world('house_01', -3.72, -1.5)
+    assert ph.headroom(X, 0.95, Z) > 1.5, 'the stairwell is open'
+    # a crowd: nobody is jumped over
+    x, y, z, _ = jump_run(ph, -30.0, 0.0, 12.0, 0, 1, bodies=[(-30.0 + i * 0.4, 0.0, 14.0, 0.25) for i in range(-9, 10)])
+    assert z < 14
+    x, y, z = ph.spread(-30.0, 0.0, 12.0, 1 / 30, bodies=[(-30.1, 0.0, 12.0, 0.25)])
+    assert 0 < x + 30.0 < 0.06 and z == 12.0
+    for _ in range(200):
+        x, y, z = ph.spread(x, y, z, 1 / 30, bodies=[(-30.1, 0.0, 12.0, 0.25)])
+    assert 0.47 < x + 30.1 < 0.51
+    n = sum(barrier_runs(ph, q, 24) for q in barriers(ph.world, ph))
+    n += shore_runs(ph.world, ph, random.Random(5), 60)
+    assert n > 400, n
 
 
 def seeds_of(world, ph, rng, n):
@@ -400,6 +568,7 @@ def parity(world, world_file, moves=5000):
     doors = sorted(ph.doors)
     names = [b['id'] for b in world['buildings']]
     jobs, want = [], []
+    j = Jump()
     x = y = z = a = 0
     spent = 0.0
     for i in range(moves):
@@ -433,8 +602,15 @@ def parity(world, world_file, moves=5000):
         t = time.perf_counter()
         m = ph.move(x, y, z, dx, dz, r, bodies)
         spent += time.perf_counter() - t
+        if i % 20 == 0:
+            j.reset()
         want.append([m, ph.ground(x, z, y), ph.can_stand(x, z, y), ph.locate(x, y, z),
                      ph.line_clear(x, y + 1, z, x + dx * 9, y + 1.2, z + dz * 9, 0.1), ph.doors_near(x, y, z, 2)])
+        if i % 3 == 0:
+            j.ask()
+        k = ph.step(j, x, y, z, dx * 20, dz * 20, 0.05, r, bodies)
+        want[-1] += [[*k, j.h, j.v, j.vx, j.vz, j.want, j.rest, j.coyote], ph.headroom(x, y, z, r),
+                     ph.spread(x, y, z, 0.05, r, bodies)]
         x, y, z = m[0], m[1], m[2]
     with tempfile.TemporaryDirectory() as tmp:
         js = os.path.join(tmp, 'run.mjs')
@@ -458,6 +634,7 @@ def parity(world, world_file, moves=5000):
         ok = w[0][3] == g[0][3] and all(abs(w[0][k] - g[0][k]) < 1e-6 for k in range(3))
         ok = ok and (w[1] is None) == (g[1] is None) and (w[1] is None or abs(w[1] - g[1]) < 1e-6)
         ok = ok and w[2] == g[2] and list(w[3]) == g[3] and w[4] == g[4] and w[5] == g[5]
+        ok = ok and all(abs(p - q) < 1e-6 for p, q in zip([*w[6], w[7], *w[8]], [*g[6], g[7], *g[8]]))
         if not ok:
             bad += 1
             if bad < 5:
@@ -479,10 +656,39 @@ def test_real_world():
     s = world.get('spawn')
     if s:
         assert ph.can_stand(s['x'], s['z'], s['y']), 'spawn is not free'
+    jumps(world, ph, random.randrange(40), 40)
     parity(world, WORLD)
 
 
+def jumps(world, ph, part, parts):
+    """Jump runs at one part of all rails and fences and at the shores."""
+    t = time.perf_counter()
+    boxes = barriers(world, ph)
+    skipped = n = 0
+    bad = []
+    for q in boxes[part::parts]:
+        try:
+            k = barrier_runs(ph, q)
+        except AssertionError as e:
+            bad.append((e.args, q))
+            continue
+        n += k
+        skipped += k == 0
+    shore = shore_runs(world, ph, random.Random(part), 2000 // parts)
+    for b in bad[:12]:
+        print('  BAD', b)
+    assert not bad, f'{len(bad)} barriers fail'
+    print(f'  jumps ok: {len(boxes[part::parts])} of {len(boxes)} rails and fences, {n} runs, {skipped} out of reach, '
+          f'{shore} runs at the water and the edges, {time.perf_counter() - t:.1f} s')
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--jumps':       # python tests/test_physics.py --jumps 0/8
+        part, parts = map(int, sys.argv[2].split('/'))
+        with open(WORLD, encoding='utf8') as f:
+            world = json.load(f)
+        jumps(world, Physics(world), part, parts)
+        return
     world = fixture_world()
     ph = Physics(world)
     for name, fn in list(globals().items()):

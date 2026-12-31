@@ -1,11 +1,17 @@
 """
-SQLite persistence for 3D-Городок: users, looks, families, chat, DMs, player bodies and the whole world state.
-Schema v3 = v2 tables + users.look_json + `players` + versioned world snapshot; v2 files are upgraded in place.
+SQLite persistence for 3D-Городок: accounts, looks, families, chat, DMs, characters and the whole world state.
+
+The Telegram id lives in `users`, `tokens` and `old_names` only and never leaves the server. Everything else, and every
+method without `tg` in its arguments, works with the town number `no` (contract §15).
+Schema: v2 (old game) -> v3 (look_json, players) -> v4 (town numbers, nicknames, characters with revisions). Files are upgraded in place,
+a copy is put into the backups folder first.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -15,11 +21,14 @@ import secrets
 import sqlite3
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+
+import backup
+from accounts import HOLD_SECONDS, NICK_MAX, Names, nick_key, tidy
 
 log = logging.getLogger("db")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,23}$")
 
@@ -205,261 +214,324 @@ def clean_text(value: Any, limit: int) -> str:
 
 
 class TownDatabase:
-    def __init__(self, db_path: Optional[str] = None) -> None:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        self.db_path = db_path or os.environ.get(
-            "TOWN_DB_PATH", os.path.join(base_dir, "town.db")
-        )
-        self.is_mayor: Callable[[int], bool] = lambda _pid: False      # set by Actions; decides about exclusive clothes
+    def __init__(self, db_path: Optional[str] = None, is_mayor_tg: Callable[[int], bool] = lambda _tg: False, names: Optional[Names] = None) -> None:
+        self.db_path = db_path or backup.default_db()
+        self.is_mayor_tg = is_mayor_tg              # the only place where the mayor's Telegram id is compared
+        self.names = names or Names()
+        self._no: Dict[int, int] = {}               # tg -> no, never changes once given
+        self._tg: Dict[int, int] = {}
+        self._tokens: Dict[str, Tuple[int, float]] = {}
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._depth = 0
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
-    def _init_schema(self) -> None:
+    @contextlib.contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        """All or nothing. Nested use joins the outer transaction."""
         with self._lock:
-            cur = self._conn.cursor()
-            cur.execute("PRAGMA journal_mode=WAL;")
-            cur.execute("PRAGMA synchronous=NORMAL;")   # no fsync per commit: chat must not stall the 10 Hz loop
-            cur.execute("PRAGMA busy_timeout=4000;")
-            cur.execute("PRAGMA foreign_keys=ON;")
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    telegram_id INTEGER PRIMARY KEY,
-                    username TEXT NOT NULL DEFAULT '',
-                    nickname TEXT NOT NULL,
-                    photo_url TEXT NOT NULL DEFAULT '',
-                    avatar_json TEXT NOT NULL,
-                    level INTEGER NOT NULL DEFAULT 1,
-                    xp INTEGER NOT NULL DEFAULT 0,
-                    wood INTEGER NOT NULL DEFAULT 0,
-                    stone INTEGER NOT NULL DEFAULT 0,
-                    fish INTEGER NOT NULL DEFAULT 0,
-                    family_id INTEGER DEFAULT NULL,
-                    last_room TEXT NOT NULL DEFAULT 'town_main',
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            # Safe schema migration for existing DBs
-            cols = {r[1] for r in cur.execute("PRAGMA table_info(users)").fetchall()}
-            for col_name, col_def in [
-                ("wood", "INTEGER NOT NULL DEFAULT 0"),
-                ("stone", "INTEGER NOT NULL DEFAULT 0"),
-                ("fish", "INTEGER NOT NULL DEFAULT 0"),
-                ("family_id", "INTEGER DEFAULT NULL"),
-                ("look_json", "TEXT DEFAULT NULL"),
-            ]:
-                if col_name not in cols:
-                    cur.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
-
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS families (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    owner_id INTEGER NOT NULL,
-                    home_house_id TEXT NOT NULL DEFAULT 'house_01',
-                    level INTEGER NOT NULL DEFAULT 1,
-                    upgrades_json TEXT NOT NULL DEFAULT '{}',
-                    created_at REAL NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS chat_messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    room_id TEXT NOT NULL,
-                    sender_id INTEGER NOT NULL,
-                    sender_name TEXT NOT NULL,
-                    text TEXT NOT NULL,
-                    created_at REAL NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_chat_room_time
-                ON chat_messages (room_id, created_at DESC)
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS direct_messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    sender_id INTEGER NOT NULL,
-                    recipient_id INTEGER NOT NULL,
-                    text TEXT NOT NULL,
-                    created_at REAL NOT NULL,
-                    is_read INTEGER NOT NULL DEFAULT 0
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_dm_pair_time
-                ON direct_messages (sender_id, recipient_id, created_at DESC)
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS world_state (
-                    key TEXT PRIMARY KEY,
-                    value_json TEXT NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS players (
-                    telegram_id INTEGER PRIMARY KEY,
-                    state_json TEXT NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            self._migrate(cur)
-            self._conn.commit()
-
-    def _migrate(self, cur: sqlite3.Cursor) -> None:
-        version = int(cur.execute("PRAGMA user_version").fetchone()[0])
-        if version >= SCHEMA_VERSION:
-            return
-        rows = cur.execute("SELECT telegram_id, avatar_json, look_json FROM users").fetchall()
-        for r in rows:
-            if r["look_json"]:
-                continue
+            if self._depth == 0:
+                self._conn.execute("BEGIN IMMEDIATE")
+            self._depth += 1
             try:
-                av = json.loads(r["avatar_json"])
-            except (ValueError, TypeError):
-                av = None
-            look = sanitize_look(av, seed=int(r["telegram_id"]))
-            cur.execute("UPDATE users SET look_json = ? WHERE telegram_id = ?",
-                        (json.dumps(look, ensure_ascii=False), int(r["telegram_id"])))
-        cur.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        log.info("Database upgraded v%d -> v%d (%d users)", version or 2, SCHEMA_VERSION, len(rows))
+                yield self._conn
+            except BaseException:
+                self._depth -= 1
+                if self._depth == 0:
+                    self._conn.execute("ROLLBACK")
+                raise
+            self._depth -= 1
+            if self._depth == 0:
+                self._conn.execute("COMMIT")
+
+    # -- schema -------------------------------------------------------------
+    def _init_schema(self) -> None:
+        c = self._conn
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")      # survives kill -9; the autosave thread syncs the file against power loss
+        c.execute("PRAGMA busy_timeout=4000")
+        version = int(c.execute("PRAGMA user_version").fetchone()[0])
+        old = bool(c.execute("SELECT 1 FROM sqlite_master WHERE name = 'users'").fetchone())
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(f"the database is of a newer version ({version}) than the server ({SCHEMA_VERSION})")
+        if old and version < SCHEMA_VERSION:
+            backup.make(self.db_path, "upgrade")
+        with self._tx():
+            c.execute("""CREATE TABLE IF NOT EXISTS users (
+                telegram_id INTEGER PRIMARY KEY, username TEXT NOT NULL DEFAULT '', nickname TEXT NOT NULL, photo_url TEXT NOT NULL DEFAULT '',
+                avatar_json TEXT NOT NULL, level INTEGER NOT NULL DEFAULT 1, xp INTEGER NOT NULL DEFAULT 0, wood INTEGER NOT NULL DEFAULT 0,
+                stone INTEGER NOT NULL DEFAULT 0, fish INTEGER NOT NULL DEFAULT 0, family_id INTEGER DEFAULT NULL,
+                last_room TEXT NOT NULL DEFAULT 'town_main', created_at REAL NOT NULL, updated_at REAL NOT NULL)""")
+            cols = {r[1] for r in c.execute("PRAGMA table_info(users)")}
+            for name, spec in (("wood", "INTEGER NOT NULL DEFAULT 0"), ("stone", "INTEGER NOT NULL DEFAULT 0"), ("fish", "INTEGER NOT NULL DEFAULT 0"),
+                               ("family_id", "INTEGER DEFAULT NULL"), ("look_json", "TEXT DEFAULT NULL"),
+                               ("no", "INTEGER DEFAULT NULL"),                      # town number, given once
+                               ("nick_key", "TEXT DEFAULT NULL"),                   # held nickname in comparable form
+                               ("held_at", "REAL NOT NULL DEFAULT 0"), ("renamed_at", "REAL NOT NULL DEFAULT 0"),
+                               ("created", "INTEGER NOT NULL DEFAULT 0"),           # creation finished
+                               ("step", "TEXT NOT NULL DEFAULT 'name'"),
+                               ("muted_until", "REAL NOT NULL DEFAULT 0"), ("banned_until", "REAL NOT NULL DEFAULT 0")):
+                if name not in cols:
+                    c.execute(f"ALTER TABLE users ADD COLUMN {name} {spec}")
+            for sql in (
+                "CREATE UNIQUE INDEX IF NOT EXISTS u_users_no ON users (no) WHERE no IS NOT NULL",
+                "CREATE UNIQUE INDEX IF NOT EXISTS u_users_nick ON users (nick_key) WHERE nick_key IS NOT NULL",
+                """CREATE TABLE IF NOT EXISTS families (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner_id INTEGER NOT NULL,
+                   home_house_id TEXT NOT NULL DEFAULT 'house_01', level INTEGER NOT NULL DEFAULT 1, upgrades_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, sender_id INTEGER NOT NULL,
+                   sender_name TEXT NOT NULL, text TEXT NOT NULL, created_at REAL NOT NULL)""",
+                "CREATE INDEX IF NOT EXISTS idx_chat_time ON chat_messages (created_at DESC)",
+                """CREATE TABLE IF NOT EXISTS direct_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL,
+                   text TEXT NOT NULL, created_at REAL NOT NULL, is_read INTEGER NOT NULL DEFAULT 0)""",
+                "CREATE INDEX IF NOT EXISTS idx_dm_pair_time ON direct_messages (sender_id, recipient_id, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_dm_to ON direct_messages (recipient_id, created_at DESC)",
+                "CREATE TABLE IF NOT EXISTS world_state (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS characters (no INTEGER PRIMARY KEY, state_json TEXT NOT NULL, rev INTEGER NOT NULL, updated_at REAL NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, expires REAL NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS old_names (nick_key TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, until REAL NOT NULL)",
+                "INSERT OR IGNORE INTO counters VALUES ('next_no', 2)",     # 1 is the mayor
+                "INSERT OR IGNORE INTO counters VALUES ('rev', 1)",
+            ):
+                c.execute(sql)
+            if old and version < 3:
+                self._looks_from_v2()
+            if old and version < 4:
+                self._numbers_from_v3()
+            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            c.execute("DELETE FROM tokens WHERE expires < ?", (time.time(),))
+        for r in c.execute("SELECT telegram_id, no FROM users WHERE no IS NOT NULL"):
+            self._no[int(r[0])], self._tg[int(r[1])] = int(r[1]), int(r[0])
+        self.rev = max(int(c.execute("SELECT value FROM counters WHERE name = 'rev'").fetchone()[0]), int((self.get_state("live") or {}).get("rev", 0)),
+                       int(c.execute("SELECT COALESCE(MAX(rev), 0) FROM characters").fetchone()[0]))
+
+    def _looks_from_v2(self) -> None:
+        for r in self._conn.execute("SELECT telegram_id, avatar_json, look_json FROM users").fetchall():
+            if not r["look_json"]:
+                try:
+                    av = json.loads(r["avatar_json"])
+                except (ValueError, TypeError):
+                    av = None
+                self._conn.execute("UPDATE users SET look_json = ? WHERE telegram_id = ?", (_text(sanitize_look(av, seed=int(r["telegram_id"]))), int(r["telegram_id"])))
+
+    def _numbers_from_v3(self) -> None:
+        """Everybody who ever played gets a number in the order of arrival; all references change from Telegram ids to numbers."""
+        c, n = self._conn, 2
+        rows = c.execute("SELECT telegram_id, nickname FROM users WHERE no IS NULL ORDER BY created_at, rowid").fetchall()
+        mayor = next((int(r[0]) for r in rows if self.is_mayor_tg(int(r[0]))), None)
+        for r in rows:
+            tg = int(r["telegram_id"])
+            no = 1 if tg == mayor else n
+            n += no != 1
+            c.execute("UPDATE users SET no = ? WHERE telegram_id = ?", (no, tg))
+            key = nick_key(r["nickname"])
+            if key and not self.names.problem(tidy(r["nickname"])) and not c.execute("SELECT 1 FROM users WHERE nick_key = ?", (key,)).fetchone():
+                c.execute("UPDATE users SET nick_key = ?, held_at = ? WHERE telegram_id = ?", (key, time.time(), tg))
+        c.execute("UPDATE counters SET value = ? WHERE name = 'next_no'", (n,))
+        ids = {int(r[0]): int(r[1]) for r in c.execute("SELECT telegram_id, no FROM users")}
+        for table, col in (("families", "owner_id"), ("chat_messages", "sender_id"), ("direct_messages", "sender_id"), ("direct_messages", "recipient_id")):
+            c.execute(f"UPDATE {table} SET {col} = COALESCE((SELECT no FROM users WHERE telegram_id = {table}.{col}), 0)")
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name = 'players'").fetchone():
+            for r in c.execute("SELECT telegram_id, state_json, updated_at FROM players").fetchall():
+                if int(r[0]) in ids:
+                    c.execute("INSERT OR REPLACE INTO characters VALUES (?, ?, 0, ?)", (ids[int(r[0])], r[1], r[2]))
+                    c.execute("UPDATE users SET created = 1 WHERE telegram_id = ? AND nick_key IS NOT NULL", (int(r[0]),))
+            c.execute("DROP TABLE players")
+        row = c.execute("SELECT value_json FROM world_state WHERE key = 'sim'").fetchone()
+        if row:
+            world = rekey(json.loads(row[0]), ids)
+            world.update(version=SCHEMA_VERSION, rev=0)
+            c.execute("UPDATE world_state SET value_json = ? WHERE key = 'sim'", (_text(world),))
+        log.info("Town numbers given to %d old players", len(rows))
 
     def session_secret(self) -> bytes:
-        """Random secret kept with the data, so session tokens survive a restart when SESSION_SECRET is not set."""
+        """Only for the local test logins of DEV_MODE: the same key stays the same person after a restart."""
         val = self.get_state("session_secret")
         if not isinstance(val, str) or len(val) != 64:
             val = secrets.token_hex(32)
             self.set_state("session_secret", val)
         return bytes.fromhex(val)
 
-    def upsert_user(
-        self,
-        telegram_id: int,
-        username: str,
-        first_name: str,
-        photo_url: str = "",
-    ) -> Dict[str, Any]:
+    # -- login ----------------------------------------------------------------
+    def no_of(self, tg: int) -> Optional[int]:
+        return self._no.get(tg)
+
+    def tg_of(self, no: Any) -> Optional[int]:
+        return self._tg.get(no) if isinstance(no, int) else None
+
+    def login(self, tg: int, username: str, first_name: str, photo_url: str = "") -> Dict[str, Any]:
+        """Finds or opens the one account of a verified Telegram user."""
         now = time.time()
-        nickname = (first_name or username or "Горожанин").strip()[:32]
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM users WHERE telegram_id = ?", (telegram_id,)
-            ).fetchone()
-            if row is None:
-                look = default_look(telegram_id)
-                self._conn.execute(
-                    """
-                    INSERT INTO users (
-                        telegram_id, username, nickname, photo_url, avatar_json, look_json,
-                        level, xp, last_room, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, '{}', ?, 1, 0, 'town_main', ?, ?)
-                    """,
-                    (
-                        telegram_id,
-                        username[:48],
-                        nickname,
-                        photo_url[:512],
-                        json.dumps(look, ensure_ascii=False),
-                        now,
-                        now,
-                    ),
-                )
-            else:
-                self._conn.execute(
-                    """
-                    UPDATE users
-                    SET username = ?, photo_url = COALESCE(NULLIF(?, ''), photo_url), updated_at = ?
-                    WHERE telegram_id = ?
-                    """,
-                    (username[:48], photo_url[:512], now, telegram_id),
-                )
-            self._conn.commit()
-            return self.get_user(telegram_id) or {}
+        with self._tx() as c:
+            c.execute("""INSERT INTO users (telegram_id, username, nickname, photo_url, avatar_json, look_json, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, '{}', ?, ?, ?)
+                         ON CONFLICT(telegram_id) DO UPDATE SET username = excluded.username, updated_at = excluded.updated_at,
+                         photo_url = COALESCE(NULLIF(excluded.photo_url, ''), photo_url)""",
+                      (tg, username[:48], tidy(first_name)[:NICK_MAX * 2], photo_url[:512], _text(default_look(tg)), now, now))
+        return self.account(tg) or {}
 
-    def get_user(self, telegram_id: int) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM users WHERE telegram_id = ?", (telegram_id,)
-            ).fetchone()
-            if not row:
-                return None
-            return self._row_to_user(row)
+    def account(self, tg: int) -> Optional[Dict[str, Any]]:
+        r = self._row(tg)
+        if r is None:
+            return None
+        mayor = self.is_mayor_tg(tg)
+        return {"tg": tg, "no": r["no"], "created": bool(r["created"]), "step": r["step"], "nickname": r["nickname"], "held": bool(r["nick_key"]),
+                "look": self._look(r), "mayor": mayor, "banned": float(r["banned_until"])}
 
-    def _row_to_user(self, row: sqlite3.Row) -> Dict[str, Any]:
+    def _row(self, tg: int) -> Optional[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute("SELECT * FROM users WHERE telegram_id = ?", (tg,)).fetchone()
+
+    def _look(self, r: sqlite3.Row) -> Dict[str, Any]:
         try:
-            raw = json.loads(row["look_json"] or row["avatar_json"] or "{}")
+            raw = json.loads(r["look_json"] or r["avatar_json"] or "{}")
         except (ValueError, TypeError):
             raw = None
-        avatar = sanitize_look(raw, seed=int(row["telegram_id"]), exclusive=self.is_mayor(int(row["telegram_id"])))
-        family_id = row["family_id"] if "family_id" in row.keys() else None
-        family = self.get_family(family_id) if family_id else None
-        return {
-            "telegramId": int(row["telegram_id"]),
-            "username": str(row["username"]),
-            "nickname": str(row["nickname"]),
-            "photoUrl": str(row["photo_url"]),
-            "avatar": avatar,
-            "level": int(row["level"]),
-            "xp": int(row["xp"]),
-            "inventory": {
-                "wood": int(row["wood"]) if "wood" in row.keys() else 0,
-                "stone": int(row["stone"]) if "stone" in row.keys() else 0,
-                "fish": int(row["fish"]) if "fish" in row.keys() else 0,
-            },
-            "familyId": family_id,
-            "family": family,
-            "lastRoom": str(row["last_room"]),
-            "createdAt": float(row["created_at"]),
-        }
+        return sanitize_look(raw, seed=int(r["telegram_id"]), exclusive=self.is_mayor_tg(int(r["telegram_id"])))
 
-    def update_profile(
-        self,
-        telegram_id: int,
-        nickname: Optional[str] = None,
-        avatar: Optional[Dict[str, Any]] = None,
-    ) -> Optional[Dict[str, Any]]:
-        user = self.get_user(telegram_id)
-        if not user:
+    # tokens: random, only a hash is stored, sliding expiry
+    def new_token(self, tg: int, ttl: float) -> str:
+        token, now = secrets.token_urlsafe(32), time.time()
+        h = hashlib.sha256(token.encode()).hexdigest()
+        with self._tx() as c:
+            c.execute("INSERT INTO tokens VALUES (?, ?, ?)", (h, tg, now + ttl))
+            for r in c.execute("SELECT hash FROM tokens WHERE telegram_id = ? ORDER BY expires DESC LIMIT -1 OFFSET 5", (tg,)).fetchall():
+                c.execute("DELETE FROM tokens WHERE hash = ?", (r[0],))
+                self._tokens.pop(r[0], None)
+        self._tokens[h] = (tg, now + ttl)
+        return token
+
+    def check_token(self, token: Any, extend: float = 0.0) -> Optional[int]:
+        if not isinstance(token, str) or not 20 <= len(token) <= 100:
             return None
-        new_nick = clean_text(nickname, 24) or user["nickname"]
-        new_avatar = sanitize_look(avatar, user["avatar"], telegram_id, self.is_mayor(telegram_id))
-        with self._lock:
-            self._conn.execute(
-                """
-                UPDATE users SET nickname = ?, look_json = ?, updated_at = ?
-                WHERE telegram_id = ?
-                """,
-                (new_nick, json.dumps(new_avatar, ensure_ascii=False), time.time(), telegram_id),
-            )
-            self._conn.commit()
-        return self.get_user(telegram_id)
+        h = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+        hit = self._tokens.get(h)
+        if hit is None:
+            with self._lock:
+                r = self._conn.execute("SELECT telegram_id, expires FROM tokens WHERE hash = ?", (h,)).fetchone()
+            if r is None:
+                return None
+            hit = self._tokens[h] = (int(r[0]), float(r[1]))
+        now = time.time()
+        if hit[1] < now:
+            self._tokens.pop(h, None)
+            return None
+        if extend and hit[1] < now + extend * 0.9:
+            self._tokens[h] = (hit[0], now + extend)
+            with self._tx() as c:
+                c.execute("UPDATE tokens SET expires = ? WHERE hash = ?", (now + extend, h))
+        return hit[0]
 
-    def set_progress(self, telegram_id: int, xp: int, level: int) -> None:
+    def drop_tokens(self, tg: int) -> None:
+        with self._tx() as c:
+            c.execute("DELETE FROM tokens WHERE telegram_id = ?", (tg,))
+        self._tokens = {h: v for h, v in self._tokens.items() if v[0] != tg}
+
+    # -- creation and nicknames -------------------------------------------------
+    def nick_owner(self, key: str) -> Optional[int]:
+        """Telegram id of whoever holds the name now. An entry abandoned before getting a number loses it after an hour."""
+        now = time.time()
         with self._lock:
-            self._conn.execute(
-                "UPDATE users SET xp = ?, level = ?, updated_at = ? WHERE telegram_id = ?",
-                (max(0, int(xp)), max(1, int(level)), time.time(), telegram_id),
-            )
-            self._conn.commit()
+            r = self._conn.execute("SELECT telegram_id, no, held_at FROM users WHERE nick_key = ?", (key,)).fetchone()
+            if r is not None and (r["no"] is not None or now - r["held_at"] < HOLD_SECONDS):
+                return int(r["telegram_id"])
+            r = self._conn.execute("SELECT telegram_id FROM old_names WHERE nick_key = ? AND until > ?", (key, now)).fetchone()
+            return int(r[0]) if r else None
+
+    def hold_nick(self, tg: int, name: str, key: str) -> bool:
+        """The unique index decides; two players in the same millisecond get exactly one winner."""
+        try:
+            with self._tx() as c:
+                if self.nick_owner(key) not in (None, tg):
+                    return False
+                c.execute("UPDATE users SET nick_key = NULL WHERE nick_key = ? AND telegram_id != ?", (key, tg))
+                c.execute("UPDATE users SET nickname = ?, nick_key = ?, held_at = ?, updated_at = ? WHERE telegram_id = ?", (name, key, time.time(), time.time(), tg))
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def set_step(self, tg: int, step: str) -> None:
+        with self._tx() as c:
+            c.execute("UPDATE users SET step = ? WHERE telegram_id = ? AND created = 0", (step, tg))
+
+    def set_draft_look(self, tg: int, raw: Dict[str, Any]) -> None:
+        r = self._row(tg)
+        if r is not None:
+            look = sanitize_look(raw, self._look(r), tg, self.is_mayor_tg(tg))
+            with self._tx() as c:
+                c.execute("UPDATE users SET look_json = ?, updated_at = ? WHERE telegram_id = ? AND created = 0", (_text(look), time.time(), tg))
+
+    def finish_creation(self, tg: int) -> int:
+        """Gives the town number. Calling it again returns the same one."""
+        with self._tx() as c:
+            r = c.execute("SELECT no FROM users WHERE telegram_id = ?", (tg,)).fetchone()
+            no = r["no"]
+            if no is None and self.is_mayor_tg(tg) and not c.execute("SELECT 1 FROM users WHERE no = 1").fetchone():
+                no = 1
+            if no is None:
+                no = int(c.execute("SELECT value FROM counters WHERE name = 'next_no'").fetchone()[0])
+                c.execute("UPDATE counters SET value = ? WHERE name = 'next_no'", (no + 1,))
+            c.execute("UPDATE users SET no = ?, created = 1, step = 'done', updated_at = ? WHERE telegram_id = ?", (no, time.time(), tg))
+        self._no[tg], self._tg[int(no)] = int(no), tg
+        return int(no)
+
+    def rename_wait(self, no: int, period: float) -> float:
+        """Seconds until the next free choice of a name."""
+        r = self._row(self._tg[no])
+        return max(0.0, float(r["renamed_at"]) + period - time.time())
+
+    def rename(self, no: int, name: str, key: str, reserve: float, forced: bool = False) -> bool:
+        tg = self._tg[no]
+        try:
+            with self._tx() as c:
+                if self.nick_owner(key) not in (None, tg):
+                    return False
+                old, now = self._row(tg), time.time()
+                if old["nick_key"] and old["nick_key"] != key:
+                    # a name taken away by the mayor is nobody's for the same time, its former owner included
+                    c.execute("INSERT OR REPLACE INTO old_names VALUES (?, ?, ?)", (old["nick_key"], 0 if forced else tg, now + reserve))
+                c.execute("DELETE FROM old_names WHERE nick_key = ? AND telegram_id = ?", (key, tg))
+                c.execute("UPDATE users SET nick_key = NULL WHERE nick_key = ? AND telegram_id != ? AND no IS NULL", (key, tg))
+                c.execute("UPDATE users SET nickname = ?, nick_key = ?, renamed_at = ?, updated_at = ? WHERE telegram_id = ?",
+                          (name, key, 0 if forced else now, now, tg))
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def set_sanction(self, no: int, muted: Optional[float] = None, banned: Optional[float] = None) -> None:
+        with self._tx() as c:
+            if muted is not None:
+                c.execute("UPDATE users SET muted_until = ? WHERE no = ?", (muted, no))
+            if banned is not None:
+                c.execute("UPDATE users SET banned_until = ? WHERE no = ?", (banned, no))
+
+    # -- players ------------------------------------------------------------------
+    def get_user(self, no: Any) -> Optional[Dict[str, Any]]:
+        tg = self.tg_of(no)
+        r = self._row(tg) if tg is not None else None
+        if r is None:
+            return None
+        family = self.get_family(r["family_id"]) if r["family_id"] else None
+        # `telegramId` is an old field name of the client; it carries the town number
+        return {"id": f"p:{no}", "no": no, "telegramId": no, "nickname": str(r["nickname"]), "username": str(r["username"]), "photoUrl": str(r["photo_url"]),
+                "avatar": self._look(r), "level": int(r["level"]), "xp": int(r["xp"]), "created": bool(r["created"]), "mutedUntil": float(r["muted_until"]),
+                "inventory": {"wood": int(r["wood"]), "stone": int(r["stone"]), "fish": int(r["fish"])},
+                "familyId": r["family_id"], "family": family, "createdAt": float(r["created_at"])}
+
+    def update_look(self, no: int, look: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        tg = self.tg_of(no)
+        r = self._row(tg) if tg is not None else None
+        if r is None:
+            return None
+        new = sanitize_look(look, self._look(r), tg, self.is_mayor_tg(tg))
+        with self._tx() as c:
+            c.execute("UPDATE users SET look_json = ?, updated_at = ? WHERE no = ?", (_text(new), time.time(), no))
+        return self.get_user(no)
+
+    def set_progress(self, no: int, xp: int, level: int) -> None:
+        with self._tx() as c:
+            c.execute("UPDATE users SET xp = ?, level = ?, updated_at = ? WHERE no = ?", (max(0, int(xp)), max(1, int(level)), time.time(), no))
 
     def get_family(self, family_id: Optional[int]) -> Optional[Dict[str, Any]]:
         if not family_id:
@@ -468,268 +540,151 @@ class TownDatabase:
             row = self._conn.execute("SELECT * FROM families WHERE id = ?", (family_id,)).fetchone()
             if not row:
                 return None
-            members = self._conn.execute(
-                "SELECT telegram_id, nickname, level FROM users WHERE family_id = ?", (family_id,)
-            ).fetchall()
-            try:
-                upgrades = json.loads(row["upgrades_json"])
-            except json.JSONDecodeError:
-                upgrades = {}
-            return {
-                "id": int(row["id"]),
-                "name": str(row["name"]),
-                "ownerId": int(row["owner_id"]),
-                "homeHouseId": str(row["home_house_id"]),
-                "level": int(row["level"]),
-                "upgrades": upgrades,
-                "members": [
-                    {"telegramId": int(m["telegram_id"]), "nickname": str(m["nickname"]), "level": int(m["level"])}
-                    for m in members
-                ],
-            }
+            members = self._conn.execute("SELECT no, nickname, level FROM users WHERE family_id = ? AND no IS NOT NULL", (family_id,)).fetchall()
+        try:
+            upgrades = json.loads(row["upgrades_json"])
+        except json.JSONDecodeError:
+            upgrades = {}
+        return {"id": int(row["id"]), "name": str(row["name"]), "ownerId": int(row["owner_id"]), "homeHouseId": str(row["home_house_id"]),
+                "level": int(row["level"]), "upgrades": upgrades,
+                "members": [{"id": f"p:{m['no']}", "no": int(m["no"]), "telegramId": int(m["no"]), "nickname": str(m["nickname"]), "level": int(m["level"])} for m in members]}
 
-    def create_family(self, owner_id: int, name: str, home_house_id: str = "house_01") -> Dict[str, Any]:
-        clean = (name or "Семья").strip()[:28] or "Семья"
-        now = time.time()
-        with self._lock:
-            cur = self._conn.execute(
-                "INSERT INTO families (name, owner_id, home_house_id, level, upgrades_json, created_at) VALUES (?, ?, ?, 1, '{}', ?)",
-                (clean, owner_id, home_house_id, now),
-            )
-            fid = int(cur.lastrowid)
-            self._conn.execute("UPDATE users SET family_id = ?, updated_at = ? WHERE telegram_id = ?", (fid, now, owner_id))
-            self._conn.commit()
+    def create_family(self, owner: int, name: str, home_house_id: str = "house_01") -> Dict[str, Any]:
+        with self._tx() as c:
+            fid = int(c.execute("INSERT INTO families (name, owner_id, home_house_id, created_at) VALUES (?, ?, ?, ?)",
+                                ((name or "Семья").strip()[:28] or "Семья", owner, home_house_id, time.time())).lastrowid)
+            c.execute("UPDATE users SET family_id = ? WHERE no = ?", (fid, owner))
         return self.get_family(fid) or {}
 
-    def join_family(self, user_id: int, family_id: int) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            row = self._conn.execute("SELECT id FROM families WHERE id = ?", (family_id,)).fetchone()
-            if not row:
+    def join_family(self, no: int, family_id: int) -> Optional[Dict[str, Any]]:
+        with self._tx() as c:
+            if not c.execute("SELECT 1 FROM families WHERE id = ?", (family_id,)).fetchone():
                 return None
-            self._conn.execute("UPDATE users SET family_id = ?, updated_at = ? WHERE telegram_id = ?", (family_id, time.time(), user_id))
-            self._conn.commit()
+            c.execute("UPDATE users SET family_id = ? WHERE no = ?", (family_id, no))
         return self.get_family(family_id)
 
-    def leave_family(self, user_id: int) -> None:
-        with self._lock:
-            row = self._conn.execute("SELECT family_id FROM users WHERE telegram_id = ?", (user_id,)).fetchone()
-            self._conn.execute("UPDATE users SET family_id = NULL, updated_at = ? WHERE telegram_id = ?", (time.time(), user_id))
+    def leave_family(self, no: int) -> None:
+        with self._tx() as c:
+            row = c.execute("SELECT family_id FROM users WHERE no = ?", (no,)).fetchone()
+            c.execute("UPDATE users SET family_id = NULL WHERE no = ?", (no,))
             if row and row["family_id"]:
-                self._conn.execute(
-                    """UPDATE families SET owner_id = COALESCE(
-                         (SELECT telegram_id FROM users WHERE family_id = families.id ORDER BY created_at LIMIT 1), owner_id)
-                       WHERE id = ? AND owner_id = ?""", (row["family_id"], user_id))
-            self._conn.commit()
+                c.execute("""UPDATE families SET owner_id = COALESCE((SELECT no FROM users WHERE family_id = families.id ORDER BY created_at LIMIT 1), owner_id)
+                             WHERE id = ? AND owner_id = ?""", (row["family_id"], no))
 
     def upgrade_family(self, family_id: int) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            self._conn.execute("UPDATE families SET level = level + 1 WHERE id = ?", (family_id,))
-            self._conn.commit()
+        with self._tx() as c:
+            c.execute("UPDATE families SET level = level + 1 WHERE id = ?", (family_id,))
         return self.get_family(family_id)
 
-    def save_chat_message(self, room_id: str, sender_id: int, sender_name: str, text: str) -> Dict[str, Any]:
-        now = time.time()
-        clean = text.strip()[:280]
-        with self._lock:
-            cur = self._conn.execute(
-                """
-                INSERT INTO chat_messages (room_id, sender_id, sender_name, text, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (room_id, sender_id, sender_name[:32], clean, now),
-            )
-            self._conn.commit()
-            msg_id = int(cur.lastrowid)
-        return {
-            "id": msg_id,
-            "roomId": room_id,
-            "senderId": sender_id,
-            "senderName": sender_name[:32],
-            "text": clean,
-            "timestamp": now,
-        }
+    # -- chat and letters -------------------------------------------------------------
+    def save_chat_message(self, room_id: str, sender: int, sender_name: str, text: str) -> Dict[str, Any]:
+        now, clean = time.time(), text.strip()[:280]
+        with self._tx() as c:
+            mid = c.execute("INSERT INTO chat_messages (room_id, sender_id, sender_name, text, created_at) VALUES (?, ?, ?, ?, ?)",
+                            (room_id, sender, sender_name[:32], clean, now)).lastrowid
+        return {"id": int(mid), "roomId": room_id, "senderId": sender, "senderName": sender_name[:32], "text": clean, "timestamp": now}
 
     def get_recent_chat(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self._lock:
+            rows = self._conn.execute("SELECT * FROM chat_messages ORDER BY created_at DESC LIMIT ?", (max(1, min(limit, 100)),)).fetchall()
+        return [{"id": int(r["id"]), "roomId": str(r["room_id"]), "senderId": int(r["sender_id"]), "senderName": str(r["sender_name"]),
+                 "text": str(r["text"]), "timestamp": float(r["created_at"])} for r in reversed(rows)]
+
+    def save_dm(self, sender: int, recipient: int, text: str) -> Dict[str, Any]:
+        now, clean = time.time(), text.strip()[:500]
+        with self._tx() as c:
+            mid = c.execute("INSERT INTO direct_messages (sender_id, recipient_id, text, created_at) VALUES (?, ?, ?, ?)", (sender, recipient, clean, now)).lastrowid
+        return {"id": int(mid), "senderId": sender, "recipientId": recipient, "text": clean, "timestamp": now}
+
+    def get_dm_history(self, me: int, peer: int, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._tx() as c:
+            rows = c.execute("""SELECT * FROM direct_messages WHERE (sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)
+                                ORDER BY created_at DESC LIMIT ?""", (me, peer, peer, me, max(1, min(limit, 100)))).fetchall()
+            c.execute("UPDATE direct_messages SET is_read = 1 WHERE sender_id = ? AND recipient_id = ? AND is_read = 0", (peer, me))
+        return [{"id": int(r["id"]), "senderId": int(r["sender_id"]), "recipientId": int(r["recipient_id"]), "text": str(r["text"]),
+                 "timestamp": float(r["created_at"]), "isRead": bool(r["is_read"])} for r in reversed(rows)]
+
+    def get_dm_conversations(self, me: int) -> List[Dict[str, Any]]:
+        with self._lock:
             rows = self._conn.execute(
-                """
-                SELECT id, room_id, sender_id, sender_name, text, created_at
-                FROM chat_messages
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (max(1, min(limit, 100)),),
-            ).fetchall()
-        out = [
-            {
-                "id": int(r["id"]),
-                "roomId": str(r["room_id"]),
-                "senderId": int(r["sender_id"]),
-                "senderName": str(r["sender_name"]),
-                "text": str(r["text"]),
-                "timestamp": float(r["created_at"]),
-            }
-            for r in reversed(rows)
-        ]
+                """SELECT CASE WHEN sender_id = ? THEN recipient_id ELSE sender_id END AS peer, MAX(created_at) AS last_ts,
+                          SUM(CASE WHEN recipient_id = ? AND is_read = 0 THEN 1 ELSE 0 END) AS unread
+                   FROM direct_messages WHERE sender_id = ? OR recipient_id = ? GROUP BY peer ORDER BY last_ts DESC LIMIT 30""", (me, me, me, me)).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            p = self.get_user(int(r["peer"]))
+            if p:
+                out.append({"peer": {k: p[k] for k in ("id", "no", "telegramId", "nickname", "level", "avatar", "photoUrl")},
+                            "lastTimestamp": float(r["last_ts"]), "unread": int(r["unread"] or 0)})
         return out
 
-    def save_dm(self, sender_id: int, recipient_id: int, text: str) -> Dict[str, Any]:
-        now = time.time()
-        clean = text.strip()[:500]
-        with self._lock:
-            cur = self._conn.execute(
-                """
-                INSERT INTO direct_messages (sender_id, recipient_id, text, created_at, is_read)
-                VALUES (?, ?, ?, ?, 0)
-                """,
-                (sender_id, recipient_id, clean, now),
-            )
-            self._conn.commit()
-            msg_id = int(cur.lastrowid)
-        return {
-            "id": msg_id,
-            "senderId": sender_id,
-            "recipientId": recipient_id,
-            "text": clean,
-            "timestamp": now,
-        }
-
-    def get_dm_history(self, user_a: int, user_b: int, limit: int = 50) -> List[Dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT id, sender_id, recipient_id, text, created_at, is_read
-                FROM direct_messages
-                WHERE (sender_id = ? AND recipient_id = ?)
-                   OR (sender_id = ? AND recipient_id = ?)
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (user_a, user_b, user_b, user_a, max(1, min(limit, 100))),
-            ).fetchall()
-            # Mark received messages as read
-            self._conn.execute(
-                """
-                UPDATE direct_messages
-                SET is_read = 1
-                WHERE sender_id = ? AND recipient_id = ? AND is_read = 0
-                """,
-                (user_b, user_a),
-            )
-            self._conn.commit()
-        return [
-            {
-                "id": int(r["id"]),
-                "senderId": int(r["sender_id"]),
-                "recipientId": int(r["recipient_id"]),
-                "text": str(r["text"]),
-                "timestamp": float(r["created_at"]),
-                "isRead": bool(r["is_read"]),
-            }
-            for r in reversed(rows)
-        ]
-
-    def get_dm_conversations(self, user_id: int) -> List[Dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT
-                    CASE WHEN sender_id = ? THEN recipient_id ELSE sender_id END AS peer_id,
-                    MAX(created_at) AS last_ts,
-                    SUM(CASE WHEN recipient_id = ? AND is_read = 0 THEN 1 ELSE 0 END) AS unread_count
-                FROM direct_messages
-                WHERE sender_id = ? OR recipient_id = ?
-                GROUP BY peer_id
-                ORDER BY last_ts DESC
-                LIMIT 30
-                """,
-                (user_id, user_id, user_id, user_id),
-            ).fetchall()
-        convs: List[Dict[str, Any]] = []
-        for r in rows:
-            peer = self.get_user(int(r["peer_id"]))
-            if not peer:
-                continue
-            convs.append(
-                {
-                    "peer": {
-                        "telegramId": peer["telegramId"],
-                        "nickname": peer["nickname"],
-                        "level": peer["level"],
-                        "avatar": peer["avatar"],
-                        "photoUrl": peer["photoUrl"],
-                    },
-                    "lastTimestamp": float(r["last_ts"]),
-                    "unread": int(r["unread_count"] or 0),
-                }
-            )
-        return convs
-
+    # -- world ----------------------------------------------------------------------------
     def get_state(self, key: str, default: Any = None) -> Any:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT value_json FROM world_state WHERE key = ?", (key,)
-            ).fetchone()
-            if not row:
-                return default
-            try:
-                return json.loads(row["value_json"])
-            except json.JSONDecodeError:
-                return default
+            row = self._conn.execute("SELECT value_json FROM world_state WHERE key = ?", (key,)).fetchone()
+        try:
+            return json.loads(row["value_json"]) if row else default
+        except json.JSONDecodeError:
+            return default
 
     def set_state(self, key: str, value: Any) -> None:
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO world_state (key, value_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
-                """,
-                (key, json.dumps(value, ensure_ascii=False), time.time()),
-            )
-            self._conn.commit()
+        with self._tx() as c:
+            c.execute(_PUT_STATE, (key, _text(value), time.time()))
 
-    # -- world snapshot ---------------------------------------------------
-    def save_world(self, sim_json: str, players: Dict[int, str]) -> None:
-        """Values are ready JSON texts. One transaction on its own connection: called from a worker thread, must not hold the hot-path lock."""
+    def next_rev(self) -> int:
+        self.rev += 1
+        return self.rev
+
+    def commit_live(self, rows: Dict[int, str], live: str) -> None:
+        """Money, things and decisions, at once: the changed characters plus the shared sections they depend on, in one transaction."""
+        rev, now = self.next_rev(), time.time()
+        with self._tx() as c:
+            c.executemany(_PUT_CHAR, [(no, st, rev, now) for no, st in rows.items()])
+            c.execute(_PUT_STATE, ("live", '{"rev":%d,"savedAt":%f,"s":%s}' % (rev, now, live), now))
+
+    def save_world(self, rev: int, sim_json: str, rows: Dict[int, str]) -> None:
+        """Everything, from a worker thread on its own connection. Newer characters written meanwhile are kept."""
         now = time.time()
-        rows = [(int(pid), st, now) for pid, st in players.items()]
-        blob = '{"version":%d,"savedAt":%f,"sim":%s}' % (SCHEMA_VERSION, now, sim_json)
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
         try:
-            conn.execute("PRAGMA synchronous=NORMAL")
-            with conn:
-                conn.execute(
-                    """INSERT INTO world_state (key, value_json, updated_at) VALUES ('sim', ?, ?)
-                       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at""",
-                    (blob, now))
-                conn.executemany(
-                    """INSERT INTO players (telegram_id, state_json, updated_at) VALUES (?, ?, ?)
-                       ON CONFLICT(telegram_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at""",
-                    rows)
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(_PUT_STATE, ("sim", '{"version":%d,"rev":%d,"savedAt":%f,"sim":%s}' % (SCHEMA_VERSION, rev, now, sim_json), now))
+                conn.executemany(_PUT_CHAR, [(no, st, rev, now) for no, st in rows.items()])
+                conn.execute("UPDATE counters SET value = MAX(value, ?) WHERE name = 'rev'", (rev,))
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
         finally:
             conn.close()
 
-    def load_world(self) -> Optional[Dict[str, Any]]:
-        st = self.get_state("sim")
-        if not isinstance(st, dict) or st.get("version") != SCHEMA_VERSION:
-            return None
-        return st
-
-    def load_players(self) -> Dict[int, Dict[str, Any]]:
+    def load_world(self) -> Dict[str, Any]:
+        """{sim, savedAt, players}: the last full save with everything that was committed after it laid over."""
+        full, live = self.get_state("sim") or {}, self.get_state("live") or {}
+        sim, rev, chars = full.get("sim"), int(full.get("rev", -1)), {}
         with self._lock:
-            rows = self._conn.execute("SELECT telegram_id, state_json FROM players").fetchall()
-        out: Dict[int, Dict[str, Any]] = {}
+            rows = self._conn.execute("SELECT no, state_json, rev FROM characters").fetchall()
+        newer = live.get("s") if int(live.get("rev", -1)) > rev else None
+        if sim is None:
+            sim_new: Dict[str, Any] = {}
+        else:
+            sim_new = sim
+        if newer:
+            sim_new.update(newer)
         for r in rows:
             try:
-                out[int(r["telegram_id"])] = json.loads(r["state_json"])
+                st = json.loads(r["state_json"])
             except ValueError:
-                log.error("player %s: broken state skipped", r["telegram_id"])
-        return out
-
-    def all_names(self) -> Dict[int, str]:
-        with self._lock:
-            return {int(r[0]): str(r[1]) for r in self._conn.execute("SELECT telegram_id, nickname FROM users")}
+                log.error("character %s: broken state skipped", r["no"])
+                continue
+            own = st.pop("sys", None) or {}
+            if int(r["rev"]) > rev:
+                for name, part in own.items():
+                    sim_new.setdefault(name, {}).setdefault("players", {})[str(r["no"])] = part
+            chars[int(r["no"])] = st
+        return {"sim": sim, "loose": sim_new if sim is None and sim_new else None, "savedAt": float(full.get("savedAt") or time.time()), "players": chars}
 
     def close(self) -> None:
         with self._lock:
@@ -738,3 +693,34 @@ class TownDatabase:
             except sqlite3.Error:
                 pass
             self._conn.close()
+
+
+_PUT_STATE = """INSERT INTO world_state (key, value_json, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at"""
+_PUT_CHAR = """INSERT INTO characters (no, state_json, rev, updated_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(no) DO UPDATE SET state_json = excluded.state_json, rev = excluded.rev, updated_at = excluded.updated_at WHERE excluded.rev >= rev"""
+
+
+def _text(v: Any) -> str:
+    return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+
+def rekey(v: Any, ids: Dict[int, int]) -> Any:
+    """Telegram ids -> town numbers everywhere in a saved world: keys, 'p:<id>' strings and plain numbers."""
+    names = {str(tg): str(no) for tg, no in ids.items()}
+    rx = re.compile(r"(?<![\d-])(?:" + "|".join(re.escape(n) for n in names) + r")(?!\d)") if names else None
+
+    def text(s: str) -> str:
+        return rx.sub(lambda m: names[m.group()], s) if rx and any(ch.isdigit() for ch in s) else s
+
+    def walk(x: Any) -> Any:
+        if isinstance(x, dict):
+            return {text(k): walk(y) for k, y in x.items()}
+        if isinstance(x, list):
+            return [walk(y) for y in x]
+        if isinstance(x, str):
+            return text(x)
+        if isinstance(x, int) and not isinstance(x, bool) and x in ids and abs(x) > 10 ** 6:
+            return ids[x]
+        return x
+    return walk(v)

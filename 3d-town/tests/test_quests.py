@@ -335,7 +335,11 @@ def test_town_month_without_players():
     full = [eco.stock["pub_shop"][i] / t for i, t in eco.shops["pub_shop"]["assort"].items()]
     assert sum(full) / len(full) > 0.5
     assert len(kinds) >= 11, kinds
-    assert len(sim.quests.offers) >= 6 and sim.events.board()
+    assert sim.events.board() and all(q["for"] is None for q in sim.quests.offers.values())
+    sim.join(1)
+    for _ in range(80):
+        sim.tick(0.1)
+    assert len(sim.quests.visible(1)) >= 6
     return kinds, {k: v for k, v in sorted(eco.flows.items(), key=lambda x: -x[1])}, dict(sorted(b.items(), key=lambda x: x[1]))
 
 
@@ -390,145 +394,92 @@ def test_save_load():
 
 
 # -- the same game on the real Sim, real world and navigation ---------------------------------
-def real_sim(hour=10.0, seed=5):
-    from sim.sim import PlayerBody, Sim
-    from world.nav import Nav
-    from world.physics import Physics
-    w = json.loads((ROOT / "shared/world.json").read_text(encoding="utf8"))
-    ph = Physics(w)
-    sim = Sim(w, ph, Nav(w, ph), json.loads((ROOT / "shared/residents.json").read_text(encoding="utf8")), None, seed)
-    morning(sim, hour)
-    sp = w["spawn"]
-    sim.players[1] = PlayerBody(1, sp["x"], sp["y"], sp["z"], 0.0, money=3000, name="Тест")
-    assert sim.economy.audit() == 0
-    return sim
+def guide_examples():
+    """The examples of docs/SCENARIOS.md are real templates."""
+    import re
+    ns = {"__name__": "guide"}
+    exec("from sim.quests import *\nfrom sim.quests import person, named", ns)
+    for block in re.findall(r"```python\n(.*?)```", (ROOT / "docs/SCENARIOS.md").read_text(encoding="utf8"), re.S):
+        exec(block, ns)
+    return [t for t, d in TEMPLATES.items() if d["mod"] == "guide"]
 
 
-def morning(sim, hour=10.0):
-    sim.clock.set_hour(hour)
-    for n in sim.npcs.values():
-        sim.put(n)
-
-
-def run(sim, sec):
-    for _ in range(int(sec * 10)):
-        sim.tick(0.1)
-    sim.bus.outbox.clear()
-
-
-def bot(sim, qid, maxsec=2400):
-    """Talks through real dialogs, leads people along real paths. The body is moved by teleport, the residents really walk."""
-    w, qs, eco, b, spent = "p:1", sim.quests, sim.economy, sim.players[1], 0
-    while qid in qs.active and spent < maxsec:
-        q = qs.active[qid]
-        i = qs.current(q)[0]
-        s, k = q["steps"][i], q["steps"][i]["k"]
-        if k in ("goto", "invited", "party", "attend", "wait"):
-            if k != "wait":
-                tp(b, s["at"])
-        elif k == "find":
-            tp(b, {a: getattr(qs.ent(s["ent"]), a) for a in "xyz"})
-        elif k == "escort":
-            e, t = qs.ent(s["ents"][0]), qs.ent(s["toent"]) if s.get("toent") else None
-            to = (t.x, t.y, t.z) if t else (s["to"]["x"], s["to"]["y"], s["to"]["z"])
-            left, at = 3.5, (e.x, e.y, e.z)
-            for c in sim.nav.find(at, to) or ():
-                d = math.hypot(c[0] - at[0], c[2] - at[2])
-                if d >= left:
-                    at = tuple(at[j] + (c[j] - at[j]) * left / d for j in range(3))
-                    break
-                left, at = left - d, c[:3]
-            b.x, b.y, b.z = at
-        elif k in ("talk", "give"):
-            n = qs.ent("n:" + s["npc"])
-            b.x, b.y, b.z = n.x + .8, n.y, n.z
-            d = sim.player_talk(1, s["npc"], None)
-            if d:
-                o = [o for o in d["options"] if o["id"].startswith(f"q:step:{qid}:")]
-                assert o, (q["tpl"], s, b.items)
-                assert sim.player_talk(1, s["npc"], o[0]["id"])["text"] == s["reply"]
-                sim.player_talk(1, s["npc"], "bye")
-        elif k == "invite":
-            for n in list(sim.npcs):
-                o = next((o for o in qs.dialog_options(1, n) if o["id"] == f"q:step:{qid}:{i}"), None)
-                if o:
-                    qs.on_option(1, n, o["id"])
-        elif k == "meet":
-            for n in list(sim.npcs)[:9]:
-                sim.player_talk(1, n, None)
-                sim.player_talk(1, n, "bye")
-        elif k == "obtain":
-            lack = s["n"] - eco.count(w, s["item"])
-            shop = eco.shop_for(s["item"], True, lack)
-            r = shop and eco.buy(w, shop, s["item"], min(lack, eco.stock[shop][s["item"]]))
-            if not r and not 8 <= sim.clock.hour < 19:       # closed: come back in the morning
-                morning(sim)
-            else:
-                assert r, (q["tpl"], s["item"], shop, r, sim.clock.hour)
-        elif k in ("points", "carry"):
-            oid = next(o for o, d in qs.dyn.items() if d["q"] == qid and d["s"] == i)
-            tp(b, qs.dyn[oid])
-            r = qs.use(1, oid)
-            assert r, r
-            run(sim, r["sec"] if w in qs.busy else 0)
-        elif k == "cook":
-            for it, n in eco.recipes[s["item"]]["ingredients"].items():
-                eco.give(w, it, n)
-            assert eco.cook(w, s["item"])
-        elif k == "relation":
-            sim.relations.change(w, "n:" + s["npc"], 45, "test")
-        elif k == "work":
-            st = next(x for x in sim.slots.items.values() if (eco.station(x["id"]) or {}).get("building") == s["building"])
-            tp(b, st)
-            assert eco.start_work(1, st["id"])
-            run(sim, 122)
-            eco.stop_work(1)
-        run(sim, 1)
-        spent += 1
-    assert qid not in qs.active, (q["tpl"], s["text"])
-
-
-def play_real(names):
+def play_real(names, walk=False):
+    from scenario_bot import morning, one, real_sim, run
     sim = real_sim()
     run(sim, 3)
-    out = {}
-    done, left = [], []
-    sim.bus.on("quest_done", lambda tpl, **_: done.append(tpl))
-    sim.bus.on("quest_failed", lambda tpl, reason, **_: print("failed", tpl, reason, sim.clock.abs_hours))
+    fails, st = [], sim.quests.st(1)
     for t in names:
         if not 9 <= sim.clock.hour <= 14:
             morning(sim)
-        sim.weather.set("snow" if t in ("snow_paths", "firewood", "snowman") else "sunny")
-        b = sim.players[1]
-        b.money, b.carry = max(b.money, 2000), None
-        b.items.clear()
-        qid = sim.quests.force(t, 1)
-        if not qid:
-            left.append(t)
-            continue
-        bot(sim, qid)
-        out[t] = done[-1:] == [t]
-        assert sim.economy.audit() == 0, t
-    assert all(out.values()), [t for t, v in out.items() if not v]
-    st = json.loads(json.dumps(sim.to_state()))
-    assert st["quests"]["stats"]["p:1"]["done"] == len(out)
-    return out, left, sim
+        before = st["done"]
+        try:
+            q = one(sim, t, walk=walk)
+            for s in q["steps"]:
+                for o in s.get("options", ())[1:] if s["k"] == "choice" else ():
+                    one(sim, t, picks=[o["key"]])
+            assert st["done"] > before
+        except AssertionError as e:
+            fails.append((t, str(e)))
+            for i in list(sim.quests.active):
+                sim.quests._close(sim.quests.active[i], "dropped")
+    assert not fails, "\n".join(map(str, fails))
+    json.dumps(sim.to_state())
+    return sim
 
 
 def test_real_sim():
-    if not all((ROOT / f).exists() for f in ("shared/world.json", "backend/sim/sim.py", "backend/world/nav.py")):
-        return "skipped"
-    out, left, _ = play_real(["parcel", "lost_dog", "fix_lamp", "walk_child", "reconcile", "deliver_goods", "repair_car", "shift", "pipe_leak", "help_newcomer", "power_cut"])
-    assert not left, left
-    return sorted(out)
+    names = guide_examples()
+    try:
+        play_real(names + ["parcel", "fix_lamp", "deliver_goods", "repair_car", "shift", "pipe_leak", "power_cut", "party", "old_stories"])
+        sim = play_real(["lost_dog", "walk_child"], walk=True)          # these really walk behind the player
+        offers_mix(sim)
+    finally:
+        for t in names:
+            del TEMPLATES[t]
+    return names
+
+
+def offers_mix(sim):
+    """Personal offers: own mix for each player, follow-ups only after their beginning, nothing seen comes back for 20 days."""
+    from scenario_bot import run
+    qs, day = sim.quests, 86400
+    t0 = [1e9]
+    qs.now = lambda: t0[0]
+    qs.stats.clear()
+    run(sim, 8)
+    a, b = qs.visible(1), qs.visible(2)
+    pa, pb = [q for q in a if q["for"]], [q for q in b if q["for"]]
+    assert len(pa) >= 5 and len(pb) >= 5 and {q["for"] for q in pa} == {"p:1"} and not {q["id"] for q in pa} & {q["id"] for q in pb}
+    assert len({q["giver"] for q in a}) >= len(pa) and not qs.accept(2, pa[0]["id"], force=False)
+    pool = lambda: {t["id"] for t in qs._pool("p:1")}
+    assert "x_drawing_show" not in pool()
+    st = qs.st(1)
+    st["tpl"]["x_lost_drawing"] = 1
+    st["pick"]["x_lost_drawing"] = "redraw"
+    assert not qs.did(1, "x_lost_drawing:as_is") and qs.did(1, "x_lost_drawing")
+    st["pick"]["x_lost_drawing"] = "as_is"
+    qs.sim.clock.set_hour(12)
+    assert "x_drawing_show" in pool() | {q["tpl"] for q in a}
+    for t in TEMPLATES:
+        if t != "party":
+            st["hist"][t] = t0[0] - 5 * day
+    qs.skip.clear()
+    assert pool() <= {"party"}                                           # an unseen one is still there: only that
+    st["hist"]["party"] = t0[0]
+    assert pool() and all(TEMPLATES[t]["chore"] for t in pool())         # then chores
+    t0[0] += 16 * day
+    assert len(pool()) > 10 and "party" not in pool()                    # 20 real days are over
+    assert qs.log(1)["stories"] == {"open": 1, "total": len(TEMPLATES)}
 
 
 if __name__ == "__main__":
     import logging
     logging.basicConfig(level=logging.WARNING)
     if "--all-real" in sys.argv:                          # every template on the real Sim, a few minutes
-        res = play_real(list(TEMPLATES))
-        sys.exit(print("played", len(res[0]), "not cast in this season/world:", res[1]))
+        sys.stdout.reconfigure(encoding="utf8")
+        play_real([t for t, d in TEMPLATES.items() if d["chore"]])
+        sys.exit(print("all built-in templates played"))
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
             r = fn()

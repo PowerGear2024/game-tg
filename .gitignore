@@ -8,3 +8,4 @@ node_modules/
 *.log
 .claude/settings.local.json
 mayor_id.txt
+.cache/

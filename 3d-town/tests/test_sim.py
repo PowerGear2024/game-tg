@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import pickle
 import statistics
 import sys
 import time
@@ -33,6 +34,13 @@ def check(ok: Any, name: str, info: Any = "") -> bool:
 
 def load(world: Path) -> tuple[dict, dict]:
     return json.loads(world.read_text(encoding="utf-8")), json.loads((ROOT / "shared" / "residents.json").read_text(encoding="utf-8"))
+
+
+def seg_dist(x: float, z: float, ax: float, az: float, bx: float, bz: float) -> float:
+    """Far bodies make long steps: how close to the point did the step pass."""
+    dx, dz = bx - ax, bz - az
+    k = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz or 1.0)))
+    return math.hypot(ax + dx * k - x, az + dz * k - z)
 
 
 class Watch:
@@ -67,13 +75,16 @@ class Watch:
         sim, ph = self.sim, self.sim.physics
         self.t += dt
         self.k += 1
+        here = {o.eid for o in [*sim.npcs.values(), *sim.pets.values()]}
+        for e in [e for e in self.last if e not in here]:           # a visitor left the town, the next one gets the same id
+            del self.last[e]
         for i, o in enumerate([*sim.npcs.values(), *sim.pets.values()]):
             e = o.eid
             p = (o.x, o.y, o.z)
             q = self.last.get(e)
             if q:
                 d = math.hypot(p[0] - q[0], p[2] - q[2])
-                if d > 6.5 * dt * 3 + 0.35 + (1.4 if o.seated or q[3] else 0):
+                if d > 6.5 * dt * max(3, o.lod) + 0.35 + (1.4 if o.seated or q[3] else 0):
                     self.jump.append((e, round(d, 2), o.act_name, sim.clock.hour))
                 if (self.k + i) % 8 == 0 and not o.seated and not q[3]:
                     if not ph.can_stand(o.x, o.z, o.y, o.r * 0.75) and not ph.doors_near(o.x, o.y, o.z, 1.0):
@@ -84,7 +95,7 @@ class Watch:
                     if b != q[4] and (b is None or q[4] is None):
                         bid = b or q[4]
                         ds = [x for x in sim.doors.doors.values() if x["building"] == bid and x["kind"] in ("entry", "back")]
-                        off = lambda x: min(math.hypot(x["x"] - o.x, x["z"] - o.z), math.hypot(x["x"] - q[0], x["z"] - q[2]))
+                        off = lambda x: seg_dist(x["x"], x["z"], q[0], q[2], o.x, o.z)
                         dr = min(ds, key=off)
                         if off(dr) > 2.0:
                             self.door.append((e, bid, "not at a door", round(o.x, 1), round(o.z, 1), o.act_name))
@@ -111,7 +122,7 @@ class Watch:
                 if s == self.sig.get(e) and o.anim not in ("sleep", "sit_eat", "eat", "cook", "fish", "chess") and not o.kind_out.startswith("work"):
                     self.frozen[e] += dt
                     if self.frozen[e] > self.frozen_max.get(e, (0,))[0]:
-                        self.frozen_max[e] = (round(self.frozen[e], 1), o.act_name, o.anim)
+                        self.frozen_max[e] = (round(self.frozen[e], 1), o.act_name, o.anim, o.act_place, round(sim.clock.abs_hours, 2), bool(o.convo), bool(o.dialog_pid), round(o.y, 1))
                 else:
                     self.frozen[e] = 0.0
                     self.sig[e] = s
@@ -150,14 +161,15 @@ class Watch:
                         self.overlap_ex.append((a.id, a.act_name, a.anim, a.convo is not None, b.id, b.act_name, b.anim, round(a.x, 1), round(a.z, 1)))
 
 
-def week(sim: Sim, days: float, dt: float, near: bool) -> Watch:
-    w = Watch(sim)
-    end = sim.clock.abs_hours + days * 24
+def week(sim: Sim, days: float, dt: float, near: bool, w: Any = None, limit: float = 1e9) -> tuple[Watch, bool]:
+    """-> (records, finished). Stops after `limit` real seconds; the next run goes on from the saved state."""
+    w = w or Watch(sim)
+    end = w.end = getattr(w, "end", None) or sim.clock.abs_hours + days * 24
     grid = [(x, z) for x in range(-110, 121, 75) for z in range(-90, 91, 75)]
     t0 = lap = time.perf_counter()
     cost = {"near": [], "far": []}
     day = -1
-    while sim.clock.abs_hours < end:
+    while sim.clock.abs_hours < end and time.perf_counter() - t0 < limit:
         watched = near or sim.clock.day % 3 == 1               # every third day somebody looks at the whole town
         sim.observers = grid if watched else []
         a = time.perf_counter()
@@ -170,8 +182,8 @@ def week(sim: Sim, days: float, dt: float, near: bool) -> Watch:
             print(f"  day {day} {sim.clock.season} {sim.weather.kind} {sim.weather.temp:.0f}C, {time.perf_counter() - lap:.0f} s, wall {sum(w.wall.values())}, doors {len(w.door)}, stuck {len(w.stuck)}", flush=True)
             lap = time.perf_counter()
     w.cost = {k: (round(statistics.fmean(v) * 1000, 2), round(sorted(v)[int(len(v) * 0.99)] * 1000, 1), round(max(v) * 1000, 1)) for k, v in cost.items() if v}
-    print(f"  simulated {days} days in {time.perf_counter() - t0:.0f} s; ms per tick (mean, p99, max): {w.cost}")
-    return w
+    print(f"  up to hour {sim.clock.abs_hours:.1f} of {end:.0f} in {time.perf_counter() - t0:.0f} s; ms per tick (mean, p99, max): {w.cost}")
+    return w, sim.clock.abs_hours >= end
 
 
 def report(sim: Sim, w: Watch, days: float) -> None:
@@ -232,10 +244,11 @@ def judge(sim: Sim, w: Watch, days: float) -> None:
     check(q(hard) > q(lazy_), "industrious people work longer than lazy ones", f"{q(hard):.1f} h : {q(lazy_):.1f} h")
     for x, y in (("lidia", "boris"), ("zoya", "roman")):
         if x in sim.npcs and y in sim.npcs:
-            A, B = w.kinds[x], w.kinds[y]
+            # the timetable (sleep, work, the way there) is not character: compare the free hours
+            A, B = ({k: v for k, v in w.acts[i].items() if k not in ("sleep", "work", "dress", "hesitate")} for i in (x, y))
             tot = sum(A.values()) + sum(B.values())
-            d = sum(abs(A[k] - B[k]) for k in set(A) | set(B)) / tot
-            check(d > 0.15, f"{sim.npcs[x].name} and {sim.npcs[y].name} spend their time differently", f"{d * 100:.0f}% of hours")
+            d = sum(abs(A.get(k, 0) - B.get(k, 0)) for k in set(A) | set(B)) / tot
+            check(d > 0.3, f"{sim.npcs[x].name} and {sim.npcs[y].name} spend their time differently", f"{d * 100:.0f}% of free hours")
     c = sim.social.count
     check(c["talks"] > 100 and c["argues"] > 0 and c["invites"] > 0 and c["laughs"] > 0, "talks, quarrels, laughter and invitations happened", c)
     moved = sum(1 for r in sim.relations.d.values() if abs(r["v"] - r["base"]) > 3 or r["talks"] > 2)
@@ -318,6 +331,39 @@ def talk_tests(sim: Sim) -> None:
     sim.tick(0.1)
     check(n.act_name != "follow", "and stops on request", n.act_name)
     del sim.players[5]
+
+
+def id_tests(sim: Sim) -> None:
+    """A dialog must be held whatever the id of the player looks like (town number, dev login)."""
+    print("\nplayer ids, jumps")
+    for pid, asked in ((27, 27), (27, "27"), (27, "p:27"), (-831, -831), (-831, "-831"), (-831, "p:-831")):
+        n = min((x for x in sim.npcs.values() if not x.asleep and not x.minor and x.convo is None and x.dialog_pid is None and not x.seated), key=lambda x: (x.act_name in ("event", "work"), x.speed))
+        q = sim.nav.nearest_free(n.x + 0.9, n.y, n.z, 2.0) or (n.x, n.y, n.z)
+        sim.players = {pid: PlayerBody(pid=pid, x=q[0], y=q[1], z=q[2], name="Тест")}
+        who = f"p:{pid}"
+        found = sim.body_of(who) is sim.players[pid] and sim.body_of(asked) is sim.players[pid]
+        d, held = sim.player_talk(asked, n.id), 0
+        for k in range(50):                             # 5 s: the resident stays, looks at the player and answers
+            sim.tick(0.1)
+            held += n.dialog_pid == who
+        topic = next((o["id"] for o in (d or {}).get("options", ()) if o["id"].startswith("topic")), "joke")
+        e = sim.player_talk(asked, n.id, topic)
+        ended = any(m.get("type") == "dialog_end" for _, m in sim.bus.drain())
+        check(found and d and d["text"] and held == 50 and e and e["text"] and e["options"] and not ended, f"dialog with the id {asked!r}", f"{n.name}: held {held / 10:.0f} s")
+        sim.player_talk(asked, n.id, "bye")
+    sim.players = {}
+
+    # a resident jumps by the same rules as players
+    n = next(x for x in sim.npcs.values() if not x.asleep and not x.seated and x.convo is None and x.building is None and x.age < 60)
+    sim.observers = [(n.x, n.z)]
+    n.near_player, n.path, n.pi = True, [], 0
+    n.hop()
+    top, seen, t0 = 0.0, False, n.needs["energy"]
+    for _ in range(12):
+        n._air(0.1)
+        top, seen = max(top, n.jump.h), seen or n.out_anim() == "jump"
+    check(0.25 < top < 0.5 and seen and not n.jump.airborne and n.needs["energy"] < t0, "a resident jumps and lands", f"{top:.2f} m at 10 Hz")
+    sim.observers = []
 
 
 def town_tests(sim: Sim, make: Any) -> None:
@@ -407,6 +453,8 @@ def main() -> int:
     ap.add_argument("--quick", action="store_true", help="one day instead of a week")
     ap.add_argument("--near", action="store_true", help="full movement model all the time")
     ap.add_argument("--world", type=Path, default=ROOT / "shared" / "world.json")
+    ap.add_argument("--part", type=Path, help="file with the progress: every run simulates --limit seconds more")
+    ap.add_argument("--limit", type=float, default=45)
     ap.add_argument("--seed", type=int, default=11)
     a = ap.parse_args()
     world, people = load(a.world)
@@ -416,11 +464,24 @@ def main() -> int:
     def make(state: Any = None) -> Sim:
         return Sim(world, physics, nav, people, state, a.seed)
 
-    sim = make()
+    old = pickle.loads(a.part.read_bytes()) if a.part and a.part.exists() else None      # our own file of the previous run
+    sim = make(old and json.loads(old["sim"]))
+    w = Watch(sim)
+    if old:
+        w.__dict__.update(old["watch"], sim=sim)
+        w.last.clear()                          # a restart puts sitting people next to their chairs
+        sim.social.count, sim.social.by_npc = old["count"], old["by"]
+        for k, v in old["served"].items():
+            sim.vehicles[k].served = v
     sim.nav_budget = 0.05                       # paths are ready at once whatever the machine is doing
     days = 1 if a.quick else a.days
     print(f"world: {len(world['buildings'])} buildings, {len(sim.slots.items)} interacts; residents {len(sim.npcs)}, pets {len(sim.pets)}, vehicles {len(sim.vehicles)}")
-    w = week(sim, days, a.dt, a.near)
+    w, done = week(sim, days, a.dt, a.near, w, a.limit if a.part else 1e9)
+    if a.part:
+        a.part.write_bytes(pickle.dumps({"sim": json.dumps(sim.to_state(), ensure_ascii=False), "watch": {k: v for k, v in w.__dict__.items() if k != "sim"},
+                                         "count": sim.social.count, "by": sim.social.by_npc, "served": {k: v.served for k, v in sim.vehicles.items()}}))
+        if not done:
+            return 0
     report(sim, w, days)
     judge(sim, w, days)
     sim.observers = []
@@ -428,6 +489,7 @@ def main() -> int:
         sim.tick(0.25)
     speed_test(sim)
     talk_tests(sim)
+    id_tests(sim)
     save_tests(sim, make)
     town_tests(sim, make)
     print(f"\n{'FAILED: ' + '; '.join(fails) if fails else 'all passed'}")

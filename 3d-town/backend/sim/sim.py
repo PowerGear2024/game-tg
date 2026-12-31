@@ -18,7 +18,7 @@ from .npc import Mover, Npc
 from .objects import Doors, Objects, Slots
 from .pets import Pets
 from .schedule import BEDS, Option, Places, Planner, within
-from .social import Relations, Social
+from .social import Relations, Social, nid
 from .vehicles import Vehicles
 
 log = logging.getLogger("sim")
@@ -30,6 +30,7 @@ FEST = {"neighbours_party", "market_day", "fishing_contest", "birthday", "concer
 C_ROAD = 18               # nav cost of the roadway and above
 
 
+CELL = 32.0                             # side of a cell of the players' grid, m
 SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday")
 
 
@@ -65,7 +66,8 @@ class Sim:
         self.places = Places(world, self.slots, physics)
         self.buildings: dict[str, dict] = self.places.buildings
         self.relations = Relations(self.bus, self.clock)
-        self.players: dict[int, Any] = {}
+        self.players: dict[Any, Any] = {}
+        self._pl_grid: dict[tuple[int, int], list] = {}
         self._pets_doc = {p["id"]: p for p in doc.get("pets", ())}
         self.traits = doc.get("traits", {})
         self.hair_styles = doc.get("hairStyles") or ["short"]
@@ -115,6 +117,8 @@ class Sim:
         self.bus.on("event_started", self._on_event)
         self.bus.on("event_ended", self._on_event_end)
         self._gatherings: dict[str, dict] = {}
+        self._festive = False
+        self._kept: dict[str, Any] = {}
         self._read_buildings()
         if state:
             self.load_state(state)
@@ -129,10 +133,10 @@ class Sim:
     def _make(self, module: str, cls: str, **kw: Any) -> Any:
         try:
             m = __import__(f"{__package__}.{module}", fromlist=[cls])
+            return getattr(m, cls)(self, **kw)
         except ImportError as e:
             log.warning("module %s is absent: %s", module, e)
             return None
-        return getattr(m, cls)(self, **kw)
 
     # -- time -------------------------------------------------------------------
     def tick(self, dt: float) -> None:
@@ -161,23 +165,23 @@ class Sim:
         for i, n in enumerate(list(self.npcs.values())):
             n.acc += dt
             n.sec += dt
-            if n.near_player or (k + i) % 3 == 0:
+            if n.lod == 1 or (k + i) % n.lod == 0:
                 d, n.acc = n.acc, 0.0
                 n.tick(d)
             if n.sec >= 1.0:
                 s, n.sec = n.sec, 0.0
                 n.slow_tick(hours(s))
-                n.near_player = self.watched(n.x, n.z)
+                self._lod(n)
         for i, p in enumerate(self.pets.values()):
             p.acc += dt
             p.sec += dt
-            if p.near_player or (k + i) % 3 == 0:
+            if p.lod == 1 or (k + i) % p.lod == 0:
                 d, p.acc = p.acc, 0.0
                 p.tick(d)
             if p.sec >= 1.0:
                 s, p.sec = p.sec, 0.0
                 p.slow_tick(hours(s))
-                p.near_player = self.watched(p.x, p.z)
+                self._lod(p)
         self.social.tick(dt)
         self.vehicles.tick(dt)
         for s in self._systems:
@@ -188,6 +192,7 @@ class Sim:
             self._lights()
             self._revokes()
             self._follow_homes()
+            self._follow_holiday()
 
     def _on_hour(self, ev: dict) -> None:
         self.relations.tick()
@@ -268,9 +273,9 @@ class Sim:
         return e["x"] + e["nx"] * 4, e["y"], e["z"] + e["nz"] * 4
 
     def _shelter(self, n: Npc) -> None:
-        """No home and nobody has found a new one: a bed in the inn or in an empty house."""
+        """No home and nobody has found a new one: a bed in the inn."""
         taken = {x.bed for x in self.npcs.values()}
-        for b in ["pub_inn", *sorted(h for h in self.buildings if h.startswith("house_") and not any(x.house == h for x in self.npcs.values()) and not self.buildings[h].get("playerHome"))]:
+        for b in ("pub_inn",):                      # free houses are for sale, nobody lives there
             if self.usable(b) and b in self.places.entry:
                 bed = next((i for i in self.places.inside(b, BEDS) if i["id"] not in taken), None)
                 if bed:
@@ -314,9 +319,25 @@ class Sim:
             if n is not None and n.house != b and self.usable(b) and b in self.places.entry:
                 self.rehouse(rid, b, next((k for k, v in hs.npc_beds.items() if rid in v and k.startswith(b + "/")), None))
 
+    def _follow_holiday(self) -> None:
+        """While the holiday lasts it is winter and snow lies, whatever the calendar of the town says (contract 11)."""
+        on = getattr(self.holiday, "active", None)
+        on = bool(on() if callable(on) else on)
+        if on and self.clock.forced is None:
+            self._festive = True
+            self.clock.force_season("winter")
+            self.weather.force_snow(0.6)
+        elif not on and self._festive:
+            self._festive = False
+            self.clock.force_season(None)
+            self.weather.force_snow(None)
+
     def _watch_players(self, dt: float) -> None:
         self._pl = [p for p in self.players.values() if getattr(p, "online", True) and not getattr(p, "hidden", False)]
+        g: dict[tuple[int, int], list] = {}
+        self._pl_grid = g
         for p in self._pl:
+            g.setdefault((int(p.x // CELL), int(p.z // CELL)), []).append(p)
             x, z = getattr(p, "_last", (p.x, p.z))
             v = math.hypot(p.x - x, p.z - z) / dt if dt > 0 else 0.0
             p.speed = min(6.0, getattr(p, "speed", 0.0) * 0.6 + v * 0.4)     # moves arrive in packets: smooth them
@@ -345,7 +366,7 @@ class Sim:
         return [n for n in self.npcs.values() if abs(n.x - x) <= r and abs(n.z - z) <= r and (n.x - x) ** 2 + (n.z - z) ** 2 <= r * r]
 
     def players_near(self, x: float, z: float, r: float) -> list[Any]:
-        return [p for p in self._pl if (p.x - x) ** 2 + (p.z - z) ** 2 <= r * r]
+        return list(self._players_at(x, z, r))
 
     def road_bodies(self, x: float, z: float, r: float) -> list[Any]:
         out: list[Any] = []
@@ -354,12 +375,24 @@ class Sim:
         return out
 
     def near_players(self, o: Any, r: float) -> bool:
-        r *= r
-        return any((p.x - o.x) ** 2 + (p.z - o.z) ** 2 <= r for p in self._pl)
+        return any(True for _ in self._players_at(o.x, o.z, r))
 
-    def watched(self, x: float, z: float) -> bool:
-        q = NEAR * NEAR
-        return any((p.x - x) ** 2 + (p.z - z) ** 2 <= q for p in self._pl) or any((a - x) ** 2 + (b - z) ** 2 <= q for a, b in self.observers)
+    def _players_at(self, x: float, z: float, r: float) -> Iterable[Any]:
+        """Hundreds of players: only the cells around the point are looked at."""
+        g, q = self._pl_grid, r * r
+        for i in range(int((x - r) // CELL), int((x + r) // CELL) + 1):
+            for j in range(int((z - r) // CELL), int((z + r) // CELL) + 1):
+                for p in g.get((i, j), ()):
+                    if (p.x - x) ** 2 + (p.z - z) ** 2 <= q:
+                        yield p
+
+    def watched(self, x: float, z: float, r: float = NEAR) -> bool:
+        return any(True for _ in self._players_at(x, z, r)) or any((a - x) ** 2 + (b - z) ** 2 <= r * r for a, b in self.observers)
+
+    def _lod(self, o: Any) -> None:
+        """How often a body decides and moves depends on the distance to the closest player."""
+        o.near_player = self.watched(o.x, o.z)
+        o.lod = 1 if o.near_player else 3 if self.watched(o.x, o.z, NEAR * 2) else 5
 
     def body_of(self, who: Any) -> Any:
         k, _, i = str(who).partition(":")
@@ -368,8 +401,18 @@ class Sim:
         if k == "a":
             return self.pets.get(i)
         if k == "p":
-            return self.players.get(int(i)) if i.lstrip("-").isdigit() else None
-        return self.npcs.get(k) or self.players.get(who)
+            return self.player(i)
+        return self.npcs.get(k) or self.player(who)
+
+    def player(self, pid: Any) -> Any:
+        """Any form of a player's id: 27, "27", "p:27", negative numbers of dev logins, other opaque keys."""
+        if pid in self.players:
+            return self.players[pid]
+        s = str(pid).removeprefix("p:")
+        try:
+            return self.players.get(int(s)) or self.players.get(s)
+        except ValueError:
+            return self.players.get(s)
 
     def where(self, x: float, y: float, z: float) -> tuple[Optional[str], int, Optional[str]]:
         """(building, level, room). The upper half of a staircase is missed by a plain locate(): look a little higher there."""
@@ -796,14 +839,14 @@ class Sim:
         n = self.npcs.get(str(npc_id).removeprefix("n:"))
         if n is None:
             return None
-        r = self.relations.get(f"p:{pid}", n.eid)
+        r = self.relations.get(nid(pid), n.eid)
         b = self.buildings.get(n.house, {})
         friends = sorted(((v, o) for o, v in self.relations.known(n.eid) if o[2:] in self.npcs and v >= 40 and o.startswith("n:")), reverse=True)[:3]
         return {"id": n.eid, "npc": n.id, "kind": "npc", "name": n.name, "surname": n.data.get("surname", ""), "job": n.job, "age": n.age, "gender": n.g, "look": n.look, "character": n.traits, "interests": n.interests,
                 "house": {"id": n.house, "address": b.get("address"), "number": b.get("number")}, "houseId": n.house, "activity": n.activity, "where": self.places.label(n.place_id) if n.place_id else "в городе",
                 "needs": {k: round(v) for k, v in n.needs.items()}, "mood": self.social.mood(n), "relation": r["value"], "stage": r["stage"], "met": r["met"],
                 "moneyBand": "Живёт богато" if n.money > 1200 else "На жизнь хватает" if n.money > 400 else "Считает каждую монету",
-                "friends": [self.npcs[o[2:]].name for _, o in friends], "ill": n.ill, "memories": [m["text"] for m in self.relations.memories(n.id) if m["with"] == f"p:{pid}"][-4:]}
+                "friends": [self.npcs[o[2:]].name for _, o in friends], "ill": n.ill, "memories": [m["text"] for m in self.relations.memories(n.id) if m["with"] == nid(pid)][-4:]}
 
     def entity_list(self) -> list[dict]:
         out = []
@@ -823,7 +866,9 @@ class Sim:
               "misc": {"meal": self.house_meal, "shop": self.last_shop, "revoke": self.pending_revoke, "lit": sorted(self._lit)}}
         for k in SYSTEMS:
             s = getattr(self, k)
-            if s is not None and hasattr(s, "to_state"):
+            if s is None and k in self._kept:
+                st[k] = self._kept[k]
+            elif s is not None and hasattr(s, "to_state"):
                 st[k] = s.to_state()
         return st
 
@@ -847,6 +892,8 @@ class Sim:
             s = getattr(self, k)
             if s is not None and st.get(k) is not None and hasattr(s, "load_state"):
                 s.load_state(st[k])
+            elif st.get(k) is not None:
+                self._kept[k] = st[k]               # the module is missing now: keep its data for the next start
         self.building_states.update({b: v for b, v in st.get("buildings", {}).items() if b in self.buildings})
         self._read_buildings()
         self._gatherings = {str(e["id"]): e for e in st.get("gatherings", ())}

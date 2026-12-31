@@ -1451,6 +1451,481 @@
    "kind": "quest",
    "price": 0,
    "prop": "box"
+  },
+  "photo": {
+   "id": "photo",
+   "name": "Старая фотография",
+   "icon": "🖼️",
+   "kind": "quest",
+   "price": 0
+  },
+  "map_piece": {
+   "id": "map_piece",
+   "name": "Обрывок карты",
+   "icon": "🗺️",
+   "kind": "quest",
+   "price": 0
+  },
+  "note": {
+   "id": "note",
+   "name": "Записка",
+   "icon": "📝",
+   "kind": "quest",
+   "price": 0
+  },
+  "diary": {
+   "id": "diary",
+   "name": "Дневник",
+   "icon": "📔",
+   "kind": "quest",
+   "price": 0,
+   "prop": "book"
+  },
+  "recipe_card": {
+   "id": "recipe_card",
+   "name": "Листок с рецептом",
+   "icon": "📜",
+   "kind": "quest",
+   "price": 0
+  },
+  "documents": {
+   "id": "documents",
+   "name": "Папка с документами",
+   "icon": "📁",
+   "kind": "quest",
+   "price": 0,
+   "prop": "book"
+  },
+  "drawing": {
+   "id": "drawing",
+   "name": "Детский рисунок",
+   "icon": "🖍️",
+   "kind": "quest",
+   "price": 0
+  },
+  "poster": {
+   "id": "poster",
+   "name": "Афиша",
+   "icon": "📰",
+   "kind": "quest",
+   "price": 0
+  },
+  "ticket": {
+   "id": "ticket",
+   "name": "Билет",
+   "icon": "🎟️",
+   "kind": "quest",
+   "price": 0
+  },
+  "sheet_music": {
+   "id": "sheet_music",
+   "name": "Ноты",
+   "icon": "🎼",
+   "kind": "quest",
+   "price": 0,
+   "prop": "book"
+  },
+  "record": {
+   "id": "record",
+   "name": "Пластинка",
+   "icon": "💿",
+   "kind": "quest",
+   "price": 0
+  },
+  "medal": {
+   "id": "medal",
+   "name": "Медаль",
+   "icon": "🏅",
+   "kind": "quest",
+   "price": 0
+  },
+  "trophy": {
+   "id": "trophy",
+   "name": "Кубок",
+   "icon": "🏆",
+   "kind": "quest",
+   "price": 0
+  },
+  "old_key": {
+   "id": "old_key",
+   "name": "Старинный ключ",
+   "icon": "🗝️",
+   "kind": "quest",
+   "price": 0
+  },
+  "ring": {
+   "id": "ring",
+   "name": "Кольцо",
+   "icon": "💍",
+   "kind": "quest",
+   "price": 0
+  },
+  "watch": {
+   "id": "watch",
+   "name": "Карманные часы",
+   "icon": "⌚",
+   "kind": "quest",
+   "price": 0
+  },
+  "glasses": {
+   "id": "glasses",
+   "name": "Чужие очки",
+   "icon": "👓",
+   "kind": "quest",
+   "price": 0
+  },
+  "mitten": {
+   "id": "mitten",
+   "name": "Варежка",
+   "icon": "🧤",
+   "kind": "quest",
+   "price": 0
+  },
+  "lost_hat": {
+   "id": "lost_hat",
+   "name": "Чужая шляпа",
+   "icon": "👒",
+   "kind": "quest",
+   "price": 0
+  },
+  "lost_toy": {
+   "id": "lost_toy",
+   "name": "Потерянная игрушка",
+   "icon": "🧸",
+   "kind": "quest",
+   "price": 0
+  },
+  "old_coin": {
+   "id": "old_coin",
+   "name": "Старая монета",
+   "icon": "🪙",
+   "kind": "quest",
+   "price": 0
+  },
+  "bottle_note": {
+   "id": "bottle_note",
+   "name": "Бутылка с запиской",
+   "icon": "🍾",
+   "kind": "quest",
+   "price": 0
+  },
+  "small_chest": {
+   "id": "small_chest",
+   "name": "Сундучок",
+   "icon": "🗃️",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "clue": {
+   "id": "clue",
+   "name": "Улика",
+   "icon": "🔎",
+   "kind": "quest",
+   "price": 0
+  },
+  "collar": {
+   "id": "collar",
+   "name": "Ошейник",
+   "icon": "🦴",
+   "kind": "quest",
+   "price": 0
+  },
+  "feather": {
+   "id": "feather",
+   "name": "Перо",
+   "icon": "🪶",
+   "kind": "quest",
+   "price": 0
+  },
+  "shell": {
+   "id": "shell",
+   "name": "Ракушка",
+   "icon": "🐚",
+   "kind": "quest",
+   "price": 0
+  },
+  "pebble": {
+   "id": "pebble",
+   "name": "Цветной камешек",
+   "icon": "🪨",
+   "kind": "quest",
+   "price": 0
+  },
+  "pretty_leaf": {
+   "id": "pretty_leaf",
+   "name": "Красивый лист",
+   "icon": "🍁",
+   "kind": "quest",
+   "price": 0
+  },
+  "acorn": {
+   "id": "acorn",
+   "name": "Жёлудь",
+   "icon": "🌰",
+   "kind": "quest",
+   "price": 0
+  },
+  "pine_cone": {
+   "id": "pine_cone",
+   "name": "Шишка",
+   "icon": "🌲",
+   "kind": "quest",
+   "price": 0
+  },
+  "wildflower": {
+   "id": "wildflower",
+   "name": "Полевой цветок",
+   "icon": "🌼",
+   "kind": "quest",
+   "price": 0,
+   "prop": "flowers"
+  },
+  "sapling": {
+   "id": "sapling",
+   "name": "Саженец",
+   "icon": "🌱",
+   "kind": "quest",
+   "price": 0
+  },
+  "bird_food": {
+   "id": "bird_food",
+   "name": "Корм для птиц",
+   "icon": "🌾",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "pet_food": {
+   "id": "pet_food",
+   "name": "Корм для питомца",
+   "icon": "🥣",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "picnic_basket": {
+   "id": "picnic_basket",
+   "name": "Корзинка с угощением",
+   "icon": "🧺",
+   "kind": "quest",
+   "price": 0,
+   "prop": "basket"
+  },
+  "cake_box": {
+   "id": "cake_box",
+   "name": "Коробка с тортом",
+   "icon": "🎂",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "thermos": {
+   "id": "thermos",
+   "name": "Термос",
+   "icon": "🫖",
+   "kind": "quest",
+   "price": 0,
+   "prop": "cup"
+  },
+  "lunch_box": {
+   "id": "lunch_box",
+   "name": "Обед в судочке",
+   "icon": "🍱",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "milk_can": {
+   "id": "milk_can",
+   "name": "Бидон молока",
+   "icon": "🥛",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "water_bucket": {
+   "id": "water_bucket",
+   "name": "Ведро воды",
+   "icon": "🪣",
+   "kind": "quest",
+   "price": 0,
+   "prop": "wateringcan"
+  },
+  "costume": {
+   "id": "costume",
+   "name": "Костюм",
+   "icon": "🎭",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "lantern": {
+   "id": "lantern",
+   "name": "Фонарик",
+   "icon": "🏮",
+   "kind": "quest",
+   "price": 0
+  },
+  "candle": {
+   "id": "candle",
+   "name": "Свеча",
+   "icon": "🕯️",
+   "kind": "quest",
+   "price": 0
+  },
+  "garland": {
+   "id": "garland",
+   "name": "Гирлянда",
+   "icon": "🎏",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "flag": {
+   "id": "flag",
+   "name": "Флажок",
+   "icon": "🚩",
+   "kind": "quest",
+   "price": 0
+  },
+  "instrument": {
+   "id": "instrument",
+   "name": "Музыкальный инструмент",
+   "icon": "🎸",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "camera": {
+   "id": "camera",
+   "name": "Фотоаппарат",
+   "icon": "📷",
+   "kind": "quest",
+   "price": 0
+  },
+  "paint_set": {
+   "id": "paint_set",
+   "name": "Набор красок",
+   "icon": "🎨",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "fabric": {
+   "id": "fabric",
+   "name": "Отрез ткани",
+   "icon": "🧵",
+   "kind": "quest",
+   "price": 0,
+   "prop": "bag"
+  },
+  "yarn": {
+   "id": "yarn",
+   "name": "Клубок шерсти",
+   "icon": "🧶",
+   "kind": "quest",
+   "price": 0
+  },
+  "gear": {
+   "id": "gear",
+   "name": "Шестерёнка",
+   "icon": "⚙️",
+   "kind": "quest",
+   "price": 0
+  },
+  "sign_board": {
+   "id": "sign_board",
+   "name": "Табличка",
+   "icon": "🪧",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "gift_box": {
+   "id": "gift_box",
+   "name": "Подарочная коробка",
+   "icon": "🎁",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "sled": {
+   "id": "sled",
+   "name": "Санки",
+   "icon": "🛷",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "tree_toy": {
+   "id": "tree_toy",
+   "name": "Ёлочная игрушка",
+   "icon": "🎄",
+   "kind": "quest",
+   "price": 0
+  },
+  "medicine_box": {
+   "id": "medicine_box",
+   "name": "Коробка с лекарствами",
+   "icon": "⛑️",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "telescope_part": {
+   "id": "telescope_part",
+   "name": "Линза телескопа",
+   "icon": "🔭",
+   "kind": "quest",
+   "price": 0
+  },
+  "kite": {
+   "id": "kite",
+   "name": "Воздушный змей",
+   "icon": "🪁",
+   "kind": "quest",
+   "price": 0
+  },
+  "hay": {
+   "id": "hay",
+   "name": "Охапка сена",
+   "icon": "🌾",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "wood_bundle": {
+   "id": "wood_bundle",
+   "name": "Вязанка дров",
+   "icon": "🪵",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "fold_chair": {
+   "id": "fold_chair",
+   "name": "Складной стул",
+   "icon": "🪑",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "crate_apples": {
+   "id": "crate_apples",
+   "name": "Ящик яблок",
+   "icon": "🍎",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
+  },
+  "book_stack": {
+   "id": "book_stack",
+   "name": "Стопка книг",
+   "icon": "📚",
+   "kind": "quest",
+   "price": 0,
+   "prop": "box"
   }
  },
  "recipes": [

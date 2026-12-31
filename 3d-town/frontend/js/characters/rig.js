@@ -6,13 +6,14 @@ export const BONES = ['hips', 'spine', 'chest', 'neck', 'head',
   'clavL', 'armL', 'foreL', 'handL', 'fingL', 'fing2L', 'thumbL', 'clavR', 'armR', 'foreR', 'handR', 'fingR', 'fing2R', 'thumbR',
   'thighL', 'shinL', 'footL', 'toeL', 'thighR', 'shinR', 'footR', 'toeR',
   'skirt', 'hairB', 'hairB2', 'hairL', 'hairR',
-  'jaw', 'eyeL', 'eyeR', 'lidUL', 'lidUR', 'lidLL', 'lidLR', 'browL', 'browR', 'mouthL', 'mouthR', 'lipU', 'lipD', 'cheekL', 'cheekR'];
+  'jaw', 'eyeL', 'eyeR', 'lidUL', 'lidUR', 'lidLL', 'lidLR', 'browL', 'browR', 'mouthL', 'mouthR', 'lipU', 'lipD', 'cheekL', 'cheekR',
+  'elbL', 'elbR', 'twiL', 'twiR', 'shrL', 'shrR']; // helpers: half elbow, half wrist twist, shoulder without twist
 export const B = Object.fromEntries(BONES.map((n, i) => [n, i]));
 export const NB = BONES.length;
 const par = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck', skirt: 'hips', hairB: 'head', hairB2: 'hairB', hairL: 'head', hairR: 'head',
   jaw: 'head', eyeL: 'head', eyeR: 'head', lidUL: 'head', lidUR: 'head', lidLL: 'head', lidLR: 'head', browL: 'head', browR: 'head', mouthL: 'head', mouthR: 'head', lipU: 'head', lipD: 'head', cheekL: 'head', cheekR: 'head' };
 for (const s of ['L', 'R']) Object.assign(par, { ['clav' + s]: 'chest', ['arm' + s]: 'clav' + s, ['fore' + s]: 'arm' + s, ['hand' + s]: 'fore' + s, ['fing' + s]: 'hand' + s, ['fing2' + s]: 'fing' + s, ['thumb' + s]: 'hand' + s,
-  ['thigh' + s]: 'hips', ['shin' + s]: 'thigh' + s, ['foot' + s]: 'shin' + s, ['toe' + s]: 'foot' + s });
+  ['elb' + s]: 'arm' + s, ['twi' + s]: 'fore' + s, ['shr' + s]: 'clav' + s, ['thigh' + s]: 'hips', ['shin' + s]: 'thigh' + s, ['foot' + s]: 'shin' + s, ['toe' + s]: 'foot' + s });
 export const PARENT = BONES.map((n) => (par[n] ? B[par[n]] : -1));
 export const BIND_A = 0.55; // arms are modelled this far from the body
 
@@ -33,7 +34,7 @@ export function dims(look) {
   D.shY = lerp(D.hipY, D.neckY, 0.785); D.shX = (F ? 0.118 : 0.13) * D.kg * (at ? 1.1 : sl ? 0.93 : st ? 1.08 : 1);
   D.hipX = 0.071 * D.kg * (st ? 1.12 : 1); D.ank = 0.068 * s * (child ? 1.12 : 1);
   const leg = D.hipY - D.ank; D.thigh = leg * 0.51; D.shin = leg * 0.49;
-  D.upper = 0.185 * s; D.fore = 0.17 * s; D.hand = 0.128 * s * (child ? 1.12 : F ? 0.94 : 1.02);
+  D.upper = (child ? 0.2 : 0.19) * s; D.fore = (child ? 0.185 : 0.176) * s; D.hand = 0.128 * s * (child ? 1.12 : F ? 0.94 : 1.02);
   D.foot = 0.228 * s * (child ? 1.15 : F ? 0.94 : 1.02);
   const W = (st ? 1.17 : sl ? 0.9 : 1), wt = W * (at ? 0.98 : 1) * (F ? 0.88 : 1), top = W * (at ? 1.1 : 1) * (F ? 0.9 : 1), hp = W * (F ? 1.03 : 0.98), be = st ? 0.055 : child ? 0.012 : D.age === 'senior' ? 0.018 : 0;
   // f: 0 = hip joints, 1 = neck base  → half width, front depth, back depth
@@ -49,8 +50,8 @@ export function dims(look) {
   };
   D.torsoY = (f) => lerp(D.hipY, D.neckY, f); D.torsoF = (y) => (y - D.hipY) / (D.neckY - D.hipY);
   const lim = D.kg * (st ? 1.14 : sl ? 0.9 : at ? 1.1 : 1);
-  const ar = keyed([[0, 0.055], [0.2, 0.053], [0.5, 0.045], [0.62, 0.046], [1, 0.034]]), lr = keyed([[0, 0.087], [0.25, 0.078], [0.5, 0.058], [0.62, 0.058], [1, 0.042]]), o1 = [0];
-  D.armR = (t) => ar(t, o1)[0] * lim * (F ? 0.88 : 1); D.legR = (t) => lr(t, o1)[0] * lim * (F ? 0.98 : 1);
+  const ar = keyed([[0, 0.053], [0.2, 0.049], [0.42, 0.041], [0.53, 0.0425], [0.68, 0.041], [0.88, 0.032], [1, 0.0285]]), lr = keyed([[0, 0.087], [0.25, 0.078], [0.5, 0.058], [0.62, 0.058], [1, 0.042]]), o1 = [0];
+  D.armR = (t) => ar(t, o1)[0] * lim * (child ? 0.86 : 1) * (F ? 0.88 : 1); D.legR = (t) => lr(t, o1)[0] * lim * (F ? 0.98 : 1);
 
   // head
   const hs = hh / 0.55, sh = look.face.shape;
@@ -68,13 +69,13 @@ export function dims(look) {
     for (let b = 0; b < NB; b++) { const p = PARENT[b]; if (p < 0) { D.off.set(D.bind.subarray(b * 3, b * 3 + 3), b * 3); continue; } for (let k = 0; k < 3; k++) D.off[b * 3 + k] = D.bind[b * 3 + k] - D.bind[p * 3 + k]; }
     for (const [S, sg] of [['L', 1], ['R', -1]]) {
       const o = (n, x, y, z) => D.off.set([x, y, z], B[n + S] * 3);
-      o('fore', 0, -D.upper, 0); o('hand', 0, -D.fore, 0); o('fing', 0, -D.hand * 0.5, 0); o('fing2', 0, -D.hand * 0.24, 0); o('thumb', sg * -0.004 * s, -D.hand * 0.16, D.hand * 0.2);
+      o('fore', 0, -D.upper, 0); o('elb', 0, -D.upper, 0); o('twi', 0, -D.fore, 0); o('hand', 0, -D.fore, 0); o('fing', 0, -D.hand * 0.5, 0); o('fing2', 0, -D.hand * 0.24, 0); o('thumb', sg * -0.004 * s, -D.hand * 0.16, D.hand * 0.2);
     }
   };
   for (const [S, sg] of [['L', 1], ['R', -1]]) {
     set('clav' + S, sg * D.shX * 0.35, D.shY, 0); set('arm' + S, sg * D.shX, D.shY, 0);
     const c = Math.cos(BIND_A), sn = Math.sin(BIND_A) * sg, at2 = (x, y, z) => [sg * D.shX + x * c - y * sn, D.shY + x * sn + y * c, z];
-    set('fore' + S, ...at2(0, -D.upper, 0)); set('hand' + S, ...at2(0, -D.upper - D.fore, 0));
+    set('fore' + S, ...at2(0, -D.upper, 0)); set('elb' + S, ...at2(0, -D.upper, 0)); set('twi' + S, ...at2(0, -D.upper - D.fore, 0)); set('shr' + S, sg * D.shX, D.shY, 0); set('hand' + S, ...at2(0, -D.upper - D.fore, 0));
     set('fing' + S, ...at2(0, -D.upper - D.fore - D.hand * 0.5, 0)); set('fing2' + S, ...at2(0, -D.upper - D.fore - D.hand * 0.74, 0)); set('thumb' + S, ...at2(sg * -0.004 * s, -D.upper - D.fore - D.hand * 0.16, D.hand * 0.2));
     set('thigh' + S, sg * D.hipX, D.hipY, 0); set('shin' + S, sg * D.hipX, D.hipY - D.thigh, 0); set('foot' + S, sg * D.hipX, D.ank, 0); set('toe' + S, sg * D.hipX, 0.02 * s, D.foot * 0.42);
   }
@@ -88,7 +89,7 @@ export function armMatrix(D, sg) {
 
 const qa = new THREE.Quaternion();
 /** Bind-pose world rotations (only the arm chain is rotated). */
-const BINDQ = (() => { const q = new Float32Array(NB * 4); for (let b = 0; b < NB; b++) { const n = BONES[b], m = n.match(/^(arm|fore|hand|fing|fing2|thumb)([LR])$/); qa.setFromAxisAngle(new THREE.Vector3(0, 0, 1), m ? (m[2] === 'L' ? BIND_A : -BIND_A) : 0); q.set([qa.x, qa.y, qa.z, qa.w], b * 4); } return q; })();
+const BINDQ = (() => { const q = new Float32Array(NB * 4); for (let b = 0; b < NB; b++) { const n = BONES[b], m = n.match(/^(arm|fore|hand|fing|fing2|thumb|elb|twi|shr)([LR])$/); qa.setFromAxisAngle(new THREE.Vector3(0, 0, 1), m ? (m[2] === 'L' ? BIND_A : -BIND_A) : 0); q.set([qa.x, qa.y, qa.z, qa.w], b * 4); } return q; })();
 
 /** Skeleton whose matrices are written by Fk directly (model space, detached bind). */
 export class RigSkeleton extends THREE.Skeleton {
@@ -118,7 +119,16 @@ export class Fk {
     P[j] = P[l] + x + aw * tx + ay * tz - az * ty; P[j + 1] = P[l + 1] + y + aw * ty + az * tx - ax * tz; P[j + 2] = P[l + 2] + z + aw * tz + ax * ty - ay * tx;
   }
   range(a, b) { for (let i = a; i <= b; i++) this.bone(i); }
-  all() { this.range(0, NB - 1); }
+  all() { this.helpers(); this.range(0, NB - 1); }
+  /** half rotations that keep the volume of elbow, wrist and shoulder */
+  helpers() {
+    const q = this.q; for (let s = 0; s < 2; s++) {
+      const a = (s ? B.armR : B.armL) * 4, f = (s ? B.foreR : B.foreL) * 4, h = (s ? B.handR : B.handL) * 4;
+      half(q, (B.elbL + s) * 4, q[f], q[f + 1], q[f + 2], q[f + 3], 1); half(q, (B.twiL + s) * 4, 0, q[h + 1], 0, q[h + 3], 1);
+      const l = Math.hypot(q[a + 1], q[a + 3]) || 1, y = -q[a + 1] / l, w = q[a + 3] / l, x = q[a], z = q[a + 2], ay = q[a + 1], aw = q[a + 3]; // swing = arm · twist⁻¹
+      half(q, (B.shrL + s) * 4, x * w - z * y, aw * y + ay * w, z * w + x * y, aw * w - ay * y, 0.7);
+    }
+  }
   skin(m) {
     const { Q, P, D, sy } = this;
     for (let b = 0; b < NB; b++) {
@@ -138,6 +148,8 @@ export class Fk {
     }
   }
 }
+/** out ← normalised lerp(identity, q, k) */
+function half(o, i, x, y, z, w, k) { if (w < 0) { x = -x; y = -y; z = -z; w = -w; } const l0 = Math.hypot(x, y, z, w) || 1, u = k === 1 ? 1 : k, v = k === 1 ? 1 : 1 - k; x = (x / l0) * u; y = (y / l0) * u; z = (z / l0) * u; w = (w / l0) * u + v; const l = 1 / (Math.hypot(x, y, z, w) || 1); o[i] = x * l; o[i + 1] = y * l; o[i + 2] = z * l; o[i + 3] = w * l; }
 const rm = new THREE.Matrix4(), am = new THREE.Matrix4(), hm = new THREE.Matrix4();
 
 /** Precompute eye socket frames: a = T·Q·S, b = a⁻¹ (bind space). */

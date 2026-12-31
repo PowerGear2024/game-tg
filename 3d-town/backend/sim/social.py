@@ -607,8 +607,8 @@ class Social:
             u, e = rng.random(), x.eff
             if u < 0.10 * e.get("gift", 1.0) and self.treat(x, y):
                 return True
-            free = lambda n: n.act_name in ("walk", "bench", "park", "plaza", "beach", "home", "music") and not n.act_hard and self.sim.planner.next_fixed(n) - self.sim.clock.abs_hours > 0.8
-            if u < 0.10 + 0.16 * e.get("walk", 1.0) and x.outdoors and y.outdoors and free(x) and free(y) and x.act_name != "bench" and not y.seated:
+            free = lambda n: n.act_name in ("walk", "bench", "park", "plaza", "beach", "music", "jog", "park_dog", "dog", "chess") and self.sim.planner.next_fixed(n) - self.sim.clock.abs_hours > 0.6
+            if u < 0.10 + 0.16 * e.get("walk", 1.0) and x.outdoors and y.outdoors and free(x) and free(y):
                 x.say(pick(rng, WALK_ASK), 2.4, "happy")
                 if rng.random() < 0.35 + v / 120:
                     y.say(pick(rng, WALK_YES), 3.2, "happy")

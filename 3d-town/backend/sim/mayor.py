@@ -24,7 +24,7 @@ import time
 import unicodedata
 from collections import deque
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 log = logging.getLogger("mayor")
 
@@ -56,12 +56,20 @@ MAYOR_TG_ID = _env_id()
 TITLE_MAX, TEXT_MAX, LINES_MAX, COMMENT_MAX = 60, 600, 14, 200
 HISTORY, PINNED_MAX, LOG_MAX = 20, 3, 300
 
-COSTS: Dict[str, Dict[str, Any]] = {
-    "build": {"money": 600, "items": {"plank": 24, "brick": 30, "nails": 20}},
-    "demolish": {"money": 150, "items": {}},
-    "repaint": {"money": 120, "items": {"paint": 4}},
-}
-MARKUP = 1.25                  # недостающие материалы мэрия закупит сама, но дороже
+def _table() -> Dict[str, Any]:
+    """Все цены ведёт ECON в shared/economy.json."""
+    try:
+        return json.loads((Path(__file__).resolve().parents[2] / "shared" / "economy.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        log.error("economy.json is not readable, permits use the built-in prices: %s", e)
+        return {}
+
+
+_TABLE = _table()
+_PERMITS = _TABLE.get("permits") or {"build": {"money": 600, "items": {"plank": 24, "brick": 30, "nails": 20}}, "demolish": {"money": 150, "items": {}},
+                                      "repaint": {"money": 120, "items": {"paint": 4}}}
+COSTS: Dict[str, Dict[str, Any]] = {k: {"money": int(_PERMITS[k]["money"]), "items": dict(_PERMITS[k].get("items") or {})} for k in ("build", "demolish", "repaint")}
+MARKUP = float(_PERMITS.get("materialMarkup", 1.25))      # недостающие материалы мэрия закупит сама, но дороже
 # Часы работы одной городской бригады. Игроки и строители на площадке ускоряют дело.
 WORK_HOURS = {"construction": 24.0, "demolition": 10.0, "repaint": 4.0}
 NIGHT_RATE = 0.25              # с 20 до 8 работает только дежурный
@@ -69,12 +77,12 @@ PLAYER_RATE = 3.0              # час игрока = три часа бриг�
 BUILDER_RATE = 1.0
 MATERIAL_HOURS = {"plank": 0.1, "brick": 0.08, "nails": 0.05, "paint": 0.1}
 MATERIAL_MAX = 8.0             # больше восьми часов материалами не купить
-HELP_WAGE = 14                 # монет в час на чужой стройке, платит казна
+HELP_WAGE = int((_TABLE.get("wages") or {}).get("buildHelpPerHour", 14))      # монет в час на чужой стройке, платит казна
 EVACUATE = 45.0                # секунд, чтобы выйти из дома до сноса
 MAX_PENDING, MAX_ACTIVE, MAX_QUEUE = 2, 1, 80
 FENCE = 0.6                    # забор стройки: отступ от дома с крыльцом
 OFFICE = "pub_hall"
-TITLES = ("Мэр", "Губернатор")
+TITLES = ("Губернатор", "Мэр")
 LOOK_FILE = Path(__file__).resolve().parents[2] / "shared" / "mayor_look.json"
 # чем заменить вещь мэра на другом человеке
 PLAIN = {"top": "shirt", "bottom": "trousers", "shoes": "shoes"}
@@ -152,6 +160,7 @@ class Mayor:
         self.seen: Dict[str, int] = {}
         self.log: Deque[Dict[str, Any]] = deque(maxlen=LOG_MAX)
         self.denied: Deque[Dict[str, Any]] = deque(maxlen=50)
+        self.tg_of: Optional[Callable[[int], Optional[int]]] = None
         self.next_app = self.next_board = 1
         self.title = TITLES[0]
         self.styled = False                                  # образ мэра уже надет, дальше он хозяин своему гардеробу
@@ -169,11 +178,14 @@ class Mayor:
 
     # ------------------------------------------------------------------ кто мэр
     def is_mayor(self, who: Any) -> bool:
-        """`who` — id сессии, проверенный сервером. Ничего из присланного игроком сюда не передавать."""
+        """`who` — id сессии, проверенный сервером. Ничего из присланного игроком сюда не передавать.
+        Если id игрока — городской номер, сервер задаёт `tg_of(no)`: сравнивается всегда Telegram id."""
         pid = _pid(who)
+        if pid is not None and self.tg_of is not None:
+            pid = self.tg_of(pid)
         if pid is None:
             return False
-        if pid == MAYOR_TG_ID:
+        if pid == MAYOR_TG_ID and pid > 0:
             return True
         if pid >= 0:
             return False

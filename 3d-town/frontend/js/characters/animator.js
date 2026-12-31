@@ -12,13 +12,13 @@ const EMO = {
   sad: [0.2, 0.1, 0.35, -1, -1.25, -0.1, 0, 0, 0], angry: [0.2, 0.3, -0.75, 1, -0.95, -0.05, 0.05, 0.15, 0.05], sleepy: [0.52, 0.1, 0.25, -0.12, 0.2, -0.15, 0, 0.1, 0.05], love: [-0.06, 0.45, 0.6, -0.2, 1.4, 0.3, 0, 0.12, 0.05], worried: [0.02, 0.1, 0.5, -0.8, -0.7, -0.22, 0, 0.12, 0.05],
 };
 const SEATABLE = new Set(['eat', 'drink', 'talk', 'gesture', 'argue', 'phone', 'read', 'laugh', 'type', 'chess', 'guitar', 'paint', 'fish', 'rest', 'examine', 'play']);
-const ARM0 = B.spine, ARM1 = B.thumbR + 1, Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), E3 = new THREE.Euler(), V1 = new THREE.Vector3();
+const ARM0 = B.spine, ARM1 = B.thumbR + 1, Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), E3 = new THREE.Euler(), V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3();
 
 export class Animator {
   constructor(D, seed) {
     this.D = D; this.p = new Pose(D); this.seed = seed; this.t = seed * 40; this.tb = 0; this.to = 0; const L = D.look;
     this.f = D.f; this.old = D.age === 'senior'; this.child = D.age === 'child'; this.stoop = this.old ? 0.13 : D.age === 'teen' ? 0.035 : 0.0; this.armAb = 0.2 + (D.body === 'stout' ? 0.08 : D.body === 'athletic' ? 0.05 : 0);
-    this.v = 0; this.ph = seed; this.moving = false; this.seated = false; this.drop = 0.45; this.lean = 0; this.bank = 0; this.turn = 0; this.swing = 0; this.busy = null; this.air = 0;
+    this.v = 0; this.ph = seed; this.moving = false; this.seated = false; this.drop = 0.45; this.lean = 0; this.bank = 0; this.turn = 0; this.swing = 0; this.busy = null; this.air = 0; this.snow = 0; this.tired = 0; this.vy = 0;
     this.base = idle; this.baseKey = 'idle'; this.fade = 1; this.fadeT = 0.25; this.over = null; this.oKey = ''; this.oW = 0; this.oFade = 1; this.umbW = 0;
     const n = NB * 4; this.snapQ = new Float32Array(n); this.snapT = new Float32Array(NB * 3); this.snapS = new Float32Array(NB).fill(1); this.lastQ = new Float32Array(n); this.lastT = new Float32Array(NB * 3); this.lastS = new Float32Array(NB).fill(1); this.preQ = new Float32Array(n); this.oSnap = new Float32Array(n); this.oLast = new Float32Array(n);
     this.F = new Float32Array(9); this.gaze = [0, 0]; this.eye = [0, 0]; this.look = [0, 0]; this.sac = [0, 0, 0]; this.glance = [0, 0, 2]; this.blink = 1 + seed * 3; this.blinkK = 0; this.vis = [0, 0, 0, 0]; this.visT = 0;
@@ -28,11 +28,11 @@ export class Animator {
 
   /** s: { anim, emo, talk, prop, umbrella, lookLocal: Vector3|null (model space), seat: height above floor|0 } */
   update(dt, s) {
-    const p = this.p; dt = Math.min(dt, 0.25); this.t += dt; this.tb += dt; this.to += dt;
+    const p = this.p; dt = Math.min(dt, 0.25); this.snow = damp(this.snow, s.snow || 0, 2, dt); this.tired = damp(this.tired, s.tired || (s.emo === 'sleepy' ? 0.7 : 0), 2, dt); this.t += dt; this.tb += dt; this.to += dt;
     const def = ANIMS[s.anim] || ANIMS.idle; if (s.anim !== this.anim) { this.anim = s.anim; this.fid = null; }
     this.moving = this.v > 0.15 && !def.lie && !def.seat; this.seated = !this.moving && !def.lie && (!!def.seat || (SEATABLE.has(s.anim) && s.seat > 0.25)); this.drop = s.seat > 0.12 ? s.seat : 0.45;
     // phase locked to the distance travelled: the planted foot does not slide
-    if (this.moving) this.ph += (this.v * dt * (this.back ? -1 : 1)) / cycleLength(this.D, Math.max(0.35, this.v)); else if (Math.abs(this.turn) > 0.9) this.ph += dt * Math.min(2.2, 0.9 + Math.abs(this.turn) * 0.3);
+    if (this.moving) this.ph += (this.v * dt * (this.back ? -1 : 1)) / (cycleLength(this.D, Math.max(0.35, this.v)) * this.stepK()); else if (Math.abs(this.turn) > 0.9) this.ph += dt * Math.min(2.2, 0.9 + Math.abs(this.turn) * 0.3);
     this.ph -= Math.floor(this.ph);
     // --- base
     let fn, key; if (def.lie) { fn = def.b; key = s.anim; } else if (this.moving) { fn = loco; key = 'loco'; } else if (def.b) { fn = def.b; key = s.anim + (this.seated ? 's' : ''); } else if (this.seated) { fn = sit; key = 'sit'; } else if (Math.abs(this.turn) > 1.1 && s.anim !== 'hug') { fn = loco; key = 'turn'; } else { fn = idle; key = 'idle'; }
@@ -40,7 +40,7 @@ export class Animator {
     p.reset(); const loop = key === 'idle' || key === 'sit' || key === 'loco' || key === 'sleep'; this.base(p, loop ? this.t : def.once ? Math.min(this.tb, def.once) : this.tb, this);
     if (this.fade < 1) { this.fade = Math.min(1, this.fade + dt / this.fadeT); const w = smooth(0, 1, this.fade); blendQ(p.q, this.snapQ, p.q, w); for (let i = 0; i < p.t.length; i++) p.t[i] = lerp(this.snapT[i], p.t[i], w); for (let i = 0; i < NB; i++) p.sy[i] = lerp(this.snapS[i], p.sy[i], w); }
     this.lastQ.set(p.q); this.lastT.set(p.t); this.lastS.set(p.sy);
-    const baseProp = p.propSet && this.fade > 0.4; if (this.air > 0.01 && !this.seated && !def.lie) this.jump(p, this.air);
+    const baseProp = p.propSet && this.fade > 0.4; if (this.air > 0.01 && !this.seated && !def.lie) this.jump(p, this.air); if (!this.seated && !def.lie) this.plant(dt, s.terrain); else this.pel = this.land = 0;
 
     // --- additive: breathing, gaze driven head and chest
     const lie = !!def.lie, br = Math.sin(this.t * (this.moving ? 3.4 : 1.7) + this.seed * 6); p.add(B.chest, -0.012 * br, 0, 0); p.add(B.head, 0.007 * br, 0, 0);
@@ -60,15 +60,38 @@ export class Animator {
     }
     this.umbW = this.first ? (s.umbrella ? 1 : 0) : damp(this.umbW, s.umbrella && !lie ? 1 : 0, 9, dt);
     if (this.umbW > 0.01) { p.range(B.hips, B.clavL); p.mix('L', smooth(0, 1, this.umbW), () => OVER.umbrella(p, this.t, this)); }
-    this.limit(dt); this.springs(dt, lie); this.face(dt, s, def); p.all(); this.first = false;
+    this.touch(dt, s.touch, (S) => !lie && !this.seated && !(this.over && this.oW > 0.05) && (S === 'L' ? !s.umbrella : !s.prop) && !work);
+    this.limit(dt); if (s.near !== false) { p.torso(); const legs = !this.seated && !lie; p.settle('L', legs); p.settle('R', legs); this.limit(dt, 'endQ', 14); } this.springs(dt, lie); this.face(dt, s, def); p.all(); this.first = false;
   }
+
+  /** shorter steps for old people, on snow and when tired */
+  stepK() { return (this.old ? 0.84 : this.child ? 0.95 : 1) * (1 - 0.16 * this.snow) * (1 - 0.14 * this.tired); }
 
   /** forearms and hands never flip: cap the angular speed at 26 rad/s */
-  limit(dt) {
-    const q = this.p.q, l = (this.armQ ||= new Float32Array(NB * 4)), max = Math.cos(Math.min(1.5, 13 * dt)); for (let b = ARM0; b < ARM1; b++) { const i = b * 4; if (!this.first) { Q.set(l[i], l[i + 1], l[i + 2], l[i + 3]); Q2.set(q[i], q[i + 1], q[i + 2], q[i + 3]); const d = Math.abs(Q.dot(Q2)); if (d < max) { Q.slerp(Q2, Math.min(1, (13 * dt) / Math.acos(Math.min(1, d)))); q[i] = Q.x; q[i + 1] = Q.y; q[i + 2] = Q.z; q[i + 3] = Q.w; } } l[i] = q[i]; l[i + 1] = q[i + 1]; l[i + 2] = q[i + 2]; l[i + 3] = q[i + 3]; }
+  limit(dt, key = 'armQ', R = 13) {
+    const q = this.p.q, l = (this[key] ||= new Float32Array(NB * 4)), max = Math.cos(Math.min(1.5, R * dt)); for (let b = ARM0; b < ARM1; b++) { const i = b * 4; if (!this.first) { Q.set(l[i], l[i + 1], l[i + 2], l[i + 3]); Q2.set(q[i], q[i + 1], q[i + 2], q[i + 3]); const d = Math.abs(Q.dot(Q2)); if (d < max) { Q.slerp(Q2, Math.min(1, (R * dt) / Math.acos(Math.min(1, d)))); q[i] = Q.x; q[i + 1] = Q.y; q[i + 2] = Q.z; q[i + 3] = Q.w; } } l[i] = q[i]; l[i + 1] = q[i + 1]; l[i + 2] = q[i + 2]; l[i + 3] = q[i + 3]; }
   }
 
-  jump(p, k) { const D = p.D, s = p.s; const up = this.vy > 0; for (const [S, g] of [['L', 1], ['R', -1]]) { const a = SIDE[S]; Q.setFromAxisAngle(V1.set(1, 0, 0), -(up ? 0.55 : 0.35) * k - (g > 0 ? 0.25 * k : 0)); mulq(p.q, a.thigh, Q); Q.setFromAxisAngle(V1, (up ? 0.95 : 0.6) * k); mulq(p.q, a.shin, Q); Q.setFromAxisAngle(V1, 0.45 * k); mulq(p.q, a.foot, Q); p.add(a.arm, -0.3 * k, 0, g * 0.55 * k); } }
+  /** feet follow stairs, slopes and kerbs; the pelvis gives way; the knees take a landing */
+  plant(dt, ter) {
+    const p = this.p, D = this.D, g = (this.fg ||= [0, 0, 0, 0]); this.land = (this.land || 0) * Math.exp(-7.5 * dt); this.pel ||= 0; const ld = this.land * Math.min(1, (this.landT = (this.landT || 0) + dt) * 14), w = 1 - this.air;
+    let any = ld > 0.004 || Math.abs(this.pel) > 0.002; const H = (this.fh ||= [0, 0, 0, 0]); p.bone(B.hips); p.range(B.thighL, B.toeR);
+    for (let i = 0; i < 2; i++) { const j = (i ? B.footR : B.footL) * 3, x = p.P[j], z = p.P[j + 2], lift = p.P[j + 1] - D.ank; let h = 0, sl = 0; if (ter && w > 0.05) { const a = ter(x, z - 0.05), b = ter(x, z + D.foot * 0.55), sw = smooth(0.02, 0.07, lift); h = lerp(Math.abs(b - a) > 0.13 ? a : (a + b) / 2, Math.max(a, b), sw) * w; sl = Math.abs(b - a) > 0.13 ? 0 : Math.atan2(b - a, D.foot * 0.55 + 0.05) * (1 - 0.5 * sw) * w; } H[i] = h; H[i + 2] = sl; }
+    for (let i = 0; i < 4; i++) { g[i] = this.first ? H[i] : damp(g[i], H[i], i < 2 ? 20 : 14, dt); if (Math.abs(g[i]) > 0.003) any = true; }
+    this.pel = damp(this.pel, Math.max(-0.2, Math.min(g[0], g[1], 0)), 12, dt); if (!any) return;
+    const T = this.fT ||= [new THREE.Vector3(), new THREE.Vector3()], R = this.fR ||= [new THREE.Quaternion(), new THREE.Quaternion()]; for (let i = 0; i < 2; i++) { p.getP(i ? B.footR : B.footL, T[i]); p.getQ(i ? B.footR : B.footL, R[i]); }
+    p.t[1] += this.pel - 0.13 * ld * p.s; p.add(B.spine, 0.28 * ld, 0, 0); p.add(B.head, -0.16 * ld, 0, 0); p.bone(B.hips);
+    for (let i = 0; i < 2; i++) { const b = SIDE[i ? 'R' : 'L']; p.getQ(b.thigh, Q); V1.set(0, 0, 1).applyQuaternion(Q); p.ik(b.thigh, b.shin, b.foot, D.thigh, D.shin, T[i].x, T[i].y + g[i], T[i].z, V1.x, V1.y, V1.z, -1, 1.06); Q.setFromAxisAngle(V1.set(1, 0, 0), -g[i + 2]).multiply(R[i]); p.setLocal(b.foot, Q); }
+  }
+
+  /** a free hand rests on a rail or takes a door handle; t = {side, pos, dir, up} in model space */
+  touch(dt, t, free) {
+    const p = this.p, on = t && free(t.side); if (on) { this.tc ||= { pos: new THREE.Vector3(), dir: new THREE.Vector3(), k: 0 }; if (this.tc.k < 0.02 || this.tc.side === t.side) { this.tc.side = t.side; this.tc.door = t.door; if (this.tc.k < 0.02) this.tc.pos.copy(t.pos); else this.tc.pos.lerp(t.pos, 1 - Math.exp(-18 * dt)); this.tc.dir.copy(t.dir); } }
+    const c = this.tc; if (!c) return; c.k = damp(c.k, on && c.side === t.side ? 1 : 0, 8, dt); if (c.k < 0.02) return; const b = SIDE[c.side]; p.torso(); p.getP(b.arm, V1); if (V1.distanceTo(c.pos) > this.D.upper + this.D.fore + this.D.hand * 0.55) { c.k *= 0.8; if (c.k < 0.02) return; }
+    p.mix(c.side, smooth(0, 1, c.k), () => { p.clav(c.side, 0.05, 0.12); p.grip(c.side, c.pos, c.dir, V2.set(-b.sg * (c.door ? 0.5 : 0.15), c.door ? -0.4 : -1, c.door ? 0.4 : 0), V3.set(0.7, -0.7, -0.4)); p.curl(c.side, c.door ? 0.7 : 0.42, 0.4); });
+  }
+
+  jump(p, k) { const D = p.D, s = p.s; const rise = clamp((this.vy || 0) / 2.6, -1, 1), tk = 1 - Math.abs(rise) * 0.75, up = rise > 0; for (const [S, g] of [['L', 1], ['R', -1]]) { const a = SIDE[S]; Q.setFromAxisAngle(V1.set(1, 0, 0), -(0.12 + 0.62 * tk) * k - (g > 0 ? 0.22 : -0.1) * k * (up ? 1 : 0.4)); mulq(p.q, a.thigh, Q); Q.setFromAxisAngle(V1, (0.2 + 1.05 * tk) * k); mulq(p.q, a.shin, Q); Q.setFromAxisAngle(V1, (up ? 0.6 : 0.1) * k); mulq(p.q, a.foot, Q); p.add(a.arm, (up ? -0.75 * rise - 0.25 : -0.3) * k, 0, g * (up ? 0.3 : 0.75) * k); p.add(a.fore, -0.35 * k, 0, 0); } }
 
   gazeUpdate(dt, s, def, lie) {
     let ty = 0, tx = 0; const l = s.lookLocal, g = this.glance; g[2] -= dt;

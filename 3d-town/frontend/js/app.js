@@ -15,6 +15,8 @@ const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
 const MOVE_EVERY = 72;               // ms, below the 15 Hz server limit
 const DOOR_TIME = 0.45;
 const QKEY = 'town3d_quality'; const CKEY = 'town3d_chase';
+const pid = (v) => (String(v).startsWith('p:') ? String(v) : `p:${v}`);
+const JUMP = { v: 3.15, g: 11, buffer: 0.14, coyote: 0.12, rest: 0.28 }; // 0.45 m high, 0.57 s in the air
 const LOCO = new Set(['idle', 'walk', 'run', 'fastwalk', 'carry_walk', 'umbrella_walk']);
 const EMOTES = { wave: ['wave', 'happy'], cheer: ['cheer', 'happy'], dance: ['dance', 'happy'], laugh: ['laugh', 'laugh'], heart: ['wave', 'love'], hug: ['hug', 'love'], cry: ['talk', 'sad'], sad: ['talk', 'sad'], angry: ['argue', 'angry'], sit: ['rest', 'neutral'], interact: ['gesture', 'neutral'] };
 const FLOOR_SOUND = { wood: 'wood', parquet: 'wood', tile: 'tile', checker: 'tile', carpet: 'carpet', stone: 'stone' };
@@ -170,7 +172,7 @@ export class TownApp {
     this.frame = 0; this.time = 0; this.ready = false; this.dead = false;
     this._v = new THREE.Vector3(); this._ray = new THREE.Raycaster(); this._ndc = new THREE.Vector2();
     this._bodies = []; this._people = []; this._subject = { x: 0, y: 0, z: 0, buildingId: null, level: 0, onStairs: false };
-    this._audio = {}; this._doorCool = 0; this._slowT = 0; this._ms = 0; this._plates = new Map(); this.bstates = new Map(); this._badFrames = 0; this._envFails = 0; this._hidden = null; this._good = { x: 0, y: 0, z: 0 };
+    this._audio = {}; this._doorCool = 0; this._slowT = 0; this._ms = 0; this._plates = new Map(); this.bstates = new Map(); this._badFrames = 0; this._envFails = 0; this._jumpAsk = 0; this._jumpRest = 0; this._coyote = 0; this.creating = false; this._hidden = null; this._good = { x: 0, y: 0, z: 0 };
   }
 
   async start() {
@@ -192,11 +194,12 @@ export class TownApp {
       ui.setSplash(22, 'Рисуем улицы и дома…');
       await this._initWorld();
       this._bindNet();
-      const welcome = new Promise((r) => this.net.on('welcome', r));
+      const welcome = new Promise((r) => this.net.on('welcome', r)), create = new Promise((r) => this.net.on('create', r));
       this.net.connect();
       await this._loadVisuals();
       ui.setSplash(90, 'Знакомимся с соседями…');
-      await welcome;
+      await Promise.race([welcome, create]);
+      if (this.creating) { ui.hideSplash(); this.ready = true; await welcome; }
       this._startLoop();
       await this._warm();
       ui.setSplash(100, 'Добро пожаловать!');
@@ -251,6 +254,7 @@ export class TownApp {
   _complain(where, e) { const n = (this.broken[where] = (this.broken[where] || 0) + 1); if (n <= 3) console.error(`[core] ${where}:`, e); return n; }
 
   _uiSend(type, payload = {}) {
+    if (this.creating && type !== 'create' && type !== 'update_avatar') return false;
     if (type === 'stand') return this.stand();
     if (type === 'update_avatar' || type === 'buy' || type === 'quest') this.tg.haptic('light');
     if (type === 'emote') { this.audio.play('emote'); this._emote(this.selfId, payload.emote); }
@@ -486,8 +490,8 @@ export class TownApp {
     on('snap', (m) => this._snap(m));
     on('enter', (m) => { if (m.entity?.id !== this.selfId) this.addEntity(m.entity); });
     on('leave', (m) => { if (m.id !== this.selfId) this.removeEntity(m.id); });
-    on('clock', (m) => { this.clock = { ...m, at: performance.now() }; this._applyClock(); ui.setClock(m); });
-    on('weather', (m) => { const w = m.weather || m; this.weather = w; this._applyWeather(); ui.setWeather(w); });
+    on('clock', (m) => { this.clock = { ...m, at: performance.now() }; this._applyClock(); ui.setClock(this._clockView(m)); });
+    on('weather', (m) => { const w = m.weather || m; this.weather = w; this._applyWeather(); ui.setWeather(this._weatherView(w)); });
     on('door', (m) => this._doorMsg(m.id, m));
     on('object', (m) => { const { type, id, ...st } = m; if (id.startsWith('q:')) return this._questThing(id, st); const cur = this.objects.get(id) || {}; const was = cur.on; Object.assign(cur, st); this.objects.set(id, cur); this._applyObject(id, cur); if ('on' in st && st.on !== was) this._soundAtObject(id, 'switch'); });
     on('bubble', (m) => this.bubble(m.id, m.text, m.sec, m.emo));
@@ -501,7 +505,9 @@ export class TownApp {
       this._safe('buildings', (b) => b.setOwners?.({ [m.buildingId]: m.names || [] })); this._safe('props', (q) => q.setHome?.({ owners: { [m.buildingId]: m.names || [] } }));
       this._housesUI(); ui.homeOwners(m);
     });
-    on('holiday', (m) => { this.holiday = m; this._applyHoliday(); ui.holiday(m); });
+    // Nickname and looks come first: until the server is satisfied nothing reaches the world.
+    on('create', (m) => { this._setCreating(!(m.done || m.step === 'done' || m.step === 'finish')); ui.create(m); });
+    on('holiday', (m) => { this.holiday = m; this._applyHoliday(); ui.holiday(m); this._applyClock(); this._applyWeather(); if (this.clock) ui.setClock(this._clockView(this.clock)); if (this.weather) ui.setWeather(this._weatherView(this.weather)); });
     on('board', (m) => { this.board = m; this._applyBoard(); ui.board(m); });
     on('building_state', (m) => this._buildingState(m));
     on('mayor', (m) => ui.mayor(m));
@@ -521,12 +527,12 @@ export class TownApp {
     on('invite', (m) => { ui.invite(m); this.audio.play('knock'); this.tg.haptic('warning'); });
     on('toast', (m) => { if (!m.text) return; ui.toast(m.text, m.kind); if (m.kind === 'error' || m.kind === 'warn') this.audio.play('error'); else if (m.kind === 'success') { this.audio.play('success'); this.tg.haptic('success'); } });
     on('online_count', (m) => ui.setOnline(m.online?.total ?? m.count ?? m.online ?? 1));
-    on('chat_message', (m) => { if (!m.message) return; ui.chat(m.message); this.bubble(`p:${m.message.senderId}`, m.message.text, 6); if (`p:${m.message.senderId}` !== this.selfId) this.audio.play('chat'); });
-    on('dm_message', (m) => { if (!m.message) return; ui.dm(m.message); if (`p:${m.message.senderId}` !== this.selfId) { this.audio.play('chat'); this.tg.haptic('light'); } });
-    on('player_emote', (m) => { const id = m.id || `p:${m.playerId}`; if (id !== this.selfId) { this._emote(id, m.emote); this.audio.play('emote', this.ents.get(id)); } });
+    on('chat_message', (m) => { if (!m.message) return; ui.chat(m.message); this.bubble(pid(m.message.senderId), m.message.text, 6); if (pid(m.message.senderId) !== this.selfId) this.audio.play('chat'); });
+    on('dm_message', (m) => { if (!m.message) return; ui.dm(m.message); if (pid(m.message.senderId) !== this.selfId) { this.audio.play('chat'); this.tg.haptic('light'); } });
+    on('player_emote', (m) => { const id = pid(m.id ?? m.playerId); if (id !== this.selfId) { this._emote(id, m.emote); this.audio.play('emote', this.ents.get(id)); } });
     on('player_updated', (m) => {
       const p = m.player; if (!p) return;
-      const id = p.id || `p:${p.telegramId}`, e = this.ents.get(id);
+      const id = pid(p.id ?? p.telegramId), e = this.ents.get(id);
       if (id === this.selfId) { Object.assign(this.self, p); ui.setSelf(this.self); }
       if (!e) return;
       e.name = p.nickname || p.name || e.name; e.full.name = e.name; e.full.look = p.look || p.avatar || e.full.look; if (p.outfit) e.full.outfit = p.outfit;
@@ -549,8 +555,9 @@ export class TownApp {
 
   _welcome(m) {
     const s = m.self || {};
+    if (this.creating) this._setCreating(false);
     this.self = { ...this.self, ...s };
-    this.selfId = s.id || `p:${s.telegramId ?? this.self.telegramId}`;
+    this.selfId = pid(s.id ?? s.telegramId ?? this.self.telegramId);
     for (const id of [...this.ents.keys()]) this.removeEntity(id);
     this.inter.clearSlots();
     this.objects.clear();
@@ -570,6 +577,7 @@ export class TownApp {
     else this.ui.setSitting(false);
     if (!this.welcomed || far) this.rig.snap(this.me.x, this.me.y, this.me.z, { yaw: this.welcomed ? null : this.me.rot + Math.PI, intro: !this.welcomed });
     this.welcomed = true;
+    if (m.holiday) this.holiday = m.holiday; else this._holidayByDate();
     if (m.clock) this.net.emit('clock', { ...m.clock, type: 'clock' });
     if (m.weather) this.net.emit('weather', m.weather);
     const ui = this.ui;
@@ -606,14 +614,28 @@ export class TownApp {
     }
   }
 
-  _applyClock() { if (this.clock) for (const k in this.mod) this._safe(k, (m) => m.setClock?.(this.clock)); }
-  _applyWeather() { for (const k in this.mod) this._safe(k, (m) => m.setWeather?.(this.weather)); }
+  /** While the New Year tree stands it is winter with snow, whatever the game calendar says. */
+  _winter() { return Boolean(this.holiday?.active); }
+  _clockView(c) { return c && this._winter() && c.season !== 'winter' ? { ...c, season: 'winter' } : c; }
+  _weatherView(w) {
+    if (!w || !this._winter()) return w;
+    const kind = w.kind === 'rain' || w.kind === 'storm' ? 'snow' : w.kind;
+    return { ...w, kind, wet: 0, snow: Math.max(0.85, w.snow || 0), temp: Math.min(-3, w.temp ?? -3) };
+  }
+  _applyClock() { const c = this._clockView(this.clock); if (c) for (const k in this.mod) this._safe(k, (m) => m.setClock?.(c)); }
+  _applyWeather() { const w = this._weatherView(this.weather); for (const k in this.mod) this._safe(k, (m) => m.setWeather?.(w)); }
+  /** A server that does not announce the holiday yet: go by the calendar, 20 December to 14 January. */
+  _holidayByDate() {
+    if (this.holiday) return;
+    const d = new Date(), md = (d.getMonth() + 1) * 100 + d.getDate(), active = md >= 1220 || md <= 114, year = d.getFullYear() + (d.getMonth() === 11 ? 1 : 0);
+    this.holiday = { active, kind: 'newyear', year, secondsToMidnight: Math.max(0, Math.round((new Date(year, 0, 1) - d) / 1000)), local: true };
+  }
   _uiHas(k) { return typeof this.uiReal?.[k] === 'function'; }
   _actSound(anim) { const s = { drink: 'drink', eat: 'eat', wash: 'water', water: 'water', cook: 'cook', hammer: 'hammer', repair: 'hammer', saw: 'hammer', knock: 'knock' }[anim]; if (s) this.audio.play(s); }
 
   /** A thing of our quest lying in the world: usable, with a light of its own. */
   _questThing(id, st) {
-    if (!this.inter.setDynamic(id, st, this.self.telegramId)) return;
+    if (!this.inter.setDynamic(id, st, [plain(this.selfId), this.self.telegramId])) return;
     this._safe('props', (m) => m.setState?.(id, st));
     const o = this.inter.byId.get(id); let b = this.things.get(id);
     if (!o) { if (b) { this.scene.remove(b.group); this.things.delete(id); } return; }
@@ -662,12 +684,18 @@ export class TownApp {
     if (it && Math.hypot(it.x - this.me.x, it.z - this.me.z) < 14) this.audio.play(snd, it);
   }
 
+  _setCreating(on) {
+    this.creating = on; this.walk = null;
+    if (this.controls) { this.controls.release(); this.controls.enabled = !on; }
+    this.controls?.setJoystick(0, 0);
+  }
   // ---- town hall: notice board, New Year, houses that are not there yet ----
   _applyHoliday() {
     const h = this.holiday; if (!h) return;
     this._safe('holiday', (m) => { const f = m.setState || m.setHoliday || m.set; if (f) f.call(m, h); else if (m.group) m.group.visible = Boolean(h.active); });
     // The tree stands where the fountain is.
     const f = (this.world.props || []).filter((p) => /^fountain/.test(p.kind)).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+    if (f) this.inter.hideRef(f.id, Boolean(h.active));
     if (f && this.mod.holiday) this._safe('props', (m) => m.setState?.(f.id, { hidden: Boolean(h.active) }));
   }
   _applyBoard() { const b = this.board; if (b) this._safe('board', (m) => (m.setBoard || m.setText || m.set)?.call(m, b)); }
@@ -811,7 +839,24 @@ export class TownApp {
       tap: (x, y, t) => this.tap(x, y, t), hover: (x, y) => this._hover(x, y),
     });
   }
-  jump() { const me = this.me; if (me.seat || me.jump > 0.01 || this.dead || this.rig.mode === 'free') return; me.vj = 4.6; this.audio.play('jump'); this.tg.haptic('light'); }
+  /** Remember the press for a moment: tapped just before landing it still counts. */
+  jump() { this._jumpAsk = JUMP.buffer; }
+  _tickJump(dt) {
+    const me = this.me;
+    this._jumpAsk -= dt; this._jumpRest -= dt;
+    const footing = me.y - (this.physics.ground(me.x, me.z, me.y) ?? me.y) < 0.12;
+    this._coyote = footing ? JUMP.coyote : this._coyote - dt;
+    if (this._jumpAsk > 0 && me.jump === 0 && this._jumpRest <= 0 && this._coyote > 0 && !me.seat && !this.dead && !this.creating && this.rig.mode !== 'free' && !(this.vitals && this.vitals.energy <= 0)) {
+      this._jumpAsk = 0; me.vj = JUMP.v; me.jump = 0.001; me.act = null;
+      this.net.send('jump', {}); this.audio.play('jump'); this.tg.haptic('light');
+    }
+    if (me.vj || me.jump > 0) {
+      me.jump += me.vj * dt - (JUMP.g * dt * dt) / 2; me.vj -= JUMP.g * dt; // exact parabola at any frame rate
+      const L = me.building && this.inter.buildings.get(me.building)?.levels?.[me.level], room = L ? (L.h || 3) - 1.75 : 9; // no heads through ceilings
+      if (me.jump > room) { me.jump = Math.max(0.001, room); me.vj = Math.min(0, me.vj); }
+      if (me.jump <= 0) { me.jump = 0; me.vj = 0; this._jumpRest = JUMP.rest; this.audio.play('land'); }
+    }
+  }
   stand() {
     if (!this.me.seat) return;
     if (!this.pendingStand) { this.net.send('stand'); this.pendingStand = performance.now(); }
@@ -1003,6 +1048,7 @@ export class TownApp {
   // ---- player ----
   _updateSelf(dt) {
     const me = this.me, e = this.ents.get(this.selfId), rig = this.rig, m = this.controls.readMove(this.move);
+    if (this.creating) m.mag = 0;
     this._doorCool -= dt;
     if (rig.mode === 'free') { if (m.mag) rig.fly(m.x * m.mag, m.y * m.mag, dt, m.run); m.mag = 0; }
     else if (rig.mode === 'observe' && m.mag) this.setCamera('follow');
@@ -1030,7 +1076,8 @@ export class TownApp {
       if (me.onStairs) speed *= 0.72;
       const weak = this.vitals && (this.vitals.energy <= 0 || this.vitals.health < 12);
       if (weak) { speed = Math.min(speed, WALK * 0.75); me.running = false; }
-      me.vx = damp(me.vx, wx * speed, speed ? 14 : 20, dt); me.vz = damp(me.vz, wz * speed, speed ? 14 : 20, dt);
+      const grip = me.jump > 0 ? 2.5 : speed ? 14 : 20; // little control in the air
+      me.vx = damp(me.vx, wx * speed, grip, dt); me.vz = damp(me.vz, wz * speed, grip, dt);
       const v = Math.hypot(me.vx, me.vz);
       me.moving = v > 0.15; me.gx = me.gz = 0;
       if (!speed) this._combo = '';
@@ -1052,7 +1099,7 @@ export class TownApp {
         } else this.pushT = 0;
       } else { me.vx = me.vz = 0; me.slope = 0; if (me.turn != null) { me.rot = dampAngle(me.rot, me.turn, 12, dt); if (Math.abs(wrapPi(me.turn - me.rot)) < 0.03) me.turn = null; } }
     }
-    if (me.vj || me.jump > 0) { me.vj -= 13.5 * dt; me.jump += me.vj * dt; if (me.jump <= 0) { me.jump = 0; me.vj = 0; this.audio.play('land'); } }
+    this._tickJump(dt);
     me.rot = wrapPi(me.rot);
     const k = Math.exp(-(me.seat || Math.hypot(me.ox, me.oz) > 0.4 ? 9 : 13) * dt);
     me.ox *= k; me.oy *= k; me.oz *= k;
@@ -1065,6 +1112,7 @@ export class TownApp {
     if (me.act) me.anim = me.act;
     else if (me.seat) me.anim = me.srvAnim || (me.seat.pose === 'lie' ? 'sleep' : me.seat.pose === 'stand' ? 'idle' : 'sit');
     else if (this.dead) me.anim = 'sleep';
+    else if (me.jump > 0) me.anim = 'jump';
     else if (me.moving) me.anim = me.running ? 'run' : 'walk';
     else me.anim = me.srvAnim || 'idle';
 
@@ -1076,8 +1124,8 @@ export class TownApp {
       s.anim = act ? e.act : me.anim; s.emo = act ? e.actEmo : me.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = Boolean(e.flags & 4); s.lookAt = this._look(e);
       this._host(e, (c) => c.setState(e.id, s));
     }
-    if (!me.seat && !this.dead) {
-      const now = performance.now(), a = me.moving ? (me.running ? 'run' : 'walk') : 'idle';
+    if (!me.seat && !this.dead && !this.creating) {
+      const now = performance.now(), a = me.jump > 0.02 ? 'jump' : me.moving ? (me.running ? 'run' : 'walk') : 'idle';
       const changed = a !== this.sentAnim || Math.abs(wrapPi(me.rot - (this.sentRot || 0))) > 0.06;
       if (now - this.lastSend >= MOVE_EVERY && (me.moving || changed)) {
         this.lastSend = now; this.sentAnim = a; this.sentRot = me.rot;

@@ -12,6 +12,9 @@ Conventions other modules rely on
 * set_building(id, False) turns a house into plain terrain together with the outdoor colliders, supports and forbid
   zones tagged 'b:<id>'; buildings with initial == 'plot' start absent.
   A body never pushes: overlap that already exists is tolerated, it only may not grow.
+* jumping: one Jump per body, step() instead of move(). (x, y, z) stays the point on the ground, jump.h is the height
+  of the feet above it. Collisions always use the ground point, so a jump opens no way that walking does not have:
+  nothing taller than a kerb is ever crossed and no roof reached. Draw the body at y + jump.h, never pass that to move().
 """
 from math import sqrt, sin, cos, floor, pi
 
@@ -28,6 +31,19 @@ DOOR_ANGLE = 100.0 * pi / 180.0
 LEAF_HALF = 0.03
 SEAM = 0.002                  # supports overlap by this much, so seams have no holes
 EPS = 1e-4
+JUMP_V = 3.15                 # take-off speed: 0.45 m high, 0.57 s in the air
+JUMP_G = 11.0
+JUMP_BUFFER = 0.14            # a press this long before landing still counts
+JUMP_COYOTE = 0.12            # so does one this long after walking off an edge
+JUMP_REST = 0.28
+JUMP_COST = 0.4               # energy for one jump, charged by the caller
+AIR_ACC = 3.5                 # m/s2, the only steering there is in the air
+FALL_MIN = 0.22               # a lower edge is a step, a higher one is a fall
+HEAD = 1.75                   # head top above the feet, for ceilings
+SLAB = 0.25
+SPREAD = 1.5                  # m/s, bodies standing in each other drift apart
+TOOK_OFF = 1
+LANDED = 2
 _KEY = 4096
 
 # directions tried when a step is refused: rotation by +-30, +-60 deg, shortened by the cosine
@@ -159,6 +175,31 @@ def owner_of(item):
 class Door:
     __slots__ = ('id', 'b', 'level', 'kind', 'style', 'x', 'y', 'z', 'c', 's', 'rot', 'w', 'h', 'open',
                  'solid', 'closed', 'leaves')
+
+
+class Jump:
+    """Air state of one body. ask() on the jump button, reset() when it sits down, lies, dies or is teleported."""
+    __slots__ = ('h', 'v', 'vx', 'vz', 'want', 'coyote', 'rest', 'impact')
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.h = 0.0             # feet above the ground point
+        self.v = 0.0
+        self.vx = 0.0
+        self.vz = 0.0
+        self.want = 0.0
+        self.coyote = 0.0
+        self.rest = 0.0
+        self.impact = 0.0        # speed of the last landing
+
+    def ask(self):
+        self.want = JUMP_BUFFER
+
+    @property
+    def airborne(self):
+        return self.h > 0 or self.v > 0
 
 
 class Physics:
@@ -388,7 +429,7 @@ class Physics:
             outline = [tuple(p) for p in lv.get('outline') or ()]
             for p in outline:
                 reach = max(reach, sqrt(p[0] * p[0] + p[1] * p[1]))
-            levels.append((lv['level'], lv['y'], outline, rooms))
+            levels.append((lv['level'], lv['y'], outline, rooms, lv['y'] + (lv.get('h') or 2.8)))
         levels.sort()
         i = len(self.buildings)
         self.buildings.append((b['id'], X, Z, C, S, levels, b))
@@ -592,6 +633,116 @@ class Physics:
         return True
 
     # ---------------------------------------------------------------- movement
+    def headroom(self, x, y, z, r=BODY_R):
+        """How high the feet may rise above y before the head meets a beam, a lintel, a floor or the ceiling."""
+        top = y + 9.0 + HEAD
+        lo = y + BODY_H
+        for q in self._near(x, z, r):
+            if lo <= q[6] < top and _dist(q, x, z) < r - 0.02:
+                top = q[6]
+        key = floor(x) * _KEY + floor(z)
+        for q in self.sup_cells.get(key, ()):
+            if q[7] + max(q[8], 0.0) - SLAB < lo:
+                continue
+            dx = x - q[0]
+            dz = z - q[1]
+            lx = dx * q[4] - dz * q[5]
+            lz = dx * q[5] + dz * q[4]
+            if abs(lx) > q[2] or abs(lz) > q[3]:
+                continue
+            h = q[7] - SLAB
+            if q[6]:
+                lz /= q[3]
+                h += q[8] * (lz + 1) / 2 if q[6] == 1 else q[8] * (1 - lz * lz)
+            if lo <= h < top:
+                top = h
+        for i in self.b_cells.get(key, ()):
+            _, X, Z, C, S, levels, _ = self.buildings[i]
+            if not levels:
+                continue
+            lv = levels[-1]
+            dx = x - X
+            dz = z - Z
+            if lv[4] < top and lv[2] and point_in_poly(dx * C - dz * S, dx * S + dz * C, lv[2]):
+                top = lv[4]
+        return max(0.0, top - y - HEAD)
+
+    def step(self, j, x, y, z, vx, vz, dt, r=BODY_R, bodies=(), can=True):
+        """One frame of walking and jumping with the wished velocity -> (x, y, z, hit, TOOK_OFF | LANDED flags)."""
+        ev = 0
+        air = j.h > 0 or j.v > 0
+        if air:
+            j.coyote -= dt
+        else:
+            j.coyote = JUMP_COYOTE
+            j.vx = vx
+            j.vz = vz
+        if j.want > 0 and j.rest <= 0 and j.coyote > 0 and can:
+            j.want = 0.0
+            j.coyote = 0.0
+            j.v = JUMP_V
+            air = True
+            ev = TOOK_OFF
+        j.want -= dt
+        j.rest -= dt
+        if air:
+            ax = vx - j.vx
+            az = vz - j.vz
+            a = sqrt(ax * ax + az * az)
+            k = AIR_ACC * dt
+            k = 1.0 if a <= k else k / a
+            j.vx += ax * k
+            j.vz += az * k
+        nx, ny, nz, hit = self.move(x, y, z, j.vx * dt, j.vz * dt, r, bodies)
+        if not air:
+            if y - ny > FALL_MIN:
+                j.h = y - ny
+                j.v = 0.0
+            return nx, ny, nz, hit, ev
+        if hit and dt > 0:               # a wall takes the speed that was not used
+            j.vx = (nx - x) / dt
+            j.vz = (nz - z) / dt
+        j.h += y - ny + j.v * dt - JUMP_G * dt * dt / 2
+        j.v -= JUMP_G * dt
+        if j.h > 0:
+            room = self.headroom(nx, ny, nz, r)
+            if j.h > room:
+                j.h = room
+                j.v = min(j.v, 0.0)
+        if j.h <= 0:
+            j.h = 0.0
+            if j.v <= 0:
+                j.impact = -j.v
+                j.v = 0.0
+                j.rest = JUMP_REST
+                ev |= LANDED
+        return nx, ny, nz, hit, ev
+
+    def spread(self, x, y, z, dt, r=BODY_R, bodies=()):
+        """Standing in somebody else: drift apart softly, never through walls -> (x, y, z)."""
+        px = pz = 0.0
+        for b in bodies:
+            q = body_shape(b)
+            if q[7] <= y + LIFT or q[6] >= y + BODY_H:
+                continue
+            d = r - _dist(q, x, z)
+            if d <= 0.01:
+                continue
+            ax, az = _push(q, x, z, r)
+            ax -= x
+            az -= z
+            a = sqrt(ax * ax + az * az)
+            if a > 1e-9:
+                k = min(d, 0.3) / a
+                px += ax * k
+                pz += az * k
+        a = sqrt(px * px + pz * pz)
+        if a < 1e-9:
+            return x, y, z
+        k = min(a * min(1.0, 8.0 * dt), SPREAD * dt) / a
+        p = self.move(x, y, z, px * k, pz * k, r)
+        return p[0], p[1], p[2]
+
     def move(self, x, y, z, dx, dz, r=BODY_R, bodies=()):
         """Walks by (dx, dz) with sliding -> (x, y, z, hit)."""
         g = self.ground(x, z, y)

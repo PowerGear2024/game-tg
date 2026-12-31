@@ -22,16 +22,16 @@ export class Hud {
     this.me = h('button.me', { click: () => ui.open('me'), 'aria-label': 'Мой персонаж' }, h('span.me__pic', this.xp, this.face, this.lvl), h('span', h('span.me__name', { cls: 'nm' }), this.cashRow));
     this.name = this.me.querySelector('.nm'); this.name.style.display = 'block';
     // sky
-    this.wIcon = icon('sunny'); this.sIcon = icon('summer'); this.clock = h('span', '12:00'); this.season = h('span', 'Лето'); this.day = h('span', 'День 1/30');
+    this.wIcon = icon('sunny'); this.sIcon = icon('summer'); this.clock = h('span', '12:00'); this.season = h('span.sky__season', 'Лето'); this.day = h('span', 'День 1/60');
     this.place = h('span.sky__place'); this.placePill = h('div.pill.pill--place', { hidden: true }, icon('home'), this.place);
-    this.sky = h('div.sky', h('button.pill', { click: () => ui.open('journal'), 'aria-label': 'Время, погода и день истории' }, this.wIcon, this.season, this.clock, h('span.sky__sep'), h('span.sky__day', this.day)), this.placePill);
+    this.sky = h('button.pill.sky', { click: () => ui.open('journal'), 'aria-label': 'Время, погода и день истории' }, this.wIcon, this.season, this.clock, h('span.sky__sep'), h('span.sky__day', this.day));
     // corner
     this.online = h('span', '1');
     this.corner = h('div.corner', h('button.pill', { click: () => ui.open('online'), 'aria-label': 'Кто в городе' }, icon('users'), this.online), this.cam = round('camera', 'Сменить камеру', () => H.onToggleCamera?.(), 'round--cam'), round('gear', 'Настройки', () => ui.open('settings')));
     this.qdot = h('span.dot', { hidden: true });
     this.miniBtn = h('button.mini', { click: () => ui.open('map'), 'aria-label': 'Карта города' });
     this.jbtn = round('book', 'Журнал', () => ui.open('journal')); this.jbtn.append(this.qdot);
-    this.rail = h('div.rail', this.miniBtn, round('bag', 'Сумка', () => ui.open('bag')), this.jbtn, round('home', 'Дома', () => ui.open('houses')), this.crest = round('crest', 'Кабинет мэра', () => ui.openMayor(), 'round--crest'));
+    this.tools = h('div.tools', round('bag', 'Сумка', () => ui.open('bag')), this.jbtn, round('home', 'Дома', () => ui.open('houses')), this.crest = round('crest', 'Кабинет мэра', () => ui.openMayor(), 'round--crest'));
     this.crest.hidden = true; this.cdot = h('span.dot', { hidden: true }); this.crest.append(this.cdot);
     // vitals
     this.vals = {}; this.vit = {};
@@ -47,7 +47,7 @@ export class Hud {
     this.acts = h('div.acts', this.main, this.jump, this.emo);
     this.pIcon = icon('hand'); this.pLabel = h('span'); this.pHint = h('small'); this.prompt = h('button.prompt', { hidden: true, click: () => H.onInteract?.() }, this.pIcon, h('span', this.pLabel, this.pHint), ui.fine ? h('kbd', 'E') : null);
     this.toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); this.off = h('div.offline', { hidden: true, role: 'alert' }, icon('offline'), 'Связь пропала, подключаемся');
-    this.el = h('div.hud', this.me, this.sky, this.corner, this.rail, this.vitBar, this.track, this._joystick(), this.acts, this.prompt);
+    this.el = h('div.hud', this.me, this.sky, this.placePill, this.corner, this.miniBtn, this.tools, this.vitBar, this.track, this._joystick(), this.acts, this.prompt);
     ui.el.append(this.el, this.toasts, this.off);
     document.addEventListener('pointerdown', (e) => {
       if (this.card && !this.card.contains(e.target) && !this.vitBar.contains(e.target)) this.toggleVit(false);
@@ -88,7 +88,7 @@ export class Hud {
     for (const [k] of VITALS) { const n = this.vals[k]; if (n == null) continue; const q = this.vit[k]; q.r.set(n / 100); q.el.classList.toggle('crit', n <= 12); q.el.classList.toggle('low', n > 12 && n <= 30); }
     if (this.card) this._card();
   }
-  toggleVit(on = !this.card) { if (!on) { this.card?.remove(); this.card = null; return; } this.card = h('div.vitcard'); this._card(); this.el.append(this.card); }
+  toggleVit(on = !this.card) { if (!on) { if (this.card) { this.card.remove(); this.card = null; this.ui.lay?.request(); } return; } if (this.card) return; this.card = h('div.vitcard.scroll'); this._card(); this.el.append(this.card); this.ui.lay?.run(); }
   _card() {
     const v = this.vals, worst = VITALS.filter(([k]) => (v[k] ?? 100) <= 30).sort((a, b) => v[a[0]] - v[b[0]])[0];
     clear(this.card, VITALS.map(([k, name, c]) => { const n = Math.round(v[k] ?? 100); return h('div.vitcard__r', { style: { '--c': n <= 12 ? '#ff5a50' : c } }, icon(k), h('span', name), bar(n / 100, n <= 12 ? '#ff5a50' : c), h('b', n)); }),
@@ -110,21 +110,22 @@ export class Hud {
 
   setPrompt(p) {
     this.prompt.hidden = !p; this.main.classList.toggle('live', Boolean(p)); setIcon(this.main.firstChild, p?.icon || 'hand');
-    if (p) { setIcon(this.pIcon, p.icon); setText(this.pLabel, p.label || ''); setText(this.pHint, p.hint || ''); this.pHint.hidden = !p.hint; }
+    if (p) { setIcon(this.pIcon, p.icon); setText(this.pLabel, p.label || ''); setText(this.pHint, p.hint || ''); this.pHint.hidden = !p.hint; const t = `${p.label}|${p.hint}`; if (t !== this._pt || this._ph) { this._pt = t; this.ui.lay?.prompt(); } }
+    this._ph = !p;
   }
   setSitting(b) { this.sitting = Boolean(b); setIcon(this.jump.firstChild, b ? 'stand' : 'jump'); this.jump.setAttribute('aria-label', b ? 'Встать' : 'Прыжок'); this.jump.classList.toggle('up', this.sitting); }
 
   toggleEmotes(on = !this.emoBox) {
-    if (!on) { this.emoBox?.remove(); this.emoBox = null; return; }
+    if (!on) { if (this.emoBox) { this.emoBox.remove(); this.emoBox = null; this.ui.lay?.request(); } return; } if (this.emoBox) return;
     this.emoBox = h('div.emotes', EMOTES.map(([id, label, ic]) => h('button', { click: () => { this.ui.send('emote', { emote: id }); this.toggleEmotes(false); } }, icon(ic), label)));
-    this.el.append(this.emoBox);
+    this.el.append(this.emoBox); this.ui.lay?.run();
   }
 
   toast(text, kind = 'info') {
     if (!text) return;
     if (this.lastToast?.isConnected && this.lastToast._k === text) return;
     const el = this.lastToast = h('div.toast', { cls: `toast--${kind}` }, icon({ success: 'check', warn: 'alert', warning: 'alert', danger: 'alert', error: 'alert', mail: 'mail', money: 'coin' }[kind] || 'info'), h('span', text)); el._k = text;
-    this.toasts.append(el); while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
+    this.toasts.append(el); this.ui.lay?.request(); while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 2600 + Math.min(3200, text.length * 34));
   }
 }

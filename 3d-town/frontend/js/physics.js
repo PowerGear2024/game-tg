@@ -10,6 +10,10 @@
 //   p.doors: Map(id -> {id,b,level,kind,style,x,y,z,rot,w,h,open})
 //   p.setBuilding(id, present)  empty lot <-> house, with outdoor colliders/supports/forbid tagged 'b:<id>';
 //                               buildings with initial === 'plot' start absent; p.absent: Set of ids
+//   p.step(jump, x, y, z, vx, vz, dt, r?, bodies?, can?) -> [x, y, z, hit, TOOK_OFF | LANDED flags], jump = new Jump();
+//       (x, y, z) stays the point on the ground, jump.h is the height of the feet above it: draw at y + jump.h and
+//       never pass that to move(). jump.ask() on the button, jump.reset() when seated, lying, dead or teleported.
+//   p.headroom(x, y, z, r?) -> metres             p.spread(x, y, z, dt, r?, bodies?) -> [x, y, z] soft push-apart
 // Door leaf: hinge -1/+1 = jamb at local x = -w/2 / +w/2; swing +1/-1 opens towards local +z / -z; 100 deg.
 // bodies: [x,y,z,r,h?] circles, [x,y,z,hw,hd,rotY,h?] boxes, or objects with the same names.
 
@@ -26,6 +30,19 @@ export const DOOR_ANGLE = 100.0 * Math.PI / 180.0;
 const LEAF_HALF = 0.03;
 const SEAM = 0.002;
 const EPS = 1e-4;
+export const JUMP_V = 3.15;
+export const JUMP_G = 11.0;
+export const JUMP_BUFFER = 0.14;
+export const JUMP_COYOTE = 0.12;
+export const JUMP_REST = 0.28;
+export const JUMP_COST = 0.4;
+const AIR_ACC = 3.5;
+const FALL_MIN = 0.22;
+const HEAD = 1.75;
+const SLAB = 0.25;
+const SPREAD = 1.5;
+export const TOOK_OFF = 1;
+export const LANDED = 2;
 const KEY = 4096;
 const TURNS = [[0.75, 0.4330127018922193], [0.75, -0.4330127018922193],
   [0.25, 0.4330127018922193], [0.25, -0.4330127018922193]];
@@ -242,6 +259,19 @@ function segmentHits(q, x0, y0, z0, dx, dy, dz, r) {
   return b > q[6] && a < q[7];
 }
 
+export class Jump {
+  constructor() { this.reset(); }
+
+  reset() {
+    this.h = 0; this.v = 0; this.vx = 0; this.vz = 0;
+    this.want = 0; this.coyote = 0; this.rest = 0; this.impact = 0;
+  }
+
+  ask() { this.want = JUMP_BUFFER; }
+
+  get airborne() { return this.h > 0 || this.v > 0; }
+}
+
 export class Physics {
   constructor(world) {
     this.world = world;
@@ -406,7 +436,7 @@ export class Physics {
       }
       const outline = lv.outline || NONE;
       for (const p of outline) reach = max(reach, sqrt(p[0] * p[0] + p[1] * p[1]));
-      levels.push([lv.level, lv.y, outline, rooms]);
+      levels.push([lv.level, lv.y, outline, rooms, lv.y + (lv.h || 2.8)]);
     }
     levels.sort((a, c) => a[0] - c[0]);
     const i = this.buildings.length;
@@ -585,6 +615,110 @@ export class Physics {
   }
 
   // ---------------------------------------------------------------- movement
+  headroom(x, y, z, r = BODY_R) {
+    let top = y + 9 + HEAD;
+    const lo = y + BODY_H;
+    for (const q of this._near(x, z, r)) if (lo <= q[6] && q[6] < top && dist(q, x, z) < r - 0.02) top = q[6];
+    const key = floor(x) * KEY + floor(z);
+    for (const q of this.supCells.get(key) || NONE) {
+      if (q[7] + max(q[8], 0) - SLAB < lo) continue;
+      const dx = x - q[0], dz = z - q[1];
+      const lx = dx * q[4] - dz * q[5];
+      let lz = dx * q[5] + dz * q[4];
+      if (abs(lx) > q[2] || abs(lz) > q[3]) continue;
+      let h = q[7] - SLAB;
+      if (q[6]) {
+        lz /= q[3];
+        h += q[6] === 1 ? q[8] * (lz + 1) / 2 : q[8] * (1 - lz * lz);
+      }
+      if (lo <= h && h < top) top = h;
+    }
+    for (const i of this.bCells.get(key) || NONE) {
+      const [, X, Z, C, S, levels] = this.buildings[i];
+      if (!levels.length) continue;
+      const lv = levels[levels.length - 1], dx = x - X, dz = z - Z;
+      if (lv[4] < top && lv[2].length && pointInPoly(dx * C - dz * S, dx * S + dz * C, lv[2])) top = lv[4];
+    }
+    return max(0, top - y - HEAD);
+  }
+
+  step(j, x, y, z, vx, vz, dt, r = BODY_R, bodies = NONE, can = true) {
+    let ev = 0;
+    let air = j.h > 0 || j.v > 0;
+    if (air) j.coyote -= dt;
+    else {
+      j.coyote = JUMP_COYOTE;
+      j.vx = vx; j.vz = vz;
+    }
+    if (j.want > 0 && j.rest <= 0 && j.coyote > 0 && can) {
+      j.want = 0; j.coyote = 0;
+      j.v = JUMP_V;
+      air = true;
+      ev = TOOK_OFF;
+    }
+    j.want -= dt;
+    j.rest -= dt;
+    if (air) {
+      const ax = vx - j.vx, az = vz - j.vz;
+      const a = sqrt(ax * ax + az * az);
+      let k = AIR_ACC * dt;
+      k = a <= k ? 1 : k / a;
+      j.vx += ax * k;
+      j.vz += az * k;
+    }
+    const [nx, ny, nz, hit] = this.move(x, y, z, j.vx * dt, j.vz * dt, r, bodies);
+    if (!air) {
+      if (y - ny > FALL_MIN) { j.h = y - ny; j.v = 0; }
+      return [nx, ny, nz, hit, ev];
+    }
+    if (hit && dt > 0) {
+      j.vx = (nx - x) / dt;
+      j.vz = (nz - z) / dt;
+    }
+    j.h += y - ny + j.v * dt - JUMP_G * dt * dt / 2;
+    j.v -= JUMP_G * dt;
+    if (j.h > 0) {
+      const room = this.headroom(nx, ny, nz, r);
+      if (j.h > room) {
+        j.h = room;
+        j.v = min(j.v, 0);
+      }
+    }
+    if (j.h <= 0) {
+      j.h = 0;
+      if (j.v <= 0) {
+        j.impact = -j.v;
+        j.v = 0;
+        j.rest = JUMP_REST;
+        ev |= LANDED;
+      }
+    }
+    return [nx, ny, nz, hit, ev];
+  }
+
+  spread(x, y, z, dt, r = BODY_R, bodies = NONE) {
+    let px = 0, pz = 0;
+    for (const b of bodies) {
+      const q = bodyShape(b);
+      if (q[7] <= y + LIFT || q[6] >= y + BODY_H) continue;
+      const d = r - dist(q, x, z);
+      if (d <= 0.01) continue;
+      push(q, x, z, r);
+      const ax = P[0] - x, az = P[1] - z;
+      const a = sqrt(ax * ax + az * az);
+      if (a > 1e-9) {
+        const k = min(d, 0.3) / a;
+        px += ax * k;
+        pz += az * k;
+      }
+    }
+    const a = sqrt(px * px + pz * pz);
+    if (a < 1e-9) return [x, y, z];
+    const k = min(a * min(1, 8 * dt), SPREAD * dt) / a;
+    const p = this.move(x, y, z, px * k, pz * k, r);
+    return [p[0], p[1], p[2]];
+  }
+
   move(x, y, z, dx, dz, r = BODY_R, bodies = NONE) {
     const g = this.ground(x, z, y);
     let lost = g === null;

@@ -11,6 +11,8 @@ import math
 import random
 from typing import Any, Generator, Iterable, Optional
 
+from world.physics import JUMP_COST, TOOK_OFF, Jump
+
 from .needs import Needs, illness_risk
 from .schedule import (BEDS, BENCHES, JOB_STATIONS, OUTDOOR_JOBS, PLAYGROUND, SOFT_SEATS, STATIONS, TABLE_SEATS, Option, ahead,
                        make_effects, within)
@@ -52,6 +54,8 @@ class Mover:
         self.look_at: Any = None
         self.talk = False
         self.seated: Optional[str] = None          # interact id while in a slot
+        self.jump = Jump()
+        self.lod = 1                                # 1 watched, 3 far, 5 very far: steps between two decisions
         self._exit: Optional[tuple] = None         # where a body getting up is heading
         self.near_player = True
         self.building: Optional[str] = None
@@ -115,9 +119,31 @@ class Mover:
         door = self.sim.physics.doors.get(did)
         return door.solid if door is not None else self.sim.doors.state(did)["open01"] < 0.6
 
+    def hop(self) -> None:
+        """A small jump by the same physics as the players'. Nobody looks: nothing happens."""
+        if self.near_player and not self.seated and self.pace < 3.5:
+            self.jump.ask()
+
+    def _air(self, dt: float, vx: float = 0.0, vz: float = 0.0, near: Any = ()) -> None:
+        j = self.jump
+        j.rest = max(j.rest, 0.0)
+        self.x, self.y, self.z, _, ev = self.sim.physics.step(j, self.x, self.y, self.z, vx, vz, dt, self.r, near)
+        if ev & TOOK_OFF and "energy" in self.needs:
+            self.needs["energy"] = max(0.0, self.needs["energy"] - JUMP_COST)
+
+    def _jumping(self) -> bool:
+        j = self.jump
+        if self.seated or not self.near_player:
+            if j.h or j.v or j.want > 0:
+                j.reset()
+            return False
+        return j.h > 0 or j.v > 0 or j.want > 0
+
     def advance(self, dt: float) -> None:
         """One movement step along the path."""
         if not self.moving:
+            if self._jumping():
+                self._air(dt)
             self.speed = max(0.0, self.speed - BRAKE * dt)
             if self.face is not None:
                 self._turn(self.face, dt)
@@ -202,7 +228,10 @@ class Mover:
         self._turn(math.atan2(ux, uz), dt)
         if step > 1e-5:
             ox, oz = self.x, self.z
-            self.x, self.y, self.z, _ = self.sim.physics.move(self.x, self.y, self.z, ux * step, uz * step, self.r, near)
+            if self._jumping():
+                self._air(dt, ux * step / dt, uz * step / dt, near)
+            else:
+                self.x, self.y, self.z, _ = self.sim.physics.move(self.x, self.y, self.z, ux * step, uz * step, self.r, near)
             self.stats["dist"] += math.hypot(self.x - ox, self.z - oz)
         self._watch(p, dt)
 
@@ -302,7 +331,10 @@ class Mover:
         d = math.hypot(dx, dz)
         if d > 6.0 or abs(y - self.y) > 0.25 or not ph.line_clear(self.x, self.y + 0.35, self.z, x, y + 0.35, z, self.r + 0.03):
             return False
-        n = int(d / 0.4) + 1
+        n = int(d / 0.12) + 1                       # fine enough for the corner of a flower bed
+        # never through a doorway: a path of the navigator knows the door and opens it
+        if ph.doors_near(self.x, self.y, self.z, 0.7) or any(ph.doors_near(self.x + dx * i / n, y, self.z + dz * i / n, 0.7) for i in range(4, n + 1, 4)) or ph.doors_near(x, y, z, 0.7):
+            return False
         return all(ph.can_stand(self.x + dx * i / n, self.z + dz * i / n, self.y + (y - self.y) * i / n, self.r) for i in range(1, n + 1))
 
     def goto(self, x: float, y: float, z: float, pace: float = WALK, tol: float = 0.2) -> Act:
@@ -316,11 +348,15 @@ class Mover:
             else:
                 job = self.sim.request_path(self, (x, y, z))
                 t = 0.0
-                while not job.done:
-                    yield
-                    t += self.dt
-                    if t > 20:
-                        raise ActFail("nav_timeout")
+                try:
+                    while not job.done:
+                        yield
+                        t += self.dt
+                        if t > 20:
+                            raise ActFail("nav_timeout")
+                finally:
+                    if not job.done:                # changed the mind: do not burden the queue
+                        job.cancel()
                 path = job.path
             if not path:
                 near = self.sim.nav.nearest_free(x, y, z) if attempt == 0 else None
@@ -523,12 +559,14 @@ class Npc(Mover):
             if self.dialog_pid is not None:
                 sim.social.tick_dialog(self, dt)
             self.speed = 0.0
+            if self._jumping():                     # an interrupted jump still lands
+                self._air(dt)
             if self.face is not None and not self.seated:
                 self._turn(self.face, dt)
             return
         self._think -= dt
         if self._think <= 0:
-            self._think = 3.0 + self.rng.random() * 2
+            self._think = (3.0 + self.rng.random() * 2) * self.lod
             self._reconsider()
         if self.act is None:
             self._start(sim.planner.choose(self))
@@ -645,6 +683,8 @@ class Npc(Mover):
 
     def out_anim(self) -> str:
         """Animation shown to clients: overlay > movement > activity."""
+        if self.jump.airborne:
+            return "jump"
         if self.speed > 0.25 and not self.seated:
             if self.overlay and self.overlay[0] == "wave":
                 return "wave"
@@ -1440,7 +1480,9 @@ class Npc(Mover):
                 except ActFail:
                     yield from self.pause(1)
                 self.anim = self.rng.choice(("cheer", "play", "laugh"))
-                yield from self.pause(self.rng.uniform(3, 7))
+                for _ in range(self.rng.randint(1, 3)):
+                    self.hop()
+                    yield from self.pause(self.rng.uniform(1.2, 2.6))
                 continue
             kind = sim.places.kind(it)
             anim = PLAYGROUND.get(kind, "play")
@@ -1873,6 +1915,8 @@ class Npc(Mover):
             self.face_to(x, z)
             for _ in range(self.rng.randint(2, 4)):
                 self.anim = self.rng.choice(ev.get("anims") or ("dance", "cheer", "laugh", "gesture", "idle"))
+                if self.anim == "cheer" and self.age < 60:
+                    self.hop()
                 yield from self.pause(self.rng.uniform(4, 9))
             q = sim.random_point(x, y, z, r)
             yield from self.goto(q[0], q[1], q[2], WALK * 0.8, 0.5)

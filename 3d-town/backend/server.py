@@ -2,6 +2,8 @@
 3D-Городок: one seamless world for all players (aiohttp + WebSocket).
 
 server.py  — transport: auth, REST, static files, sessions, the 10 Hz loop, interest-managed snapshots, persistence.
+accounts.py, database.py, backup.py — town numbers and nicknames, SQLite, copies.
+Money and things: a session's outgoing messages are held until the change behind them is in the database (`release`).
 sim/actions.py — everything a player may do, with validation.
 sim/sim.py — the living town. All of it runs on the event loop; one tick must stay well under 20 ms.
 """
@@ -9,24 +11,30 @@ sim/sim.py — the living town. All of it runs on the event loop; one tick must 
 from __future__ import annotations
 
 import asyncio
+import base64
 import gzip
+import hashlib
 import json
 import logging
 import math
 import mimetypes
 import os
+import re
 import signal
 import time
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
 import auth
-from auth import DEV_MODE, create_session_token, make_dev_identity, verify_session_token, verify_telegram_init_data
+import backup
+from accounts import Creation, Names, parse_message
+from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
 from database import TownDatabase
-from sim.actions import Actions
-from sim.sim import Sim
+from sim.actions import Actions, Bucket
+from sim.sim import SYSTEMS, Sim
 from world.nav import Nav
 from world.physics import Physics
 
@@ -41,17 +49,38 @@ DEV_DIR = os.path.join(BASE_DIR, "dev")
 
 TICK = 0.1
 TICK_BUDGET = 0.020
-NEAR_R2 = 70.0 ** 2
+# Interest: the NEAR_MAX closest bodies within NEAR_R five times a second, the rest of the visible ones once a second or rarer.
+NEAR_R, NEAR_MAX = 70.0, 60
+AOI_R = float(os.environ.get("AOI_R", "200"))
+CELL = 40.0
+CROWD = 160                    # more visible bodies than this: a smaller NEAR_MAX, far ones every third second
+ENTER_MAX = 60                 # new faces per second and client, closest first
 SAVE_EVERY = float(os.environ.get("SAVE_EVERY", "30"))
 # A reload or a lost mobile connection within this time continues where the player stood; later the body goes home (§8).
 DISCONNECT_GRACE = float(os.environ.get("DISCONNECT_GRACE", "12"))
 MAX_AWAY_HOURS = float(os.environ.get("MAX_AWAY_HOURS", "12"))   # game hours the town catches up after a restart
 WORLD_SEED = int(os.environ.get("WORLD_SEED", "2026"))
-MAX_BACKLOG = 600
+MAX_BACKLOG, MAX_BACKLOG_BYTES = 600, 4_000_000
+SESSION_TTL = float(os.environ.get("SESSION_TTL", "86400"))      # unused this long = a new login by Telegram
+MAX_MSG = 16384
+MAX_CONNECTIONS = int(os.environ.get("MAX_CONNECTIONS", "1200"))
+MAX_PER_IP = int(os.environ.get("MAX_PER_IP", "1000" if DEV_MODE else "40"))
+LOGINS_PER_MIN = float(os.environ.get("LOGINS_PER_MIN", "6000" if DEV_MODE else "40"))
+ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+# Per player parts of these modules travel with the character, the listed shared ones with every purchase
+PLAYER_PARTS = ("vitals", "campaign")
+LIVE_PARTS = ("objects",) + tuple(k for k in SYSTEMS if k not in PLAYER_PARTS + ("events", "holiday"))
 
 
 def dumps(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def load_optional(name: str) -> Any:
+    try:
+        return load_shared(name)
+    except (OSError, ValueError):
+        return {}
 
 
 def load_shared(name: str) -> Any:
@@ -66,29 +95,41 @@ def load_shared(name: str) -> Any:
 class Session:
     """One WebSocket. Sending never awaits the client: a writer task drains the queue, a hopeless client is dropped."""
 
-    def __init__(self, pid: int, ws: web.WebSocketResponse, user: Dict[str, Any]) -> None:
-        self.pid, self.ws, self.user = pid, ws, user
-        self.who = f"p:{pid}"
+    def __init__(self, tg: int, ws: web.WebSocketResponse, ip: str) -> None:
+        self.tg, self.ws, self.ip = tg, ws, ip
+        self.pid = 0                         # town number; 0 while the character is being created
+        self.who = ""
+        self.user: Dict[str, Any] = {}
         self.active = False
         self.sent: Dict[str, str] = {}       # entity id -> last row sent
         self.known: Set[str] = set()
+        self.near: List[str] = []
+        self.flood = Bucket(45.0, 150.0)
+        self.dropped = 0
         self.queue: Deque[str] = deque()
+        self.bytes = 0
         self.wake = asyncio.Event()
         self.writer = asyncio.create_task(self._write())
+
+    def enter(self, user: Dict[str, Any]) -> None:
+        self.user, self.pid = user, user["no"]
+        self.who = f"p:{self.pid}"
 
     def send(self, payload: Dict[str, Any]) -> None:
         self.send_raw(dumps(payload))
 
     def send_raw(self, text: str) -> None:
+        """Only queues; `release` lets it out when the state behind it is safe."""
         if self.ws.closed:
             return
-        if len(self.queue) > MAX_BACKLOG:
+        if len(self.queue) > MAX_BACKLOG or self.bytes > MAX_BACKLOG_BYTES:
             logger.warning("Session %s: backlog, closing", self.pid)
             self.queue.clear()
+            self.bytes = 0
             asyncio.ensure_future(self.ws.close(code=1013))
             return
         self.queue.append(text)
-        self.wake.set()
+        self.bytes += len(text)
 
     async def _write(self) -> None:
         try:
@@ -96,7 +137,9 @@ class Session:
                 await self.wake.wait()
                 self.wake.clear()
                 while self.queue:
-                    await self.ws.send_str(self.queue.popleft())
+                    text = self.queue.popleft()
+                    self.bytes -= len(text)
+                    await self.ws.send_str(text)
         except (ConnectionResetError, RuntimeError, asyncio.CancelledError):
             pass
 
@@ -114,6 +157,8 @@ class StaticFiles:
     TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".html": "text/html",
              ".json": "application/json", ".svg": "image/svg+xml", ".wasm": "application/wasm"}
     TEXT = {".js", ".mjs", ".css", ".html", ".json", ".svg", ".txt", ".glsl"}
+    # Everything else (.py, .db, .env, mayor_id.txt…) does not exist for the web
+    ALLOWED = (TEXT - {".txt"}) | {".wasm", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".glb", ".gltf", ".bin", ".ktx2", ".hdr", ".mp3", ".ogg", ".m4a", ".wav", ".woff", ".woff2"}
 
     def __init__(self) -> None:
         self.cache: Dict[str, Tuple[str, bytes, Optional[bytes]]] = {}
@@ -136,6 +181,8 @@ class StaticFiles:
 
     async def serve(self, request: web.Request, root: str, rel: str, cache: str = "no-cache") -> web.StreamResponse:
         root = os.path.realpath(root)
+        if "\0" in rel or len(rel) > 300 or os.path.splitext(rel)[1].lower() not in self.ALLOWED:
+            raise web.HTTPNotFound(text="Not found")
         path = os.path.realpath(os.path.join(root, rel))
         if not path.startswith(root + os.sep) or any(p.startswith(".") for p in rel.replace("\\", "/").split("/") if p) \
                 or not os.path.isfile(path):
@@ -150,7 +197,19 @@ class StaticFiles:
             headers["Content-Encoding"] = "gzip"
             body = packed
         ctype = self.TYPES.get(ext) or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if ext == ".html":
+            headers["Content-Security-Policy"] = content_policy(raw.decode("utf-8", "replace"))
         return web.Response(body=body, headers=headers, content_type=ctype, charset="utf-8" if ext in self.TEXT else None)
+
+
+def content_policy(html: str) -> str:
+    """Scripts only from here, Telegram and the three.js CDN; the inline ones of the page itself are allowed by hash."""
+    hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(m.replace("\r\n", "\n").encode()).digest()).decode()
+                      for m in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S))
+    return ("default-src 'self'; script-src 'self' https://telegram.org https://cdn.jsdelivr.net 'wasm-unsafe-eval' " + hashes +
+            "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://t.me https://*.t.me https://*.telegram.org https://*.telesco.pe; font-src 'self' data:; "
+            "media-src 'self' blob: data:; connect-src 'self' ws: wss: blob: data: https://cdn.jsdelivr.net; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
 
 # ---------------------------------------------------------------------------
@@ -161,41 +220,73 @@ class TownServer:
     def __init__(self) -> None:
         self.world: Dict[str, Any] = load_shared("world.json")
         self.residents = load_shared("residents.json")
-        self.db = TownDatabase()
+        self.shared_economy = load_optional("economy.json")
+        path = backup.default_db()
+        self.db_lock = backup.Lock(path)
+        copy = backup.ensure_good(path)
+        if copy:
+            logger.error("The town continues from the backup %s", copy)
+        self._dev_mayor: Optional[int] = None
+        self.db = TownDatabase(path, self.is_mayor_tg, Names.of_town(self.residents))
         auth.use_persistent_secret(self.db.session_secret())
+        if DEV_MODE:
+            self._dev_mayor = make_dev_identity("mayor")["telegram_id"]
         self.static = StaticFiles()
-        self.sessions: Dict[int, Session] = {}        # active session per player
+        self.creation = Creation(self)
+        self.sessions: Dict[int, Session] = {}        # active session per player, by town number
+        self.creating: Dict[int, Session] = {}        # by Telegram id: no character yet
         self.passive: List[Session] = []              # same account opened elsewhere: waits, gets a toast
         self.leaving: Dict[int, float] = {}           # pid -> when the body goes home
-        self.session_count = 0
+        self.per_ip: Dict[str, int] = {}
+        self.logins: Dict[str, Bucket] = {}
         self.speed = 1.0
         self._task: Optional[asyncio.Task] = None
         self._save_task: Optional[asyncio.Task] = None
-        self.stats = {"ticks": 0, "overruns": 0, "max_ms": 0.0, "avg_ms": 0.0, "lag_ms": 0.0}
+        self._backup_task: Optional[asyncio.Task] = None
+        self._release_at: Optional[asyncio.Handle] = None
+        self._saved: Dict[int, Any] = {}              # pid -> fingerprint of what the database holds
+        self._decided: Any = None
+        self._touched: Set[int] = set()
+        self._no_commit = 0.0
+        self.stats = {"ticks": 0, "overruns": 0, "max_ms": 0.0, "avg_ms": 0.0, "lag_ms": 0.0, "commits": 0, "commit_ms": 0.0}
+        self.recent: Deque[float] = deque(maxlen=600)
         self._over_log = 0.0
-        self._rows: Dict[str, Tuple[str, float, float]] = {}
-        self._full: Dict[str, Dict[str, Any]] = {}
+        self.rows: Dict[str, Tuple[str, float, float]] = {}
+        self._cells: Dict[Tuple[int, int], List[str]] = {}
+        self._pass = 0
         self._build_world()
         self.actions = Actions(self)
 
+    def is_mayor_tg(self, tg: Any) -> bool:
+        """The verified Telegram account decides, never a town number or a word from the client."""
+        from sim import mayor
+        return isinstance(tg, int) and (tg == getattr(mayor, "MAYOR_TG_ID", -1) and tg > 0 or self._dev_mayor is not None and tg == self._dev_mayor)
+
     # -- world -------------------------------------------------------------
     def _build_world(self) -> None:
-        saved = self.db.load_world()
+        saved = self.saved = self.db.load_world()
         t0 = time.perf_counter()
         self.physics = Physics(self.world)
         self.nav = Nav(self.world, self.physics)
-        state = (saved or {}).get("sim")
+        state = saved["sim"]
         try:
             self.sim = Sim(self.world, self.physics, self.nav, self.residents, state, WORLD_SEED)
         except Exception:
             if state is None:
                 raise
             logger.exception("Saved world cannot be loaded; it is kept under 'sim_broken', a fresh town starts")
-            self.db.set_state("sim_broken", saved)
+            self.db.set_state("sim_broken", state)
             self.sim = Sim(self.world, self.physics, self.nav, self.residents, None, WORLD_SEED)
-            state = None
+            saved["loose"], state = state, None
+        for name in SYSTEMS if saved["loose"] else ():          # what the players own survives a broken town
+            part, module = saved["loose"].get(name), getattr(self.sim, name, None)
+            if part and hasattr(module, "load_state"):
+                try:
+                    module.load_state(part)
+                except Exception:
+                    logger.exception("Saved part %s cannot be loaded", name)
         logger.info("World ready in %.1f s (%s)", time.perf_counter() - t0, "continued" if state else "new")
-        self.away_seconds = max(0.0, time.time() - float(saved["savedAt"])) if state else 0.0
+        self.away_seconds = max(0.0, time.time() - saved["savedAt"]) if state else 0.0
 
     # -- outgoing ----------------------------------------------------------
     def send_to(self, pid: Any, msg: Dict[str, Any]) -> None:
@@ -229,42 +320,153 @@ class TownServer:
                         text = text or dumps(msg)
                         s.send_raw(text)
 
-    # -- snapshots ---------------------------------------------------------
-    def refresh_entities(self) -> None:
-        rows: Dict[str, Tuple[str, float, float]] = {}
-        full: Dict[str, Dict[str, Any]] = {}
-        for e in self.actions.entities():
-            full[e["id"]] = e
-            rows[e["id"]] = self.actions.row(e)
-        self._rows, self._full = rows, full
+    # -- commit first, then tell --------------------------------------------
+    def release_soon(self, pid: int = 0) -> None:
+        if pid:
+            self._touched.add(pid)
+        if self._release_at is None:
+            self._release_at = asyncio.get_running_loop().call_soon(self._release_due)
 
-    def send_snapshots(self, slow: bool) -> None:
-        """5 Hz near, `slow` (1 Hz) also everything beyond 70 m. Only rows that differ from the last one sent."""
-        self.refresh_entities()
-        rows, full = self._rows, self._full
-        t = int(time.monotonic() * 1000)
-        ids = set(rows)
+    def _release_due(self) -> None:
+        self._release_at = None
+        self.release(self._touched)
+
+    def release(self, pids: Any) -> None:
+        """Writes changed money, things and decisions and only then lets the queued messages out. A failed write keeps them back."""
+        try:
+            if not self.commit(pids):
+                return                                    # the autosave holds the file: the next tick tries again
+        except Exception:
+            now = time.monotonic()
+            if now - self._no_commit > 5:
+                self._no_commit = now
+                logger.exception("Cannot write to the database, answers are held back")
+            return
+        self._touched.clear()
+        for group in (self.sessions.values(), self.creating.values(), self.passive):
+            for s in group:
+                if s.queue:
+                    s.wake.set()
+
+    def commit(self, pids: Any) -> bool:
+        dirty = {}
+        for pid in pids:
+            fp = self.actions.fingerprint(pid)
+            if fp != self._saved.get(pid):
+                dirty[pid] = fp
+        decided = self.actions.decisions()
+        if not dirty and decided == self._decided:
+            return True
+        if self._save_task is not None and not self._save_task.done():
+            return False
+        t0 = time.perf_counter()
+        parts: Dict[str, Any] = {}
+        for name in PLAYER_PARTS:
+            m = getattr(self.sim, name, None)
+            if m is not None:
+                parts[name] = m.to_state().get("players", {})
+        rows = {}
+        for pid in dirty:
+            st = self.actions.player_state(pid)
+            if st is not None:
+                st["sys"] = {name: p[str(pid)] for name, p in parts.items() if str(pid) in p}
+                rows[pid] = dumps(st)
+        live = {}
+        for name in LIVE_PARTS:
+            m = getattr(self.sim, name, None)
+            if m is not None and hasattr(m, "to_state"):
+                live[name] = m.to_state()
+        self.db.commit_live(rows, dumps(live))
+        self._saved.update(dirty)
+        self._decided = decided
+        ms = (time.perf_counter() - t0) * 1000
+        self.stats["commits"] += 1
+        self.stats["commit_ms"] += (ms - self.stats["commit_ms"]) * 0.05
+        return True
+
+    # -- snapshots ---------------------------------------------------------
+    def refresh_entities(self) -> Tuple[Set[str], Set[str]]:
+        """Rows of all bodies and the grid. Returns (appeared, vanished)."""
+        old, self.rows = self.rows, self.actions.rows()
+        cells: Dict[Tuple[int, int], List[str]] = {}
+        for eid, (_, x, z) in self.rows.items():
+            cells.setdefault((int(x // CELL), int(z // CELL)), []).append(eid)
+        self._cells = cells
+        a, b = self.rows.keys(), old.keys()
+        return (set(), set()) if a == b else (a - b, b - a)
+
+    def visible(self, x: float, z: float, r: float) -> List[Tuple[float, str]]:
+        """(distance², id), closest first."""
+        out, rows, q = [], self.rows, r * r
+        for i in range(int((x - r) // CELL), int((x + r) // CELL) + 1):
+            for j in range(int((z - r) // CELL), int((z + r) // CELL) + 1):
+                for eid in self._cells.get((i, j), ()):
+                    _, ex, ez = rows[eid]
+                    d = (ex - x) ** 2 + (ez - z) ** 2
+                    if d <= q:
+                        out.append((d, eid))
+        out.sort()
+        return out
+
+    def send_snapshots(self) -> None:
+        """Five times a second. The full look around is done once a second per client, at different moments for different clients."""
+        appeared, vanished = self.refresh_entities()
+        rows = self.rows
+        self._pass += 1
+        head = '{"type":"snap","t":%d,"e":[' % int(time.monotonic() * 1000)
         for s in self.sessions.values():
             body = self.actions.body(s.pid)
             if body is None:
                 continue
-            for eid in s.known - ids:
-                s.sent.pop(eid, None)
-                s.send({"type": "leave", "id": eid})
-            for eid in ids - s.known:
-                if eid != s.who:
-                    s.send({"type": "enter", "entity": self.actions.full(full[eid])})
-            s.known = ids
-            out, sent, x, z = [], s.sent, body.x, body.z
-            for eid, (row, ex, ez) in rows.items():
-                if sent.get(eid) == row or eid == s.who:
-                    continue
-                if not slow and (ex - x) ** 2 + (ez - z) ** 2 > NEAR_R2:
-                    continue
-                sent[eid] = row
-                out.append(row)
+            for eid in vanished & s.known if vanished else ():
+                self._forget(s, eid)
+            sent, x, z = s.sent, body.x, body.z
+            if (self._pass + s.pid) % 5 == 0:
+                look = self._look_around(s, x, z)
+            else:
+                for eid in appeared:
+                    if eid != s.who and eid not in s.known and (rows[eid][1] - x) ** 2 + (rows[eid][2] - z) ** 2 < NEAR_R ** 2:
+                        s.send_raw('{"type":"enter","entity":%s}' % self.actions.full_text(eid))
+                        s.known.add(eid)
+                        s.near.append(eid)
+                look = s.near
+            if len(s.queue) > 25:
+                continue                      # a slow connection gets fewer snapshots, not older ones
+            out = []
+            for eid in look:
+                row = rows.get(eid)
+                if row is not None and sent.get(eid) != row[0]:
+                    sent[eid] = row[0]
+                    out.append(row[0])
             if out:
-                s.send_raw('{"type":"snap","t":%d,"e":[%s]}' % (t, ",".join(out)))
+                s.send_raw(head + ",".join(out) + "]}")
+
+    def _forget(self, s: Session, eid: str) -> None:
+        s.known.discard(eid)
+        s.sent.pop(eid, None)
+        s.send_raw('{"type":"leave","id":"%s"}' % eid)
+
+    def _look_around(self, s: Session, x: float, z: float) -> List[str]:
+        """Who came into sight, who left it, who is close; returns the ids whose rows are due now."""
+        seen = self.visible(x, z, AOI_R + 20)
+        ids = {eid for _, eid in seen}
+        for eid in s.known - ids:
+            self._forget(s, eid)
+        fresh, limit = 0, AOI_R ** 2
+        for d, eid in seen:
+            if eid not in s.known and eid != s.who and d <= limit:
+                s.send_raw('{"type":"enter","entity":%s}' % self.actions.full_text(eid))
+                s.known.add(eid)
+                fresh += 1
+                if fresh >= ENTER_MAX:
+                    break
+        crowd = len(seen) > CROWD
+        near, known = NEAR_MAX * 2 // 3 if crowd else NEAR_MAX, s.known
+        s.near = [eid for d, eid in seen[:near] if d <= NEAR_R ** 2 and eid in known]
+        if not crowd:
+            return [eid for _, eid in seen if eid in known]
+        turn = (self._pass // 5) % 3
+        return s.near + [eid for k, (_, eid) in enumerate(seen[near:]) if eid in known and (k < 100 or k % 3 == turn)]
 
     # -- loop --------------------------------------------------------------
     async def run_loop(self) -> None:
@@ -284,6 +486,7 @@ class TownServer:
             except Exception:
                 logger.exception("Tick failed")
             spent = (time.perf_counter() - t0) * 1000
+            self.recent.append(spent)
             st = self.stats
             st["ticks"] += 1
             st["avg_ms"] += (spent - st["avg_ms"]) * 0.02
@@ -297,6 +500,8 @@ class TownServer:
             if now - saved_at >= SAVE_EVERY and (self._save_task is None or self._save_task.done()):
                 saved_at = now
                 self._save_task = asyncio.create_task(self.save())
+            if n % 600 == 300 and (self._backup_task is None or self._backup_task.done()):
+                self._backup_task = asyncio.create_task(self.backups())
 
     last_parts: Dict[str, float] = {}
 
@@ -309,17 +514,19 @@ class TownServer:
         c = time.perf_counter()
         self.flush_outbox()
         if n % 2 == 0 and self.sessions:
-            self.send_snapshots(n % 10 == 0)
+            self.send_snapshots()
         if n % 100 == 0:
             self.broadcast(self.actions.clock_msg())
+        self.release(self.sim.players)
         d = time.perf_counter()
         self.last_parts = {"sim": round((b - a) * 1000, 1), "actions": round((c - b) * 1000, 1), "net": round((d - c) * 1000, 1)}
 
     # -- persistence -------------------------------------------------------
     async def save(self) -> None:
-        """Serialised on the loop (consistent snapshot, a few ms), written by a thread."""
+        """Serialised on the loop (consistent snapshot, a few ms), written and synced to the disk by a thread."""
         t0 = time.perf_counter()
         try:
+            rev = self.db.next_rev()
             blob = dumps(self.sim.to_state())
             players = {int(p): dumps(st) for p, st in self.actions.players_state().items()}
         except Exception:
@@ -329,18 +536,30 @@ class TownServer:
         if ms > 40:
             logger.warning("Serialising the world took %.0f ms (%d KB)", ms, len(blob) // 1024)
         try:
-            await asyncio.to_thread(self.db.save_world, blob, players)
+            await asyncio.to_thread(self.db.save_world, rev, blob, players)
         except Exception:
             logger.exception("Autosave failed")
 
+    async def backups(self) -> None:
+        try:
+            for kind in await asyncio.to_thread(backup.due, self.db.db_path):
+                await asyncio.to_thread(backup.make, self.db.db_path, kind)
+        except Exception:
+            logger.exception("Backup failed")
+
     async def start(self, app: web.Application) -> None:
-        self.actions.restore(self.db.load_players(), self.away_seconds, MAX_AWAY_HOURS)
+        self.actions.restore(self.saved["players"], self.away_seconds, MAX_AWAY_HOURS)
+        self.saved = {}
         self.sim.bus.drain()
         await asyncio.to_thread(self.static._load, os.path.realpath(os.path.join(SHARED_DIR, "world.json")))
+        self._saved = {pid: self.actions.fingerprint(pid) for pid in self.sim.players}
+        self._decided = self.actions.decisions()
+        await self.save()
+        self._backup_task = asyncio.create_task(self.backups())
         self._task = asyncio.create_task(self.run_loop())
 
     async def shutdown(self, app: web.Application) -> None:
-        for s in list(self.sessions.values()) + list(self.passive):
+        for s in list(self.sessions.values()) + list(self.creating.values()) + list(self.passive):
             asyncio.ensure_future(s.ws.close(code=1012, message=b"restart"))
         await asyncio.sleep(0)
 
@@ -348,25 +567,49 @@ class TownServer:
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
-        if self._save_task and not self._save_task.done():
-            await asyncio.gather(self._save_task, return_exceptions=True)
+        for t in (self._save_task, self._backup_task):
+            if t and not t.done():
+                await asyncio.gather(t, return_exceptions=True)
         for pid in list(self.leaving):
             self.leaving[pid] = 0.0
         self._leave_due()
         await self.save()
         self.db.close()
+        self.db_lock.close()
         logger.info("World saved, bye")
 
     # -- REST ---------------------------------------------------------------
     async def handle_health(self, request: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "pid": os.getpid() if DEV_MODE else None, "playersOnline": len(self.sessions), "weather": self.actions.weather_msg(),
-                                  "clock": self.actions.clock_msg(), "devMode": DEV_MODE,
-                                  "tick": {k: round(v, 2) for k, v in self.stats.items()}, "parts": self.last_parts})
+        out = {"status": "ok", "playersOnline": len(self.sessions), "devMode": DEV_MODE}
+        if DEV_MODE:
+            t = sorted(self.recent) or [0.0]
+            out.update(pid=os.getpid(), weather=self.actions.weather_msg(), clock=self.actions.clock_msg(), parts=self.last_parts,
+                       tick={**{k: round(v, 2) for k, v in self.stats.items()}, "p50": round(t[len(t) // 2], 1), "p95": round(t[int(len(t) * 0.95)], 1)})
+        return web.json_response(out)
 
     async def handle_layout(self, request: web.Request) -> web.StreamResponse:
         return await self.static.serve(request, SHARED_DIR, "world.json")
 
+    @staticmethod
+    def client_ip(request: web.Request) -> str:
+        """Behind nginx on the same machine the real address is in X-Real-IP; from anywhere else that header is not believed."""
+        ip = request.remote or "?"
+        return (request.headers.get("X-Real-IP") or ip)[:64] if ip in ("127.0.0.1", "::1") else ip
+
+    @staticmethod
+    def check_origin(request: web.Request) -> None:
+        """Another site may not use the player's browser to talk to the game."""
+        origin = request.headers.get("Origin")
+        if origin and origin.rstrip("/") not in ALLOWED_ORIGINS and urlsplit(origin).netloc.lower() != request.host.lower():
+            raise web.HTTPForbidden(text='{"error":"Forbidden"}', content_type="application/json")
+
     async def handle_auth_session(self, request: web.Request) -> web.Response:
+        self.check_origin(request)
+        ip = self.client_ip(request)
+        if len(self.logins) > 5000:
+            self.logins.clear()
+        if not self.logins.setdefault(ip, Bucket(LOGINS_PER_MIN / 60, LOGINS_PER_MIN)).take():
+            return web.json_response({"error": "Слишком много попыток, подождите минуту"}, status=429)
         try:
             body = await request.json()
         except Exception:
@@ -374,122 +617,200 @@ class TownServer:
         if not isinstance(body, dict):
             return web.json_response({"error": "Invalid JSON"}, status=400)
         identity: Optional[Dict[str, Any]] = None
-        if body.get("initData"):
+        init = body.get("initData")
+        if init:
             try:
-                identity = verify_telegram_init_data(body["initData"])
+                identity = verify_telegram_init_data(init)
+                if not auth.count_init_data(init):
+                    raise ValueError("initData used too often")
             except ValueError as exc:
-                logger.warning("initData validation failed: %s", exc)
-                if not DEV_MODE:
-                    return web.json_response({"error": str(exc)}, status=401)
+                logger.warning("Login refused: %s", exc)
+                identity = None
         if identity is None:
             if not DEV_MODE:
-                return web.json_response({"error": "Valid Telegram initData required"}, status=401)
+                return web.json_response({"error": "Откройте игру через бота в Telegram"}, status=401)
             identity = make_dev_identity(str(body.get("devKey") or "") or None)
-        user = self.db.upsert_user(telegram_id=identity["telegram_id"], username=identity["username"],
-                                   first_name=identity["first_name"], photo_url=identity["photo_url"])
-        return web.json_response({"token": create_session_token(user["telegramId"]), "user": user,
+        tg = identity["telegram_id"]
+        a = self.db.login(tg, identity["username"], identity["first_name"], identity["photo_url"])
+        if a["banned"] > time.time():
+            return web.json_response({"error": "Доступ в городок закрыт администрацией"}, status=403)
+        user = self.db.get_user(a["no"]) if a["created"] else {"id": None, "no": None, "nickname": a["nickname"], "avatar": a["look"], "level": 1, "xp": 0, "family": None}
+        user["mayor"] = a["mayor"]
+        return web.json_response({"token": self.db.new_token(tg, SESSION_TTL), "user": user, "creating": not a["created"],
                                   "weather": self.actions.weather_msg(), "devMode": identity["is_dev"]})
 
     def _auth_request(self, request: web.Request) -> int:
         header = request.headers.get("Authorization", "")
-        uid = verify_session_token(header[7:].strip() if header.startswith("Bearer ") else request.query.get("token", ""))
-        if uid is None:
+        tg = self.db.check_token(header[7:].strip() if header.startswith("Bearer ") else "")
+        no = self.db.no_of(tg) if tg is not None else None
+        if no is None:
             raise web.HTTPUnauthorized(text='{"error":"Unauthorized"}', content_type="application/json")
-        return uid
+        s = self.sessions.get(no)
+        if s is not None and not s.flood.take(3):
+            raise web.HTTPTooManyRequests(text='{"error":"Too many requests"}', content_type="application/json")
+        return no
 
     @staticmethod
-    def _int_arg(request: web.Request) -> int:
-        try:
-            return int(request.match_info["tg_id"])
-        except ValueError:
-            raise web.HTTPBadRequest(text='{"error":"Bad user id"}', content_type="application/json")
+    def _no_arg(request: web.Request) -> int:
+        """«27», «p:27» and «ID 27» are the same player."""
+        m = re.fullmatch(r"(?:p:|id ?)?(\d{1,9})", request.match_info["no"].strip().lower())
+        if m is None:
+            raise web.HTTPBadRequest(text='{"error":"Bad town ID"}', content_type="application/json")
+        return int(m[1])
 
     async def handle_profile(self, request: web.Request) -> web.Response:
         self._auth_request(request)
-        user = self.db.get_user(self._int_arg(request))
+        user = self.db.get_user(self._no_arg(request))
         if not user:
-            return web.json_response({"error": "User not found"}, status=404)
+            return web.json_response({"error": "Житель с таким ID не найден"}, status=404)
         return web.json_response(self.actions.profile(user))
 
     async def handle_dm_list(self, request: web.Request) -> web.Response:
         convs = self.db.get_dm_conversations(self._auth_request(request))
         for c in convs:
-            c["peer"]["online"] = c["peer"]["telegramId"] in self.sessions
+            c["peer"]["online"] = c["peer"]["no"] in self.sessions
         return web.json_response({"conversations": convs})
 
     async def handle_dm_history(self, request: web.Request) -> web.Response:
-        uid = self._auth_request(request)
-        return web.json_response({"messages": self.db.get_dm_history(uid, self._int_arg(request), limit=60)})
+        no = self._auth_request(request)
+        return web.json_response({"messages": self.db.get_dm_history(no, self._no_arg(request), limit=60)})
 
     async def handle_weather_get(self, request: web.Request) -> web.Response:
         return web.json_response(self.actions.weather_msg())
 
     # -- WebSocket ------------------------------------------------------------
     async def handle_ws(self, request: web.Request) -> web.StreamResponse:
-        uid = verify_session_token(request.query.get("token", ""))
-        if uid is None:
+        self.check_origin(request)
+        tg = self.db.check_token(request.query.get("token", ""), extend=SESSION_TTL)
+        account = self.db.account(tg) if tg is not None else None
+        if account is None or account["banned"] > time.time():
             return web.Response(status=401, text="Unauthorized")
-        user = self.db.get_user(uid)
-        if not user:
-            return web.Response(status=404, text="User not found")
-        ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=65536)
+        ip = self.client_ip(request)
+        if self.per_ip.get(ip, 0) >= MAX_PER_IP or sum(self.per_ip.values()) >= MAX_CONNECTIONS:
+            return web.Response(status=503, text="Too many connections")
+        # Compression pays off for a few dozen players; for hundreds it would eat the processor
+        ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=MAX_MSG, compress=len(self.sessions) < 100)
         await ws.prepare(request)
-        s = Session(uid, ws, user)
-        old = self.sessions.get(uid)
-        if old is not None:
-            # The old window is parked, not closed: closing would make both clients reconnect and evict each other forever.
-            old.active = False
-            self.passive.append(old)
-            old.send({"type": "replaced", "text": "Игра открыта в другом окне"})
-            old.send({"type": "toast", "text": "Игра открыта в другом окне", "kind": "warn"})
-        self.activate(s, resumed=old is not None)
+        self.per_ip[ip] = self.per_ip.get(ip, 0) + 1
+        s = Session(tg, ws, ip)
         try:
+            if account["created"]:
+                self.come_in(s)
+            else:
+                self.park(self.creating.get(tg))
+                self.creating[tg] = s
+                s.active = True
+                s.send(self.creation.state(tg))
+                self.release_soon()
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
-                    if s.active:
-                        try:
-                            self.actions.handle(s, msg.data)
-                        except Exception:
-                            logger.exception("Action failed: %s", msg.data[:200])
-                        self.flush_outbox()
+                    if s.flood.take():
+                        self.on_text(s, msg.data)
                     else:
-                        self.actions.handle_passive(s, msg.data)
+                        s.dropped += 1
+                        if s.dropped > 500:
+                            logger.warning("Session %s: flood, closing", s.pid)
+                            await ws.close(code=1008)
+                            break
                 elif msg.type == WSMsgType.ERROR:
-                    logger.warning("WS error for %s: %s", uid, ws.exception())
+                    logger.warning("WS error for %s: %s", s.pid, ws.exception())
                     break
         finally:
+            self.per_ip[ip] -= 1
+            if not self.per_ip[ip]:
+                del self.per_ip[ip]
             self.deactivate(s)
+            self.release_soon()
             await s.close()
         return ws
 
-    def activate(self, s: Session, resumed: bool) -> None:
+    def on_text(self, s: Session, raw: str) -> None:
+        d = parse_message(raw)
+        if d is None:
+            return
+        try:
+            if d["type"] == "ping":
+                t = d.get("t", 0)
+                s.send({"type": "pong", "t": t if isinstance(t, (int, float)) and not isinstance(t, bool) else 0})
+            elif not s.active:
+                pass
+            elif s.pid:
+                self.actions.handle(s, d)
+                self.flush_outbox()
+            elif d["type"] == "create" and self.creation.handle(s, d):
+                del self.creating[s.tg]
+                self.come_in(s, first=True)
+        except Exception:
+            logger.exception("Action failed: %s", raw[:200])
+        self.release_soon(s.pid)
+
+    def park(self, old: Optional[Session]) -> None:
+        """The other window is parked, not closed: closing would make both clients reconnect and evict each other forever."""
+        if old is None:
+            return
+        old.active = False
+        self.passive.append(old)
+        old.send({"type": "replaced", "text": "Игра открыта в другом окне"})
+        old.send({"type": "toast", "text": "Игра открыта в другом окне", "kind": "warn"})
+
+    def come_in(self, s: Session, first: bool = False) -> None:
+        s.enter(self.db.get_user(self.db.no_of(s.tg)))
+        old = self.sessions.get(s.pid)
+        self.park(old)
+        self.activate(s, resumed=old is not None, first=first)
+
+    def activate(self, s: Session, resumed: bool, first: bool = False) -> None:
         resumed = self.leaving.pop(s.pid, None) is not None or resumed
         self.sessions[s.pid] = s
         s.active = True
-        s.sent, s.known = {}, set()
+        s.sent, s.known, s.near = {}, set(), []
+        before = len(s.queue)
         welcome = self.actions.join(s, resumed)
+        welcome["firstEntry"] = first
         self.flush_outbox()
-        held = list(s.queue)         # caused by the login itself; the client must see the welcome first
-        s.queue.clear()
+        held = list(s.queue)[before:]         # caused by the login itself; the client must see the welcome first
+        for _ in held:
+            s.bytes -= len(s.queue.pop())
         self.refresh_entities()
-        welcome["entities"] = [self.actions.full(e) for i, e in self._full.items() if i != s.who]
-        s.known = set(self._full)
-        s.send(welcome)
-        s.queue.extend(held)
+        b = self.actions.body(s.pid)
+        seen = [eid for _, eid in self.visible(b.x, b.z, AOI_R) if eid != s.who][:ENTER_MAX * 2]
+        s.known = set(seen)
+        s.near = seen[:NEAR_MAX]
+        s.send_raw(dumps(welcome)[:-1] + ',"entities":[' + ",".join(self.actions.full_text(i) for i in seen) + "]}")
+        for text in held:
+            s.send_raw(text)
         self.actions.after_welcome(s)
         self.broadcast({"type": "online_count", "online": self.online()})
-        logger.info("Player connected: %s (%s)%s", s.user["nickname"], s.pid, " resumed" if resumed else "")
+        self.release_soon(s.pid)
+        logger.info("Player connected: %s (ID %s)%s", s.user["nickname"], s.pid, " resumed" if resumed else " first entry" if first else "")
+
+    def kick(self, pid: int, text: str) -> None:
+        for s in [self.sessions.get(pid)] + [p for p in self.passive if p.pid == pid]:
+            if s is not None:
+                s.send({"type": "toast", "text": text, "kind": "warn"})
+                s.wake.set()
+                asyncio.get_running_loop().call_later(0.5, lambda w=s.ws: asyncio.ensure_future(w.close(code=1008)))
 
     def deactivate(self, s: Session) -> None:
         if s in self.passive:
             self.passive.remove(s)
+        if self.creating.get(s.tg) is s:
+            del self.creating[s.tg]
+            heir = next((p for p in reversed(self.passive) if p.tg == s.tg and not p.ws.closed), None)
+            if heir is not None:
+                self.passive.remove(heir)
+                heir.active = True
+                self.creating[s.tg] = heir
+                heir.send(self.creation.state(s.tg))
+            return
         if self.sessions.get(s.pid) is not s:
             return
         s.active = False
         del self.sessions[s.pid]
-        heir = next((p for p in reversed(self.passive) if p.pid == s.pid and not p.ws.closed), None)
+        heir = next((p for p in reversed(self.passive) if p.tg == s.tg and not p.ws.closed), None)
         if heir is not None:
             self.passive.remove(heir)
+            heir.enter(self.db.get_user(s.pid))
             self.activate(heir, resumed=True)
             return
         self.actions.disconnected(s.pid)
@@ -497,7 +818,7 @@ class TownServer:
         if DISCONNECT_GRACE <= 0:
             self._leave_due()
         self.broadcast({"type": "online_count", "online": self.online()})
-        logger.info("Player disconnected: %s (%s)", s.user["nickname"], s.pid)
+        logger.info("Player disconnected: %s (ID %s)", s.user["nickname"], s.pid)
 
     def _leave_due(self) -> None:
         now = time.monotonic()
@@ -511,9 +832,18 @@ class TownServer:
 
 @web.middleware
 async def security_headers(request: web.Request, handler: Any) -> web.StreamResponse:
-    resp = await handler(request)
+    try:
+        resp = await handler(request)
+    except web.HTTPException as e:
+        e.headers.setdefault("X-Content-Type-Options", "nosniff")
+        raise
+    except Exception:
+        logger.exception("Request failed: %s", request.path[:200])
+        resp = web.json_response({"error": "Внутренняя ошибка"}, status=500)
     if not resp.prepared:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         if request.path.startswith("/api/"):
             resp.headers.setdefault("Cache-Control", "no-store")
             if isinstance(resp, web.Response) and resp.body and len(resp.body) > 1024 and "Content-Encoding" not in resp.headers:
@@ -523,7 +853,7 @@ async def security_headers(request: web.Request, handler: Any) -> web.StreamResp
 
 def create_app() -> web.Application:
     town = TownServer()
-    app = web.Application(middlewares=[security_headers], client_max_size=256 * 1024)
+    app = web.Application(middlewares=[security_headers], client_max_size=32 * 1024)
     app["town"] = town
     app.on_startup.append(town.start)
     app.on_shutdown.append(town.shutdown)
@@ -547,9 +877,9 @@ def create_app() -> web.Application:
     r.add_get("/api/health", town.handle_health)
     r.add_get("/api/world-layout", town.handle_layout)
     r.add_post("/api/auth/session", town.handle_auth_session)
-    r.add_get("/api/profile/{tg_id}", town.handle_profile)
+    r.add_get("/api/profile/{no}", town.handle_profile)
     r.add_get("/api/dm", town.handle_dm_list)
-    r.add_get("/api/dm/{tg_id}", town.handle_dm_history)
+    r.add_get("/api/dm/{no}", town.handle_dm_history)
     r.add_get("/api/weather", town.handle_weather_get)
     # `no-cache` = revalidate by ETag: modules have no hashed names, a stale one would break the client after an update
     files("/js/", os.path.join(FRONTEND_DIR, "js"))
@@ -561,7 +891,8 @@ def create_app() -> web.Application:
 
 
 if __name__ == "__main__":
-    host = os.environ.get("HOST", "0.0.0.0")
+    host = os.environ.get("HOST", "127.0.0.1" if DEV_MODE else "0.0.0.0")
+    auth.check_environment(host)
     port = int(os.environ.get("PORT", "8080"))
     if hasattr(signal, "SIGBREAK"):          # Windows: Ctrl+Break / service managers -> the same graceful stop as Ctrl+C
         signal.signal(signal.SIGBREAK, signal.default_int_handler)

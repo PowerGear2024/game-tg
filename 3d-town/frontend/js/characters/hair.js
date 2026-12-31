@@ -15,7 +15,7 @@ export function buildHair(g, D, lod, outfit) {
   const face = lod === 2 ? 0.62 : 1;
   /** hat squash: hair that would poke through the crown is pressed to the skull */
   const press = (p) => {
-    if (!hat) return p; const y = (p.y - D.cY) / D.ry, x = p.x / D.rx, z = (p.z - D.cZ) / D.rz, tilt = y + (z < 0 ? 0.12 : -0.02) * Math.abs(z), k = smooth(hatY - 0.1, hatY + 0.05, tilt);
+    if (!hat) return p; const y = (p.y - D.cY) / D.ry, x = p.x / D.rx, z = (p.z - D.cZ) / D.rz, tilt = y + (z < 0 ? (hat === 'headscarf' || hat === 'earflap' ? 0.12 : -0.09) : -0.02) * Math.abs(z), k = smooth(hatY - 0.1, hatY + 0.05, tilt);
     if (k <= 0) return p; const r = Math.hypot(x, y, z), lim = hat === 'headscarf' ? 1.0 : lerp(1.075, 0.97, smooth(hatY + 0.08, hatY + 0.35, tilt)); if (r > lim) { const q = lerp(1, lim / r, k); p.set(p.x * q, D.cY + (p.y - D.cY) * q, D.cZ + (p.z - D.cZ) * q); } return p;
   };
   const st = (sh = 1, o = {}) => { const j = 1 + (R() - 0.5) * 0.16, c = mulc(base, sh * j), cl = mulc(low, j), ch = mixc(c, hi, 0.4); return { kind: KIND.hair, layer: LAYER.strands, rough: 0.55, us: 0.55, vs: 1.1, u0: R(), v0: R(), c: (u, v) => mixc(mixc(cl, c, smooth(0, 0.28, v)), ch, smooth(0.45, 1, v) * 0.6), w: [H, 1], ...o }; };

@@ -17,6 +17,7 @@ import { showDialog, closeDialog, showDay, showKnock, showEvent, showDeath } fro
 import { eye } from './labels.js';
 import { setBuilder } from './studio.js';
 import { Wardrobe } from './wardrobe.js';
+import { Layout } from './layout.js';
 
 export class UI {
   constructor(handlers = {}) {
@@ -24,7 +25,7 @@ export class UI {
     this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
     this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
     this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = 0; this.items = {}; this.online = 1; this.season = 'summer'; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
-    this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this);
+    this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.lay = new Layout(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this._timer = setInterval(() => { if (document.hidden) return; this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
     addEventListener('resize', () => { this.mapUI.mw = 0; });
@@ -58,7 +59,9 @@ export class UI {
     if (p.items && !Array.isArray(p.items)) this.items = p.items; if (p.money != null) this.money = p.money;
     this.hud.setSelf(this.self); this.win.refresh('me'); if (this.self.mayor && !this._officeP) this._office('ready'); this._roleUI();
   }
-  setClock(c) { if (!c) return; const s = c.season || this.season; if (s !== this.season || !document.documentElement.dataset.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); } this.hud.setClock(c); }
+  /** The New Year town stands in snow whatever the calendar of the game says. */
+  holiday(m) { this.hol = m; }
+  setClock(c) { if (!c) return; if (this.hol?.active && c.season !== 'winter') c = { ...c, season: 'winter' }; const s = c.season || this.season; if (s !== this.season || !document.documentElement.dataset.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); } this.hud.setClock(c); }
   setWeather(w) { this.hud.setWeather(w); }
   setVitals(v) { this.hud.setVitals(v); if (v.dead === undefined ? v.health > 0 : !v.dead) this._alive(); }
   _alive() { if (this.death_) { this.death_.remove(); this.death_ = null; this.syncOpen(); this.win.flush(); } }

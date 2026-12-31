@@ -1,6 +1,6 @@
 """
-Telegram Mini App initData validation (HMAC-SHA256) and session signing.
-Never trusts a standalone telegram_id provided by the client.
+Telegram Mini App initData validation (HMAC-SHA256) and local test logins.
+Never trusts a standalone telegram_id provided by the client. Session tokens are random and live in the database (database.py).
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import os
 import secrets
 import time
 import urllib.parse
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 BOT_TOKEN: str = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 DEV_MODE: bool = os.environ.get("DEV_MODE", "0").strip().lower() in ("1", "true", "yes")
@@ -33,6 +33,35 @@ def use_persistent_secret(secret: bytes) -> None:
         SESSION_SECRET = secret
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def check_environment(host: str) -> None:
+    """DEV_MODE lets anybody in without Telegram, so it may never meet the real bot or an open port."""
+    if DEV_MODE and BOT_TOKEN:
+        raise SystemExit("DEV_MODE and TELEGRAM_BOT_TOKEN together are not allowed. Unset one of them.")
+    if DEV_MODE and host not in LOCAL_HOSTS:
+        raise SystemExit(f"DEV_MODE works on this computer only, HOST={host} is not allowed.")
+    if not DEV_MODE and not BOT_TOKEN:
+        raise SystemExit("TELEGRAM_BOT_TOKEN is not set: nobody could log in. For local tests set DEV_MODE=1.")
+
+
+_seen_init: Dict[str, Tuple[int, float]] = {}
+INIT_DATA_MAX_USES = int(os.environ.get("INIT_DATA_MAX_USES", "60"))
+
+
+def count_init_data(init_data: str) -> bool:
+    """Telegram gives the page the same initData on every reload, so it is reusable, but not without end."""
+    now = time.time()
+    if len(_seen_init) > 20000:
+        for k in [k for k, v in _seen_init.items() if now - v[1] > INIT_DATA_MAX_AGE_SECONDS]:
+            del _seen_init[k]
+    h = hashlib.sha256(init_data.encode("utf-8", "replace")).hexdigest()
+    n, first = _seen_init.get(h, (0, now))
+    _seen_init[h] = (n + 1, first)
+    return n < INIT_DATA_MAX_USES
+
+
 def verify_telegram_init_data(init_data: str, bot_token: Optional[str] = None) -> Dict[str, Any]:
     """
     Validate Telegram WebApp initData per official specification:
@@ -43,7 +72,7 @@ def verify_telegram_init_data(init_data: str, bot_token: Optional[str] = None) -
     token = (bot_token if bot_token is not None else BOT_TOKEN).strip()
     if not token:
         raise ValueError("TELEGRAM_BOT_TOKEN is not configured")
-    if not init_data or not isinstance(init_data, str):
+    if not init_data or not isinstance(init_data, str) or len(init_data) > 8192:
         raise ValueError("Empty initData")
 
     parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
@@ -62,7 +91,7 @@ def verify_telegram_init_data(init_data: str, bot_token: Optional[str] = None) -
         secret_key, data_check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
 
-    if not hmac.compare_digest(computed_hash, received_hash):
+    if not hmac.compare_digest(computed_hash.encode(), received_hash.encode("utf-8", "replace")):
         raise ValueError("Invalid initData HMAC signature")
 
     auth_date_raw = parsed.get("auth_date", "0")
@@ -85,7 +114,7 @@ def verify_telegram_init_data(init_data: str, bot_token: Optional[str] = None) -
     except json.JSONDecodeError as exc:
         raise ValueError("Malformed user JSON") from exc
 
-    if not isinstance(user, dict) or "id" not in user:
+    if not isinstance(user, dict) or isinstance(user.get("id"), bool) or not isinstance(user.get("id"), int) or not 0 < user["id"] < 2 ** 52 or user.get("is_bot"):
         raise ValueError("Invalid user object")
 
     return {
@@ -120,31 +149,3 @@ def make_dev_identity(dev_key: Optional[str] = None) -> Dict[str, Any]:
         "photo_url": "",
         "is_dev": True,
     }
-
-
-def create_session_token(telegram_id: int, ttl_seconds: int = 86400 * 7) -> str:
-    payload = {
-        "uid": int(telegram_id),
-        "exp": int(time.time()) + ttl_seconds,
-        "nonce": secrets.token_hex(6),
-    }
-    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    b64 = urllib.parse.quote_from_bytes(raw)
-    sig = hmac.new(SESSION_SECRET, b64.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{b64}.{sig}"
-
-
-def verify_session_token(token: str) -> Optional[int]:
-    if not token or "." not in token:
-        return None
-    b64, sig = token.rsplit(".", 1)
-    expected = hmac.new(SESSION_SECRET, b64.encode("utf-8"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, sig):
-        return None
-    try:
-        payload = json.loads(urllib.parse.unquote_to_bytes(b64).decode("utf-8"))
-        if int(payload.get("exp", 0)) < time.time():
-            return None
-        return int(payload["uid"])
-    except (ValueError, KeyError, json.JSONDecodeError, UnicodeDecodeError):
-        return None

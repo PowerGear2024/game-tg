@@ -1,27 +1,35 @@
-"""Town economy: accounts, shops, wages, taxes, player jobs, cooking. Owner: QUEST.
+"""Town economy: shops, wages, taxes, player jobs, cooking, rewards. Owner: ECON (CONTRACT §22). Numbers: shared/economy.json.
 
-Every coin moves through `transfer`. 'world' is the outside of the town (imports, exports, regional subsidy,
-pensions) and may go negative, so the sum over all accounts is always 0 — see `audit()`.
-Accounts: resident id ('anna', also 'n:anna'), player ('p:<pid>', or a bare pid), shop/building id, 'treasury', 'world'.
-Residents and connected players keep the money on their body (`npc.money`, `PlayerBody.money`), the rest lives here.
+Money moves only through the ledger (ledger.py: operations, idempotency, the server's `persist` hook, `audit()`).
+Accounts: resident id ('anna', also 'n:anna'), player ('p:<no>', or a bare number), shop/building id, 'treasury' (the city budget),
+'reserve' (coins waiting for the governor), 'biz:<id>' (players' businesses), 'world' (outside; may go negative).
+Economy also owns the parts that need no wiring of their own: .city (taxes, budget, governor), .estate (property), .services, .business.
 
 For other modules:
-  shop_view(shop_id) -> message `shop`          buy(who, shop, item, qty) / sell(...) -> Result (falsy on failure, ['error'])
+  shop_view(shop_id) -> message `shop`          buy(who, shop, item, qty, op=None) / sell(...) -> Result (falsy on failure, ['error'])
   give(who,item,n) take(who,item,n) count(who,item) items_of(who)      cook(who, recipe_id, interact_id=None) -> Result
   station(interact_id) -> job|None      start_work(pid, interact_id) -> Result      stop_work(pid) -> Result
-  reward(pid, money, xp, rep, items, payer)     inventory_msg(pid)
+  pay_shift(who, job, minutes, quality, rank, demand, tip, tired, op) -> Result(pay,tips,tax,net,capped)
+  reward(pid, money, xp, rep, items, payer, why, op)     charge(who, service, op)     pay_player(a, b, amount, op)
+  grant_start(who)              once per account: the start capital, or a top-up of an account from v2
+  handle(pid, msg) -> bool      client messages `city` `estate` `biz` `svc` `pay`; True when the message was ours
 Emits: item_bought(who,shop,item,qty,price) item_sold cooked(who,recipe,item,qty) worked(who,building,station,minutes,pay)
-       delivery(shop,items) wage_paid(who,amount)
+       delivery(shop,items) wage_paid(who,amount) economy_alert(who,alert,value)
 """
 from __future__ import annotations
 
 import json
+import logging
 import math
 import random
 from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from .ledger import (DAY, TABLE, Ledger, Result, fail, is_int, is_player, norm, num, ok, player_body, price_of,  # noqa: F401
+                     quest_reward)
+
+log = logging.getLogger("economy")
 ITEMS_FILE = Path(__file__).resolve().parents[2] / "shared" / "items.json"
 
 # id: (name, age, house, work, gender) — fixed by the contract
@@ -39,76 +47,39 @@ artem Артём 15 10 pub_school m|liza Лиза 16 1 pub_school f|nikita Ни�
     _i, _n, _a, _h, _w, _g = _row.split()
     RESIDENTS[_i] = (_n, int(_a), int(_h), None if _w == "-" else _w, _g)
 
-WAGE = {"anna": 20, "boris": 17, "vera": 15, "grigory": 17, "darya": 11, "egor": 14, "alexander": 16, "igor": 19, "ksenia": 12,
-        "maria": 13, "leonid": 14, "nina": 14, "oleg": 14, "polina": 12, "roman": 15, "svetlana": 15, "timur": 15, "khariton": 12,
-        "tsvetana": 12, "emma": 14, "yulia": 13, "yakov": 12, "kirill": 10, "lidia": 11, "maxim": 9, "ulyana": 10, "mikhail": 10}
-PENSION = 75
+W, B = TABLE["wages"], TABLE["budget"]
+WAGE: dict[str, int] = W["npcPerHour"]
+PENSION = W["pensionPerDay"]
 SHOP_ACCOUNTS = ("pub_shop", "pub_cafe", "pub_bakery", "pub_flowers", "pub_garage", "pub_farm", "pub_inn", "market")
 
-# player jobs: where -> (title, coins per game hour, anim, extra interact kinds that count as a work station there)
+JOB_AT = {"pub_shop": "shop_assistant", "pub_cafe": "barista", "pub_bakery": "baker", "pub_flowers": "florist",
+          "pub_garage": "mechanic", "pub_farm": "farmer", "pub_post": "postman", "pub_clinic": "nurse", "pub_school": "teacher_helper", "pub_hall": "clerk",
+          "pub_inn": "hotel_helper", "poi_site": "builder", "poi_park": "gardener"}
+
+
+def _wage(job: str) -> int:
+    return int(W["playerJobs"][job]["perHour"])
+
+
+# simple shifts until careers.py is wired: where -> (title, coins per game hour, anim, extra interact kinds that count as a work station there)
 JOBS: dict[str, tuple[str, int, str, tuple[str, ...]]] = {
-    "pub_shop": ("Помощник продавца", 13, "sell", ("cash_desk", "shop_shelf", "crate", "work", "sell")),
-    "pub_cafe": ("Помощник на кухне", 13, "cook", ("stove", "counter", "coffee_machine", "kitchen_island", "cook", "work", "sell")),
-    "pub_bakery": ("Подмастерье пекаря", 13, "cook", ("bakery_oven", "work_table", "bread_rack", "cook", "work", "sell")),
-    "pub_flowers": ("Помощник флориста", 12, "water", ("planter_table", "flower_shelf", "counter", "water", "work", "sell")),
-    "pub_garage": ("Ученик механика", 15, "repair", ("workbench", "car_lift", "tool_cabinet", "repair", "work")),
-    "pub_farm": ("Работник фермы", 13, "dig", ("crop", "crop_row", "hay_bale", "planter_table", "harvest", "dig", "work", "chicken_coop")),
-    "pub_post": ("Сортировщик писем", 12, "carry", ("sorting_table", "parcel_shelf", "work", "sort")),
-    "pub_clinic": ("Санитар", 14, "examine", ("reception_desk", "medicine_cabinet", "examine", "work")),
-    "pub_school": ("Помощник учителя", 13, "teach", ("teacher_desk", "blackboard", "teach", "work")),
-    "pub_hall": ("Делопроизводитель", 14, "type", ("desk", "computer", "library_shelf", "work", "type")),
-    "pub_inn": ("Помощник в гостинице", 12, "sweep", ("reception_desk", "counter", "work", "sweep")),
-    "poi_site": ("Подсобник на стройке", 16, "hammer", ("build", "hammer", "work", "brick_pile", "plank_pile", "cement_mixer", "scaffold")),
-    "poi_park": ("Помощник садовника", 12, "sweep", ("sweep", "water", "work", "rake")),
+    "pub_shop": ("Помощник продавца", _wage("shop_assistant"), "sell", ("cash_desk", "shop_shelf", "crate", "work", "sell")),
+    "pub_cafe": ("Помощник на кухне", _wage("barista"), "cook", ("stove", "counter", "coffee_machine", "kitchen_island", "cook", "work", "sell")),
+    "pub_bakery": ("Подмастерье пекаря", _wage("baker"), "cook", ("bakery_oven", "work_table", "bread_rack", "cook", "work", "sell")),
+    "pub_flowers": ("Помощник флориста", _wage("florist"), "water", ("planter_table", "flower_shelf", "counter", "water", "work", "sell")),
+    "pub_garage": ("Ученик механика", _wage("mechanic"), "repair", ("workbench", "car_lift", "tool_cabinet", "repair", "work")),
+    "pub_farm": ("Работник фермы", _wage("farmer"), "dig", ("crop", "crop_row", "hay_bale", "planter_table", "harvest", "dig", "work", "chicken_coop")),
+    "pub_post": ("Сортировщик писем", _wage("postman"), "carry", ("sorting_table", "parcel_shelf", "work", "sort")),
+    "pub_clinic": ("Санитар", _wage("nurse"), "examine", ("reception_desk", "medicine_cabinet", "examine", "work")),
+    "pub_school": ("Помощник учителя", _wage("teacher_helper"), "teach", ("teacher_desk", "blackboard", "teach", "work")),
+    "pub_hall": ("Делопроизводитель", _wage("clerk"), "type", ("desk", "computer", "library_shelf", "work", "type")),
+    "pub_inn": ("Помощник в гостинице", _wage("hotel_helper"), "sweep", ("reception_desk", "counter", "work", "sweep")),
+    "poi_site": ("Подсобник на стройке", _wage("builder"), "hammer", ("build", "hammer", "work", "brick_pile", "plank_pile", "cement_mixer", "scaffold")),
+    "poi_park": ("Помощник садовника", _wage("gardener"), "sweep", ("sweep", "water", "work", "rake")),
 }
-WHOLESALE = 0.55
-SALES_TAX = 0.10
-INCOME_TAX = 0.10
-MAX_SHIFT_MIN = 480
+WHOLESALE = TABLE["sales"]["wholesale"]
+MAX_SHIFT_MIN = W["maxGameMinutesPerDay"]
 WORK_R = 2.4
-
-
-class Result(dict):
-    """dict that is falsy when the action failed."""
-    def __bool__(self) -> bool:
-        return bool(self.get("ok"))
-
-
-def ok(**k: Any) -> Result:
-    return Result(ok=True, **k)
-
-
-def fail(error: str, **k: Any) -> Result:
-    return Result(ok=False, error=error, **k)
-
-
-def norm(who: Any) -> str:
-    """'n:anna'->'anna', 5->'p:5', '5'->'p:5'."""
-    if isinstance(who, int):
-        return f"p:{who}"
-    w = str(who)
-    if w.startswith("n:"):
-        return w[2:]
-    return f"p:{w}" if w.lstrip("-").isdigit() else w
-
-
-def is_player(who: Any) -> bool:
-    return norm(who).startswith("p:")
-
-
-def player_body(sim: Any, who: Any) -> Any:
-    k = norm(who)
-    if not k.startswith("p:"):
-        return None
-    pl = getattr(sim, "players", None) or {}
-    raw = k[2:]
-    for key in (raw, k):
-        if key in pl:
-            return pl[key]
-    try:
-        return pl.get(int(raw))
-    except ValueError:
-        return None
 
 
 def online(sim: Any) -> list[str]:
@@ -151,19 +122,18 @@ def activity_of(npc: Any) -> tuple[str, Any]:
     return str(getattr(a, "kind", "") or ""), getattr(a, "until", None)
 
 
-class Economy:
+class Economy(Ledger):
     def __init__(self, sim: Any, *_: Any, seed: int = 0, **__: Any) -> None:
-        self.sim = sim
-        self.bus = sim.bus
+        super().__init__(sim)
         data = json.loads(ITEMS_FILE.read_text(encoding="utf8"))
         self.items: dict[str, dict] = data["items"]
+        for i, p in TABLE["prices"]["items"].items():
+            if i in self.items:
+                self.items[i]["price"] = int(p)
         self.recipes: dict[str, dict] = {r["id"]: r for r in data["recipes"]}
         self.shops: dict[str, dict] = data["shops"]
         self.rng = random.Random(seed or 7)
         self.stock = {s: dict(d["assort"]) for s, d in self.shops.items()}
-        self.acc: dict[str, int] = {"world": 0, "treasury": 0}
-        self.seen: dict[str, int] = {}              # last known money on bodies, to catch outside changes
-        self.inv: dict[str, dict[str, int]] = {}    # residents' and offline players' things
         self.pantry: dict[str, int] = {}            # house -> meals in stock
         self.condition: dict[str, float] = {}       # house -> 0..100
         self.minutes: dict[str, float] = {}         # resident -> unpaid worked minutes
@@ -174,51 +144,37 @@ class Economy:
         self.blocked: dict[str, float] = {}         # shop -> no deliveries until abs hour
         self.modifiers: dict[str, dict] = {}        # shop -> {'k':factor,'until':h}
         self.open_shops: dict[str, float] = {}      # event shops (market) -> open until
-        self.log: deque = deque(maxlen=400)
-        self.flows: dict[str, int] = {}
+        self.opened: dict[str, int] = {}            # shop -> balance at the last closing, for the business tax
         self._visit: dict[str, Any] = {}
         self._last_shop: dict[str, float] = {}
         self._last_got: dict[str, list[str]] = {}
-        self._dirty: set[str] = set()
         self._t = 0.0
         self._last_h: Optional[float] = None
+        self._modules()
         for s in SHOP_ACCOUNTS:
             self.acc[s] = 0
-            self.transfer("world", s, 1500, "стартовый капитал")
-        self.transfer("world", "treasury", 6000, "стартовый бюджет")
+            self.transfer("world", s, B["shopStart"], "стартовый капитал")
+        self.transfer("world", "treasury", B["start"], "стартовый бюджет")
         for b in (getattr(sim, "world", None) or {}).get("buildings", ()):
             self.condition[b["id"]] = float(b.get("condition", 80))
         self._scan_bodies()
+
+    def _modules(self) -> None:
+        """city, estate, services, business live inside of the economy: they need no other wiring than `handle`."""
+        from .business import Business
+        from .city import City
+        from .estate import Estate
+        from .services import Services
+        self.city = self.sim.city = City(self)
+        self.estate = self.sim.estate = Estate(self)
+        self.services = self.sim.services = Services(self)
+        self.business = self.sim.business = Business(self)
+        self.modules = (self.city, self.estate, self.services, self.business)
 
     # -- accounts ----------------------------------------------------------
     def _holder(self, who: str) -> Any:
         b = player_body(self.sim, who) if who.startswith("p:") else npc_of(self.sim, who) if who in RESIDENTS else None
         return b if b is not None and hasattr(b, "money") else None
-
-    def balance(self, who: Any) -> int:
-        w = norm(who)
-        h = self._holder(w)
-        return int(h.money or 0) if h is not None else int(self.acc.get(w, 0))
-
-    def _add(self, w: str, d: int) -> None:
-        h = self._holder(w)
-        if h is None:
-            self.acc[w] = self.acc.get(w, 0) + d
-            return
-        self._observe(w, h)
-        h.money = int(h.money or 0) + d
-        self.seen[w] = h.money
-        if w.startswith("p:"):
-            self._dirty.add(w)
-
-    def _observe(self, w: str, h: Any) -> None:
-        """Money changed or arrived outside of `transfer` (login, death, another module): book it against 'world'."""
-        m = int(h.money or 0)
-        old = self.seen.get(w, 0)
-        if m != old:
-            self.acc["world"] -= m - old
-            self.seen[w] = m
-            self._note("world", w, m - old, "внешнее изменение")
 
     def _scan_bodies(self) -> None:
         live = set()
@@ -226,52 +182,117 @@ class Economy:
             if n.id in RESIDENTS and hasattr(n, "money"):
                 live.add(n.id)
                 self._merge(n.id, n)
-        for k, b in list((getattr(self.sim, "players", None) or {}).items()):
-            w = norm(k)
-            live.add(w)
-            self._merge(w, b)
-        for w in [w for w in self.seen if w not in live]:
-            m = self.seen.pop(w)
-            self.acc["world"] += m
-            self.shifts.pop(w, None)
+        super()._scan_bodies()
+        for w in [w for w in self.seen if not w.startswith("p:") and w not in live]:
+            self.acc["world"] += self.seen.pop(w)
+        for w in [w for w in self.shifts if player_body(self.sim, w) is None]:
+            self.shifts.pop(w)
 
-    def _merge(self, w: str, b: Any) -> None:
-        self._observe(w, b)
-        pend = self.acc.pop(w, 0)
-        if pend:
-            b.money = int(b.money or 0) + pend
-            self.seen[w] = b.money
-            self._dirty.add(w)
-        if w.startswith("p:"):
-            for it, n in self.inv.pop(w, {}).items():
-                self.give(w, it, n)
+    # -- start capital, payments of players -----------------------------------
+    def grant_start(self, who: Any, account: Any = None) -> Result:
+        """Once per account, for ever: a newcomer gets the start capital, an old account is topped up to it.
+        `account` is a stable key of the account when it is not `who` itself. Start coins cannot be given to other players."""
+        w, s = norm(who), TABLE["start"]
+        key = str(account if account is not None else w)
 
-    def transfer(self, a: Any, b: Any, amount: float, why: str = "") -> bool:
-        a, b, n = norm(a), norm(b), int(round(amount))
-        if n < 0:
-            return False
-        if n == 0 or a == b:
+        def go() -> Result:
+            if self.priv.get("start", key):
+                return fail("Стартовый капитал уже получен", dup=True)
+            have = self.balance(w)
+            n = max(0, int(s["money"]) - have)
+            if n and not self.transfer("world", w, n, s["why"]):
+                return fail("Не удалось")
+            self.priv.put("start", key, {"who": w, "t": round(self.now()), "n": n})
+            if n:
+                self.priv.put("locked", w, self.locked(w) + n)
+            return ok(amount=n, balance=self.balance(w))
+        return self.run(f"start:{key}", "start", w, go)
+
+    def may_send(self, who: Any) -> Result:
+        """May this player give coins or bought things to other players? Against farms of new accounts."""
+        w, s = norm(who), TABLE["start"]
+        row = next((r for r in self.priv.rows("start") if r["who"] == w), None)
+        b = player_body(self.sim, w)
+        days = (self.now() - row["t"]) / DAY if row else 0.0
+        if row is None or days < s["transferUnlockDays"]:
+            return fail(f"Дарить монеты и вещи можно через {s['transferUnlockDays']} дня после первого входа")
+        if int(getattr(b, "level", 1) or 1) < s["transferUnlockLevel"]:
+            return fail(f"Дарить монеты и вещи можно с {s['transferUnlockLevel']}-го уровня")
+        return ok(free=self.free(w))
+
+    def _today(self, w: str) -> dict:
+        d = int(self.now() // DAY)
+        row = self.priv.get("day", w)
+        return dict(row) if row and row.get("d") == d else {"d": d}
+
+    def _count_day(self, w: str, **add: int) -> dict:
+        row = self._today(w)
+        for k, n in add.items():
+            row[k] = row.get(k, 0) + n
+        self.priv.put("day", w, row)
+        got = sum(row.get(k, 0) for k in ("job", "sell", "quest"))
+        if got > TABLE["limits"]["anomalyPerDay"] and not row.get("flag"):
+            row["flag"] = 1
+            self.flag(w, "earned_too_much_today", got)
+        return row
+
+    def pay_player(self, a: Any, b: Any, amount: Any, op: Optional[str] = None) -> Result:
+        """A gift of earned coins to another player."""
+        a, b, s = norm(a), norm(b), TABLE["social"]
+        if not is_int(amount, s["transferMin"]):
+            return fail("Неверная сумма")
+        if not (is_player(a) and is_player(b)) or a == b or player_body(self.sim, b) is None:
+            return fail("Такого игрока нет")
+
+        def go() -> Result:
+            may = self.may_send(a)
+            if not may:
+                return may
+            if self._today(a).get("sent", 0) + amount > s["transferPerDay"]:
+                return fail(f"В день можно подарить не больше {s['transferPerDay']} монет")
+            if self.free(a) < amount:
+                return fail("Стартовые монеты дарить нельзя, только заработанные")
+            if not self.transfer(a, b, amount, "подарок игроку"):
+                return fail("Не хватает монет")
+            self._count_day(a, sent=amount)
+            return ok(amount=amount, balance=self.balance(a))
+        return self.run(op, "gift", a, go)
+
+    def charge(self, who: Any, service: str, op: Optional[str] = None, to: str = "treasury") -> Result:
+        """A paid service from prices.services: cinema, tram, haircut..."""
+        n = price_of(service)
+        r = self.run(op, "service", who, lambda: ok(price=n) if self.transfer(who, to, n, "услуги") else fail(f"Нужно {n} монет"))
+        return r
+
+    def handle(self, pid: Any, msg: dict) -> bool:
+        """Client messages. Every module checks rights and values itself; the client sends intentions only."""
+        kind = msg.get("type")
+        if kind == "pay":
+            to = msg.get("to")
+            op = msg.get("op")
+            r = self.pay_player(pid, to, msg.get("amount"), f"gift:{norm(pid)}:{op[:40]}" if isinstance(op, str) else None) \
+                if isinstance(to, (int, str)) and not isinstance(to, bool) else fail("Такого игрока нет")
+            self.toast(pid, f"Подарено: {r['amount']} монет" if r else r["error"], "good" if r else "warn")
             return True
-        if a != "world" and self.balance(a) < n:
-            if a != "treasury":
-                return False
-            need = max(n - self.balance(a), 1500)
-            self._add("world", -need)
-            self._add("treasury", need)
-            self._note("world", "treasury", need, "дотация региона")
-        self._add(a, -n)
-        self._add(b, n)
-        self._note(a, b, n, why)
-        return True
+        for m in self.modules:
+            if kind == m.MSG:
+                try:
+                    m.handle(pid, msg)
+                except Exception:
+                    log.exception("message %s from %s", kind, norm(pid))
+                    self.toast(pid, "Не получилось. Попробуйте ещё раз", "warn")
+                return True
+        return False
 
-    def _note(self, a: str, b: str, n: int, why: str) -> None:
-        self.log.append({"t": round(now_h(self.sim), 2), "from": a, "to": b, "amount": n, "why": why})
-        self.flows[why] = self.flows.get(why, 0) + n
+    def toast(self, who: Any, text: str, kind: str = "info") -> None:
+        self.tell(who, {"type": "toast", "text": text, "kind": kind})
 
-    def audit(self) -> int:
-        """Sum of everything, 0 when no coin appeared or vanished unaccounted."""
-        self._scan_bodies()
-        return sum(self.acc.values()) + sum(self.seen.values())
+    def name_of(self, who: Any) -> str:
+        w = norm(who)
+        if w in RESIDENTS:
+            return RESIDENTS[w][0]
+        n = getattr(player_body(self.sim, w), "name", "") if is_player(w) else ""
+        return str(n or (f"ID {w[2:]}" if is_player(w) else w))
 
     # -- things ------------------------------------------------------------
     def items_of(self, who: Any) -> dict[str, int]:
@@ -289,19 +310,39 @@ class Economy:
     def give(self, who: Any, item: str, n: int = 1, why: str = "") -> None:
         if item not in self.items or n <= 0:
             return
-        d = self.items_of(who)
-        d[item] = int(d.get(item, 0)) + int(n)
-        self._dirty.add(norm(who))
+        self._things(who, item, int(n))
 
     def take(self, who: Any, item: str, n: int = 1, why: str = "") -> bool:
         d = self.items_of(who)
-        if d.get(item, 0) < n:
+        if n <= 0 or d.get(item, 0) < n:
             return False
-        d[item] -= n
+        self._things(who, item, -n)
+        return True
+
+    def _things(self, who: Any, item: str, n: int) -> None:
+        w = norm(who)
+        if self.batch is None and self.persist is not None and is_player(w):
+            self.run(None, "things", w, lambda: self._things(w, item, n) or ok())
+            return
+        d = self.items_of(w)
+        d[item] = int(d.get(item, 0)) + n
         if d[item] <= 0:
             del d[item]
-        self._dirty.add(norm(who))
-        return True
+        self._dirty.add(w)
+        if self.batch is not None:
+            row = [w, item, n]
+            if is_player(w):
+                self.batch.players.add(w)
+                self.batch.things.append(row)
+
+            def back() -> None:
+                if row in self.batch.things:
+                    self.batch.things.remove(row)
+                q = self.items_of(w)
+                q[item] = int(q.get(item, 0)) - n
+                if q[item] <= 0:
+                    del q[item]
+            self.batch.undo.append(back)
 
     def inventory_msg(self, who: Any) -> dict:
         b = player_body(self.sim, who)
@@ -310,22 +351,42 @@ class Economy:
                 "items": dict(self.items_of(who))}
 
     def reward(self, who: Any, money: int = 0, xp: int = 0, rep: int = 0, items: Optional[dict] = None,
-               payer: str = "treasury", why: str = "награда") -> None:
+               payer: str = "treasury", why: str = "награда", op: Optional[str] = None) -> Result:
+        """Coins, experience, reputation and things at once. A payer who is short is helped by the region's fund."""
         w = norm(who)
-        if money > 0:
-            if not self.transfer(payer, w, money, why):
-                self.transfer("treasury", w, money, why)
-        for it, n in (items or {}).items():
-            self.give(w, it, n, why)
+
+        def go() -> Result:
+            if money > 0:
+                self.transfer(self._able(payer, money), w, money, why)
+                if is_player(w):
+                    self._count_day(w, quest=int(money))
+            for it, n in (items or {}).items():
+                self.give(w, it, n, why)
+            self._grow(w, int(xp), int(rep))
+            return ok(money=money, xp=xp, rep=rep)
+        return self.run(op, "reward", w, go)
+
+    def _able(self, payer: Any, n: int) -> str:
+        p = norm(payer)
+        keep = B["reserve"] if p == "treasury" else 100 if p in RESIDENTS else 300
+        return p if p == "world" or self.balance(p) - n >= keep else "world"
+
+    def _grow(self, w: str, xp: int, rep: int) -> None:
         b = player_body(self.sim, w)
-        if b is not None:
-            b.xp = int(getattr(b, "xp", 0) or 0) + xp
-            b.rep = int(getattr(b, "rep", 0) or 0) + rep
-            old = int(getattr(b, "level", 1) or 1)
-            b.level = max(old, 1 + b.xp // 100) if xp >= 0 else 1 + max(0, b.xp) // 100
-            if b.level > old:
-                self.bus.push(("player", w), {"type": "toast", "text": f"Новый уровень: {b.level}!", "kind": "success"})
-            self._dirty.add(w)
+        if b is None or not (xp or rep):
+            return
+        old = (int(getattr(b, "xp", 0) or 0), int(getattr(b, "rep", 0) or 0), int(getattr(b, "level", 1) or 1))
+        b.xp, b.rep = old[0] + xp, old[1] + rep
+        b.level = max(old[2], 1 + b.xp // 100) if xp >= 0 else 1 + max(0, b.xp) // 100
+        self._dirty.add(w)
+        if self.batch is not None:
+            self.batch.players.add(w)
+
+            def back() -> None:
+                b.xp, b.rep, b.level = old
+            self.batch.undo.append(back)
+        if b.level > old[2]:
+            self.toast(w, f"Новый уровень: {b.level}!", "success")
 
     # -- shops -------------------------------------------------------------
     def is_open(self, shop: str) -> bool:
@@ -344,6 +405,7 @@ class Economy:
         ratio = min(1.0, self.stock[shop].get(item, 0) / target)
         m = self.modifiers.get(shop)
         k = m["k"] if m and m["until"] > now_h(self.sim) else 1.0
+        k *= 1 + self.city.rate("sales") - TABLE["taxes"]["sales"]["default"]        # a changed sales tax reaches the shelf
         return max(1, int(round(base * (1.35 - 0.4 * ratio) * k)))
 
     def shop_view(self, shop: str) -> dict:
@@ -357,32 +419,45 @@ class Economy:
         c = [s for s in self.shops if self.stock[s].get(item, 0) > 0 and (self.is_open(s) if only_open or "event" in self.shops[s] else True)]
         return min(c, key=lambda s: (self.stock[s][item] < n, self.price(s, item))) if c else None
 
-    def buy(self, who: Any, shop: str, item: str, qty: int = 1) -> Result:
-        try:
-            qty = int(qty)
-        except (TypeError, ValueError):
+    def buy(self, who: Any, shop: str, item: str, qty: int = 1, op: Optional[str] = None) -> Result:
+        if not is_int(qty, 1, 99):
             return fail("Неверное количество")
         if shop not in self.shops or item not in self.shops[shop]["assort"]:
             return fail("Здесь такого не продают")
-        if not 1 <= qty <= 99:
-            return fail("Неверное количество")
         if not self.is_open(shop):
             return fail("Сейчас закрыто")
         if self.stock[shop].get(item, 0) < qty:
             return fail("Закончилось, привезут позже")
-        cost = sum_price = 0
-        for _ in range(qty):                      # the price climbs while the shelf empties
-            sum_price += self.price(shop, item)
-            self.stock[shop][item] -= 1
-        cost = sum_price
-        if not self.transfer(who, shop, cost, "покупка"):
-            self.stock[shop][item] += qty
-            return fail("Не хватает монет")
-        self.transfer(shop, "treasury", cost * SALES_TAX, "налог с продаж")
-        self.give(who, item, qty)
         w = norm(who)
-        self.bus.emit("item_bought", who=w if w.startswith("p:") else "n:" + w, shop=shop, item=item, qty=qty, price=cost)
-        return ok(item=item, qty=qty, price=cost, balance=self.balance(who))
+
+        def go() -> Result:
+            cost = 0
+            for _ in range(qty):                      # the price climbs while the shelf empties
+                cost += self.price(shop, item)
+                self._shelf(shop, item, -1)
+            if self.balance(w) < cost:
+                return fail("Не хватает монет")
+            if is_player(w) and self.city.needs_approval(self.items[item], cost):
+                return self.city.request(w, "shop", cost, f"{self.items[item]['name']} × {qty}", {"shop": shop, "item": item, "qty": qty})
+            return self.sale(w, w, shop, item, qty, cost)
+        r = self.run(op, "purchase", w, go)
+        if r.get("pending"):                          # not bought yet: callers that only know yes/no must not say "bought"
+            return Result({**r, "ok": False, "error": r["text"]})
+        return r
+
+    def sale(self, payer: str, w: str, shop: str, item: str, qty: int, cost: int) -> Result:
+        """Coins to the till, the tax to the city, the thing to its new owner. Runs inside of an operation."""
+        if not self.transfer(payer, shop, cost, "покупка"):
+            return fail("Не хватает монет")
+        self.transfer(shop, "treasury", cost * self.city.rate("sales"), "налог с продаж")
+        self.give(w, item, qty)
+        self.emit("item_bought", who=w if is_player(w) else "n:" + w, shop=shop, item=item, qty=qty, price=cost)
+        return ok(item=item, qty=qty, price=cost, balance=self.balance(w))
+
+    def _shelf(self, shop: str, item: str, n: int) -> None:
+        self.stock[shop][item] = self.stock[shop].get(item, 0) + n
+        if self.batch is not None:
+            self.batch.undo.append(lambda: self.stock[shop].__setitem__(item, self.stock[shop].get(item, 0) - n))
 
     def accepts(self, shop: str, item: str) -> bool:
         s = self.shops.get(shop)
@@ -390,24 +465,32 @@ class Economy:
                             (self.items.get(item, {}).get("veg") and shop in ("pub_shop", "pub_cafe")) or
                             (item in ("berries", "mushroom", "herbs") and shop in ("pub_shop", "pub_cafe", "pub_farm")))
 
-    def sell(self, who: Any, shop: str, item: str, qty: int = 1) -> Result:
-        qty = int(qty)
-        if qty < 1 or not self.accepts(shop, item):
+    def sell(self, who: Any, shop: str, item: str, qty: int = 1, op: Optional[str] = None) -> Result:
+        if not is_int(qty, 1, 999) or not self.accepts(shop, item):
             return fail("Здесь это не купят")
         if not self.is_open(shop):
             return fail("Сейчас закрыто")
         if self.count(who, item) < qty:
             return fail("У вас столько нет")
-        cost = int(max(1, self.items[item]["price"] * WHOLESALE) * qty)
-        if not self.transfer(shop, who, cost, "скупка"):
-            return fail("В кассе нет денег")
-        self.take(who, item, qty)
-        self.stock[shop][item] = self.stock[shop].get(item, 0) + qty
-        self.bus.emit("item_sold", who=norm(who), shop=shop, item=item, qty=qty, price=cost)
-        return ok(price=cost)
+        w, s = norm(who), TABLE["sales"]
+
+        def go() -> Result:
+            full = int(max(1, self.items[item]["price"] * WHOLESALE) * qty)
+            cost = full
+            if is_player(w):                          # a shop buys only so much from one person a day at the full price
+                left = max(0, s["playerSalesPerDay"] - self._today(w).get("sell", 0))
+                cost = max(1, min(full, left) + int(max(0, full - left) * s["overCapShare"]))
+                self._count_day(w, sell=full)
+            if not self.transfer(shop, w, cost, "скупка"):
+                return fail("В кассе нет денег")
+            self.take(w, item, qty)
+            self._shelf(shop, item, qty)
+            self.emit("item_sold", who=w, shop=shop, item=item, qty=qty, price=cost)
+            return ok(price=cost)
+        return self.run(op, "sale", w, go)
 
     def add_stock(self, shop: str, item: str, qty: int) -> None:
-        self.stock[shop][item] = self.stock[shop].get(item, 0) + qty
+        self._shelf(shop, item, qty)
 
     # -- cooking -----------------------------------------------------------
     def cookable(self, who: Any, station: Optional[str] = None) -> list[dict]:
@@ -431,12 +514,16 @@ class Economy:
         miss = [self.items[i]["name"] for i, n in r["ingredients"].items() if self.count(who, i) < n]
         if miss:
             return fail("Не хватает: " + ", ".join(miss).lower())
-        for i, n in r["ingredients"].items():
-            self.take(who, i, n)
-        self.give(who, r["result"], r["qty"])
-        self.reward(who, xp=4)
-        self.bus.emit("cooked", who=norm(who), recipe=recipe, item=r["result"], qty=r["qty"], minutes=r["minutes"])
-        return ok(item=r["result"], qty=r["qty"], minutes=r["minutes"], name=r["name"])
+
+        def go() -> Result:
+            for i, n in r["ingredients"].items():
+                if not self.take(who, i, n):
+                    return fail("Не хватает продуктов")
+            self.give(who, r["result"], r["qty"])
+            self._grow(norm(who), 4, 0)
+            self.emit("cooked", who=norm(who), recipe=recipe, item=r["result"], qty=r["qty"], minutes=r["minutes"])
+            return ok(item=r["result"], qty=r["qty"], minutes=r["minutes"], name=r["name"])
+        return self.run(None, "cook", who, go)
 
     # -- player jobs -------------------------------------------------------
     def _interact(self, iid: str) -> Optional[dict]:
@@ -486,11 +573,9 @@ class Economy:
         if not s:
             return fail("Вы не на смене")
         q = getattr(self.sim, "quests", None)
-        skill = 1.2 if q and q.unlocked(w, "skill_" + s["building"].split("_")[1]) else 1.0
-        pay = int(round(s["min"] / 60 * s["wage"] * skill))
-        emp = self._employer(s["building"])
-        if pay and not self.transfer(emp, w, pay, "смена игрока"):
-            self.transfer("treasury", w, pay, "смена игрока")
+        skilled = bool(q and q.unlocked(w, "skill_" + s["building"].split("_")[1]))
+        r = self.pay_shift(w, JOB_AT[s["building"]], s["min"], rank=2 if skilled else 1, tip=0.5, counted=True) if s["min"] >= 1 else None
+        pay = r["net"] if r else 0
         self.reward(w, xp=int(s["min"] // 15))
         if s["building"] == "pub_farm":
             for i in ("carrot", "potato", "tomato"):
@@ -499,6 +584,59 @@ class Economy:
         if s["min"] >= 1:
             self.bus.push(("player", w), {"type": "toast", "text": f"Смена окончена: {int(s['min'])} мин, заработано {pay} монет", "kind": "success"})
         return ok(minutes=s["min"], pay=pay)
+
+    def pay_shift(self, who: Any, job: str, minutes: float, quality: float = 1.0, rank: int = 1, demand: float = 1.0, tip: float = 1.0,
+                  tired: float = 1.0, op: Optional[str] = None, employer: Optional[str] = None, counted: bool = False) -> Result:
+        """Pay for a finished shift; `minutes` are game minutes. Daily limits, tips and the income tax are applied here."""
+        w, j = norm(who), W["playerJobs"].get(job)
+        if j is None or not is_player(w):
+            return fail("Такой работы нет")
+        m, q, ranks = num(minutes, 0, MAX_SHIFT_MIN, 0), W["quality"], W["ranks"]
+        rank = rank if is_int(rank, 1, len(ranks)) else 1
+
+        def go() -> Result:
+            left = m if counted else min(m, max(0.0, MAX_SHIFT_MIN - self.worked_today.get(w, 0)))
+            if left < 1:
+                return fail("На сегодня хватит: вы отработали полный день")
+            if not counted:
+                was = self.worked_today.get(w, 0)
+                self.worked_today[w] = was + left
+                self.batch.undo.append(lambda: self.worked_today.__setitem__(w, was))
+            wage = self.business.wage_of(employer) if employer else j["perHour"] * (self.city.wage_factor if j["payer"] == "city" else 1.0)
+            raw = left / 60 * wage * ranks[rank - 1] * num(tired, W["tiredMin"], 1, 1)
+            raw *= num(quality, q["min"], q["max"], 1) * num(demand, W["demand"]["min"], W["demand"]["max"], 1)
+            tips = raw * j["tips"] * num(tip, 0, 1, 0)
+            k = self._soft_cap(self._today(w).get("job", 0), raw + tips)
+            self._count_day(w, job=int(round(raw + tips)))
+            pay, tips = int(round(raw * k)), int(round(tips * k))
+            if not self._employ(employer or j["payer"], j["place"], w, pay):
+                return fail("У работодателя нет денег на зарплату")
+            self.transfer("world", w, tips, "чаевые")
+            tax = int((pay + tips) * self.city.rate("income"))
+            self.transfer(w, "treasury", tax, "подоходный налог")
+            return ok(pay=pay, tips=tips, tax=tax, net=pay + tips - tax, capped=k < 1 or left < m)
+        return self.run(op, "shift", w, go)
+
+    @staticmethod
+    def _soft_cap(had: float, add: float) -> float:
+        """Share of the pay that is left after the daily limits: [[700,1],[1500,.6],[2500,.25]], nothing beyond the last one."""
+        paid, lo = 0.0, 0.0
+        for hi, k in W["dailySoftCaps"]:
+            paid += max(0.0, min(had + add, hi) - max(had, lo)) * k
+            lo = hi
+        return paid / add if add > 0 else 1.0
+
+    def _employ(self, payer: str, place: str, w: str, pay: int) -> bool:
+        """Work of players makes goods and services: customers from outside pay the shop, the region co-pays the city services."""
+        if payer.startswith("biz:"):
+            return self.business.pay_staff(payer, w, pay)
+        if payer == "city":
+            region = int(round(pay * W["cityRegionShare"]))
+            self.transfer("world", "treasury", region, "доля региона в зарплатах")
+            return self.transfer("treasury", w, pay, "зарплата городских служб")
+        emp = place if place in SHOP_ACCOUNTS else "pub_shop"
+        self.transfer("world", emp, pay * W["businessOutput"], "выручка смены")
+        return self.transfer(emp, w, pay, "смена игрока")
 
     def _tick_shifts(self, dh: float) -> None:
         for w, s in list(self.shifts.items()):
@@ -540,6 +678,8 @@ class Economy:
                 self._hour(hh)
             self._last_h = h
         self._arrivals(h)
+        for m in self.modules:
+            m.tick(dh)
         self._flush()
 
     def _flush(self) -> None:
@@ -580,7 +720,7 @@ class Economy:
             emp = "world"
         if not self.transfer(emp, nid, gross, "зарплата"):
             self.transfer("treasury", nid, gross, "зарплата")
-        self.transfer(nid, "treasury", gross * INCOME_TAX, "подоходный налог")
+        self.transfer(nid, "treasury", gross * self.city.rate("income"), "подоходный налог")
         self.bus.emit("wage_paid", who="n:" + nid, amount=gross)
         return gross
 
@@ -593,7 +733,7 @@ class Economy:
         if not self.is_open(shop) or nid not in RESIDENTS:
             return []
         got: list[str] = []
-        budget = self.balance(nid) * 0.4
+        budget = self.balance(nid) * 0.4 * self.city.demand()
         house = f"house_{RESIDENTS[nid][2]:02d}"
         meals_only = shop in ("pub_cafe", "market")
         want = [i for i in self.shops[shop]["assort"] if self.items[i]["kind"] in ("food", "drink") and self.stock[shop].get(i, 0) > 0
@@ -617,7 +757,7 @@ class Economy:
                 if not meals_only:
                     self.pantry[house] = self.pantry.get(house, 0) + 1
         # wealth is spent on the home, the wardrobe and small joys
-        if self.balance(nid) > 350 and self.rng.random() < 0.3:
+        if self.balance(nid) > 350 and self.rng.random() < 0.3 * self.city.demand():
             extra = [i for i in self.shops[shop]["assort"] if self.items[i]["kind"] in ("furniture", "clothes", "gift")
                      and self.stock[shop].get(i, 0) > 0 and self.price(shop, i) < self.balance(nid) * 0.35]
             if extra:
@@ -662,6 +802,7 @@ class Economy:
                 continue
             lines: dict[str, int] = {}
             for i, t in d["assort"].items():
+                t = self._target(s, i, t)
                 pend = sum(o["items"].get(i, 0) for o in self.orders if o["shop"] == s)
                 lack = t - self.stock[s].get(i, 0) - pend
                 if lack <= 0 or lack < t * 0.25 or (s == "pub_farm" and i not in ("seeds", "rod")):
@@ -674,7 +815,7 @@ class Economy:
                 bal = self.balance(s)
                 if bal < 200:
                     if self.balance("treasury") > 800:
-                        self.transfer("treasury", s, 400, "заём магазину")
+                        self.transfer("treasury", s, B["shopLoan"], "заём магазину")
                         bal = self.balance(s)
                 lack = min(lack, int(bal * 0.8 // max(unit, 1)))
                 if lack <= 0:
@@ -685,6 +826,11 @@ class Economy:
                 lines[i] = lack
             if lines:
                 self.orders.append({"shop": s, "items": lines, "eta": hh + 1.0})
+
+    def _target(self, shop: str, item: str, base: int) -> int:
+        """Shelves grow with the number of players who eat from them."""
+        n = len(online(self.sim))
+        return base if self.items[item]["kind"] not in ("food", "drink", "ingredient") else int(base * max(1.0, n / B["playersPerShelf"]))
 
     def _arrivals(self, h: float) -> None:
         for o in list(self.orders):
@@ -728,9 +874,9 @@ class Economy:
             self.pantry[hid] = max(0, self.pantry.get(hid, 0) - 2)
             if r[3] is None:
                 self.transfer("world", i, PENSION, "пенсия")
-            elif r[3] == "pub_school" and r[1] < 18 and self.balance(i) < 25:
+            elif r[3] == "pub_school" and r[1] < 18 and self.balance(i) < W["kidsPocketBelow"]:
                 adult = max((a for a, q in RESIDENTS.items() if q[2] == r[2] and q[1] >= 18), key=self.balance)
-                self.transfer(adult, i, 12, "карманные деньги")
+                self.transfer(adult, i, W["pocketMoney"], "карманные деньги")
         for nid in list(self.minutes):
             self.pay_wage(nid)
         self.transfer("world", "pub_inn", 70, "постояльцы гостиницы")
@@ -738,13 +884,19 @@ class Economy:
         fish = self.rng.randint(3, 8)
         if self.transfer("pub_cafe", "mikhail", fish * 9, "рыба для кафе"):
             self.add_stock("pub_cafe", "fried_fish", fish // 2)
-        for s in SHOP_ACCOUNTS:                   # profit above the working capital goes back to the town
-            extra = self.balance(s) - 3500
-            if extra > 0:
-                self.transfer(s, "treasury", extra * 0.5, "налог на прибыль")
-        extra = self.balance("treasury") - 15000
+        busy = len(online(self.sim))
+        for s in SHOP_ACCOUNTS:
+            profit = self.balance(s) - self.opened.get(s, self.balance(s))
+            if profit > 0:
+                self.transfer(s, "treasury", profit * self.city.rate("business"), "налог на прибыль")
+            extra = self.balance(s) - B["shopWorkingCapital"] * max(1.0, busy / B["playersPerShelf"])
+            if extra > 0:                         # these shops belong to the city: spare profit is its income
+                self.transfer(s, "treasury", extra * 0.5, "прибыль городских магазинов")
+            self.opened[s] = self.balance(s)
+        extra = self.balance("treasury") - B["cap"] - B["perPlayerCap"] * busy
         if extra > 0:
             self.transfer("treasury", "world", extra, "благоустройство города")
+        self.city.night(day)
         if day % 7 == 6:
             self._weekly()
         self._repairs()
@@ -762,12 +914,7 @@ class Economy:
                 part = min(bill, max(0, self.balance(i)))
                 self.transfer(i, "treasury", part, "аренда и коммунальные")
                 bill -= part
-        for w in online(self.sim):
-            part = min(45, self.balance(w))
-            if part > 0:
-                self.transfer(w, "treasury", part, "аренда и коммунальные")
-                self.bus.push(("player", w), {"type": "toast", "text": f"Счёт за дом оплачен: {part} монет"})
-        self.transfer("treasury", "world", 1200, "энергия и вода для города")
+        self.transfer("treasury", "world", B["energyPerWeek"], "энергия и вода для города")
 
     def _repairs(self) -> None:
         for hid in list(self.condition):
@@ -775,7 +922,7 @@ class Economy:
             if self.condition[hid] < 55 and hid.startswith("house_") and int(hid[6:]) <= 30:
                 self.repair_house(hid)
 
-    def repair_house(self, hid: str, cost: int = 140) -> bool:
+    def repair_house(self, hid: str, cost: int = TABLE["prices"]["repairs"]["house"]) -> bool:
         payer = max((i for i, r in RESIDENTS.items() if f"house_{r[2]:02d}" == hid), key=self.balance, default=None)
         if payer is None or not self.transfer(payer, "timur", cost * 0.6, "ремонт дома"):
             return False
@@ -787,8 +934,8 @@ class Economy:
     # -- persistence ---------------------------------------------------------
     def to_state(self) -> dict:
         off = {w: d for w, d in self.inv.items() if d}
-        return {"stock": self.stock, "acc": dict(self.acc), "seen": {w: m for w, m in self.seen.items() if not w.startswith("p:")},
-                "players_out": sum(m for w, m in self.seen.items() if w.startswith("p:")),
+        return {**self.ledger_state(), "stock": self.stock, "seen": {w: m for w, m in self.seen.items() if not w.startswith("p:")},
+                "opened": self.opened, "city": self.city.to_state(),
                 "inv": off, "pantry": self.pantry, "condition": self.condition, "minutes": self.minutes, "orders": self.orders,
                 "blocked": self.blocked, "modifiers": self.modifiers, "open": self.open_shops, "worked": self.worked_today,
                 "log": list(self.log)[-80:]}
@@ -800,15 +947,15 @@ class Economy:
         for s, d in st.get("stock", {}).items():
             if s in self.stock:
                 self.stock[s].update({i: n for i, n in d.items() if i in self.items})
-        self.acc = st.get("acc", self.acc)
-        self.acc["world"] = self.acc.get("world", 0) + st.get("players_out", 0)   # players re-enter with their own money
+        self.load_ledger(st)
+        self.city.load_state(st.get("city"))
         self.seen = st.get("seen", {})
         for w, m in self.seen.items():            # SIM restores npc.money itself; if it does not, use ours
             h = self._holder(w)
             if h is not None:
                 h.money = m
         for k, a in (("inv", "inv"), ("pantry", "pantry"), ("condition", "condition"), ("minutes", "minutes"), ("orders", "orders"),
-                     ("blocked", "blocked"), ("modifiers", "modifiers"), ("open", "open_shops"), ("worked", "worked_today")):
+                     ("blocked", "blocked"), ("modifiers", "modifiers"), ("open", "open_shops"), ("worked", "worked_today"), ("opened", "opened")):
             if k in st:
                 setattr(self, a, st[k])
         self.log = deque(st.get("log", ()), maxlen=400)

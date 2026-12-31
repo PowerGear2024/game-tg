@@ -15,6 +15,7 @@ export class TelegramBridge {
 
   init() {
     this._safeArea();
+    for (const [t, ev] of [[window, 'orientationchange'], [window.visualViewport, 'resize'], [document, 'fullscreenchange']]) t?.addEventListener(ev, () => { this._safeArea(); setTimeout(() => this._safeArea(), 300); }); // some phones report the new size late
     if (!this.isTelegram) return;
     this._try((a) => a.ready());
     this._try((a) => a.expand());
@@ -24,7 +25,7 @@ export class TelegramBridge {
     if (this._has('7.7')) this._try((a) => a.disableVerticalSwipes?.());
     if (this._has('6.2')) this._try((a) => a.enableClosingConfirmation?.());
     if (this._has('8.0') && /^(ios|android)/.test(this.app.platform || '')) this._try((a) => a.requestFullscreen?.());
-    for (const ev of ['safeAreaChanged', 'contentSafeAreaChanged', 'viewportChanged', 'fullscreenChanged']) this._try((a) => a.onEvent(ev, () => this._safeArea()));
+    for (const ev of ['safeAreaChanged', 'contentSafeAreaChanged', 'viewportChanged', 'fullscreenChanged', 'fullscreenFailed', 'activated']) this._try((a) => a.onEvent(ev, () => this._safeArea()));
     this._try((a) => a.onEvent('themeChanged', () => this._theme()));
     this._theme();
     this._try((a) => a.BackButton?.onClick(() => this._back?.()));
@@ -38,6 +39,9 @@ export class TelegramBridge {
       const px = (s[side] || 0) + (c[side] || 0);
       st.setProperty(`--safe-${side}`, this.isTelegram && px ? `${px}px` : `env(safe-area-inset-${side}, 0px)`);
     }
+    // The stable height ignores half-dragged sheets, so the HUD does not jump while the window is being pulled.
+    const h = this.isTelegram && (this.app.viewportStableHeight || this.app.viewportHeight);
+    st.setProperty('--app-height', h ? `${Math.round(h)}px` : '100dvh');
     window.dispatchEvent(new Event('town:viewport'));
   }
 

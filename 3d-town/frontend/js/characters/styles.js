@@ -58,7 +58,25 @@ export function normalizeOutfit(raw, look) {
     hat: pick1(HATS, r.hat, 'none'), hatColor: hex(r.hatColor, topColor), glasses: pick1(GLASSES, r.glasses, 'none'), bag: pick1(BAGS, r.bag, 'none'), bagColor: hex(r.bagColor, '#8a5a34'), scarf: col(off(r.scarf, 'none')), apron: col(off(r.apron, 'none')), gloves: !!r.gloves };
 }
 /** Outfit for a look when the server did not send one. */
-export function defaultOutfit(look, season = 'summer') { const o = look.outfits || {}; return o[season] || o.spring || o.summer || Object.values(o)[0] || {}; }
+export function defaultOutfit(look, season = 'summer') { const o = look.outfits || {}, r = o[season] || o.spring || o.summer || Object.values(o)[0] || {}; return season === 'winter' ? warm(r, look) : r; }
+const COLD = new Set(['tshirt', 'shirt', 'blouse', 'vest', 'dress', 'overalls', 'pajama', 'mayor_robe']), WARM_C = ['#2f4a6d', '#8a2f3c', '#3c7a5a', '#8b6a4a', '#4c5a70'], WARM_S = ['#c8453b', '#d9a441', '#7fb2d6', '#f2efe8'];
+/** an outfit fit for snow: only what is too light is replaced, colours are kept where they suit */
+export function warm(raw, look = {}) {
+  const o = { ...raw }, c = o.topColor || '#4c5a70', n = parseInt(c.slice(1), 16) || 0;
+  if (!o.top || COLD.has(o.top)) { o.top = look.gender === 'f' || look.age === 'senior' ? 'coat' : 'jacket'; o.topColor = WARM_C[n % WARM_C.length]; o.pattern = 'none'; if (!o.hat || o.hat === 'none' || o.hat === 'straw' || o.hat === 'cap') { o.hat = look.age === 'senior' ? 'earflap' : 'beanie'; o.hatColor = WARM_S[n % WARM_S.length]; } if (!o.scarf || o.scarf === 'none') o.scarf = o.hatColor || WARM_S[0]; o.gloves = true; }
+  if (!o.bottom || o.bottom === 'shorts' || o.bottom === 'none') { o.bottom = 'trousers'; if (raw.bottom !== 'shorts') o.bottomColor = '#2a2d35'; }
+  if (!o.shoes || ['sandals', 'slippers', 'sneakers', 'none'].includes(o.shoes)) { o.shoes = 'boots'; o.shoesColor = '#6b4326'; }
+  return o;
+}
+const YEAR = ['spring', 'summer', 'autumn', 'winter'];
+/** What to show now. A seasonal set always follows the season; home and night clothes stay indoors; work and rain sets stay as sent. */
+export function seasonOutfit(look, sent, season, outdoors) {
+  if (!season) return sent && Object.keys(sent).length ? sent : defaultOutfit(look);
+  if (!sent || !Object.keys(sent).length) return defaultOutfit(look, season);
+  const N = (x) => JSON.stringify(normalizeOutfit(x, look)), k = N(sent), S = look.outfits || {}, key = [...YEAR, 'home', 'sleep', 'work', 'rain'].find((q) => S[q] && N(S[q]) === k);
+  if (YEAR.includes(key) || ((key === 'home' || key === 'sleep') && outdoors === true)) return defaultOutfit(look, season);
+  return season === 'winter' && outdoors === true && !key ? warm(sent, look) : sent;
+}
 
 export function randomLook(seed) {
   const r = rng('look' + seed), f = r.chance(0.5), age = r.pick(['child', 'teen', 'young', 'young', 'adult', 'adult', 'adult', 'senior']), kid = age === 'child', old = age === 'senior';
@@ -66,7 +84,7 @@ export function randomLook(seed) {
   const sk = r.pick([0, 0, 1, 1, 1, 2, 2, 3, 4, 5, 6]), cl = () => r.pick(CLOTH_COLORS), H = { child: [1.05, 1.25], teen: [1.42, 1.6], young: [1.55, 1.74], adult: [1.55, 1.75], senior: [1.5, 1.66] }[age];
   const mk = (tops, bots, shoes, ex = {}) => { const top = r.pick(tops); return { top, topColor: cl(), topColor2: cl(), pattern: r.pick(['none', 'none', 'stripes', 'check', 'dots', 'logo']), bottom: top === 'dress' ? 'none' : r.pick(bots), bottomColor: r.pick(['#34435c', '#2a2d35', '#5a4636', '#6d7480', '#8a7a5c', '#3d5a80']), shoes: r.pick(shoes), shoesColor: r.pick(['#f2efe8', '#c8453b', '#2a2d35', '#6b4326', '#3f7cac', '#b08050']), hat: 'none', hatColor: cl(), glasses: r.chance(old ? 0.5 : 0.15) ? r.pick(['round', 'square']) : 'none', bag: r.chance(0.25) ? r.pick(['backpack', 'handbag', 'messenger']) : 'none', bagColor: r.pick(['#8a5a34', '#c8453b', '#3f7cac', '#5a6b4a']), scarf: 'none', apron: 'none', gloves: false, ...ex }; };
   const T = f ? ['tshirt', 'blouse', 'dress', 'shirt', 'sweater'] : ['tshirt', 'shirt', 'hoodie', 'overalls', 'vest'], b = f ? ['jeans', 'skirt', 'leggings', 'trousers'] : ['jeans', 'trousers'];
-  const winter = mk(['coat', 'jacket', 'sweater'], ['jeans', 'trousers'], ['boots'], { hat: r.pick(['beanie', 'earflap', 'beret', 'fedora']), scarf: cl(), gloves: true, pattern: 'none' });
+  const winter = mk(['coat', 'jacket', 'coat'], ['jeans', 'trousers'], ['boots'], { hat: r.pick(['beanie', 'earflap', 'beanie', 'beret']), scarf: cl(), gloves: true, pattern: 'none' });
   return { body: r.pick(kid ? ['normal', 'slim'] : ['slim', 'normal', 'normal', 'stout', 'athletic']), height: +r.range(...H).toFixed(2), age, gender: f ? 'f' : 'm', skin: SKINS[sk], face: { shape: r.pick(ids(FACES)), eyes: r.pick(EYE_COLORS), eyeShape: r.pick(ids(EYE_SHAPES)), brows: r.pick(f ? ['thin', 'arched', 'flat'] : ids(BROWS)), nose: r.pick(kid ? ['button', 'small'] : ids(NOSES)), mouth: r.pick(ids(MOUTHS)), freckles: r.chance(0.2), wrinkles: old ? r.range(0.5, 1) : age === 'adult' ? r.range(0, 0.25) : 0, blush: r.range(0.2, 0.9), beard: f || kid || age === 'teen' ? 'none' : r.pick(ids(BEARDS)) },
     hair: { style: r.pick(f ? fHair : mHair), color: old ? r.pick(['#c9c6c1', '#e8e4de', '#8f8d8a']) : r.pick(HAIR_COLORS.slice(0, sk > 3 ? 3 : sk > 2 ? 5 : 9)) },
     outfits: { spring: mk([...T, 'jacket'], b, ['sneakers', 'shoes']), summer: mk(f ? ['tshirt', 'dress', 'blouse'] : ['tshirt', 'tshirt', 'overalls'], f ? ['shorts', 'skirt'] : ['shorts', 'jeans'], ['sandals', 'sneakers'], { hat: r.pick(['none', 'none', 'straw', 'cap']) }), autumn: mk(['jacket', 'hoodie', 'coat', 'sweater'], ['jeans', 'trousers'], ['boots', 'sneakers'], { scarf: r.chance(0.4) ? cl() : 'none', hat: r.pick(['none', 'beret', 'beanie']) }), winter, home: mk(['tshirt', 'sweater', 'hoodie'], ['leggings', 'trousers'], ['slippers']), sleep: mk(['pajama'], ['trousers'], ['slippers'], { bag: 'none', glasses: 'none' }) } };
