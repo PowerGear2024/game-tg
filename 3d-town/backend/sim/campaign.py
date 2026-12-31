@@ -362,7 +362,7 @@ class Campaign:
 
     def _inside(self, body: Any) -> Optional[str]:
         homes = getattr(self.sim, "homes", None)
-        return homes._building_at(body) if homes is not None else None
+        return (homes.unit_of(body) or homes._building_at(body)) if homes is not None else None
 
     def _friends(self, pid: str) -> int:
         rel, n = getattr(self.sim, "relations", None), 0
@@ -431,9 +431,9 @@ class Campaign:
         if verb == "money":
             return balance(self.sim, pid)
         if verb == "comfort":
-            return homes.comfort(home["building"]) if home else 0
+            return homes.comfort(homes.place_of(pid)) if home else 0
         if verb == "home_condition":
-            return round(homes.condition.get(home["building"], 80)) if home else 0
+            return round(homes.condition_of(home["building"])) if home else 0
         return self._pet_near(body, c, st["prog"].get(key, 0))
 
     def _pet_near(self, body: Any, c: Dict[str, Any], old: Any) -> int:
@@ -808,6 +808,7 @@ class Campaign:
                     place = eco.shop_for(_ids(c["item"])[0]) if eco is not None and hasattr(eco, "shop_for") else None
             if npc is not None:
                 return {"x": round(pget(npc, "x", 0.0), 1), "y": round(pget(npc, "y", 0.0), 1), "z": round(pget(npc, "z", 0.0), 1), "label": pget(npc, "name", "")}
+            place = place if place in self._places else str(place or "").split("/")[0]      # квартира: метка на доме
             if place in self._places:
                 x, z, _ = self._places[place]
                 return {"x": round(x, 1), "y": 0.0, "z": round(z, 1), "label": self._label(place)}
@@ -818,8 +819,8 @@ class Campaign:
         homes = getattr(self.sim, "homes", None)
 
         def address(m: Any) -> str:
-            b = homes.buildings.get(homes.npc_home.get(m[1])) if homes is not None else None
-            return (b or {}).get("address") or "адрес на карте"
+            card = homes.card(homes.npc_home.get(m[1]) or "") if homes is not None else None
+            return (card or {}).get("address") or "адрес на карте"
         return re.sub(r"\{home:(\w+)\}", address, text)
 
     def _label(self, place: str) -> str:

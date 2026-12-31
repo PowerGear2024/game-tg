@@ -1,0 +1,60 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Goods pictures</title><style>body{margin:0;background:#f2dfb8}canvas{display:block}</style>
+<!-- Photographs the real models of the shop goods into one sheet: assets/ui/goods.webp + frontend/js/ui/goods-map.js (cell order).
+     node dev/goods-atlas.mjs  (needs python dev/serve.py 8309) -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { G } from '/js/lib/shared.js';
+import { Furniture } from '/js/furniture/index.js';
+import { Props } from '/js/props/index.js';
+import { Creatures } from '/js/creatures/index.js';
+const CELL = 144, COLS = 10, SS = 2, json = async (u) => (await fetch(u)).json();
+const [cat, eco, fur] = await Promise.all(['catalog', 'economy', 'furnish'].map((n) => json(`/shared/${n}.json`)));
+// the price table of the shop, wherever economy.json keeps it
+const find = (o) => (o?.furniture && o?.garden && o?.vehicles ? o : Object.values(o || {}).map((v) => (v && typeof v === 'object' && !Array.isArray(v) ? find(v) : null)).find(Boolean));
+const T = find(eco), prop = (g) => Object.entries(T[g]).filter(([, x]) => x.prop && (cat.props[x.prop])).map(([id, x]) => ({ key: `${g}:${id}`, prop: x.prop }));
+const V = { 'vehicles:bicycle': { variant: 0 }, 'vehicles:bicycle_sport': { variant: 1 }, 'vehicles:bicycle_retro': { variant: 2 } };
+const L = [...Object.keys(T.furniture).map((k) => ({ key: `furniture:${k}`, fur: k })), ...prop('garden'), ...prop('vehicles'), ...prop('named'), ...prop('pets'), ...[['cat', 'barsik', 'cat'], ['dog', 'bim', 'dog'], ['parrot', 'kesha', 'parrot'], ['cat_breed', 'dymka', 'cat'], ['dog_breed', 'zhuzha', 'dog']].map(([k, id, sp]) => ({ key: `pets:${k}`, pet: id, sp }))];
+
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(CELL * SS, CELL * SS); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.12;
+r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(18, 1, .05, 200); s.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), .04).texture; s.environmentIntensity = .45;
+s.add(new THREE.HemisphereLight('#fff6e8', '#b08c6c', 1.15)); const sun = new THREE.DirectionalLight('#ffeccc', 2.7); s.add(sun, sun.target); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.normalBias = .02; sun.shadow.radius = 4;
+G.night.value = 0; G.lamps.value = 0; G.wind.value = .1; G.snow.value = 0; G.wet.value = 0;
+const nolight = { registerLight: () => ({ remove() {}, set() {} }) }, focus = new THREE.Vector3(), base = { THREE, scene: s, camera: cam, renderer: r, catalog: cat, quality: 'high', env: { lights: nolight }, focus };
+const F = new Furniture(base); F.setClock({ hour: 10.17 });
+const PL = L.filter((x) => x.prop), props = new Props({ ...base, world: { props: PL.map((x, i) => (x.x = 200 + i * 24, { id: `g${i}`, kind: x.prop, x: x.x, z: 200, rotY: 0, params: V[x.key] || {} })), fences: [], gates: [], hills: [] } });
+if (!props.group.parent) s.add(props.group); props._lod = () => { props.active = props.items.filter((i) => i.mv.length); for (const it of props.items) props._apply(it, 0); }; props.last.x = 1e9;
+const C = new Creatures({ ...base, world: { bodies: [], props: [], trees: [], water: { bodies: [] }, zones: [], buildings: [], paths: [], beds: [], bushes: [], fences: [], bridges: [], piers: [] } }); if (!C.group.parent) s.add(C.group);
+L.filter((x) => x.pet).forEach((x, i) => { x.x = -200 - i * 6; C.add({ id: `a:${x.pet}`, kind: 'pet', species: x.sp, name: x.pet, pos: [x.x, 0, -200], rot: .55, anim: x.sp === 'cat' ? 'sit' : 'idle' }); });
+focus.set(-212, 0, -200); cam.position.set(-212, 1, -196); for (let i = 0; i < 500; i++) { C.update(.016, focus); if (i % 60 === 0) await new Promise((q) => setTimeout(q, 4)); }
+
+const sheet = document.createElement('canvas'); sheet.width = CELL * COLS; sheet.height = CELL * Math.ceil(L.length / COLS); document.body.append(sheet); const X = sheet.getContext('2d'); X.imageSmoothingQuality = 'high';
+const box = new THREE.Box3(), c = new THREE.Vector3(), v = new THREE.Vector3(), report = {};
+/** Camera close enough that all corners of the box fill the cell. */
+function fit(yaw, pitch) {
+  box.getCenter(c); const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)); let lo = .2, hi = 90;
+  for (let k = 0; k < 26; k++) { const d = (lo + hi) / 2; cam.position.copy(c).addScaledVector(dir, d); cam.lookAt(c); cam.updateMatrixWorld(); let m = 0; for (let i = 0; i < 8; i++) { v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z); const z = v.clone().sub(cam.position).dot(dir); if (z > -.06) { m = 9; break; } v.project(cam); m = Math.max(m, Math.abs(v.x), Math.abs(v.y)); } if (m > .95) lo = d; else hi = d; }
+  cam.position.copy(c).addScaledVector(dir, hi); cam.near = .05; cam.updateProjectionMatrix(); cam.lookAt(c);
+  const R = box.getSize(v).length(); sun.position.copy(c).add(new THREE.Vector3(-R * .9, R * 1.7, R * 1.3)); sun.target.position.copy(c); sun.target.updateMatrixWorld(); Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: .01, far: R * 5 }); sun.shadow.camera.updateProjectionMatrix();
+}
+/** Crop to the painted pixels, then centre in the cell: thin and tall things are as large as they can be. */
+function put(i, key) {
+  const w = CELL * SS, t = document.createElement('canvas'); t.width = t.height = w; const q = t.getContext('2d', { willReadFrequently: true }); q.drawImage(r.domElement, 0, 0); const D = q.getImageData(0, 0, w, w).data; let a = w, b = w, e = 0, f = 0;
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) if (D[(y * w + x) * 4 + 3] > 40) { if (x < a) a = x; if (x > e) e = x; if (y < b) b = y; if (y > f) f = y; }
+  report[key] = e > a ? [e - a, f - b] : 'EMPTY'; if (e <= a) return; const W = e - a + 1, H = f - b + 1, k = Math.min((CELL - 10) / W, (CELL - 10) / H, .95), x0 = (i % COLS) * CELL, y0 = Math.floor(i / COLS) * CELL; X.drawImage(t, a, b, W, H, x0 + (CELL - W * k) / 2, y0 + (CELL - H * k) - 4, W * k, H * k);
+}
+for (let i = 0; i < L.length; i++) {
+  const x = L[i]; let set = null; props.group.visible = Boolean(x.prop); C.group.visible = Boolean(x.pet);
+  if (x.fur) {
+    const K = cat.furniture[x.fur] || fur.kinds[x.fur]; if (!K) { report[x.key] = 'NO MODEL'; continue; }
+    const q = { id: 'x/1', kind: x.fur, variant: 0, room: 'x/r', level: 0, x: 0, y: 0, z: 0, rotY: 0, color: fur.kinds[x.fur]?.colors?.[0], color2: fur.kinds[x.fur]?.colors?.[1] };
+    set = F.buildRoomSet({ id: 'x', x: 0, z: 0, rotY: 0, levels: [{ level: 0, y: 0 }], furniture: [q] }, 0); s.add(set); F.setObject('x/1', { on: /fireplace|aquarium|tv$|computer/.test(x.fur) ? 1 : 0 }); for (let k = 0; k < 40; k++) F.update(.05);
+    set.traverse((o) => { if (o.isMesh && !o.userData.shade && /shadow/i.test(o.name + (o.material?.name || ''))) o.visible = false; }); box.set(new THREE.Vector3(-K.w / 2, 0, -K.d / 2), new THREE.Vector3(K.w / 2, K.h, K.d / 2));
+  } else if (x.prop) { const K = cat.props[x.prop]; focus.set(x.x, 0, 200); box.set(new THREE.Vector3(x.x - K.w / 2, 0, 200 - K.d / 2), new THREE.Vector3(x.x + K.w / 2, K.h, 200 + K.d / 2)); if (x.prop === 'birdhouse') { box.min.y = K.h * .74; box.min.z -= .1; box.max.z += .1; } cam.position.set(x.x, 2, 206); for (let k = 0; k < 4; k++) props.update(.03); }
+  else { const h = C.get(`a:${x.pet}`)?.radius || .4; box.set(new THREE.Vector3(x.x - h * .9, 0, -200 - h * .9), new THREE.Vector3(x.x + h * .9, h * 1.9, -200 + h * .9)); focus.set(x.x, 0, -200); for (let k = 0; k < 30; k++) C.update(.03); }
+  const flat = /rug|picture|curtains|clock_wall|mirror$|kitchen_wall|towel_rail/.test(x.key); fit(flat ? .3 : x.key.includes('bicycle') ? 1.25 : x.key.endsWith(':boat') ? 1 : .55, x.fur === 'rug' ? .7 : x.pet ? .12 : .3); r.render(s, cam); if (x.prop) { props.update(.02); r.render(s, cam); } put(i, x.key); if (set) { s.remove(set); F.disposeSet(set); }
+}
+window.SHEET = { cols: COLS, cell: CELL, keys: L.map((x) => x.key), report, url: sheet.toDataURL('image/webp', .84) };
+</script>

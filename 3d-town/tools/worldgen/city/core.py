@@ -231,6 +231,9 @@ class City:
         H = np.where(m, 0, H * np.clip(q / 12 - .3, 0, 1))
         rail = seg_dist(X, Z, self.rail.pts[::3])
         H *= np.clip((rail - 5) / 16, 0, 1)
+        for _ in range(60):                        # no slope steeper than 1:5.5
+            P = np.pad(H, 1, mode='edge')
+            H = np.minimum.reduce([H, P[:-2, 1:-1] + .72, P[2:, 1:-1] + .72, P[1:-1, :-2] + .72, P[1:-1, 2:] + .72])
         self.H = H
         self.gradient()
 

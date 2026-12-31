@@ -1406,5 +1406,155 @@ class RealSimTest(unittest.TestCase):
         self.assertIn("d21_main", c.state["921"]["done"])
 
 
+@unittest.skipUnless(REAL, "настоящий Sim ещё не готов")
+class FlatTest(unittest.TestCase):
+    """Права на квартиры: один сгенерированный дом в настоящем мире, соседи через площадку."""
+    A, B = "b_001/1", "b_001/2"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        sys.path.insert(0, str(ROOT / "tools/worldgen/city"))
+        import sections
+        world = json.loads(json.dumps(REAL))
+        block = {"id": "b_001", "arch": "block", "kind": "flats", "access": "flats", "address": "Салтовка, 1", "x": 67.0, "z": -48.0, "rotY": 0.0, "y": 0.0, "w": 12, "d": 11,
+                 "type": "C", "floors": 2, "floors_count": 2, "entrances": 1, "owners": [], "style": {}, "district": "estate"}
+        world["buildings"].append(sections.expand(block, sections.templates()))
+        cls.flats = sections.flats_of(block)
+        cls.world, cls.ph = world, Physics(world)
+        cls.nav = Nav(world, cls.ph, cache=False)
+
+    def setUp(self) -> None:
+        self.ph.__init__(self.world)
+        self.sim = self.make()
+        self.h, self.d = self.sim.homes, self.sim.doors
+        self.sim.clock.abs_hours = 12.0
+        self.a, self.b = real_login(self.sim, 1, "Оля"), real_login(self.sim, 2, "Иван")
+
+    def make(self, state=None) -> "Sim":
+        sim = Sim(self.world, self.ph, self.nav, json.loads((ROOT / "shared/residents.json").read_text("utf8")), state)
+        sim.estate.register_block({"id": "b_001", "address": "Салтовка, 1", "district": "estate", "entrances": 1, "floors": 2, "perLanding": ["one", "one"], "starter": 0.5})
+        return sim
+
+    def said(self, r) -> str:
+        self.assertFalse(r[0])
+        return r[1]
+
+    def test_unit_of(self) -> None:
+        h, u = self.h, self.h.unit_of
+        self.assertEqual(set(self.flats), set(h.flat_doors))
+        self.assertEqual(set(self.flats), {k for k, v in self.sim.estate.units.items() if v["building"] == "b_001"})      # нумерация та же, что у реестра
+        for x in (self.sim.slots.interact(self.A + "/fridge_1"), self.A + "/fridge_1", self.A + "/door_flat", self.d.doors[self.A + "/door_flat"], self.A + "/hall", self.A):
+            self.assertEqual(u(x), self.A)
+        self.assertEqual((u("house_12"), u("house_12/bed_main"), u(self.sim.slots.interact("house_12/bed_main"))), ("house_12",) * 3)
+        for x in ("b_001", "pub_cafe", "poi_plaza", "b_001/stair~e1f0", "b_001/fridge_1~1", "b_001/door_entry~e1f0", None, "", (0.0, 0.0, 200.0), (67.0, 0.2, -44.0)):
+            self.assertIsNone(u(x), x)
+        self.assertEqual((u(self.a), u(self.b)), (self.A, self.B))
+        self.assertEqual(u(h.bed_place("b_001/4/bed_main")["stand"]), "b_001/4")                                           # второй этаж
+        self.assertEqual({u(i) for i in self.sim.slots.items.values() if i["b"] == "b_001"}, set(self.flats))
+
+    def test_neighbours(self) -> None:
+        h, d, near = self.h, self.d, lambda f, k: self.sim.slots.interact(f"{f}/{k}")
+        self.assertEqual([h.home_of(p)["unit"] for p in (1, 2)], [self.A, self.B])
+        self.assertEqual(h.payload(2)["address"], "Салтовка, 1, кв. 2")
+        self.assertEqual({k: v for k, v in h.labels().items() if k.startswith("b_")}, {self.A: ["Оля"], self.B: ["Иван"]})
+        self.assertTrue(all(h.can_enter(w, "b_001") and d.may_open("b_001/door_entry~e1f0", w) for w in ("p:1", "p:3", "n:maria")))       # подъезд общий
+        for me, mine, other in (("p:1", self.A, self.B), ("p:2", self.B, self.A)):
+            self.assertEqual((h.lives_in(me, mine), h.lives_in(me, other), h.lives_in(me, "b_001")), (True, False, False))
+            self.assertEqual((d.may_open(mine + "/door_flat", me), d.may_open(other + "/door_flat", me)), (True, False))
+            for k in ("bed_main", "fridge_1", "shower_1", "wardrobe_1", "chest_1"):
+                self.assertEqual(h.may_use(me, near(mine, k)), (True, ""), k)
+                self.assertFalse(h.may_use(me, near(other, k))[0], k)
+        self.assertFalse(d.may_open(self.A + "/door_flat", "n:maria"))
+        self.assertEqual(self.said(h.may_use("p:2", near(self.A, "bed_main"))), "Это кровать Оли. Спать можно только в своём доме")
+        self.assertEqual(self.said(h.may_use("p:2", near(self.A, "fridge_1"))), "Это холодильник Оли. Свои продукты ждут вас дома")
+        self.assertEqual(h.enter_refusal("p:2", self.A), "Это квартира Оли. Постучите — если хозяева дома, вам откроют")
+        self.assertIn("кв. 1", h.card(self.A, "p:2")["address"])
+        self.assertEqual((h.card(self.A, "p:1")["own"], h.card(self.A, "p:2")["own"]), (True, False))
+        self.b.items["apple"] = 1
+        self.assertTrue(h.chest(2, "put", item="apple")["ok"])
+        self.b.x, self.b.y, self.b.z = h.bed_place(self.A + "/bed_main")["stand"]                    # сундук свой, но стоит в другой квартире
+        self.assertEqual(h.chest(2, "take", item="apple")["text"], "Сундук стоит у вас дома")
+        self.assertTrue(d.may_open(self.A + "/door_flat", "p:2"))                                    # изнутри выпустят любого
+
+    def test_free_flat_look_only(self) -> None:
+        h, d, free = self.h, self.d, "b_001/3"
+        self.assertEqual((h.is_free(free), h.is_free(self.A), h.is_free("b_001")), (True, False, False))
+        self.assertTrue(h.can_enter("p:1", free) and d.may_open(free + "/door_flat", "p:1"))
+        self.assertFalse(d.may_open(free + "/door_flat", "n:maria"))
+        for k in ("bed_main", "sofa_1", "stove_1", "tv_1", "toilet_1"):
+            self.assertEqual(h.may_use("p:1", self.sim.slots.interact(f"{free}/{k}")), (False, h.free_refusal(free)), k)
+        self.assertTrue(h.free_refusal(free).startswith("Квартира свободна"))
+        self.a.x, self.a.y, self.a.z = h.bed_place(free + "/bed_main")["stand"]
+        h._watch_viewers()
+        self.assertIn("p:1", h.viewers)
+        self.sim.clock.abs_hours = 22.5
+        self.assertEqual((h.can_enter("p:1", free), h.enter_refusal("p:1", free)), (False, "Квартира свободна. Осмотреть её можно с 8 до 22 часов"))
+        h._watch_viewers()                                                                           # закрылось: гостя вывели на площадку его этажа
+        self.assertIsNone(h.unit_of(self.a))
+        self.assertEqual(self.ph.locate(self.a.x, self.a.y, self.a.z)[:2], ("b_001", 1))
+
+    def test_guest_and_spouse(self) -> None:
+        h, d, door = self.h, self.d, self.A + "/door_flat"
+        self.assertEqual(h.knock("p:2", "b_001")["result"], "public")
+        self.assertEqual(h.knock("p:2", self.A)["result"], "invited")
+        self.assertFalse(h.can_enter("p:2", self.A))
+        self.assertTrue(h.invite_reply(1, "p:2", True)["ok"])
+        self.assertTrue(h.can_enter("p:2", self.A) and d.may_open(door, "p:2"))
+        self.assertTrue(d.state(door)["target"])
+        self.assertFalse(h.can_enter("p:3", self.A) or h.can_enter("p:2", "b_001/4") and not h.is_free("b_001/4"))
+        self.assertFalse(h.may_use("p:2", self.sim.slots.interact(self.A + "/bed_main"))[0])          # гость, но не хозяин
+        self.assertTrue(h.may_use("p:2", self.sim.slots.interact(self.A + "/sofa_1"))[0])
+        self.sim.clock.abs_hours += 3
+        self.assertFalse(h.can_enter("p:2", self.A))
+        h.share(2, 1)                                                                                # семья: сосед переезжает в ту же квартиру
+        self.assertEqual((h.home_of(2)["unit"], h.lives_in("p:2", self.A), h.lives_in("p:2", self.B)), (self.A, True, False))
+        self.assertTrue(h.may_use("p:2", self.sim.slots.interact(self.A + "/bed_main"))[0])
+        self.assertEqual(h.owner_names(self.A), ["Оля", "Иван"])
+        h.unshare(2)
+        self.assertEqual((h.home_of(2)["unit"], h.lives_in("p:2", self.A), h.owner_names(self.A)), (self.B, False, ["Оля"]))
+
+    def test_offline_sleep_in_own_bed(self) -> None:
+        h = self.h
+        for pid, body in ((1, self.a), (2, self.b)):
+            body.online = False
+            self.sim.vitals.leave(pid)
+            self.assertIn(h.go_home_offline(pid), ("bed", "walk"))
+            h._lay(str(pid))
+        self.assertEqual([(p.anim, h.unit_of(p), p.slot[0]) for p in (self.a, self.b)], [("sleep", self.A, self.A + "/bed_main"), ("sleep", self.B, self.B + "/bed_main")])
+        self.assertEqual(h.knock("p:3", self.A)["result"], "closed")                                 # хозяин спит, чужих не пускают
+        self.assertFalse(h.can_enter("p:2", self.A) or h.can_enter("p:3", self.A))
+        state = json.loads(json.dumps(self.sim.to_state()))
+        self.ph.__init__(self.world)
+        again = self.make(state)
+        self.assertEqual([again.homes.home_of(p)["unit"] for p in (1, 2)], [self.A, self.B])
+        self.assertFalse(again.homes.lives_in("p:2", self.A))
+        p = real_login(again, 1, "Оля")
+        self.assertEqual(again.homes.unit_of(p), self.A)
+
+    def test_walk_home_up_the_stairs(self) -> None:
+        """Вышел на улице при свидетеле: тело само доходит через подъезд до кровати на втором этаже."""
+        h, p = self.h, self.a
+        h.homes["1"].update(building="b_001", bed="b_001/4/bed_main")
+        x, y, z = self.nav.nearest_free(65.0, 0.0, -39.0)[:3]
+        p.x, p.y, p.z = x, y, z
+        self.b.x, self.b.y, self.b.z = x + 2.0, y, z
+        p.online = False
+        self.assertEqual(h.go_home_offline(1), "walk")
+        opened, floors = set(), set()
+        for _ in range(3000):
+            self.nav.step(0.004) if hasattr(self.nav, "step") else self.nav.tick(0.004)
+            self.d.tick(0.05)
+            self.b.x, self.b.y, self.b.z = p.x, p.y, p.z                                             # свидетель идёт рядом
+            h.tick(0.05)
+            opened |= {k for k in self.d.snapshot()}
+            floors.add(round(p.y))
+            if p.anim == "sleep":
+                break
+        self.assertEqual((p.anim, h.unit_of(p)), ("sleep", "b_001/4"))
+        self.assertTrue({"b_001/door_entry~e1f0", "b_001/4/door_flat"} <= opened, opened)
+        self.assertFalse({k for k in opened if k.startswith("b_001/") and k.endswith("door_flat")} - {"b_001/4/door_flat"})
+        self.assertIn(2, floors)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

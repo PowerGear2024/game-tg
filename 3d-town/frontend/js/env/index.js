@@ -64,7 +64,8 @@ export class Environment {
     this.sw = new Float64Array([0, 1, 0, 0]); this.season = 1; this.swInit = false;
     this.w = { ...KINDS.sunny }; this.wt = { ...KINDS.sunny }; this.kind = 'sunny'; this.wetT = 0; this.snowT = 0; this.wInit = false;
     this.indoorOverride = undefined; this.building = null; this.indoorK = 0; this.houses = (this.world.buildings || []);
-    this.focus = new THREE.Vector3(); this.lightDir = new THREE.Vector3(0.4, 0.8, 0.4); this.frame = 0; this.scale = 1; this.frozen = false; this.autoTime = true;
+    this.focus = new THREE.Vector3(); this.lightDir = new THREE.Vector3(0.4, 0.8, 0.4); this.frame = 0; this.scale = 1; this.inner = 1; // inner: size of the picture before the last pass, set by perf; the canvas itself stays (its reallocation stops the game for 200 ms)
+    this.frozen = false; this.autoTime = true;
     this._v = new THREE.Vector3(); this._r = new THREE.Vector3(); this._u = new THREE.Vector3(); this._s = new THREE.Vector2(); this._c = new THREE.Color();
     this.groundAt = (x, z, y = 0) => {
       const p = this.ctx.physics; if (p?.ground) { try { const g = p.ground(x, z, y); if (g !== undefined) return g === null ? this.waterAt(x, z) : g; } catch { /* physics not ready */ } }
@@ -218,7 +219,7 @@ export class Environment {
     this.lights.renderMap();
     if (this.frame % this.q.every === 0 || !this.sun.shadow.map) { this.fitShadow(); r.shadowMap.needsUpdate = true; }
     if (!this.q.post) { r.setRenderTarget(null); r.render(this.scene, this.camera); return; }
-    r.getDrawingBufferSize(this._s); this.post.resize(Math.max(2, this._s.x), Math.max(2, this._s.y));
+    r.getDrawingBufferSize(this._s); this.post.resize(Math.max(2, Math.round(this._s.x * this.inner)), Math.max(2, Math.round(this._s.y * this.inner)));
     r.setRenderTarget(this.post.scene); r.render(this.scene, this.camera); this.post.finish(this.camera);
   }
 

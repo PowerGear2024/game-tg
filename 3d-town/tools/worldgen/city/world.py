@@ -59,7 +59,7 @@ class World:
         self.old = {b['id']: b for b in c.old['buildings']}
         self.w = {k: copy.deepcopy(c.old[k]) for k in KEEP_LISTS}
         self.w.update(version=4, seed=c.old['seed'], bounds=list(plan.BOUNDS), edge=[[R2(x), R2(z)] for x, z in c.edge], quarter=c.old['edge'], bus=c.old['bus'], spawn=c.old['spawn'], memorial=c.old['memorial'],
-                      water=dict(level=-.45, bodies=copy.deepcopy(c.old['water']['bodies']), falls=[]), landmarks=[], yards=[], districts=[], transit=[], railways=[], embankments=[], rail_crossings=[])
+                      water=dict(level=-.45, bodies=copy.deepcopy(c.old['water']['bodies']), falls=[]), landmarks=[], yards=[], districts=[], transit=[], railways=[], blocks=[], plots=[], embankments=[], rail_crossings=[])
         c.L['solid'] = np.zeros((NZ, NX), bool)
         c.L['door'] = np.zeros((NZ, NX), bool)
         for f in ('pads', 'links', 'water', 'roads', 'bridges', 'junctions', 'squares', 'houses', 'blocks', 'landmarks', 'numbers', 'transport', 'yards', 'street_furniture', 'parks', 'trees', 'zones', 'finish'):
@@ -230,13 +230,22 @@ class World:
             for i in g:
                 items[i][0]['y'] = y
                 for q in nodes[i]:
-                    self.pad_shift = max(self.pad_shift, abs(H[q] - y))
+                    if abs(H[q] - y) > self.pad_shift:
+                        self.pad_shift, self.pad_who = abs(H[q] - y), items[i][0].get('id') or items[i][0].get('style')
             for i in g:
                 for q in nodes[i]:
                     H[q] = y
+        fix = np.zeros(H.shape, bool)
+        for q in own:
+            fix[q] = True
+        for _ in range(40):                       # ground between the pads: as gentle as they allow
+            P = np.pad(H, 1, mode='edge')
+            nb = np.stack([P[:-2, 1:-1], P[2:, 1:-1], P[1:-1, :-2], P[1:-1, 2:]])
+            lo, hi = nb.max(0) - .8, nb.min(0) + .8
+            H[:] = np.where(fix, H, np.where(lo > hi, (lo + hi) / 2, np.clip(H, lo, hi)))
         c.H = np.round(H, 2)
         c.gradient()
-        self.log.append(f'pads {len(items)}, groups {len(grp)}, largest group {max(len(g) for g in grp.values())}, largest earthwork {self.pad_shift:.2f} m, steepest ground {float(c.slope.max()):.2f}')
+        self.log.append(f'pads {len(items)}, groups {len(grp)}, largest group {max(len(g) for g in grp.values())}, largest earthwork {self.pad_shift:.2f} m ({self.pad_who}), steepest ground {float(c.slope.max()):.2f}')
 
     # ------------------------------------------------------------ openings from the old quarter
     def make_links(self):
@@ -281,7 +290,7 @@ class World:
         # embankments: parapet line along promenades
         for s in list(c.st.values()):
             if s.get('prom'):
-                sd = 1 if s['prom'] == 'l' else -1
+                sd = -1 if s['prom'] == 'l' else 1
                 pts = s['line'].offset(sd * (s['w'] / 2 + s['sw'] + .5), 4.0)
                 w['embankments'].append(dict(id='emb_' + s['id'], name=s['name'], material='granite', points=[[R2(x), R2(z)] for x, z in pts]))
 
@@ -356,6 +365,16 @@ class World:
                 w['bridges'].append(dict(id=i, name=s['name'], x=R2(cx), z=R2(cz), rotY=R3(norm_a(rot)), width=R2(width), length=R2(L), rise=rise, material='stone' if stone else 'wood', rails=rails, **({'y': R2(y)} if y else {}), road=s['id']))
                 w['supports'].append(dict(id='sup_' + i, x=R2(cx), z=R2(cz), hw=R2(width / 2), hd=R2(L / 2), rotY=R3(norm_a(rot)), kind='arch', y=R2(.05 + y), rise=rise, tag=i))
                 c.mark('deck', c.obb(cx, cz, width / 2, L / 2, rot))
+        wet = wat & ~c.L['deck']
+        self.wet = {}
+        for s in list(c.st.values()) + list(c.paths.values()):
+            for k in range(int(s['line'].len) + 1):
+                for o in (-1, 0, 1):
+                    x, z = s['line'].off(k, o * s['w'] / 2)
+                    i, j = int((x - X0) / RES), int((z - Z0) / RES)
+                    if 0 <= i < NX and 0 <= j < NZ and wet[j, i]:
+                        self.wet.setdefault(s['id'], (round(x), round(z)))
+        self.log.append(f'streets in the water outside a bridge: {self.wet}')
 
     # ------------------------------------------------------------ junctions, zebra crossings
     def make_junctions(self):
@@ -418,7 +437,7 @@ class World:
     def make_squares(self):
         c = self.c
         for q in c.sq:
-            self.w['plazas'].append(dict(id='sq_' + q['id'], name=q['name'], surface=q['surface'], shape='poly', poly=[[R2(x), R2(z)] for x, z in q['poly']]))
+            self.w['plazas'].append(dict(id='sq_' + q['id'], name=q['name'], surface=q['surface'], shape='poly', **({'pattern': 'radial'} if q['id'] in ('svobody_r', 'rozy') else {}), poly=[[R2(x), R2(z)] for x, z in q['poly']]))
         self.w['plazas'].append(dict(id='sq_peron', name='Перрон', surface='slab', shape='poly', poly=[[-34, 316], [-22.5, 316], [-22.5, 390], [-34, 390]]))
         for s in c.st.values():           # streets that leave the city: turning circle with a city sign
             if s.get('exit'):
@@ -434,7 +453,7 @@ class World:
     def make_houses(self):
         c, w = self.c, self.w
         order = sorted(range(len(c.lots)), key=lambda i: (c.lots[i]['district'], c.lots[i]['street'], c.lots[i]['x'], c.lots[i]['z']))
-        want = {i for k, i in enumerate(order) if k % 6 == 2}            # every sixth lot has a finished house, the rest is for the players
+        want = {i for k, i in enumerate(order) if k % 7 == 2}            # every seventh lot has a finished house, the rest is for the players
         ids = [f'house_{k:02d}' for k in range(1, 49)]
         self.rng.shuffle(ids)
         done, nh, np_ = [], 100, 0
@@ -463,7 +482,7 @@ class World:
                 w['buildings'].append(l['b'])
             else:
                 np_ += 1
-                bid = f'plot_{np_:03d}'
+                bid = f'house_{200 + np_}'
                 gx = 0.0
             gx = max(-W / 2 + 1.8, min(W / 2 - 1.8, gx))
             l['id'] = 'lot_' + bid
@@ -494,6 +513,8 @@ class World:
                 for kind2, lx, lz, rr in (('garden_bed', -W / 2 + 2.2, back + .6, 0), ('garden_bed', -W / 2 + 4.8, back + .6, 0), ('swing_bench', W / 2 - 2.0, back + .4, 0), ('clothesline', 0, back, 0), ('bench', -W / 2 + 1.6, D / 2 - 1.5, 0)):
                     self.prop(kind2, *l2w(x, z, r, lx, lz), r + rr, no=('solid', 'bld', 'water', 'road', 'door', 'deck'), m=.1)
             else:
+                w['plots'].append(dict(id=f'plot_{np_:03d}', building=bid, address='', district='private', lot=round(W * D)))
+                rec['plot'] = w['plots'][-1]['id']
                 self.prop('sale_sign', *l2w(x, z, r, min(gx + 1.9, W / 2 - .8), D / 2 - .7), r, dict(text='Участок', b=bid), force=True)
 
     # ------------------------------------------------------------ apartment houses, public copies
@@ -525,36 +546,33 @@ class World:
                 continue
             k += 1
             bid, fam = f'b_{k:03d}', FAMILY[b['style']]
-            W, secs, x = b['w'], [], -b['w'] / 2
-            n18 = W // 18 if W % 18 == 0 else {30: 1}.get(W, 0)
-            ws = [18] * int(n18) + [12] * int((W - 18 * n18) / 12)
+            W, s = b['w'], b['style']
+            t = 'B' if W in (18, 54) else 'A'
+            if W % 36 == 0:
+                t = 'C' if s in ('khru', 'panel') and rng.random() < .6 else 'A' if s == 'center' and rng.random() < .35 else 'B'
+            elif t == 'A' and s != 'center' and rng.random() < dict(center2=.4, khru=.75, panel=.75).get(s, 0):
+                t = 'C'
+            T = sections.TYPES[t]
             shop = fam['shop'] if b.get('street') and not b.get('court') else 0
             prem = []
-            for si, sw in enumerate(ws):
-                up = ['F12'] if sw == 12 else ['F18L', 'F18R']
-                g = []
-                for t, name in zip('AB', up):
-                    if rng.random() < shop:
-                        u = min(sections.USES, key=lambda u: (uses.get(u, 0) + rng.random() * 3, u))
-                        uses[u] = uses.get(u, 0) + 1
-                        g.append(name.replace('F', 'U') + '_' + u)
-                        prem.append(dict(id=f'{bid}~s{si}f0{t}', use=u, name=sections.USE_NAME[u], jobs=sections.USE_JOBS[u]))
-                    else:
-                        g.append(name)
-                secs.append(dict(w=sw, x=R2(x + sw / 2), parts=[g, up]))
-                x += sw
             wc = rng.choice(fam['walls'])
-            o = dict(id=bid, arch='block', kind='flats', access='flats', x=b['x'], z=b['z'], rotY=b['rotY'], y=b['y'], w=W, d=11, floors=b['floors'], floors_count=b['floors'], sections=secs, owners=[],
+            o = dict(id=bid, arch='block', kind='flats', access='flats', x=b['x'], z=b['z'], rotY=b['rotY'], y=b['y'], w=W, d=11, type=t, floors=b['floors'], floors_count=b['floors'], entrances=W // T['w'], owners=[],
                      style=dict(family=b['style'], wall=fam['wall'], wallColor=wc, trimColor=fam['trim'], roof=fam['roof'], roofColor=rng.choice(fam['roofColor']), variant=rng.randrange(4), balcony=b['style'] in ('khru', 'panel', 'stalin')), district=(c.district(b['x'], b['z']) or [''])[0])
+            for no, e, f, name in sections.units(o):
+                if f == 0 and t != 'C' and rng.random() < shop:
+                    u = min(sections.USES, key=lambda u: (uses.get(u, 0) + rng.random() * 3, u))
+                    uses[u] = uses.get(u, 0) + 1
+                    o.setdefault('shops', {})[str(no)] = u
+                    prem.append(dict(id=f'{bid}/{no}', use=u, name=sections.USE_NAME[u], jobs=sections.USE_JOBS[u]))
             if prem:
                 o['premises'] = prem
                 o['jobs'] = sorted({j for p in prem for j in p['jobs']})
             o['flats'] = len(sections.flats_of(o))
             b['rec'] = o
             w['buildings'].append(o)
-            for s in secs:
-                xs = s['x'] + (-4.44 if s['w'] == 12 else 0)
-                for lx in [xs] + ([s['x'] - 2.99 + 4.44] if s['w'] == 12 else [s['x'] - 5.17, s['x'] + 5.17]):
+            for e in range(o['entrances']):
+                dx = -W / 2 + T['w'] * (e + .5)
+                for lx in [dx + T['xs']] + [dx + sections.door_x(q[1:]) for q in T['flats']]:
                     c.mark('door', c.circ(*l2w(b['x'], b['z'], b['rotY'], lx, 6.6), 1.1))
 
     # ------------------------------------------------------------ landmarks: site, name, solid shell
@@ -621,7 +639,7 @@ class World:
             ln = c.st[o['s']]['line']
             _, t = ln.near(o['x'], o['z'])
             a, b = ln.off(t, 1), ln.at(t)
-            left = (o['x'] - b[0]) * (a[0] - b[0]) + (o['z'] - b[1]) * (a[1] - b[1]) > 0
+            left = (o['x'] - b[0]) * (a[0] - b[0]) + (o['z'] - b[1]) * (a[1] - b[1]) < 0
             if o['s'] == 'sumska':
                 left = o['x'] < b[0]
             side.setdefault((o['s'], left), []).append((t, o))
@@ -913,6 +931,13 @@ class World:
 
     def make_zones(self):
         c, w = self.c, self.w
+        adr = {l['houseId']: l.get('address', '') for l in w['lots']}
+        for p in w['plots']:
+            p['address'] = adr[p['building']]
+        for b in w['buildings']:                          # docs/ECONOMY.md, register_block; skip = numbers that are premises, not flats
+            if b.get('arch') == 'block':
+                est = b['style']['family'] in ('khru', 'panel')
+                w['blocks'].append(dict(id=b['id'], address=b['address'], district='estate' if est else 'center', entrances=b['entrances'], floors=b['floors'], perLanding=list(sections.TYPES[b['type']]['kinds']), starter=.5 if est else 0, **({'skip': [int(k) for k in b['shops']]} if b.get('shops') else {})))
         flats, plots = {}, {}
         for b in w['buildings']:
             if b.get('arch') == 'block':
@@ -1013,7 +1038,7 @@ class World:
         for p in w['pois']:
             if p['id'] in old:
                 continue
-            q = self.reach(p['x'], p['z'], .4) or self.reach(p['x'], p['z'], 6) or self.reach(p['x'], p['z'], 24)
+            q = self.reach(p['x'], p['z'], .4) or self.reach(p['x'], p['z'], 6) or self.reach(p["x"], p["z"], 60)
             if not q:
                 self.bad.append(('poi', p['id'], p['x'], p['z']))
                 continue
@@ -1035,12 +1060,13 @@ def outside_doors(b, arch):
     """world points one step in front of every street door"""
     if b.get('arch') == 'block':
         out = []
-        for s in b['sections']:
-            xs = s['x'] + (-4.44 if s['w'] == 12 else 0)
-            out.append(('entry', xs, 6.1))
-            for name, lx in zip(s['parts'][0], [s['x'] + 1.45] if s['w'] == 12 else [s['x'] - 5.17, s['x'] + 5.17]):
+        T = sections.TYPES[b['type']]
+        for n, e, f, name in sections.units(b):
+            dx = -b['w'] / 2 + T['w'] * (e + .5)
+            if f == 0:
+                out.append(('entry', dx + T['xs'], 6.1))
                 if name[0] == 'U':
-                    out.append((name, lx, 6.1))
+                    out.append((name, dx + sections.door_x(name[1:].split('_')[0]), 6.1))
     else:
         src = arch[b['arch']] if 'arch' in b else b
         out = []
@@ -1060,8 +1086,9 @@ def save(w, tpl, arch, folder, size=64):
     extra = ('landmarks', 'yards', 'rail_crossings')
     old = areas.PLACED
     areas.PLACED = tuple(old) + tuple(k for k in extra if k not in old)
+    light = [b if b.get('arch') else dict({k: v for k, v in b.items() if k not in sections.LISTS + ('levels', 'features')}, arch=b['id']) for b in w['buildings']]
     try:
-        index, parts = areas.split(w, size)
+        index, parts = areas.split(dict(w, buildings=light), size)
     finally:
         areas.PLACED = old
     os.makedirs(os.path.join(folder, 'arch'), exist_ok=True)
@@ -1105,8 +1132,7 @@ def main():
     g = generate(a[a.index('--cache') + 1] if '--cache' in a else None)
     tpl = sections.templates()
     arch = {b['id']: b for b in g.c.old['buildings']}
-    used = {b['arch'] for b in g.w['buildings'] if 'arch' in b} - {'block'}
-    size = save(g.w, tpl, {k: arch[k] for k in sorted(used)}, a[a.index('--out') + 1] if '--out' in a else os.path.join(ROOT, 'shared', 'world'))
+    size = save(g.w, tpl, arch, a[a.index('--out') + 1] if '--out' in a else os.path.join(ROOT, 'shared', 'world'))
     ch = sorted(((v[1], k) for k, v in size.items() if k.startswith('c_')), reverse=True)
     print('\n'.join(g.log))
     print('unreachable points', g.bad, 'dropped', len(g.dropped), 'removed in the old quarter', len(g.gone))

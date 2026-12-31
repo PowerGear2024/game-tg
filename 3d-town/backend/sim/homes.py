@@ -4,6 +4,8 @@
   sim.homes = Homes(sim); каждый тик sim.homes.tick(dt)
   assign(pid, name) при первом входе · wake_at_home(pid) при каждом входе · go_home_offline(pid) при выходе
   may_use(who, interact) -> (можно, текст отказа) перед каждым `use` · knock(who, building) · invite_reply(...)
+  unit_of(предмет | дверь | id | (x, y, z) | тело) -> id жилья: обычный дом — id дома, квартира — '<дом>/<номер>' (как в estate.units);
+      None — улица, подъезд, помещения в многоэтажке и здания pub_*. Все правила ниже понимают и id дома, и id квартиры.
   free_refusal(building) -> FREE_HOUSE_USE или '' — для действий без предмета (свет, подобрать, поставить) в свободном доме
 События: home_assigned(who, building, bed), knocked(who, building, result, host).
 """
@@ -34,6 +36,8 @@ VIEW_WARN = 0.5                 # за сколько игровых часов 
 FREE_HOUSE_USE = "Дом свободен. Можно осмотреть, пользоваться можно после покупки"
 FREE_ALLOWED = {"site", "board", "sale"}      # табличка о продаже и доска — не вещи дома
 FREE_HOUSE_CLOSED = "Дом свободен. Осмотреть его можно с 8 до 22 часов"
+FREE_FLAT_USE = "Квартира свободна. Можно осмотреть, пользоваться можно после покупки"
+FREE_FLAT_CLOSED = "Квартира свободна. Осмотреть её можно с 8 до 22 часов"
 
 COMFORT_STAR = 6.0             # столько очков уюта стоит одна звезда
 COMFORT_POINTS = {
@@ -96,6 +100,13 @@ class Homes:
         self.residents = self._load_residents()
         self.npc_beds: Dict[str, List[str]] = {}
         self.npc_home: Dict[str, str] = {}
+        self.blocks = {b for b, v in self.buildings.items() if v.get("arch") == "block" or v.get("kind") == "flats"}
+        self.flat_doors: Dict[str, str] = {}                # квартира -> её входная дверь
+        for b in self.blocks:
+            for d in self.buildings[b].get("doors", []):
+                if d["id"].endswith("/door_flat"):
+                    self.flat_doors[d["id"].rsplit("/", 1)[0]] = d["id"]
+        self._shown: Dict[str, str] = {}                    # pid -> жильё, на табличке которого игрок сейчас записан
         self._place_residents()
         self.player_houses = self._player_houses()
         self._last_day: Optional[int] = None
@@ -104,10 +115,62 @@ class Homes:
         self.viewers: Dict[str, Dict[str, Any]] = {}       # who -> {b, warned}: кто сейчас осматривает свободный дом
         doors = getattr(sim, "doors", None)
         if doors is not None and hasattr(doors, "access_rules"):
-            doors.access_rules += [self.lives_in, self.owns, self.can_view]
+            doors.access_rules += [self.lives_in, self.owns, self.can_view, self.is_common]
+            doors.unit_of, doors.inside_unit = self.unit_of, self._unit_inside
         eco = getattr(sim, "economy", None)
         self.store = Store(eco, "homes", ("chest",)) if hasattr(eco, "stores") else None     # сундуки сохраняются вместе с монетами
         sim.bus.on("building_state", self._on_building)
+
+    # ---- жильё: дом или квартира
+    def unit_of(self, x: Any) -> Optional[str]:
+        """Чьё это: предмет, дверь или комната (запись либо id), точка (x, y, z) или тело. None — общее место или улица."""
+        if x is None:
+            return None
+        if isinstance(x, str):
+            return self._unit_of_id(x)
+        if isinstance(x, dict) and x.get("id"):
+            head = str(x["id"]).split("/")[0]
+            return self._unit_of_id(str(x["id"])) if head in self.buildings else self._unit_of_id(str(x.get("b") or x.get("building") or ""))
+        phys = getattr(self.sim, "physics", None)
+        if phys is None:
+            return None
+        p = x if isinstance(x, (tuple, list)) else [pget(x, k, 0.0) for k in "xyz"]
+        b, _, room = phys.locate(*p[:3])
+        return self._unit_of_id(room or b) if b else None
+
+    def _unit_of_id(self, s: str) -> Optional[str]:
+        head, _, rest = s.partition("/")
+        if head not in self.blocks:
+            return head if head in self.buildings and not head.startswith("pub_") else None
+        no = rest.partition("/")[0]
+        return f"{head}/{no}" if no.isdigit() else None
+
+    def _unit_inside(self, who: Any) -> Optional[str]:
+        body = player_of(self.sim, who) if str(who).startswith("p:") else self._npc(str(who).split(":")[-1])
+        return self.unit_of(body)
+
+    def place_of(self, pid: Any) -> Optional[str]:
+        """Жильё игрока: id дома, квартиры или гостиницы."""
+        return self._place(self.home_of(pid))
+
+    def _place(self, h: Optional[Dict[str, Any]]) -> Optional[str]:
+        if not h or not h.get("bed"):
+            return None
+        return (self._unit_of_id(str(h["bed"])) if h.get("building") in self.blocks else None) or h["building"]
+
+    def is_flat(self, place: Any) -> bool:
+        return isinstance(place, str) and place in self.flat_doors
+
+    def is_common(self, who: Any, place: Optional[str]) -> bool:
+        """Подъезд и помещения многоэтажки открыты всем."""
+        return place in self.blocks
+
+    def _entry(self, place: str) -> Optional[Dict[str, Any]]:
+        """Входная дверь дома или квартиры в мировых координатах."""
+        doors = getattr(getattr(self.sim, "doors", None), "doors", None) or {}
+        if self.is_flat(place):
+            return doors.get(self.flat_doors[place])
+        return next((d for d in doors.values() if d["building"] == place and d["kind"] == "entry"), None)
 
     # ---- справочники
     def _load_residents(self) -> Dict[str, Dict[str, Any]]:
@@ -154,6 +217,9 @@ class Homes:
     def beds(self, building: str) -> List[str]:
         if building == INN:
             return [f"{INN}/bed_{i}" for i in range(1, INN_BEDS + 1)]
+        if self.is_flat(building):
+            it = getattr(getattr(self.sim, "slots", None), "items", {})
+            return [f"{building}/bed_main"] + sorted(i for i, v in it.items() if i.startswith(building + "/bed_") and v["kind"] == "lie" and not i.endswith("/bed_main"))
         return [f"{building}/bed_main", f"{building}/bed_2"]
 
     def _taken(self) -> Dict[str, List[str]]:
@@ -188,6 +254,7 @@ class Homes:
         return INN, min(inn, key=lambda b: len(taken.get(b, [])) + len(self.npc_beds.get(b, [])))
 
     def is_built(self, building: str) -> bool:
+        building = str(building).split("/")[0]                          # квартира стоит, пока стоит дом
         m = getattr(self.sim, "mayor", None)
         if m is not None:
             return m.state_of(building) == "built"
@@ -218,22 +285,33 @@ class Homes:
 
     def _announce(self, pid: str) -> None:
         h = self.homes[pid]
+        place, old = self._place(h) or h["building"], self._shown.get(pid)
+        self._shown[pid] = place
+        if old and old != place:
+            self._plate_changed(old)
         self.sim.bus.emit("home_assigned", who=who_of(pid), building=h["building"], bed=h["bed"])
-        self.sim.bus.push("all", {"type": "home_owners", "buildingId": h["building"], "names": self.owner_names(h["building"])})
+        self._plate_changed(place)
         push(self.sim, pid, self.payload(pid))
+
+    def _plate_changed(self, place: str) -> None:
+        self.sim.bus.push("all", {"type": "home_owners", "buildingId": place, "names": self.owner_names(place)})
 
     def home_of(self, pid: Any) -> Optional[Dict[str, Any]]:
         h = self.homes.get(pid_str(pid) or "")
-        return h if h and h.get("bed") else None
+        if not h or not h.get("bed"):
+            return None
+        h["unit"] = self.unit_of(str(h["bed"]))
+        return h
 
     def share(self, pid: Any, host: Any) -> Dict[str, Any]:
         """Переезд к члену семьи: свободная кровать в его доме, иначе второе место на его кровати."""
         p, hh = pid_str(pid) or str(pid), self.assign(host)
         mine = self.assign(pid)
-        if mine["building"] == hh["building"]:
+        place = self._place(hh) or hh["building"]
+        if self._place(mine) == place:
             return mine
         taken = self._taken()
-        free = [b for b in self.beds(hh["building"]) if b not in taken] if hh["building"] != INN else []
+        free = [b for b in self.beds(place) if b not in taken] if place != INN else []
         if not mine.get("own"):
             mine["own"] = {"building": mine["building"], "bed": mine["bed"]}
         mine.update(building=hh["building"], bed=free[0] if free else hh["bed"], family=pid_str(host))
@@ -246,13 +324,13 @@ class Homes:
         h = self.homes.get(p)
         if not h or not h.get("own"):
             return h
-        old, own = h["building"], h.pop("own")
+        old, own = self._place(h) or h["building"], h.pop("own")
         h.pop("family", None)
         h["bed"] = None
         if own["bed"] in self._taken():
             own["building"], own["bed"] = self._new_bed(p)
         h.update(building=own["building"], bed=own["bed"])
-        self.sim.bus.push("all", {"type": "home_owners", "buildingId": old, "names": self.owner_names(old)})
+        self._plate_changed(old)
         self._announce(p)
         return h
 
@@ -261,12 +339,13 @@ class Homes:
         now, out = now or time.time(), []
         for p, h in self.homes.items():
             if h.get("bed") and now - h["seen"] > INACTIVE_SECONDS and not self._online(p):
-                old = h["building"]
-                h.update(bed=None, building=None)
+                old = self._place(h) or h["building"]
+                h.update(bed=None, building=None, unit=None)
                 h.pop("own", None)
+                self._shown.pop(p, None)
                 out.append(p)
                 self._release_slot(p)
-                self.sim.bus.push("all", {"type": "home_owners", "buildingId": old, "names": self.owner_names(old)})
+                self._plate_changed(old)
         return out
 
     def _online(self, pid: Any) -> bool:
@@ -282,10 +361,16 @@ class Homes:
 
     # ---- жильцы и подписи
     def residents_of(self, building: str) -> List[str]:
+        """Жильцы дома или квартиры; у многоэтажки — все её жильцы."""
+        if building in self.blocks:
+            npcs = ["n:" + r for r, b in self.npc_home.items() if b == building or str(b).startswith(building + "/")]
+            return npcs + ["p:" + p for p, h in self.homes.items() if h.get("building") == building and h.get("bed")]
         npcs = ["n:" + r for r, b in self.npc_home.items() if b == building]
-        return npcs + ["p:" + p for p, h in self.homes.items() if h.get("building") == building and h.get("bed")]
+        return npcs + ["p:" + p for p, h in self.homes.items() if h.get("bed") and self._place(h) == building]
 
     def owners_of(self, building: str) -> List[str]:
+        if building in self.blocks:                          # у подъезда хозяев нет, они у квартир
+            return []
         own = ["n:" + o for o in pget(self.buildings.get(building), "owners") or []]
         deed = self.deed_of(building)
         return own or self.residents_of(building) or ([deed] if deed else [])
@@ -300,22 +385,30 @@ class Homes:
         return str(who).startswith("p:") and self.deed_of(building) == str(who)
 
     def lives_in(self, who: Any, building: str) -> bool:
+        """Дом или квартира, где он живёт. Для многоэтажки целиком — всегда нет: соседи не хозяева друг другу."""
         s = str(who)
+        if not building or building in self.blocks:
+            return False
         if s.startswith("n:"):
             return self.npc_home.get(s[2:]) == building
-        h = self.home_of(s)
-        return bool(h and h["building"] == building)
+        return self.place_of(s) == building
 
     def owner_names(self, building: str) -> List[str]:
         return [self.name_of(w) for w in self.owners_of(building)]
 
     def labels(self) -> Dict[str, List[str]]:
-        """Таблички на домах: building -> имена. Гостиница в список не входит."""
-        ids = [b for b in (self.buildings or dict.fromkeys(self.player_houses)) if not b.startswith("pub_")]
-        return {b: self.owner_names(b) for b in ids}
+        """Таблички: дом или заселённая квартира -> имена. Гостиница в список не входит."""
+        ids = [b for b in (self.buildings or dict.fromkeys(self.player_houses)) if not b.startswith("pub_") and b not in self.blocks]
+        flats = {self._place(h) for h in self.homes.values()} | set(self.npc_home.values())
+        return {b: self.owner_names(b) for b in ids + sorted(f for f in flats if self.is_flat(f))}
 
     def plate(self, building: str) -> str:
         names = self.owner_names(building)
+        if building in self.blocks:
+            return self.buildings[building].get("address") or "Многоквартирный дом"
+        if self.is_flat(building):
+            no = building.rsplit("/", 1)[1]
+            return f"Квартира {no}: " + ", ".join(names) if names else f"Свободная квартира {no}"
         if not self.is_built(building):
             return "Участок под застройку"
         return "Свободный дом" if not names else ("Дом: " + ", ".join(names))
@@ -323,7 +416,7 @@ class Homes:
     def payload(self, pid: Any) -> Dict[str, Any]:
         h = self.assign(pid)
         b = self.buildings.get(h["building"]) or {}
-        return {"type": "home", "buildingId": h["building"], "bed": h["bed"], "x": b.get("x", 0.0), "z": b.get("z", 0.0),
+        return {"type": "home", "buildingId": h["building"], "unit": self.unit_of(str(h["bed"])), "bed": h["bed"], "x": b.get("x", 0.0), "z": b.get("z", 0.0),
                 "address": self.address_of(pid), "owners": self.labels(), "chest": h["chest"]}
 
     # ---- состояние и уют
@@ -333,7 +426,16 @@ class Homes:
         return getattr(getattr(self.sim, "economy", None), "condition", None) or self._condition
 
     def furniture_of(self, building: str) -> List[str]:
-        return [f["kind"] for f in (self.buildings.get(building) or {}).get("furniture", [])] + self.extra.get(building, [])
+        return [f["kind"] for f in self._furniture(building)] + self.extra.get(building, [])
+
+    def _furniture(self, building: str) -> List[Dict[str, Any]]:
+        head = building.split("/")[0]
+        things = (self.buildings.get(head) or {}).get("furniture", [])
+        return things if head == building else [f for f in things if f["id"].startswith(building + "/")]
+
+    def condition_of(self, building: str) -> float:
+        """У квартиры — состояние всего дома."""
+        return self.condition.get(building.split("/")[0], 80)
 
     @staticmethod
     def _cosiness(furn: List[str], condition: float) -> float:
@@ -345,38 +447,45 @@ class Homes:
 
     def comfort(self, building: str) -> int:
         """1..5 звёзд: оценка дома из world.json, плюс новая мебель и ремонт, минус износ."""
-        b = self.buildings.get(building) or {}
+        b = self.buildings.get(building.split("/")[0]) or {}
         base = int(pget(b, "comfort", 3) or 3)
-        start = [f["kind"] for f in b.get("furniture", [])]
+        start = [f["kind"] for f in self._furniture(building)]
         was = self._cosiness(start, float(pget(b, "condition", 80) or 80))
-        now = self._cosiness(start + self.extra.get(building, []), self.condition.get(building, 80))
+        now = self._cosiness(start + self.extra.get(building, []), self.condition_of(building))
         return max(1, min(5, base + round((now - was) / COMFORT_STAR)))
 
     def add_furniture(self, building: str, kind: str) -> None:
         self.extra.setdefault(building, []).append(kind)
 
     def repair(self, building: str, amount: float = 12.0) -> float:
+        building = building.split("/")[0]
         self.condition[building] = min(100.0, self.condition.get(building, 80.0) + amount)
         return self.condition[building]
 
     def card(self, building: str, viewer: Any = None) -> Optional[Dict[str, Any]]:
-        b = self.buildings.get(building)
-        if b is None:
+        b, flat = self.buildings.get(building.split("/")[0]), self.is_flat(building)
+        if b is None or not flat and building not in self.buildings:
             return None
-        return {"type": "house", "id": building, "address": b.get("address", ""), "name": b.get("name", ""), "kind": b.get("kind", "house"),
+        rooms = [r for lv in b.get("levels", []) for r in lv.get("rooms", []) if not flat or r["id"].startswith(building + "/")]
+        address = b.get("address", "")
+        if flat:
+            address = f"{address}, кв. {building.rsplit('/', 1)[1]}".lstrip(", ")
+        return {"type": "house", "id": building, "address": address, "name": b.get("name", ""), "kind": "flat" if flat else b.get("kind", "house"),
                 "plate": self.plate(building) if not building.startswith("pub_") else b.get("name", ""),
                 "owners": [{"id": w, "name": self.name_of(w)} for w in self.owners_of(building)],
                 "residents": [{"id": w, "name": self.name_of(w)} for w in self.residents_of(building)],
-                "rooms": b.get("rooms_count") or sum(len(lv.get("rooms", [])) for lv in b.get("levels", [])),
-                "floors": b.get("floors_count") or len(b.get("levels", [])) or 2,
-                "condition": round(self.condition.get(building, 80)), "comfort": self.comfort(building),
+                "rooms": len(rooms) if flat else b.get("rooms_count") or len(rooms),
+                "floors": 1 if flat else b.get("floors_count") or len(b.get("levels", [])) or 2,
+                "condition": round(self.condition_of(building)), "comfort": self.comfort(building),
                 "furniture": len(self.furniture_of(building)), "own": bool(viewer) and self.lives_in(viewer, building), "free": self.is_free(building),
                 "canEnter": self.can_enter(viewer, building) if viewer else None, "x": b.get("x"), "z": b.get("z")}
 
     # ---- свободные дома (§20.1)
     def is_free(self, building: Optional[str]) -> bool:
         """Построен, никем не куплен и не заселён."""
-        return building in self.buildings and not building.startswith("pub_") and self.is_built(building) and not self.owners_of(building)
+        if not self.is_flat(building) and (building not in self.buildings or building in self.blocks or building.startswith("pub_")):
+            return False
+        return self.is_built(building) and not self.owners_of(building)
 
     def _view_open(self) -> bool:
         return VIEW_HOURS[0] <= abs_hours(self.sim) % 24 < VIEW_HOURS[1]
@@ -386,7 +495,7 @@ class Homes:
         return str(who).startswith("p:") and self._view_open() and self.is_free(building)
 
     def free_refusal(self, building: Optional[str]) -> str:
-        return FREE_HOUSE_USE if self.is_free(building) else ""
+        return "" if not self.is_free(building) else FREE_FLAT_USE if self.is_flat(building) else FREE_HOUSE_USE
 
     def _watch_viewers(self) -> None:
         """Гость свободного дома выходит к закрытию, а если дом заселили при нём — сразу."""
@@ -395,7 +504,7 @@ class Homes:
             w = who_of(key)
             if not self._online(key):
                 continue
-            b = self._building_at(body)
+            b = self.unit_of(body)
             v = self.viewers.get(w)
             if b is None or not (self.is_free(b) or (v and v["b"] == b)):
                 continue
@@ -403,24 +512,25 @@ class Homes:
                 v = v if v and v["b"] == b else {"b": b, "warned": False}
                 if not v["warned"] and hour >= VIEW_HOURS[1] - VIEW_WARN:
                     v["warned"] = True
-                    push(self.sim, w, {"type": "toast", "text": "Осмотр скоро закончится: дом закрывают в 22:00", "kind": "info"})
+                    push(self.sim, w, {"type": "toast", "text": "Осмотр скоро закончится: двери закрывают в 22:00", "kind": "info"})
                 seen[w] = v
             elif not self.can_enter(w, b):
-                self.lead_out(w, b, "Осмотр закончен. Приходите завтра с 8 до 22" if self.is_free(b) else "Дом больше не свободен, осмотр закончен")
+                self.lead_out(w, b, "Осмотр закончен. Приходите завтра с 8 до 22" if self.is_free(b) else "Квартира больше не свободна, осмотр закончен" if self.is_flat(b) else "Дом больше не свободен, осмотр закончен")
         self.viewers = seen
 
     def lead_out(self, who: Any, building: str, text: str = "") -> bool:
-        """Вывести игрока на улицу к входной двери этого дома."""
+        """Вывести игрока за входную дверь: из дома на улицу, из квартиры на лестничную площадку."""
         w, body = who_of(who), player_of(self.sim, who)
-        doors, phys, nav = (getattr(self.sim, k, None) for k in ("doors", "physics", "nav"))
-        d = next((d for d in doors.doors.values() if d["building"] == building and d["kind"] == "entry"), None) if doors else None
+        phys, nav, d, flat = getattr(self.sim, "physics", None), getattr(self.sim, "nav", None), self._entry(building), self.is_flat(building)
         if body is None or d is None:
             return False
         out = None
         for k in (1.6, -1.6, 2.4, -2.4):
             x, z = d["x"] + math.sin(d["rotY"]) * k, d["z"] + math.cos(d["rotY"]) * k
-            p = nav.nearest_free(x, 0.0, z) if nav is not None else (x, 0.0, z)
-            if p and (phys is None or phys.locate(*p[:3])[0] is None):
+            y = d["y"] if flat else 0.0
+            p = nav.nearest_free(x, y, z) if nav is not None else (x, y, z)
+            b = phys.locate(*p[:3])[0] if p and phys is not None else None
+            if p and (b == d["building"] and self.unit_of(p) is None and abs(p[1] - y) < 0.5 if flat else b is None):
                 out = p[:3]
                 break
         if out is None:
@@ -437,7 +547,7 @@ class Homes:
     def can_enter(self, who: Any, building: str) -> bool:
         w = str(who)
         doors = getattr(self.sim, "doors", None)
-        if self.lives_in(w, building) or self.owns(w, building) or self.can_view(w, building):
+        if self.is_common(w, building) or self.lives_in(w, building) or self.owns(w, building) or self.can_view(w, building):
             return True
         if doors is not None:
             return bool(doors.can_enter(w, building))
@@ -451,12 +561,12 @@ class Homes:
         if building.startswith("pub_"):
             return f"{b.get('name') or 'Здание'}: сейчас закрыто"
         if self.is_free(building):
-            return FREE_HOUSE_CLOSED
+            return FREE_FLAT_CLOSED if self.is_flat(building) else FREE_HOUSE_CLOSED
         owners = self.owners_of(building)
         if not owners:
             return "Хозяев нет дома" if self.is_built(building) else "Здесь пока участок без дома"
         g = self.genitive_of(owners[0])
-        return f"Это дом {g}. Постучите — если хозяева дома, вам откроют" if g else f"Здесь живёт {self.name_of(owners[0])}. Сначала постучите"
+        return f"Это {'квартира' if self.is_flat(building) else 'дом'} {g}. Постучите — если хозяева дома, вам откроют" if g else f"Здесь живёт {self.name_of(owners[0])}. Сначала постучите"
 
     def _interact(self, interact: Any) -> Optional[Dict[str, Any]]:
         if isinstance(interact, dict):
@@ -491,9 +601,9 @@ class Homes:
         it, w = self._interact(interact), str(who)
         if it is None:
             return False, "Этого предмета больше нет"
-        building = it.get("b") or it.get("building") or str(it.get("id", "")).split("/")[0]
+        building = self.unit_of(it) or it.get("b") or it.get("building") or str(it.get("id", "")).split("/")[0]
         if it.get("kind") not in FREE_ALLOWED and self.is_free(building):
-            return False, FREE_HOUSE_USE
+            return False, self.free_refusal(building)
         if "own" not in (it.get("tags") or []):
             return True, ""
         kind = self._own_kind(it)
@@ -555,13 +665,15 @@ class Homes:
         doors = getattr(self.sim, "doors", None)
         if doors is not None:
             doors.grant_guest(str(who), building, abs_hours(self.sim) + hours, by)
-            entry = next((d["id"] for d in (self.buildings.get(building) or {}).get("doors", []) if d.get("kind") == "entry"), None)
+            entry = self.flat_doors.get(building) or next((d["id"] for d in (self.buildings.get(building) or {}).get("doors", []) if d.get("kind") == "entry"), None)
             if entry:
                 doors.open(entry, by or str(who))
 
     def knock(self, who: Any, building: str) -> Dict[str, Any]:
         """→ {result:'open'|'asleep'|'closed'|'refused'|'invited'|'public'|'own', text, host?}. Право входа и дверь — сразу здесь."""
         w = who_of(who)
+        if building in self.blocks:
+            return {"result": "public", "text": "Подъезд открыт. Стучите в дверь квартиры", "host": None}
         out: Dict[str, Any] = {"result": "closed", "text": "Никто не открывает. Похоже, никого нет дома", "host": None}
         if self.lives_in(w, building):
             out.update(result="own", text="Вы у себя дома, дверь открыта")
@@ -570,7 +682,7 @@ class Homes:
             out.update(result="closed" if closed else "public", text=closed or "Здесь не заперто, входите")
         elif self.is_free(building):
             closed = self.enter_refusal(w, building)
-            out.update(result="closed" if closed else "public", text=closed or "Дом свободен, дверь открыта. Заходите осмотреться")
+            out.update(result="closed" if closed else "public", text=closed or ("Квартира свободна" if self.is_flat(building) else "Дом свободен") + ", дверь открыта. Заходите осмотреться")
         else:
             self._knock_private(w, building, out)
         self.sim.bus.emit("knocked", who=w, building=building, result=out["result"], host=out["host"])
@@ -588,7 +700,7 @@ class Homes:
                 out["text"] = f"{self.name_of(r)} спит и не слышит стука. Загляните позже"
                 continue
             npc = self._npc(r[2:])
-            if npc is None or self._building_at(npc) != building:
+            if npc is None or (self._unit_inside(r) if self.is_flat(building) else self._building_at(npc)) != building:
                 continue
             if pget(npc, "anim") == "sleep":
                 asleep = r
@@ -673,7 +785,7 @@ class Homes:
         box, items = h["chest"], pget(body, "items")
         if body is None or action not in ("put", "take"):
             return {"ok": False, "text": "Сундук не открылся"}
-        if self._building_at(body) not in (None, h["building"]):
+        if self._building_at(body) not in (None, h["building"]) or h["building"] in self.blocks and self.unit_of(body) != self._place(h):
             return {"ok": False, "text": "Сундук стоит у вас дома"}
         try:
             money, qty = max(0, int(money or 0)), max(1, int(qty or 1))

@@ -11,7 +11,7 @@ import { L, T, TILE } from './surfaces.js';
 import { compiled, gpuDone, offscreen } from './slice.js';
 
 const R2 = (RANGE * 2).toFixed(1), S2 = (SHORE_RANGE * 2).toFixed(1);
-const VS = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }';
+const VS = 'varying vec2 vUv; uniform vec4 uMap; void main(){ vUv=uv*uMap.xy+uMap.zw; gl_Position=vec4(position.xy,0.,1.); }';
 const BAKE_HEAD = /* glsl */`
 precision highp float; varying vec2 vUv; uniform sampler2D uM1,uM2,uNoi; uniform vec4 uRect;
 vec4 vn4(vec2 p){ vec2 i=floor(p),f=p-i; f=f*f*(3.-2.*f); return textureLod(uNoi,(i+f+.5)/128.,0.); }
@@ -39,7 +39,7 @@ const BAKES = [
 export function* bakeMaps(renderer, tex, rect, quality) {
   const S = 128, d = new Uint8Array(S * S * 4), R = rng('ground-noise'); for (let i = 0; i < d.length; i++) d[i] = R() * 256;
   const noi = new THREE.DataTexture(d, S, S, THREE.RGBAFormat); noi.minFilter = noi.magFilter = THREE.LinearFilter; noi.wrapS = noi.wrapT = THREE.RepeatWrapping; noi.needsUpdate = true;
-  const u = { uM1: { value: tex[1] }, uM2: { value: tex[2] }, uNoi: { value: noi }, uRect: { value: rect } };
+  const u = { uM1: { value: tex[1] }, uM2: { value: tex[2] }, uNoi: { value: noi }, uRect: { value: rect }, uMap: { value: new THREE.Vector4(1, 1, 0, 0) } };
   const scene = new THREE.Scene(), cam = new THREE.Camera(), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; scene.add(quad);
   const ms = BAKES.map((fs) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false }));
   const sizes = quality === 'low' ? [512, 1024, 256] : [1024, 2048, 256], aniso = Math.min(quality === 'low' ? 1 : 4, renderer.capabilities.getMaxAnisotropy());
@@ -53,9 +53,56 @@ export function* bakeMaps(renderer, tex, rect, quality) {
   return out;
 }
 
+/** The same maps for the chunks of the city: layers of three texture arrays instead of one map over everything. */
+export class ChunkMaps {
+  constructor(renderer, quality, layers, F) {
+    this.renderer = renderer; this.free = Array.from({ length: layers }, (_, i) => layers - 1 - i); const B = this.border = 2, S = this.size = Math.round(64 / F.step) + 1 + 2 * B, low = quality === 'low';
+    const rt = (s) => { const t = new THREE.WebGLArrayRenderTarget(s, s, layers, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false }); t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; t.texture.generateMipmaps = false; return t; };
+    this.rt = [rt(S), rt(low ? S >> 1 : S >> 1), rt(S)]; this.bytes = this.rt.reduce((a, t) => a + t.width * t.height * 4 * layers, 0);
+    const tex = (w, h) => { const t = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; return t; };
+    this.tex = [tex(F.w, F.h), tex(F.w, F.h), null]; this._tex = tex;
+    const N = 128, d = new Uint8Array(N * N * 4), R = rng('ground-noise'); for (let i = 0; i < d.length; i++) d[i] = R() * 256;
+    const noi = this.noi = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); noi.minFilter = noi.magFilter = THREE.LinearFilter; noi.wrapS = noi.wrapT = THREE.RepeatWrapping; noi.needsUpdate = true;
+    this.u = { uM0: { value: this.tex[0] }, uM1: { value: this.tex[1] }, uM2: { value: null }, uNoi: { value: noi }, uRect: { value: new THREE.Vector4() }, uMap: { value: new THREE.Vector4(S / F.w, S / F.h, (F.margin / F.step - B) / F.w, (F.margin / F.step - B) / F.h) } };
+    const fs = ['precision highp float; varying vec2 vUv; uniform sampler2D uM0; void main(){ gl_FragColor=texture2D(uM0,vUv); }', BAKES[0], BAKES[1]];
+    this.ms = fs.map((f) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: f, uniforms: this.u, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false }));
+    this.scene = new THREE.Scene(); this.cam = new THREE.Camera(); this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.quad.frustumCulled = false; this.scene.add(this.quad);
+    this.rect = new THREE.Vector4(0, 0, 1 / (F.step * S), (B + 0.5) / S);
+  }
+  *init() {
+    for (const m of this.ms) { offscreen(this.renderer, () => { this.quad.material = m; this.renderer.setRenderTarget(this.rt[0], 0); this.renderer.compile(this.scene, this.cam); }); yield; }
+    yield compiled(this.renderer, this.ms);
+    this.noise = new THREE.WebGLRenderTarget(256, 256, { depthBuffer: false, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true });
+    const m = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: BAKES[2], uniforms: { uMap: { value: new THREE.Vector4(1, 1, 0, 0) } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false });
+    offscreen(this.renderer, () => { this.quad.material = m; this.renderer.setRenderTarget(this.noise); this.renderer.render(this.scene, this.cam); }); m.dispose(); yield;
+  }
+  /** tex[0], tex[1] hold the masks of the chunk already; one target per slice. */
+  *bake(F, layer) {
+    const z = F.zoneTex; if (!this.tex[2] || this.tex[2].image.width !== z.w) { this.tex[2]?.dispose(); this.tex[2] = this._tex(z.w, z.h); this.u.uM2.value = this.tex[2]; } this.tex[2].image.data.set(z.data);
+    this.u.uRect.value.set(F.x0 - F.step / 2, F.z0 - F.step / 2, 1 / F.sx, 1 / F.sz);
+    for (const t of this.tex) { t.needsUpdate = true; this.renderer.initTexture(t); yield; }
+    for (let i = 0; i < 3; i++) { offscreen(this.renderer, () => { this.quad.material = this.ms[i]; this.renderer.setRenderTarget(this.rt[i], layer); this.renderer.render(this.scene, this.cam); }); yield; }
+  }
+  dispose() { [...this.rt, this.noise, ...this.tex, this.noi, ...this.ms, this.quad.geometry].forEach((o) => o?.dispose()); }
+}
+
 const FRAG = /* glsl */`
 precision mediump sampler2DArray;
-uniform sampler2DArray uAlb, uNrm; uniform highp sampler2DArray uOff; uniform highp sampler2D uM0; uniform sampler2D uMac, uCls, uNz; uniform highp vec4 uRect; uniform highp vec3 uCirc[3]; uniform highp float uPR;
+uniform sampler2DArray uAlb, uNrm; uniform highp sampler2DArray uOff; uniform sampler2D uNz; uniform highp vec4 uRect;
+#ifdef CITY
+uniform highp sampler2DArray uM0; uniform sampler2DArray uMac, uCls; uniform highp vec4 uSq[2]; uniform highp vec4 uOldQ; varying highp vec3 vCh;      // vCh: chunk corner, layer; uOldQ: the old quarter keeps its flagstones
+#define M0(u) textureLod(uM0,vec3(u,vCh.z),0.)
+#define MAC(u) textureLod(uMac,vec3(u,vCh.z),0.)
+#define CLM(u) textureLod(uCls,vec3(u,vCh.z),0.)
+#define MU(q) (((q)-vCh.xy)*uRect.z+uRect.w)
+#else
+uniform highp sampler2D uM0; uniform sampler2D uMac, uCls;
+#define M0(u) texture2D(uM0,u)
+#define MAC(u) texture2D(uMac,u)
+#define CLM(u) texture2D(uCls,u)
+#define MU(q) (((q)-uRect.xy)*uRect.zw)
+#endif
+ uniform highp vec3 uCirc[3]; uniform highp float uPR;
 uniform float gSnow, gWet, uRain, uReflK; uniform highp float gTime; uniform vec4 uSeason; uniform vec3 uSky;
 varying highp vec3 vP; varying mediump vec3 vWN; varying highp vec2 vKS;
 highp float hh(highp vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
@@ -68,11 +115,17 @@ void mixS(inout Srf g, Srf s, mediump float w){ g.c=mix(g.c,s.c,w); g.h=mix(g.h,
 mediump float hblend(mediump float k, mediump float hg, mediump float hs){ return smoothstep(-.18,.18,(k-.5)*1.4+(hs-hg)*.7*(1.-abs(2.*k-1.))); }
 highp vec2 ring1(highp vec2 q, float o){ highp vec2 c=floor(q); highp float t=gTime*1.25+hh(c+o)*9.; highp float k=floor(t), f=t-k; highp vec2 d=q-c-.5-(vec2(hh(c+k),hh(c+k+5.))-.5)*.5; highp float r=length(d); return d/max(r,.02)*sin((r-f*.42)*52.)*smoothstep(.09,.0,abs(r-f*.42))*(1.-f); }
 // edge of a paving made of whole stones: the mask is read at the centre of the stone
-highp float stoneEdge(highp vec2 p, highp vec2 uv, float lay, float tile, bool slab, out float rnd){ highp vec3 o=textureLod(uOff,vec3(uv,lay),0.).xyz; highp vec2 ce=(floor(uv*512.)+.5)/512.*tile+(o.xy-.5)*2.; rnd=o.z; highp vec4 m=texture2D(uM0,(ce-uRect.xy)*uRect.zw); return ((slab?m.b:m.g)-.5)*${R2}; }
+highp float stoneEdge(highp vec2 p, highp vec2 uv, float lay, float tile, bool slab, out float rnd){ highp vec3 o=textureLod(uOff,vec3(uv,lay),0.).xyz; highp vec2 ce=(floor(uv*512.)+.5)/512.*tile+(o.xy-.5)*2.; rnd=o.z; highp vec4 m=M0(MU(ce)); return ((slab?m.b:m.g)-.5)*${R2}; }
+#ifdef CITY
+bool oldQ(highp vec2 p){ highp vec2 q=abs(p-uOldQ.xy)-uOldQ.zw; return max(q.x,q.y)<0.; }
+// grey concrete pavers 40 x 20 cm in running bond, a darker row now and then
+Srf paver(highp vec2 p, highp vec2 dx, highp vec2 dy, highp float px){ Srf s=fetchS(8.,p/3.1,dx/3.1,dy/3.1,.84); highp vec2 q=p/vec2(.4,.2); highp float row=floor(q.y); q.x+=mod(row,2.)*.5; highp vec2 id=floor(q), f=q-id; highp vec2 e=min(f,1.-f)*vec2(.4,.2); mediump float fade=1.-smoothstep(.02,.09,px), j=mix(1.,smoothstep(.002,.011,min(e.x,e.y)),fade), h=hh(mod(id,97.));
+  mediump float gy=dot(s.c,vec3(.34)); s.c=mix(vec3(.27,.262,.25),vec3(gy)*2.1,.35)*(1.+(h-.5)*.22*fade)*(h>.88?mix(1.,.86,fade):1.)*mix(.55,1.,j); s.n*=.4; s.h=mix(.15,.5+.2*h,j); return s; }
+#endif
 vec3 sWN; float sRough, sRefl;
 void surface(inout vec3 diffuse){
-  highp vec2 p=vP.xz, dx=dFdx(p), dy=dFdy(p); highp float px=max(length(dx),length(dy)), cd=distance(cameraPosition,vP); highp vec2 mu=(p-uRect.xy)*uRect.zw;
-  mediump vec4 nz=texture2D(uNz,p/32.), M=texture2D(uMac,mu); mediump float n3=nz.r, n4=nz.g, pb=M.a*.65+.5, n2=clamp((pb-.9)*5.,0.,1.);
+  highp vec2 p=vP.xz, dx=dFdx(p), dy=dFdy(p); highp float px=max(length(dx),length(dy)), cd=distance(cameraPosition,vP); highp vec2 mu=MU(p);
+  mediump vec4 nz=texture2D(uNz,p/32.), M=MAC(mu); mediump float n3=nz.r, n4=nz.g, pb=M.a*.65+.5, n2=clamp((pb-.9)*5.,0.,1.);
   mediump float nk=1.-smoothstep(N_BAND*.6,N_BAND,cd); gN=nk>0.; mediump float paved=0.; Srf g;
 #if WX>=2
   mediump float sa=smoothstep(0.,.9,gSnow*1.35-n3*.35); bool deep=sa>.92&&vWN.y>.78&&vP.y>-.55;      // snow hides the turf completely
@@ -80,8 +133,18 @@ void surface(inout vec3 diffuse){
   const bool deep=false;
 #endif
 #if CLS==3
-  if(vKS.x>2.9){ g=fetchS(${L.asphalt}.,p/${T(8)},dx/${T(8)},dy/${T(8)},.88); g.c*=pb; paved=1.; }
+  if(vKS.x>2.9){ g=fetchS(${L.asphalt}.,p/${T(8)},dx/${T(8)},dy/${T(8)},.88); g.c*=pb; paved=1.;
+#ifdef CITY
+    if(vKS.x>6.5){ highp float s=vKS.y/1.6, id=floor(s), j=min(s-id,1.-s+id)*1.6; highp vec2 uv=abs(vWN.y)>.5?p:vec2(vKS.y,vP.y); g=fetchS(${L.rock}.,uv/2.6,dFdx(uv)/2.6,dFdy(uv)/2.6,.7); g.c=mix(g.c,vec3(.36,.335,.32),.62)*(.86+.2*hh(vec2(id,7.)))*mix(mix(.5,1.,smoothstep(.004,.02,j)),.97,smoothstep(10.,40.,cd)); g.n=vec2(0.); paved=.8; }
+    else if(vKS.x>5.5){ g=fetchS(${L.slab}.,p/2.1,dx/2.1,dy/2.1,.85); g.c=vec3(dot(g.c,vec3(.3)))*vec3(1.,.95,.88)*(.7+.5*n3); }
+    else if(vKS.x>4.5){ mediump float t=smoothstep(.42,.5,vKS.y)*(1.-smoothstep(.94,1.,vKS.y)); g.c=mix(vec3(.018),mix(vec3(.20,.17,.15),vec3(.46,.46,.47),smoothstep(.55,.65,vKS.y)*(1.-smoothstep(.85,.92,vKS.y))),t); g.r=mix(.9,.28,t); g.h=.6; paved=.5; }
+    else if(vKS.x>3.5){ mediump float w=nz.r*.4+nz.a*.35+g.h*.35; g.c=mix(g.c,vec3(.62,.60,.55),(.35+.6*smoothstep(.22,.5,w))); g.r=.7; }
+#endif
+  }
   else {                                      // sidewalk / curb geometry
+#ifdef CITY
+    if(vKS.x<1.5&&!oldQ(p)) g=paver(p,dx,dy,px); else
+#endif
     if(vKS.x<1.5){ g=fetchS(${L.slab}.,p/3.6,dx/3.6,dy/3.6,.82); g.c=mix(g.c,vec3(dot(g.c,vec3(.34)))*vec3(1.05,1.02,.98),.62)*.98; }
     else { highp float s=vKS.y/1.1, id=floor(s), j=min(s-id,1.-s+id)*1.1; g=fetchS(${L.rock}.,p/2.3+vP.y*.7,dx/2.3,dy/2.3,.85); g.c=mix(g.c,vec3(.44,.40,.36),.55)*(.76+.33*hh(vec2(id,3.)))*mix(mix(.45,1.,smoothstep(.004,.022,j)),.97,smoothstep(8.,26.,cd)); g.n*=.5; }
     paved=1.; g.c*=.92+.16*n3;
@@ -91,11 +154,15 @@ void surface(inout vec3 diffuse){
 #if CLS==0
     const mediump float kS=0., gS=0., kA=0.; mediump vec4 m0=vec4(2.);
 #else
-    mediump vec4 m0=(texture2D(uM0,mu)-.5)*${R2};
+    mediump vec4 m0=(M0(mu)-.5)*${R2};
     mediump float fz=max(smoothstep(.035,.10,px),smoothstep(E_BAND*.7,E_BAND,cd)), kA=smoothstep(.05,-.03,m0.r), kS=0., gS=0., kC=0.;
     if(kA<.99){
       highp vec2 uvS=p/${T(5)}, uvC=p/${T(4)}; float rn;
-      if(m0.b<.85){ mediump float a=smoothstep(.12,-.12,m0.b), d=m0.b; if(m0.b<-.9) a=1.; else if(fz<.98){ d=stoneEdge(p,uvS,1.,${T(5)},true,rn); a=mix(smoothstep(.02,-.02,d+.13-(rn-.5)*.22),a,fz); } kS=a; gS=mix(smoothstep(-.9,-.1,d),1.,smoothstep(.42,.62,n3*.5+n2*.5))*(1.-fz*.8); }
+      if(m0.b<.85){ mediump float a=smoothstep(.12,-.12,m0.b), d=m0.b; if(m0.b<-.9) a=1.; else if(
+#ifdef CITY
+ oldQ(p)&&
+#endif
+ fz<.98){ d=stoneEdge(p,uvS,1.,${T(5)},true,rn); a=mix(smoothstep(.02,-.02,d+.13-(rn-.5)*.22),a,fz); } kS=a; gS=mix(smoothstep(-.9,-.1,d),1.,smoothstep(.42,.62,n3*.5+n2*.5))*(1.-fz*.8); }
       mediump float R=0.; highp vec2 q=vec2(0.); if(m0.g<.85){ 
 #if CLS==2
         for(int i=0;i<3;i++){ highp vec2 e=p-uCirc[i].xy; if(uCirc[i].z>0.&&dot(e,e)<(uCirc[i].z+.06)*(uCirc[i].z+.06)){ q=e; R=uCirc[i].z; break; } }
@@ -109,7 +176,7 @@ void surface(inout vec3 diffuse){
         bool n0=gN; gN=gN&&kS<.99; if(deep) g=Srf(vec3(.3,.32,.26),.4,vec2(0.),1.); else { g=fetchS(${L.grass}.,p/${T(0)},dx/${T(0)},dy/${T(0)},.95);
         g.c*=(uSeason.x*vec3(.80,1.04,.70)+uSeason.y*vec3(.74,.90,.70)+uSeason.z*vec3(1.42,1.0,.58)+uSeason.w*vec3(1.05,1.0,.95))*M.rgb*(1.68+.64*n3); g.c=mix(g.c,dot(g.c,vec3(.25,.6,.15))*vec3(1.42,1.12,.64),uSeason.w*.80); }
         if(kS<.99){
-          mediump vec4 C=texture2D(uCls,mu); mediump float br=min(pb*1.05,1.1);
+          mediump vec4 C=CLM(mu); mediump float br=min(pb*1.05,1.1);
           if(C.r>.02&&!deep){ Srf s=fetchS(${L.forest}.,p/${T(3)},dx/${T(3)},dy/${T(3)},.95); s.c*=mix(vec3(.86,.95,.8),vec3(1.12,1.02,.9),n2)*mix(vec3(1.),vec3(1.25,.95,.7),uSeason.z); mixS(g,s,hblend(C.r,g.h,s.h)); }
           if(C.g>.02){ bool soil=C.a>.75; Srf s=fetchS(${L.dirt}.,p/${T(1)},dx/${T(1)},dy/${T(1)},.93); s.c*=br*mix(.82,1.02,C.g); if(soil){ highp float a=p.x*8.4+(n3-.5)*.8; mediump float f=1.-smoothstep(.10,.3,px); s.c*=vec3(.62,.55,.50)*(.85+.3*sin(a)*f); s.n.x-=cos(a)*.38*nk; } mediump float w=soil?1.:hblend(C.g,g.h,s.h); mixS(g,s,w); paved=w*.35; }
           if(C.b>.02&&!deep){ bool sand=C.a>.25; float l=sand?${L.sand}.:${L.gravel}., t=sand?${T(2)}:${(TILE[7] * 1.35).toFixed(2)}; Srf s=fetchS(l,p/t,dx/t,dy/t,.9); if(!sand) s.c*=vec3(.80,.72,.60); mediump float wk=smoothstep(-.06,-.42,vP.y+(n3-.5)*.12); s.c*=1.-.42*wk; s.r-=.45*wk; mixS(g,s,hblend(C.b,g.h,s.h)); }
@@ -120,14 +187,25 @@ void surface(inout vec3 diffuse){
 #endif
       }
 #if CLS!=0
-      if(kS>.01){ Srf s=fetchS(${L.slab}.,uvS,dx/${T(5)},dy/${T(5)},.80); s.c*=pb; mediump float k=kS*mix(1.,smoothstep(.20,.42,s.h),gS); mixS(g,s,k); paved=max(paved,k); }
+      if(kS>.01){ Srf s=fetchS(${L.slab}.,uvS,dx/${T(5)},dy/${T(5)},.80);
+#ifdef CITY
+ if(!oldQ(p)){ s=paver(p,dx,dy,px); gS=0.; }
+#endif
+ s.c*=pb; mediump float k=kS*mix(1.,smoothstep(.20,.42,s.h),gS); mixS(g,s,k); paved=max(paved,k); }
       if(kC>.01){
 #if CLS==2
         if(R>0.){ highp float r=max(length(q),.01); highp vec2 e=q/r, t=vec2(-e.y,e.x); highp vec2 uv=vec2(atan(q.y,q.x)*1.2732395,(R-r)/uPR), gx=vec2(dot(t,dx)/r*1.2732395,-dot(e,dx)/uPR), gy=vec2(dot(t,dy)/r*1.2732395,-dot(e,dy)/uPR);
           Srf s=fetchS(${L.plaza}.,uv,gx,gy,.78); s.n=s.n.x*t-s.n.y*e; s.c*=pb*1.01; mediump float k=smoothstep(R+.05,R+.01,r); mixS(g,s,k); paved=max(paved,k); }
         else
 #endif
-        { Srf s=fetchS(${L.cobble}.,uvC,dx/${T(4)},dy/${T(4)},.80); s.c*=pb*1.01; mediump float k=kC*mix(1.,smoothstep(.18,.40,s.h),smoothstep(-.5,-.05,m0.g)*(1.-fz)); mixS(g,s,k); paved=max(paved,k); } }
+        { Srf s=fetchS(${L.cobble}.,uvC,dx/${T(4)},dy/${T(4)},.80); s.c*=pb*1.01;
+#if defined(CITY) && CLS==2
+          highp vec2 e=p-uSq[0].xy; highp float d=length(e), sl=1e3, chk=0.; bool on=false;
+          if(uSq[0].z>0.&&d<uSq[0].z+.5){ on=true; highp float rr=(uSq[0].z-d)/7., n=d>uSq[0].z-21.?32.:(d>uSq[0].z-35.?16.:8.), an=atan(e.y,e.x)/6.2831853*n; chk=mod(floor(rr)+floor(an),2.); sl=min(abs(fract(rr+.5)-.5)*7.,d<7.?1e3:abs(fract(an+.5)-.5)*6.2831853*d/n); if(d<7.) sl=min(sl,abs(d-3.)); }
+          else if(uSq[1].z!=0.){ e=p-uSq[1].xy; if(dot(e,e)<uSq[1].z*uSq[1].z){ on=true; highp vec2 q=vec2(e.x*cos(uSq[1].w)+e.y*sin(uSq[1].w),e.y*cos(uSq[1].w)-e.x*sin(uSq[1].w))/7.; chk=mod(floor(q.x)+floor(q.y),2.); highp vec2 a=abs(fract(q+.5)-.5)*7.; sl=min(a.x,a.y); } }
+          if(on){ mediump float gy=dot(s.c,vec3(.34)); s.c=mix(s.c,gy*vec3(.98,.99,1.04),.75)*(chk>.5?.80:1.02); mediump float b=1.-smoothstep(.24-px*.5,.26+px*.5,sl); Srf u=fetchS(${L.slab}.,p/2.4,dx/2.4,dy/2.4,.75); u.c=vec3(dot(u.c,vec3(.34)))*vec3(1.42,1.34,1.24); mixS(s,u,b); }
+#endif
+          mediump float k=kC*mix(1.,smoothstep(.18,.40,s.h),smoothstep(-.5,-.05,m0.g)*(1.-fz)); mixS(g,s,k); paved=max(paved,k); } }
     }
     if(kA>.01){ Srf s=fetchS(${L.asphalt}.,p/${T(8)},dx/${T(8)},dy/${T(8)},.88); s.c*=pb*mix(1.,.74,smoothstep(-.5,.0,m0.r)); s.c=mix(s.c,s.c*vec3(1.25,1.12,.92),smoothstep(-.45,-.05,m0.r+(n3-.5)*.4)*.6); if(kA<.99) mixS(g,s,kA); else g=s; paved=max(paved,kA); }
 #endif
@@ -156,12 +234,13 @@ const SKY = 'eSkyLight';
  * cls: 0 turf and bare ground, 1 with paths and roads, 2 with a round plaza, 3 raised walks, curbs and bridge roadway. wx: 0 dry, 1 wet, 2 wet snow, 3 deep snow.
  * high: physically based. medium/low: Lambert with its own wet highlight and the analytic sky as ambient light.
  */
-export function groundMaterial(quality, uniforms, cls = 2, wx = 2) {
+export function groundMaterial(quality, uniforms, cls = 2, wx = 2, city = false) {
   const wet = wx === 1 || wx === 2, pbr = quality === 'high', m = pbr ? new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }) : new THREE.MeshLambertMaterial();
   m.defines = { ...m.defines, CLS: cls, WX: wx, N_BAND: { low: '14.', medium: '26.', high: '70.' }[quality], E_BAND: { low: '28.', medium: '34.', high: '70.' }[quality], R_BAND: quality === 'low' ? '12.' : '25.' };
+  if (city) { m.defines.CITY = 1; if (cls === 3) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2; } }
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms, { gSnow: G.snow, gWet: G.wet, gTime: G.time });
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec2 aKS; varying highp vec3 vP; varying mediump vec3 vWN; varying highp vec2 vKS;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vP=(modelMatrix*vec4(position,1.)).xyz; vWN=normal; vKS=aKS;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec2 aKS; varying highp vec3 vP; varying mediump vec3 vWN; varying highp vec2 vKS;\n#ifdef CITY\n attribute vec3 aCh; varying highp vec3 vCh;\n#endif').replace('#include <begin_vertex>', '#include <begin_vertex>\n vP=(modelMatrix*vec4(position,1.)).xyz; vWN=normal; vKS=aKS;\n#ifdef CITY\n vCh=aCh;\n#endif');
     let f = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG)
       .replace('#include <color_fragment>', 'surface(diffuseColor.rgb);')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=sRough;')
@@ -180,6 +259,6 @@ export function groundMaterial(quality, uniforms, cls = 2, wx = 2) {
     }
     sh.fragmentShader = f;
   };
-  m.customProgramCacheKey = () => `terrain-ground2${quality}${cls}${wx}`;
+  m.customProgramCacheKey = () => `terrain-ground3${quality}${cls}${wx}${city ? 'c' : ''}`;
   return m;
 }

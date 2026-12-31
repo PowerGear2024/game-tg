@@ -2,7 +2,7 @@
 
 const chan = typeof MessageChannel === 'undefined' ? null : new MessageChannel(), queue = [];
 if (chan) chan.port1.onmessage = () => queue.shift()?.();
-const turn = () => new Promise((r) => { if (chan) { queue.push(r); chan.port2.postMessage(0); } else setTimeout(r, 0); });
+export const turn = () => new Promise((r) => { if (chan) { queue.push(r); chan.port2.postMessage(0); } else setTimeout(r, 0); });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

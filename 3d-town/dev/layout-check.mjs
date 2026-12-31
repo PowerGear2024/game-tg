@@ -18,7 +18,7 @@ let winSizes = [[320, 480], [320, 568], [360, 640], [390, 844], [390, 420], [384
 if (one) { const s = one.split('x').map(Number); sizes = [s]; winSizes = [s]; }
 const SAFE = [[0, 0, 0, 0], [59, 0, 34, 0], [0, 47, 21, 47], [92, 0, 20, 0]]; // top right bottom left: none, notch, notch on its side, Telegram fullscreen buttons
 const STATES = ['calm', 'busy', 'shift', 'chat', 'notes', 'knock', 'pop', 'font'];
-const WINS = ['me', 'online', 'journal', 'active', 'd37', 'bag', 'chest', 'buy', 'cook', 'card', 'player', 'myhouse', 'houses', 'family', 'nofamily', 'settings', 'menu', 'rename', 'jobs', 'day', 'finale', 'map', 'dialog', 'death', 'mcard', 'look', 'face', 'top', 'nick', 'nickbusy', 'first', 'enter'];
+const WINS = ['me', 'online', 'journal', 'active', 'd37', 'bag', 'chest', 'buy', 'cook', 'card', 'player', 'myhouse', 'houses', 'family', 'nofamily', 'settings', 'menu', 'rename', 'jobs', 'day', 'estate', 'property', 'lot', 'lotbuy', 'lotmine', 'lotoffer', 'flat', 'money', 'apps', 'bank', 'goods', 'kitchen', 'yard', 'wheels', 'pets', 'named', 'events', 'fashion', 'buy', 'works', 'projects', 'nogoods', 'finale', 'finale2', 'friends', 'asks', 'friend', 'gift', 'giftcoins', 'story', 'finale', 'map', 'dialog', 'death', 'mcard', 'look', 'face', 'top', 'nick', 'nickbusy', 'first', 'enter'];
 
 // ── page side ──
 const PROBE = `(() => {
@@ -52,6 +52,10 @@ const PROBE = `(() => {
         if (r.height < 43.5 && !b.matches('.link,.tog,input') || r.width < 40 && !b.matches('.tog')) out.push('small target ' + name(b) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
         if (!sc) { if (r.left < -.6 || r.right > Wd + .6 || r.top < -.6 || r.bottom > H + .6) out.push('off screen ' + name(b) + ' «' + b.textContent.slice(0, 16) + '» ' + [r.left, r.top, r.right, r.bottom].map(Math.round)); else hit(b, out); } }
       cut(root, out);
+      // texts inside of the scrolling body: nothing sticks out of its button, nothing lies under the close button
+      const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return [...r.getClientRects()].filter((q) => q.width > 1); }, X = root.querySelector('.x'), xr = X && vis(X) && X.getBoundingClientRect();
+      for (const b of root.querySelectorAll('.scroll button')) { if (!vis(b) || !b.textContent.trim() || getComputedStyle(b).textOverflow === 'ellipsis') continue; const p = b.getBoundingClientRect(); if (lines(b).some((q) => q.left < p.left - 1.5 || q.right > p.right + 1.5)) out.push('text out of ' + name(b) + ' «' + b.textContent.slice(0, 20) + '»'); }
+      if (xr) for (const e of root.querySelectorAll('h2,h3,h4,p,b,.idtag,.coins')) if (vis(e) && !X.contains(e) && lines(e).some((q) => Math.min(q.right, xr.right - 11) - Math.max(q.left, xr.left + 11) > 1 && Math.min(q.bottom, xr.bottom - 11) - Math.max(q.top, xr.top + 11) > 1)) out.push('under the close button ' + name(e) + ' «' + e.textContent.slice(0, 20) + '»');
       return [...new Set(out)];
     },
   };

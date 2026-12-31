@@ -28,6 +28,26 @@ export class Perf {
   }
   _reload() { if (this._gone) return; if (document.hidden) { document.addEventListener('visibilitychange', () => this._reload(), { once: true }); return; } this._gone = true; clearTimeout(this._t); location.reload(); }
 
+  /**
+   * One time budget for all modules that build things a little every frame, instead of one each (they added up to 12 ms).
+   * const ms = this.ctx.perf ? this.ctx.perf.slice('creatures', 3) : 3; if (ms > 0) work(ms);   Call it only when there is work.
+   * urgent: the player is waiting for it (his own house or body). Somebody who got nothing three frames running gets a part first.
+   */
+  slice(who, want = 3, urgent = false) {
+    const f = this.app.frame, S = (this._sl ||= { f: -1, left: 0, got: new Map() });
+    if (S.f !== f) { S.f = f; S.left = this.app.ready ? 4 : 40; }
+    const last = S.got.get(who) ?? f - 3, starved = f - last >= 3, ms = urgent ? Math.max(4, Math.min(want, 8)) : Math.min(want, S.left > 0.5 ? S.left : starved ? 1 : 0);
+    if (ms > 0) { S.left -= ms; S.got.set(who, f); }
+    return ms;
+  }
+
+  /** Pixel ratio of the canvas. With a post chain only the picture inside it gets smaller; without one the canvas has to. */
+  pixels() {
+    const q = this.quality, e = this.app.mod.env;
+    if (!e?.q?.post || e.inner === undefined) { if (e?.inner) e.inner = 1; this._outer = 0; return q.dpr; }
+    if (!this._outer || q.dpr > this._outer + 0.01 || this._level !== q.level) { this._outer = Math.max(q.dpr, Math.min(q.cap(), 1)); this._level = q.level; }
+    e.inner = q.dpr / this._outer; return this._outer;
+  }
   target() { const e = this.app.mod.env; return e?.q?.post ? e.post?.scene || null : null; }
   /** Loading screen: build every program with the real target before the first frame. */
   async warm(onStep) {

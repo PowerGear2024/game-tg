@@ -9,21 +9,46 @@ import argparse
 import json
 import math
 import pickle
+import random
 import statistics
 import sys
 import time
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from sim.sim import PlayerBody, Sim            # noqa: E402
+
+WALL, CPU = time.perf_counter, time.process_time
+
+
+class Clock:
+    """Path searches and quest offers have budgets in real milliseconds: on a busy machine the same town would live another week every run.
+    Under test every look at the clock costs the same, so one seed is one and the same week, however slow the computer is."""
+    looks = 0
+    now = start = datetime(2026, 10, 1, 12).timestamp()
+
+    @classmethod
+    def perf(cls) -> float:
+        cls.looks += 1
+        return cls.looks / 65536
+
+
+time.perf_counter, time.time = Clock.perf, lambda: Clock.now
+from sim.sim import PARTIES, PlayerBody, Sim            # noqa: E402
 from world.nav import Nav                      # noqa: E402
 from world.physics import Physics              # noqa: E402
 
 fails: list[str] = []
+LEG = 12        # game hours between restarts of the server in a run with --part
+
+
+class Town(Sim):
+    def tick(self, dt: float) -> None:
+        Clock.now += dt
+        super().tick(dt)
 
 
 def check(ok: Any, name: str, info: Any = "") -> bool:
@@ -172,27 +197,28 @@ class Watch:
 
 
 def week(sim: Sim, days: float, dt: float, near: bool, w: Any = None, limit: float = 1e9) -> tuple[Watch, bool]:
-    """-> (records, finished). Stops after `limit` real seconds; the next run goes on from the saved state."""
+    """-> (records, finished). With a limit only up to the next restart (at fixed game hours, or the week would depend on the speed of the computer)."""
     w = w or Watch(sim)
     end = w.end = getattr(w, "end", None) or sim.clock.abs_hours + days * 24
     grid = [(x, z) for x in range(-110, 121, 75) for z in range(-90, 91, 75)]
-    t0 = lap = time.perf_counter()
+    t0 = lap = WALL()
     cost = {"near": [], "far": []}
     day = -1
-    while sim.clock.abs_hours < end and time.perf_counter() - t0 < limit:
+    leg = min(end, (sim.clock.abs_hours // LEG + 1) * LEG) if limit < 1e9 else end
+    while sim.clock.abs_hours < leg:
         watched = near or sim.clock.day % 3 == 1               # every third day somebody looks at the whole town
         sim.observers = grid if watched else []
-        a = time.perf_counter()
+        a = WALL()
         sim.tick(dt)
-        cost["near" if watched else "far"].append(time.perf_counter() - a)
+        cost["near" if watched else "far"].append(WALL() - a)
         w.step(dt)
         sim.bus.drain()
         if sim.clock.day != day:
             day = sim.clock.day
-            print(f"  day {day} {sim.clock.season} {sim.weather.kind} {sim.weather.temp:.0f}C, {time.perf_counter() - lap:.0f} s, wall {sum(w.wall.values())}, doors {len(w.door)}, stuck {len(w.stuck)}", flush=True)
-            lap = time.perf_counter()
+            print(f"  day {day} {sim.clock.season} {sim.weather.kind} {sim.weather.temp:.0f}C, {WALL() - lap:.0f} s, wall {sum(w.wall.values())}, doors {len(w.door)}, stuck {len(w.stuck)}", flush=True)
+            lap = WALL()
     w.cost = {k: (round(statistics.fmean(v) * 1000, 2), round(sorted(v)[int(len(v) * 0.99)] * 1000, 1), round(max(v) * 1000, 1)) for k, v in cost.items() if v}
-    print(f"  up to hour {sim.clock.abs_hours:.1f} of {end:.0f} in {time.perf_counter() - t0:.0f} s; ms per tick (mean, p99, max): {w.cost}")
+    print(f"  up to hour {sim.clock.abs_hours:.1f} of {end:.0f} in {WALL() - t0:.0f} s; ms per tick (mean, p99, max): {w.cost}")
     return w, sim.clock.abs_hours >= end
 
 
@@ -271,16 +297,16 @@ def judge(sim: Sim, w: Watch, days: float) -> None:
 def speed_test(sim: Sim) -> None:
     """The real mode of the server: 10 Hz, small budget for path searches."""
     print("\nspeed at 10 Hz")
+    time.perf_counter = WALL                    # here the real time matters
     grid, sim.nav_budget = [(x, z) for x in range(-110, 121, 75) for z in range(-90, 91, 75)], 0.0025
     for name, obs in (("nobody watches", []), ("players everywhere", grid)):
         sim.observers = obs
-        c, t = time.process_time(), time.perf_counter()
+        c, t = CPU(), WALL()
         for _ in range(3000):
             sim.tick(0.1)
             sim.bus.drain()
-        ms, wall = (time.process_time() - c) / 3, (time.perf_counter() - t) / 3
+        ms, wall = (CPU() - c) / 3, (WALL() - t) / 3
         check(ms < 6.0, f"below 6 ms per tick, {name}", f"{ms:.2f} ms cpu, {wall:.2f} ms wall")
-    sim.observers, sim.nav_budget = [], 0.05
 
 
 def talk_tests(sim: Sim) -> None:
@@ -426,6 +452,96 @@ def stairs_test(sim: Sim) -> None:
     check(tried > 60 and not bad, "a way starts from every step of the stairs", f"{tried} points" if not bad else (len(bad), bad[:3]))
 
 
+def goods_test(sim: Sim, make: Any) -> None:
+    """A dog, a cat and feasts a player has paid for are really there."""
+    goods = sim.goods
+    check({"pets:dog", "pets:cat"} <= goods.live and "pets" not in goods.live and "pets:rabbit" not in goods.live, "only what works is on sale", sorted(x for x in goods.live if x[:4] in ("pets", "even")))
+    q = sim.random_point(0.0, 0.0, 9.0, 5.0)
+    p = sim.players[5] = PlayerBody(pid=5, x=q[0], y=q[1], z=q[2], name="Тест")
+    sim.homes.assign(5, "Тест")
+    sim.economy.ensure(5) if hasattr(sim.economy, "ensure") else None
+    sim.economy.transfer("world", "p:5", 5000, "проверка")
+
+    sim.economy.city.s.put("set", "threshold", 9000)            # the governor's approval is tested by ECON
+
+    def live(sec: float) -> None:
+        for _ in range(int(sec * 4)):
+            sim.tick(0.25)
+            sim.bus.drain()
+    r = [goods.buy(5, g) for g in ("pets:dog", "pets:cat")]
+    live(3)
+    mine = sorted((x for x in sim.pets.values() if x.bought), key=lambda x: x.species, reverse=True)
+    check(all(r) and [x.species for x in mine] == ["dog", "cat"] and all(0.4 < x.dist_xz(p) < 6 for x in mine), "bought pets come to the owner", [(x.name, round(x.dist_xz(p), 1)) for x in mine] or [x.get("error") for x in r if not x])
+    dog, cat = mine
+    a, path = (p.x, p.y, p.z), None
+    home = sim.home_spot(5)
+    goal = sim.inner_point(home["house"])
+    for x, y, z, *_ in sim.nav.find(a, goal) or ():
+        while math.hypot(x - p.x, z - p.z) > 0.7:
+            d = math.hypot(x - p.x, z - p.z)
+            p.x, p.y, p.z = p.x + (x - p.x) / d * 0.6, y, p.z + (z - p.z) / d * 0.6
+            live(0.25)
+    live(12)
+    check(dog.dist_xz(p) < 5 and cat.dist_xz(p) < 5, "they walk home with the owner", [round(x.dist_xz(p), 1) for x in mine])
+    sim.pets.petted(dog.id, "p:5")
+    live(20)
+    check(dog.order_ is None and dog.building == home["house"], "petted once more it stays at home", (dog.label, dog.building))
+    s2 = make(json.loads(json.dumps(sim.to_state())))
+    s2.players[5] = PlayerBody(pid=5, x=p.x, y=p.y, z=p.z, name="Тест")
+    for _ in range(40):
+        s2.tick(0.25)
+    check(sorted(x.name for x in s2.pets.values() if x.bought) == sorted(x.name for x in mine), "a restart keeps them and makes no copies", [x.name for x in s2.pets.values() if x.bought])
+    for kind in ("dinner", "garden_party"):
+        while not 10 <= sim.clock.hour < 17:
+            live(10)
+        n, r = PARTIES[kind], goods.buy(5, "events:" + kind)
+        live(70)
+        e = next((e for e in sim.events.active.values() if e["kind"] == "party"), None)
+        if not check(r and e, f"{kind}: the feast begins", r.get("error") or ""):
+            continue
+        p.x, p.y, p.z = sim.nav.nearest_free(e["x"], e["y"], e["z"], 3.0)
+        most, inside, rel = 0, 0, sum(sim.relations.value("n:" + i, "p:5") for i in e["invited"])
+        while e["id"] in sim.events.active:
+            live(2)
+            here = [x for x in (sim.npcs[i] for i in e["invited"]) if x.dist_xz(p) < 12]
+            most, inside = max(most, len(here)), max(inside, sum(x.building == home["house"] for x in here))
+        got = sum(sim.relations.value("n:" + i, "p:5") for i in e["invited"]) - rel
+        check(len(e["came"]) >= n["guests"] * 0.6 and (inside >= 2 or not e.get("inside")) and got > 5, f"{kind}: the guests come and remember it", f"invited {len(e['invited'])}, came {len(e['came'])}, at once {most}, inside {inside}, relations +{got:.0f}")
+    del sim.players[5]
+
+
+def feast_test(sim: Sim) -> None:
+    """New Year night by the tree: wishes, not the work and the weather; everybody is quiet for the countdown."""
+    from sim.holiday import COUNT, HAPPY, WORDS
+    base, t = datetime(2026, 12, 31, 23, 48), [0.0]
+    sim.holiday.clock = lambda: base + timedelta(seconds=t[0])
+    q = sim.random_point(0.0, 0.0, 9.0, 5.0)
+    p = sim.players[5] = PlayerBody(pid=5, x=q[0], y=q[1], z=q[2], name="Тест")
+    own = {x for k in WORDS["newyear"].values() for x in k} | set(COUNT) | {h.format(y=2027) for h in HAPPY.values()}
+    said, alien, hush, busy, most = Counter(), Counter(), Counter(), 0, 0
+    while t[0] < 16 * 60:
+        t[0] += 0.25
+        sim.tick(0.25)
+        by_tree = {n.eid for n in sim.npcs.values() if n.act_name == "event" and n.outdoors and math.hypot(n.x, n.z - 9) < 22}
+        talks = sum(x.m[0].eid in by_tree for x in sim.social.talks if x.m)
+        most, busy = max(most, talks), busy + talks
+        for m in sim.bus.drain():
+            d = m[-1] if isinstance(m, tuple) else m
+            if d.get("type") != "bubble" or d["id"] not in by_tree or t[0] < 300:
+                continue
+            text = d["text"]
+            text = text.split("! ", 1)[1] if text not in own and "! " in text else text          # «Анна! С Новым годом!»
+            said[text] += 1
+            if text not in own:
+                alien[text] += 1
+            if 710 < t[0] < 720 and text not in COUNT:
+                hush[text] += 1
+    check(sum(said.values()) > 40 and len(said) > 15, "the town talks by the tree", f"{sum(said.values())} lines, {len(said)} different")
+    check(not alien, "only wishes on New Year night", alien.most_common(5) or "")
+    check(not hush and any(c in said for c in COUNT), "the last seconds are counted together", dict(hush) or "")
+    check(most <= 3 and sum(said.values()) < t[0], "few talk at once by the tree", f"most {most} talks, on average {busy / (t[0] * 4):.1f}")
+
+
 def town_tests(sim: Sim, make: Any) -> None:
     """New Year, forced winter, lots and moving house (contract 11)."""
     print("\nholiday, lots, moving house")
@@ -506,15 +622,15 @@ def save_tests(sim: Sim, make: Any) -> None:
     check(len(far) <= 2, "people stand where they stood", far or "")
     for _ in range(300):
         s2.tick(0.2)
-    t = time.perf_counter()
+    t = WALL()
     h0 = s2.clock.abs_hours
     s2.advance((23.8 - s2.clock.hour) % 24)
     asleep = sum(1 for n in s2.npcs.values() if n.asleep)
-    check(abs(s2.clock.hour - 23.8) < 0.05 and asleep > 30, "advance(): the town sleeps at 23:48", f"{asleep} asleep, {s2.clock.abs_hours - h0:.1f} h in {time.perf_counter() - t:.1f} s")
-    t = time.perf_counter()
+    check(abs(s2.clock.hour - 23.8) < 0.05 and asleep > 30, "advance(): the town sleeps at 23:48", f"{asleep} asleep, {s2.clock.abs_hours - h0:.1f} h in {WALL() - t:.1f} s")
+    t = WALL()
     s2.advance(12)
     awake = sum(1 for n in s2.npcs.values() if not n.asleep)
-    check(awake > 34, "advance(12): the town is up at noon", f"{awake} awake, {time.perf_counter() - t:.1f} s")
+    check(awake > 34, "advance(12): the town is up at noon", f"{awake} awake, {WALL() - t:.1f} s")
     own = [n.id for n in s2.npcs.values() if n.asleep and n.seated != n._bed_id()]
     check(not own, "own beds only", own or "")
 
@@ -535,37 +651,47 @@ def main() -> int:
     nav = Nav(world, physics)
 
     def make(state: Any = None) -> Sim:
-        return ordinary(Sim(world, physics, nav, people, state, a.seed))
+        nav.rng.seed(a.seed)
+        random.seed(a.seed)
+        Clock.looks, Clock.now = 0, Clock.start + (state["clock"]["abs_hours"] * 120 if state else 0)
+        return ordinary(Town(world, physics, nav, people, state, a.seed))
 
-    old = pickle.loads(a.part.read_bytes()) if a.part and a.part.exists() else None      # our own file of the previous run
-    sim = make(old and json.loads(old["sim"]))
-    w = Watch(sim)
-    if old:
-        w.__dict__.update(old["watch"], sim=sim)
-        w.last.clear()                          # a restart puts sitting people next to their chairs
-        sim.social.count, sim.social.by_npc = old["count"], old["by"]
-        for k, v in old["served"].items():
-            sim.vehicles[k].served = v
-    sim.nav_budget = 0.05                       # paths are ready at once whatever the machine is doing
-    days = 1 if a.quick else a.days
-    print(f"world: {len(world['buildings'])} buildings, {len(sim.slots.items)} interacts; residents {len(sim.npcs)}, pets {len(sim.pets)}, vehicles {len(sim.vehicles)}")
-    w, done = week(sim, days, a.dt, a.near, w, a.limit if a.part else 1e9)
-    if a.part:
-        a.part.write_bytes(pickle.dumps({"sim": json.dumps(sim.to_state(), ensure_ascii=False), "watch": {k: v for k, v in w.__dict__.items() if k != "sim"},
-                                         "count": sim.social.count, "by": sim.social.by_npc, "served": {k: v.served for k, v in sim.vehicles.items()}}))
-        if not done:
+    days, t0 = 1 if a.quick else a.days, WALL()
+    while True:
+        old = pickle.loads(a.part.read_bytes()) if a.part and a.part.exists() else None      # our own file of the previous leg
+        sim = make(old and json.loads(old["sim"]))
+        w = Watch(sim)
+        if old:
+            w.__dict__.update(old["watch"], sim=sim)
+            w.last.clear()                      # a restart puts sitting people next to their chairs
+            sim.social.count, sim.social.by_npc = old["count"], old["by"]
+            for k, v in old["served"].items():
+                sim.vehicles[k].served = v
+        else:
+            print(f"world: {len(world['buildings'])} buildings, {len(sim.slots.items)} interacts; residents {len(sim.npcs)}, pets {len(sim.pets)}, vehicles {len(sim.vehicles)}")
+        sim.nav_budget = 0.05
+        w, done = week(sim, days, a.dt, a.near, w, a.limit if a.part else 1e9)
+        if a.part:
+            a.part.write_bytes(pickle.dumps({"sim": json.dumps(sim.to_state(), ensure_ascii=False), "watch": {k: v for k, v in w.__dict__.items() if k != "sim"},
+                                             "count": sim.social.count, "by": sim.social.by_npc, "served": {k: v.served for k, v in sim.vehicles.items()}}))
+        if done:
+            break
+        if WALL() - t0 > a.limit:
             return 0
     report(sim, w, days)
     judge(sim, w, days)
     sim.observers = []
     while not 11 <= sim.clock.hour < 12:
         sim.tick(0.25)
-    speed_test(sim)
+    noon = json.dumps(sim.to_state())
     talk_tests(sim)
     id_tests(sim)
     stairs_test(make(json.loads(json.dumps(sim.to_state()))))
     save_tests(sim, make)
     town_tests(sim, make)
+    feast_test(make(json.loads(noon)))
+    goods_test(make(json.loads(noon)), make)
+    speed_test(make(json.loads(noon)))
     print(f"\n{'FAILED: ' + '; '.join(fails) if fails else 'all passed'}")
     return 1 if fails else 0
 

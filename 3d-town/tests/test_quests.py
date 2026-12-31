@@ -393,6 +393,35 @@ def test_save_load():
     assert s2.quests.log(1)["done"] == 2 and s2.economy.audit() == 0
 
 
+def test_night_notes():
+    """Everybody sleeps: an errand is taken from the note at the door; the thing is shown to its player only."""
+    sim = FakeSim()
+    a = sim.join(1)
+    sim.join(2)
+    sim.bus.outbox.clear()
+    for _ in range(80):
+        sim.tick(0.1)
+    for n in sim.npcs.values():
+        n.activity = {"kind": "sleep", "until": 0}
+    for _ in range(80):
+        sim.tick(0.1)
+    ids = [o for o in sim.quests.dyn if o.startswith("q:note:") and sim.objects.get(o)["players"] == ["1"]]
+    assert 1 <= len(ids) <= 2, ids
+    told = [sc for sc, m in sim.bus.outbox if m.get("id") == ids[0]]
+    assert told == [("player", "p:1")], told
+    tp(a, {"x": 999, "z": 999})
+    assert not sim.quests.use(1, ids[0])
+    tp(a, sim.quests.dyn[ids[0]])
+    assert "чуж" in sim.quests.use(2, ids[0])["error"] or not sim.quests.use(2, ids[0])
+    r = sim.quests.use(1, ids[0])
+    assert r and "Записка от" in r["text"] and ids[0] not in sim.quests.dyn and len(sim.quests.active) == 1
+    for n in sim.npcs.values():
+        n.activity = {"kind": "home", "until": 0}
+    for _ in range(40):
+        sim.tick(0.1)
+    assert not [o for o in sim.quests.dyn if o.startswith("q:note:")]
+
+
 def test_packs():
     """Packs are loaded; a broken file is skipped as a whole and does not take others with it."""
     import logging

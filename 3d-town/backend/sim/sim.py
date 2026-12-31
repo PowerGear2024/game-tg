@@ -16,9 +16,9 @@ from .bus import EventBus
 from .clock import Clock, Weather
 from .npc import Mover, Npc
 from .objects import Doors, Objects, Slots
-from .pets import Pets
+from .pets import SOLD, Pets
 from .schedule import BEDS, Option, Places, Planner, within
-from .social import Relations, Social, nid
+from .social import PARTIES, Parties, Relations, Social, nid
 from .vehicles import Vehicles
 
 log = logging.getLogger("sim")
@@ -117,7 +117,10 @@ class Sim:
         self.holiday = self._make("holiday", "HolidayCalendar")
         self.careers = self._make("careers", "Careers", seed=self.seed)
         self.vehicles = Vehicles(self, world)
+        self.parties = Parties(self)
         self._systems = [s for s in (getattr(self, k) for k in SYSTEMS) if s is not None and hasattr(s, "tick")]
+        if getattr(self, "goods", None) is not None and self.homes is not None and self.events is not None:
+            self.goods.enable(*SOLD, *(f"events:{k}" for k in PARTIES))          # these really happen in the world
         self.bus.on("hour", self._on_hour)
         self.bus.on("season", self._on_season)
         self.bus.on("event_started", self._on_event)
@@ -126,7 +129,7 @@ class Sim:
         self._festive = False
         self._kept: dict[str, Any] = {}
         self._thoughts = THOUGHTS
-        for b in {b for b in self.buildings if b.startswith("pub_")} | {n.house for n in self.npcs.values()}:
+        for b in sorted({b for b in self.buildings if b.startswith("pub_")} | {n.house for n in self.npcs.values()}):
             if b in self.places.entry:
                 self._points_in(b)                  # 10 ms each: now, not in the middle of the game
         self._read_buildings()
@@ -190,9 +193,11 @@ class Sim:
         for i, p in enumerate(self.pets.values()):
             p.acc += dt
             p.sec += dt
-            if p.lod == 1 or (k + i) % p.lod == 0:
-                d, p.acc = p.acc, 0.0
-                p.tick(d)
+            lod = 10 if p.bought and p.lod > 1 and p.order_ is None else p.lod      # hundreds of players, hundreds of cats: whoever is not seen lives slowly
+            if (k + i) % lod:
+                continue
+            d, p.acc = p.acc, 0.0
+            p.tick(d)
             if p.sec >= 1.0:
                 s, p.sec = p.sec, 0.0
                 p.slow_tick(hours(s))
@@ -208,6 +213,8 @@ class Sim:
             self._revokes()
             self._follow_homes()
             self._follow_holiday()
+            self.pets.tick(1.0)
+            self.parties.tick()
 
     def _on_hour(self, ev: dict) -> None:
         self.relations.tick()
@@ -512,6 +519,31 @@ class Sim:
         pts = sorted(self._points_in(b), key=lambda p: math.hypot(p[0] - e["x"], p[2] - e["z"]))
         return self.rng.choice(pts[:4])
 
+    def home_spot(self, pid: Any) -> Optional[dict]:
+        """Home of a player: {house, flat, at}: the building, the flat in it (or None) and the place by the bed of the flat."""
+        h = self.homes.home_of(pid) if self.homes is not None else None
+        if not h or h["building"] not in self.places.entry or not self.usable(h["building"]):
+            return None
+        flat = h.get("unit") if h.get("unit") not in (None, h["building"]) else None
+        bed = self.homes.bed_place(str(h["bed"])) if flat else None
+        return None if flat and bed is None else {"house": h["building"], "flat": flat, "at": list(bed["stand"]) if bed else None}
+
+    def flat_point(self, flat: str, at: Any) -> tuple[float, float, float]:
+        for _ in range(6):
+            p = self.nav.random_point(at, 4.0)
+            if p and abs(p[1] - at[1]) < 0.5 and self.homes.unit_of(tuple(p)) == flat:
+                return tuple(p)
+        return tuple(at)
+
+    def party_point(self, e: dict) -> tuple[float, float, float]:
+        """A place for one guest of an event: inside of the house when the feast is at somebody's home."""
+        if e.get("flat"):
+            return self.flat_point(e["flat"], e["at"])
+        if e.get("inside"):
+            return self.random_in(e["inside"])
+        r = e.get("r") or 7.0
+        return self.random_point(e["x"], e.get("y") or 0.0, e["z"], r * 0.8)
+
     # -- facts for the planner ------------------------------------------------------------
     def pet_species(self, pid: str) -> str:
         return self._pets_doc.get(pid, {}).get("species", "")
@@ -660,7 +692,7 @@ class Sim:
         ob = self.objects
         if dark:
             powered = getattr(self.events, "powered", None)
-            for r in occ - self._occ:
+            for r in sorted(occ - self._occ):
                 if r in ob.rooms and not ob.light(r) and (powered is None or powered(ob.rooms[r])):
                     ob.set_light(r, True)
                 if ob.light(r):
@@ -728,7 +760,7 @@ class Sim:
         p.act = None
         self.slots.release(p.eid)
         p.seated = p._exit = None
-        q = self.random_in(p.house)
+        q = p.spot()
         if p.species == "parrot":
             w = [i for i in self.places.inside(p.house, ("bookshelf", "desk", "chess_table", "tv"))]
             q = self.nav.nearest_free(w[0]["x"], w[0]["y"], w[0]["z"], 2.0) or q if w else q
@@ -869,7 +901,7 @@ class Sim:
             e = n.full()
             e["flags"], e["lookAt"] = n.flags(), n.look_at
             out.append(e)
-        out += [p.full() for p in self.pets.values() if not p.hidden]
+        out += [p.full() for p in self.pets.values() if not (p.hidden or p.bought and p.lod == 5)]
         out += [v.full() for v in self.vehicles.values()]
         return out
 
@@ -877,7 +909,7 @@ class Sim:
     def to_state(self) -> dict:
         st = {"v": 3, "buildings": self.building_states, "gatherings": list(self._gatherings.values()), "clock": self.clock.to_state(), "weather": self.weather.to_state(), "doors": self.doors.to_state(), "objects": self.objects.to_state(),
               "npcs": {n.id: n.to_state() for n in self.npcs.values()}, "visitors": [n.data for n in self.npcs.values() if getattr(n, "visitor", False)],
-              "pets": {p.id: p.to_state() for p in self.pets.values()}, "relations": self.relations.to_state(), "social": self.social.to_state(), "vehicles": self.vehicles.to_state(),
+              "pets": {p.id: p.to_state() for p in self.pets.values()}, "bought_pets": self.pets.bought(), "parties": self.parties.to_state(), "relations": self.relations.to_state(), "social": self.social.to_state(), "vehicles": self.vehicles.to_state(),
               "misc": {"meal": self.house_meal, "shop": self.last_shop, "revoke": self.pending_revoke, "lit": sorted(self._lit)}}
         for k in SYSTEMS:
             s = getattr(self, k)
@@ -926,6 +958,10 @@ class Sim:
             n.load_state(s)
             if s.get("asleep") or not self.standable(n):
                 self.put(n)
+        self.parties.load_state(st.get("parties"))
+        for d in st.get("bought_pets", ()):
+            if d["house"] in self.places.entry:
+                self.pets.adopt(d)
         saved = st.get("pets") or {}
         for p in self.pets.values():
             if p.id in saved:

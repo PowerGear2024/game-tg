@@ -114,6 +114,53 @@ class Sapling {
 }
 
 /** The first look at the town: views from `scene` [{x, z, sec, text}], any key or tap on the button skips. */
+const NIGHT_LAMPS = { low: 2, medium: 4, high: 8 }; // number of moving point lights per level: POOL in env/lights.js
+/**
+ * Who in a crowd gets a name plate, a bubble or a quest mark. The nearest and those facing the player come first,
+ * and whatever would cover something already placed on the screen waits for its turn.
+ */
+class Crowd {
+  constructor(app) { this.app = app; this.next = 0; this.list = []; this.boxes = []; this.v = new THREE.Vector3(); }
+  _fits(x, y, w, h) { for (const b of this.boxes) if (Math.abs(b[0] - x) < (b[2] + w) / 2 + 3 && b[1] - b[3] < y + 3 && y - h < b[1] + 3) return false; return true; }
+  update(now) {
+    if (now < this.next) return;
+    this.next = now + 160;
+    const { app, list, boxes, v } = this, { me, camera: cam } = app, W = innerWidth, H = innerHeight;
+    list.length = boxes.length = 0;
+    for (const e of app.ents.values()) {
+      if (e.kind === 'car') continue;
+      if (e.say && now > e.say.until) { e.say = null; e.said = false; }
+      if (!e.name && !e.say && !e.quest) continue;
+      e.off = true;
+      const p = app.labelPos(e.id, v); if (!p) { list.push(e); continue; }
+      const d = p.distanceTo(cam.position), dx = me.x - e.state.pos.x, dz = me.z - e.state.pos.z, l = Math.hypot(dx, dz) || 1;
+      p.project(cam); e.off = p.z > 1 || Math.abs(p.x) > 1.05 || Math.abs(p.y) > 1.1;
+      e.px = (p.x * 0.5 + 0.5) * W; e.py = (0.5 - p.y * 0.5) * H; e.far = d;
+      const face = (Math.sin(e.state.rot) * dx + Math.cos(e.state.rot) * dz) / l; // 1 = looks at the player
+      e.score = e.local ? -1 : l * (1 - 0.3 * face) * (e.kind === 'player' ? 0.7 : 1) * (e.plate || e.said || e.mark ? 0.8 : 1);
+      list.push(e);
+    }
+    list.sort((a, b) => a.off - b.off || a.score - b.score);
+    let plates = 0, says = 0, marks = 0;
+    for (const e of list) {
+      let plate = false, say = false, mark = false;
+      if (!e.off) {
+        const k = e.far < 9 ? 1 : e.far < 40 ? 1 - (e.far - 9) * 0.009 : 0.72; let y = e.py;
+        const w = (Math.max((e.name || '').length * 8, e.far < 9 ? (e.job || '').length * 6.6 : 0, e.full.mayor ? 90 : 0) + 22) * k, h = (e.far < 9 && e.job ? 38 : 24) * k;
+        if (e.local || (plates < 8 && e.far < 24 && e.name && this._fits(e.px, y, w, h))) { plate = true; if (!e.local) plates++; boxes.push([e.px, y, w, h]); y -= h + 4 * k; }
+        if (e.say && says < 3 && e.far < 45) {
+          const n = e.say.text.length, sw = Math.min(210, n * 7.8 + 26) * k, sh = (Math.ceil((n * 7.8) / 180) * 18 + 20) * k;
+          if (e.local || this._fits(e.px, y, sw, sh)) { say = true; says++; boxes.push([e.px, y, sw, sh]); y -= sh + 4 * k; }
+        }
+        if (e.quest && marks < 3 && this._fits(e.px, y, 32 * k, 32 * k)) { mark = true; marks++; boxes.push([e.px, y, 32 * k, 32 * k]); }
+      }
+      if (plate !== Boolean(e.plate) || mark !== Boolean(e.mark)) { e.plate = plate; e.mark = mark; app._label(e); }
+      const text = say ? e.say.text : null;
+      if (text !== (e.said || null)) { e.said = text; app._label(e, { bubble: say ? { text, sec: (e.say.until - now) / 1000 } : null }); }
+    }
+  }
+}
+
 class Arrival {
   constructor(app, scene, done) {
     Object.assign(this, { app, scene, done, i: -1, t: 0 });
@@ -174,7 +221,7 @@ export class TownApp {
     this.self = null; this.selfId = null; this.home = null; this.vitals = null; this.clock = null; this.weather = { kind: 'sunny', wind: 0.3 };
     this.quests = null; this.campaign = null;
     this.me = { x: 0, y: 0, z: 0, rot: 0, building: null, level: 0, room: null, anim: 'idle', emo: 'neutral', vx: 0, vz: 0, seat: null, moving: false, running: false, onStairs: false, jump: 0, ox: 0, oy: 0, oz: 0, slope: 0 };
-    this.mod = {}; this.broken = {}; this.things = new Map(); this.built = new Map(); this.signs = {}; this.arrival = null; this.chunks = new Map();
+    this.mod = {}; this.broken = {}; this.things = new Map(); this.built = new Map(); this.signs = {}; this.arrival = null; this.chunks = new Map(); this.crowd = new Crowd(this);
     this.move = {}; this.walk = null; this.observe = null; this.prompt = null; this.pushT = 0; this.lastSend = 0; this.sentAnim = '';
     this.frame = 0; this.time = 0; this.ready = false; this.dead = false;
     this._v = new THREE.Vector3(); this._ray = new THREE.Raycaster(); this._ndc = new THREE.Vector2();
@@ -311,19 +358,57 @@ export class TownApp {
     document.addEventListener('visibilitychange', () => { this.audio.suspend(document.hidden); this._last = performance.now(); });
   }
 
-  resize() {
+  /** A new size wipes the canvas, so in the running game it waits for the start of the next frame and is painted over at once. */
+  resize() { if (this._looping) this._resize = true; else this._resizeNow(); }
+  _resizeNow() {
+    this._resize = false;
     const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
-    this.renderer.setPixelRatio(this.quality.dpr);
+    const dpr = this.perf.pixels();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.rig.resize(w / h);
-    this._safe('env', (m) => (m.resize ? m.resize(w, h, this.quality.dpr) : m.setSize?.(w, h, this.quality.dpr)));
+    this._safe('env', (m) => (m.resize ? m.resize(w, h, dpr) : m.setSize?.(w, h, dpr)));
   }
+  /** Another level means other shaders and another target: the last picture stays on screen until they are built. */
   applyQuality(q) {
     if (!this.ctx) return;
-    this.ctx.quality = q;
-    for (const k in this.mod) this._safe(k, (m) => m.setQuality?.(q));
-    this.resize();
     this.ui.setQuality(q);
+    const set = () => { for (const k in this.mod) this._safe(k, (m) => m.setQuality?.(q)); };
+    if (!this._looping) { this.ctx.quality = q; set(); this.resize(); return; }
+    const my = (this._switch = (this._switch || 0) + 1), mine = () => my === this._switch, oops = (e) => this._complain('compile', e);
+    this.changing = true;
+    this._prebuild(q, mine).catch(oops).then(() => {
+      if (!mine()) return null;
+      this.still = true; this.ctx.quality = q; set();
+      return Promise.race([this.perf.warm(), sleep(4000)]).catch(oops);
+    }).then(() => {
+      if (!mine()) return;
+      this.still = this.changing = false; this.resize();
+      const env = this.mod.env; if (env) env.q0 = null; // the savings of the manager were laid on the old level
+      this.quality.tune(); this.quality.hold = Math.max(this.quality.hold, 4);
+    });
+  }
+  /** The programs of another level, built a few per frame while the old picture goes on: copies of the materials are compiled under the lights and target to come. */
+  async _prebuild(q, mine) {
+    const r = this.renderer, gate = this.perf.gate, env = this.mod.env, L = env?.lights; if (!gate?.on || !L?.pool) return;
+    const type = q === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap, lamps = NIGHT_LAMPS[q], seen = new Map(), jobs = [], progs = new Set(), extra = [];
+    this.scene.traverse((o) => {
+      if (o.material && o.geometry) for (const m of [].concat(o.material)) { const k = gate._key(o, m, false); let set = seen.get(m); if (!set) seen.set(m, (set = new Set())); if (!set.has(k)) { set.add(k); jobs.push({ obj: o, mat: m, depth: false }); } }
+    });
+    for (let i = L.pool.length; i < lamps; i++) extra.push(new THREE.PointLight('#fff', 0, 10, 2));
+    while (jobs.length && mine()) {
+      const list = jobs.splice(0, 4).map((j) => ({ ...j, mat: Object.create(j.mat) })), was = r.shadowMap.type, off = L.pool.slice(lamps).map((p) => p.light).filter((l) => l.visible), sky = this.scene.environment;
+      r.shadowMap.type = type; if (q !== 'high') this.scene.environment = null; for (const l of off) l.visible = false; for (const l of extra) this.scene.add(l);
+      try { gate._compile(list, q === 'low' ? null : env.post?.scene || gate.rt); } finally { r.shadowMap.type = was; this.scene.environment = sky; for (const l of off) l.visible = true; for (const l of extra) this.scene.remove(l); }
+      for (const j of list) if (j.prog) progs.add(j.prog);
+      await sleep(16);
+    }
+    for (const t = performance.now(); mine() && performance.now() - t < 15000 && [...progs].some((p) => !p.isReady());) await sleep(50);
+  }
+  /** Real midnight: from two minutes before to five after it nothing may disturb the picture. */
+  _midnight() {
+    const d = new Date(), m = d.getHours() * 60 + d.getMinutes(), t = performance.now() - (this._newYear ?? -Infinity);
+    return this._winter() && (m >= 1438 || m < 5 || (t > -120000 && t < 300000));
   }
 
   /** Import + construct one module; a stand-in takes over on any failure. */
@@ -428,6 +513,7 @@ export class TownApp {
   }
   /** Optional extras some modules offer. */
   _wireModules() {
+    this._safe('holiday', (m) => { m.onSound = (k) => this.audio.play(k); }); // heard all over the town
     this._safe('env', (m) => { m.onThunder = (k) => this.audio.play('thunder', { x: this.rig.focus.x + (1 - k) * 14, z: this.rig.focus.z }); });
     this._safe('creatures', (m) => { m.onSound = (kind, id, pos) => { if (pos) this.audio.play(kind, pos); }; m.lookup = (id, v) => { const e = this.ents.get(id); return e ? v.copy(e.state.pos) : null; }; m.setBodies?.(this._people); });
     if (this.handBone === undefined) { this.handBone = null; import('./characters/rig.js').then((r) => { this.handBone = r.B?.handR ?? null; }).catch(() => {}); }
@@ -496,7 +582,8 @@ export class TownApp {
   _label(e, extra) {
     if (!this.labels || e.kind === 'car') return;
     const npc = plain(e.id), quest = e.kind === 'npc' && (this.quests?.available || []).some((q) => plain(q.npc) === npc);
-    try { this.labels.set(e.id, { name: e.name, job: e.job, quest, self: e.local, kind: e.kind, mayor: Boolean(e.full.mayor), title: e.full.title || '', ...extra }); } catch (x) { this._complain('labels', x); }
+    e.quest = quest;
+    try { this.labels.set(e.id, { name: e.local || e.plate ? e.name : '', job: e.job, quest: quest && Boolean(e.mark), self: e.local, kind: e.kind, mayor: Boolean(e.full.mayor), title: e.full.title || '', ...extra }); } catch (x) { this._complain('labels', x); }
   }
   labelPos(id, v) {
     if (id === 'home') { const b = this._homeB; return b && this.rig.place?.buildingId !== b.id ? v.set(b.x, this._homeTop, b.z) : null; }
@@ -537,7 +624,7 @@ export class TownApp {
     });
     // Nickname and looks come first: until the server is satisfied nothing reaches the world.
     on('create', (m) => { this._setCreating(!(this.welcomed && (m.done || m.step === 'done'))); this._season().then(() => { ui.create(m); ui.hideSplash(); }); }); // a newcomer signs his door while the town is being built behind
-    on('holiday', (m) => { this.holiday = m; this._applyHoliday(); this._applyClock(); this._applyWeather(); ui.holiday(m); });
+    on('holiday', (m) => { this.holiday = m; if (m.secondsToMidnight > 0 && !this._midnight()) this._newYear = performance.now() + m.secondsToMidnight * 1000; this._applyHoliday(); this._applyClock(); this._applyWeather(); ui.holiday(m); });
     on('board', (m) => { this.board = m; this._applyBoard(); ui.board(m); });
     on('building_state', (m) => this._buildingState(m));
     on('mayor', (m) => ui.mayor(m));
@@ -579,7 +666,7 @@ export class TownApp {
     on('estate_sign', (m) => { if (m.sign) this.signs[m.id] = m.sign; else delete this.signs[m.id]; this._safe('props', (p) => p.setSale?.(m.id, m.sign, m.building)); ui.estateSign(m); });
     on('arrival', (m) => this._arrive(m));
     // Everything the town hall, shops, banks and jobs send goes to the screen method of the same name (city_log → ui.cityLog).
-    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
+    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
     for (const t of ['chest', 'cook']) on(t, (m) => { ui[t](m); this.audio.play('open'); });
     on('dialog_end', () => ui.closeDialog());
     on('respawned', (m) => { this.dead = false; this._correct(m.pos, m.rot); this.rig.snap(this.me.x, this.me.y, this.me.z, { intro: true }); ui.respawned(m); });
@@ -917,7 +1004,7 @@ export class TownApp {
     const e = this.ents.get(id);
     if (!e || !text) return;
     if (emo) e.emo = emo;
-    this._label(e, { bubble: { text, sec: sec || 4 } });
+    e.say = { text, until: performance.now() + (sec || 4) * 1000 }; this.crowd.next = 0;
   }
   _emote(id, name) {
     const e = this.ents.get(id);
@@ -1356,6 +1443,7 @@ export class TownApp {
     const dt = clamp(raw, 0.001, 0.05);
     this.time += dt; this.frame++;
     this.renderer.info.reset();
+    if (this._resize && !this.still) this._resizeNow();
     this._tickDoors(dt);
     this._updateSelf(dt);
     this._updateRemote(dt);
@@ -1373,11 +1461,13 @@ export class TownApp {
     a.x = this.rig.focus.x; a.z = this.rig.focus.z; a.yaw = this.rig.yaw; a.night = G.night.value; a.weather = this.weather; a.indoor = Boolean(this.rig.place); a.winter = G.winter.value;
     this.audio.update(dt, a);
     const env = this.mod.env;
+    if (this.still) return; // the level is changing: the world lives on under the last picture
     try { this.perf.frame(performance.now() - now); } catch (e) { this._complain('perf', e); }
     try { env.render(); this._badFrames = 0; } catch (e) { this._complain('env.render', e); if (++this._badFrames >= 3) this._healRender(); }
     if (this._hidden && now > this._hidden.until) { const h = this._hidden; this._hidden = null; h.group.visible = true; this._badFrames = 1; }
-    if (this.labels) { try { this.labels.update(this.camera, this._posOf); } catch (e) { this._complain('labels.update', e); } }
+    if (this.labels) { this.crowd.update(now); try { this.labels.update(this.camera, this._posOf); } catch (e) { this._complain('labels.update', e); } }
     const spent = performance.now() - now; this._ms = this._ms * 0.95 + spent * 0.05;
+    if (this.changing || this._midnight()) this.quality.t = this.quality.n = 0; // no measuring, no switching
     this.perf.after(raw, spent);
   }
 

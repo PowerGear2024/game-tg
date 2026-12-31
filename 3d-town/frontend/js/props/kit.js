@@ -56,7 +56,8 @@ const U8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
 export class Kit {
   /** signs: SignAtlas used by text(). */
-  constructor({ lod = 0, seed = 1, signs = null, winter = false } = {}) { // lod 3 = the lod-2 model with only what is visible from 55 m on (merged chunks)
+  constructor({ lod = 0, seed = 1, signs = null, winter = false, bare = false } = {}) { // bare: the snow shader leaves it alone (things lying on top of the snow)
+    this.bare = bare; // lod 3 = the lod-2 model with only what is visible from 55 m on (merged chunks)
     this.winter = !!winter; this.far = lod > 2; if (this.far) lod = 2; this.lod = lod; this.signs = signs; this.R = rng(seed);
     this.solid = new Buf(); this.clear = new Buf();
     this.stack = [new THREE.Matrix4()]; this.movers = []; this.lights = []; this.emitters = [];
@@ -119,7 +120,7 @@ export class Kit {
     b.p.push(wx, wy, wz); b.n.push(ax, ay, az); b.t.push(u, v);
     b.c.push(c[0] * k, c[1] * k, c[2] * k);
     b.m.push(U8(m.r), U8(m.m), U8(m.e), m.d * 32);
-    b.f.push(U8(m.paint), U8(sway ?? this._sway ?? m.sway), U8(m.always), U8(m.flow));
+    b.f.push(U8(m.paint), U8(sway ?? this._sway ?? m.sway), U8(m.always), this.bare && m.layer === 'solid' ? 255 : U8(m.flow));
     return b.count - 1;
   }
   _t(a, b, c) { this._flipDet ? this.buf.i.push(a, c, b) : this.buf.i.push(a, b, c); }

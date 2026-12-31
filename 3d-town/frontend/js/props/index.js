@@ -5,8 +5,10 @@
  *   seatOffset(id, slot, rest{x,y,z}, out) → world shift + pitch/yaw of a moving seat (swing, carousel, seesaw…)
  *   lampPositions · stats()
  *   setSale(unitId, sign|null, buildingId) / setSales({unitId:sign}) → «Продаётся» sign at the gate, sign = {price, m2, kind, status}
+ *   trace(kind, x, y, z, rot, id) → id | null / removeTrace(id): quest traces and lost things (no extra draw calls); kind = trace name, item id or icon, null = unknown
  *   addChunk(key, data) / removeChunk(key) → streaming; data = {props, fences, gates, buildings, hills?}; built a few ms per frame,
  *   states sent before the chunk arrives (or while it is away) are kept and applied. chunkReady(key) → bool
+ *   world.transit (tram / trolley paths) → contact wires are strung here; lamp_street beside such a path becomes a mast that carries them
  * All geometry lives in three batches (static, moving, see-through); far chunks collapse into one merged mesh each,
  * re-merged in the background when something in them changes. On low quality the detailed models are never built.
  */
@@ -16,8 +18,10 @@ import { Library, KINDS } from './library.js';
 import { BAY } from './fences.js';
 import { Particles } from './fx.js';
 import { Vehicles } from './vehicles.js';
-export { buildPickup, PICKUP_KINDS } from './pickups.js';
-export { Vehicles };
+import { signalPhase } from './kinds/city.js';
+import { traceKind } from './kinds/traces.js';
+export { buildPickup, PICKUP_KINDS, traceKind } from './pickup.js';
+export { Vehicles, signalPhase };
 
 const Q = { low: { l0: 0, l1: 17, far: 32, cull: 105, k: 0.4, dyn: 0.6 }, medium: { l0: 12, l1: 27, far: 44, cull: 150, k: 0.7, dyn: 0.85 }, high: { l0: 17, l1: 36, far: 54, cull: 175, k: 1, dyn: 1 } };
 const CH = 28, CAND = 14;
@@ -31,9 +35,9 @@ export class Props {
   constructor(ctx) {
     this.ctx = ctx; this.world = ctx.world || {}; this.presence = new Map(); this.places = new Map(); this.byBuilding = new Map(); this.dirty = new Set(); this.parts = new Map(); this.jobs = []; this.kept = new Map(); this.sale = new Map(); this.group = new THREE.Group(); this.group.name = 'props';
     { const lite = ctx.quality === 'low', big = (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: Math.round((big ? 400000 : 60000) * k), index: Math.round((big ? 800000 : 120000) * k), inst: big ? 2750 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
-    this.items = []; this.byId = new Map(); this.fences = new Map(); this.active = []; this.queue = []; this.chunks = new Map(); this.lamps = [];
+    this.traces = new Map(); this.pegs = new Map(); this.items = []; this.byId = new Map(); this.fences = new Map(); this.active = []; this.queue = []; this.chunks = new Map(); this.lamps = [];
     this.t = 0; this.lodT = 0; this.seaT = 0; this.last = new THREE.Vector3(1e9, 0, 0); this.season = this._season(); this.q = Q[ctx.quality] || Q.high; this.fx.k = this.q.k;
-    this.mailboxes = new Map();
+    this.mailboxes = new Map(); this.tracks = this._tracks(this.world.transit);
     for (const _ of this._load('world', this.world)); while (this.dirty.size) this._rebake(1e9);
     this.vehicles = new Vehicles(ctx, this.lib);
     if (ctx.scene && !ctx.noAttach) ctx.scene.add(this.group);
@@ -44,11 +48,11 @@ export class Props {
   // ---- parts of the world
   /** Generator: create everything of one part; one step = one item. */
   *_load(key, W) {
-    const P = { key, items: [], cells: new Map(), fences: [], bids: [], W: W.hills ? W : { ...W, hills: this.world.hills } }; this.parts.set(key, P); this.part = P;
+    const P = { key, items: [], cells: new Map(), fences: [], bids: [], masts: [], W: W.hills ? W : { ...W, hills: this.world.hills } }; this.parts.set(key, P); this.part = P;
     for (const b of W.buildings || []) { P.bids.push(b.id); this.places.set(b.id, { b, part: P }); if (!this.presence.has(b.id)) this.presence.set(b.id, b.initial !== 'plot'); }
     for (const g of W.gates || []) if (g.houseId) { const q = this.places.get(g.houseId); if (q) q.gate = g; }
     for (const d of W.props || []) { this.part = P; this._prop(d); yield; }
-    for (const f of [this._fences(P.W), this._gates(P.W)]) for (;;) { this.part = P; if (f.next().done) break; yield; }
+    for (const f of [this._fences(P.W), this._gates(P.W), this._wires(P.W)]) for (;;) { this.part = P; if (f.next().done) break; yield; }
     this.part = P; for (const id of P.bids) if (this.sale.has(id)) this._saleSign(id); P.ready = true; this.last.x = 1e9;
   }
   addChunk(key, data) { if (this.parts.has(key) || this.jobs.some((j) => j.key === key)) this.removeChunk(key); this.jobs.push({ key, it: this._load(key, data) }); }
@@ -66,6 +70,29 @@ export class Props {
     if (/"(label|text)"/.test(it.hk)) L.unhold(it.hk); else L.refs.set(it.hk, Math.max(0, L.refs.get(it.hk) - 1));
     if (this.byId.get(it.id) === it) { this.byId.delete(it.id); if (Object.keys(it.state).length) this.kept.set(it.id, it.state); } if (it.bid) { const l = this.byBuilding.get(it.bid); if (l) l.splice(l.indexOf(it), 1); if (this.mailboxes.get(it.bid) === it) this.mailboxes.delete(it.bid); }
   }
+
+  // ---- contact line
+  /** Tram and trolley paths without doubles (lines that share a street): [{ax,az,bx,bz,ux,uz,L,trolley}]. */
+  _tracks(list) {
+    const S = []; for (const t of list || []) if (t.kind === 'tram' || t.kind === 'trolley') for (let i = 1; i < (t.path || []).length; i++) {
+      const [ax, az] = t.path[i - 1], [bx, bz] = t.path[i], L = Math.hypot(bx - ax, bz - az), tr = t.kind === 'trolley'; if (L < 0.3) continue; const ux = (bx - ax) / L, uz = (bz - az) / L, mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      if (S.some((s) => s.trolley === tr && Math.abs(s.ux * ux + s.uz * uz) > 0.97 && Math.abs((mx - s.ax) * s.uz - (mz - s.az) * s.ux) < 0.7 && (mx - s.ax) * s.ux + (mz - s.az) * s.uz > -0.2 && (mx - s.ax) * s.ux + (mz - s.az) * s.uz < s.L + 0.2)) continue; S.push({ ax, az, bx, bz, ux, uz, L, trolley: tr });
+    } return S;
+  }
+  /** Nearest track in front of a post that faces (s, c). */
+  _track(x, z, r, sn, cs) { let best = null, bd = r; for (const s of this.tracks) { const u = clamp((x - s.ax) * s.ux + (z - s.az) * s.uz, 0, s.L), px = s.ax + s.ux * u, pz = s.az + s.uz * u, d = Math.hypot(px - x, pz - z), w = (px - x) * sn + (pz - z) * cs; if (d < bd && w > 0.8 && Math.abs((px - x) * cs - (pz - z) * sn) < 1.2) { bd = d; best = { x: px, z: pz, t: s, w }; } } return best; }
+  /** Spans of wire inside this part (its rect), hung from the masts found beside the path. */
+  *_wires(W) {
+    const R = W.rect, box = R && (Array.isArray(R) ? R : [R.x0, R.z0, R.x1, R.z1]), T = (x, z) => terrainHeight(W, x, z); if (!box && W !== this.world && this.world.transit) return;
+    for (const s of this.tracks) {
+      let a = 0, b = s.L; if (box) for (const [p, u, lo, hi] of [[s.ax, s.ux, box[0], box[2]], [s.az, s.uz, box[1], box[3]]]) { if (Math.abs(u) < 1e-6) { if (p < lo || p >= hi) b = -1; } else { const q = (lo - p) / u, r = (hi - p) / u; a = Math.max(a, Math.min(q, r)); b = Math.min(b, Math.max(q, r)); } } if (b - a < 0.05) continue;
+      const at = [a, b]; for (const [x, z] of this.part.masts) { const u = (x - s.ax) * s.ux + (z - s.az) * s.uz; if (u > a + 1.5 && u < b - 1.5 && Math.hypot(s.ax + s.ux * u - x, s.az + s.uz * u - z) < 0.8 && !at.some((q) => Math.abs(q - u) < 3)) at.push(u); } at.sort((p, q) => p - q);
+      for (let i = 1; i < at.length; i++) { const n = Math.max(1, Math.ceil((at[i] - at[i - 1]) / 32)); for (let j = 0; j < n; j++) {
+        const p = at[i - 1] + ((at[i] - at[i - 1]) * j) / n, q = at[i - 1] + ((at[i] - at[i - 1]) * (j + 1)) / n, l = q - p, x0 = s.ax + s.ux * p, z0 = s.az + s.uz * p, x1 = s.ax + s.ux * q, z1 = s.az + s.uz * q, y0 = T(x0, z0) + 5.78, y1 = T(x1, z1) + 5.78, m = new THREE.Matrix4().set(s.ux * l, 0, -s.uz, (x0 + x1) / 2, y1 - y0, 1, 0, (y0 + y1) / 2, s.uz * l, 0, s.ux, (z0 + z1) / 2, 0, 0, 0, 1);
+        this._item({ id: `wire${x0.toFixed(1)},${z0.toFixed(1)},${s.trolley ? 1 : 0}`, internal: true, kind: s.trolley ? 'wire_trolley' : 'wire_tram', p: { v: 0, ...(l < 9 ? { s: 1 } : {}) }, m, x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, rotY: 0, dim: 5 }); yield;
+      } }
+    }
+  }
   _cell(it) {
     const P = it.part, k = `${P.key}:${Math.floor(it.x / CH)},${Math.floor(it.z / CH)}`; let c = P.cells.get(k); if (!c) { c = { key: k, items: [], x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9, far: null, baked: false, step: 0, sid: -1, cid: -1, gsid: -1, gcid: -1 }; P.cells.set(k, c); this.chunks.set(k, c); }
     c.items.push(it); it.ch = c; c.x0 = Math.min(c.x0, it.x); c.x1 = Math.max(c.x1, it.x); c.z0 = Math.min(c.z0, it.z); c.z1 = Math.max(c.z1, it.z); this._touch(it);
@@ -74,6 +101,8 @@ export class Props {
 
   // ---- creation
   _prop(d) {
+    if (d.kind === 'sale_sign' && d.params?.b) { this.pegs.set(d.params.b, d); if (this.places.has(d.params.b)) return; } // drawn by _saleSign while the lot is for sale
+    if (this.tracks.length && (d.kind === 'lamp_street' || d.kind === 'wire_pole')) { const s = Math.sin(d.rotY || 0), c = Math.cos(d.rotY || 0), n = this._track(d.x, d.z, 9, s, c); if (n) { const w = n.w; d = { ...d, kind: d.kind === 'wire_pole' ? d.kind : 'lamp_mast', params: { ...d.params, wire: Math.round(w * 10) / 10, ...(n.t.trolley ? { trolley: true } : {}) } }; this.part.masts.push([n.x, n.z]); } }
     if (d.kind === 'boat' || KINDS[d.kind]) {
       const D = KINDS[d.kind], pr = { ...(d.params || {}) }, h = hash(d.id || `${d.x},${d.z}`), v = pr.variant ?? h % D.variants, y = d.y ?? terrainHeight(this.part.W, d.x, d.z), s = d.scale || 1;
       let color = null; if (D.colors) { color = pr.color || D.colors[(h >>> 5) % D.colors.length]; delete pr.color; delete pr.color2; }
@@ -86,7 +115,7 @@ export class Props {
   }
   _item(o) {
     const D = KINDS[o.kind], it = { state: {}, lod: -1, sid: -1, cid: -1, mv: [], lights: [], t0: (hash(o.id) % 1000) / 100, bake: !!D.bake, part: this.part, ...o };
-    it.f = clamp(Math.sqrt(it.dim / 1.3), 0.72, 2.4) * (it.kind === 'crop_row' ? 0.5 : 1); it.win = G.snow.value > this._frost(it); this.items.push(it); it.part.items.push(it);
+    it.f = clamp(Math.sqrt(it.dim / 1.3), 0.72, 2.4) * (it.kind === 'crop_row' ? 0.5 : 1); it.win = this._cold(it, this._frost(it)); this.items.push(it); it.part.items.push(it);
     if (it.bid) { const l = this.byBuilding.get(it.bid); l ? l.push(it) : this.byBuilding.set(it.bid, [it]); it.absent = this.presence.get(it.bid) === false; }
     if (it.id && !it.internal) { this.byId.set(it.id, it); const st = this.kept.get(it.id); if (st) { it.state = st; this.kept.delete(it.id); } if (it.kind === 'mailbox' && it.bid) this.mailboxes.set(it.bid, it); }
     it.gone = !!(it.absent || it.state.hidden); it.hk = this.lib.hold(it.kind, (it.pk = this._params(it)));
@@ -98,6 +127,7 @@ export class Props {
   }
   /** Snow depth at which this item changes to its winter look: spread over 0.03 … 0.11, so nothing blooms from 0.15 on. */
   _frost(it) { return 0.03 + 0.008 * it.t0; }
+  _cold(it, f) { return G.snow.value > f || (KINDS[it.kind].freeze && G.winter.value > 0.6); }
   _params(it) {
     const p = { ...it.p }, s = it.state, D = KINDS[it.kind]; for (const k of STATEKEYS) if (s[k] !== undefined && (k !== 'broken' || D.broken)) p[k] = s[k]; if (p.broken === false) delete p.broken;
     for (const k of D.states || []) if (s[k] !== undefined) p[k] = s[k]; if (it.fl) delete p.broken;
@@ -170,7 +200,7 @@ export class Props {
   }
   _bakeChunk(items, part) {
     const src = []; let V = 0, N = 0; const put = (g, m, color) => { if (!g) return; src.push([g, m, color]); V += g.attributes.position.count; N += g.index.count; };
-    for (const it of items) { if (it.gone) continue; const e = this._raw(it); put(e.raw[part], it.m, it.color); for (const m of e.movers) if ((m.range || 0) <= 100) put(m[part], new THREE.Matrix4().multiplyMatrices(it.m, m.pivot), it.color); }
+    for (const it of items) { if (it.gone) continue; const e = this._raw(it); put(e.raw[part], it.m, it.color); for (const m of e.movers) if ((m.range || 0) <= 100 && !m.own) put(m[part], new THREE.Matrix4().multiplyMatrices(it.m, m.pivot), it.color); }
     if (!V) return null; const P = new Float32Array(V * 3), O = new Float32Array(V * 3), U = new Float32Array(V * 2), C = new Float32Array(V * 3), M = new Uint8Array(V * 4), F = new Uint8Array(V * 4), X = new Uint32Array(N); let v = 0, n = 0; const nm = new THREE.Matrix3();
     for (const [g, m, color] of src) {
       const a = g.attributes, c = a.position.count, p = a.position.array, o = a.normal.array, cl = a.color.array, f = a.aFx.array; nm.getNormalMatrix(m); if (color) _c.set(color);
@@ -180,7 +210,7 @@ export class Props {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(O, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.setAttribute('aMat', new THREE.BufferAttribute(M, 4, true)); g.setAttribute('aFx', new THREE.BufferAttribute(F, 4, true)); g.setIndex(new THREE.BufferAttribute(X, 1)); g.computeBoundingSphere(); return g;
   }
   _lod() {
-    const L = this.lib, q = this.q, c = _cam; this.active.length = 0;
+    const L = this.lib, q = this.q, c = _cam; this.active.length = 0; for (const t of this.traces.values()) { t.near = Math.hypot(t.x - c.x, t.y - c.y, t.z - c.z) < 45; L.stat.vis[t.sid] = t.near ? 1 : 0; }
     for (const ch of this.chunks.values()) {
       const dx = Math.max(ch.x0 - c.x, 0, c.x - ch.x1), dz = Math.max(ch.z0 - c.z, 0, c.z - ch.z1), d = Math.hypot(dx, dz, Math.max(0, c.y - 3)), far = d > q.far * (ch.far ? 0.95 : 1.02), show = far && d < q.cull;
       if (ch.sid >= 0) L.stat.vis[ch.sid] = show ? 1 : 0; if (ch.cid >= 0) L.clear.vis[ch.cid] = show ? 1 : 0;
@@ -204,6 +234,20 @@ export class Props {
   /** Everything tagged with a building (mailbox, number, gate, yard things) appears or vanishes with it. */
   setBuildingPresent(id, on) { on = !!on; if (this.presence.get(id) === on) return; this.presence.set(id, on); for (const it of this.byBuilding.get(id) || []) { it.absent = !on; this._refresh(it); } }
 
+  // ---- quest traces
+  /** Same id again moves or replaces the trace. y = floor or ground; on the ground the trace follows the slope. */
+  trace(kind, x, y, z, rot = 0, id = `t${(this.traceN = (this.traceN || 0) + 1)}`) {
+    const q = traceKind(kind), old = this.traces.get(id); if (!q) { if (old) this.removeTrace(id); return null; } const sig = `${q}|${x}|${y}|${z}|${rot}`; if (old?.sig === sig) return id; if (old) this.removeTrace(id);
+    const T = (a, b) => terrainHeight(this.world, a, b), h = T(x, z), m = new THREE.Matrix4(), out = y === undefined || y === null || Math.abs(y - h) < 0.12; if (y === undefined || y === null) y = h;
+    if (out) { _n.set((T(x - 0.4, z) - T(x + 0.4, z)) / 0.8, 1, (T(x, z - 0.4) - T(x, z + 0.4)) / 0.8).normalize(); m.makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(_v.set(0, 1, 0), _n)).multiply(_a.makeRotationY(rot)); } else m.makeRotationY(rot);
+    m.setPosition(x, y + 0.004, z); const t = { id, sig, kind: 'trace_' + q, m, x, y, z, w: false, sid: -1, near: true }; this.traces.set(id, t); this._traceModel(t); return id;
+  }
+  _traceModel(t) {
+    const L = this.lib, p = { v: 0 }; if (KINDS[t.kind].plants && G.snow.value > 0.06) p.w = 1; const k = L.hold(t.kind, p), e = L.get(t.kind, p, 0), was = t.hk; t.w = !!p.w; t.hk = k;
+    if (t.sid < 0) t.sid = L.stat.add(e.solid, t.m); else L.stat.swap(t.sid, e.solid, e.solid); L.stat.place(t.sid, t.m); L.stat.vis[t.sid] = t.near ? 1 : 0; L.stat.shadow[t.sid] = 1; if (was) L.unhold(was);
+  }
+  removeTrace(id) { const t = this.traces.get(id); if (!t) return; this.traces.delete(id); this.lib.stat.remove(t.sid); this.lib.unhold(t.hk); }
+
   // ---- «Продаётся»
   setSales(all) { const now = new Set(Object.keys(all || {})); for (const m of this.sale.values()) for (const u of m.keys()) if (!now.has(u)) this.setSale(u, null); for (const u of now) this.setSale(u, all[u], all[u].building); }
   setSale(unit, sign, building) {
@@ -214,7 +258,7 @@ export class Props {
     const id = 'sale:' + b, m = this.sale.get(b), it = this.byId.get(id); if (!m) { if (it && !it.state.hidden) this.setState(id, { hidden: true }); return; }
     const q = this.places.get(b); if (!q) return; const L = [...m.values()].sort((x, y) => (x.price || 0) - (y.price || 0)), s = L[0], num = (n) => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, '\u00a0'), one = L.length === 1, held = L.every((x) => x.status === 'held');
     const head = held ? 'Оформляется' : one ? (s.kind === 'plot' ? 'Участок продаётся' : 'Продаётся') : `Квартиры: ${L.length}`, label = [head, `${one ? '' : 'от '}${num(s.price)} монет`, s.kind === 'plot' ? `${num(s.m2)} м²` : s.m2 ? `${one ? '' : 'от '}${num(s.m2)} м²` : ''].join('\n');
-    if (it) return this.setState(id, { label, hidden: false }); const save = this.part; this.part = q.part; const at = this._salePlace(q); this._item({ id, kind: 'sale_sign', p: { v: 0, label }, m: new THREE.Matrix4().makeRotationY(at.r).setPosition(at.x, terrainHeight(q.part.W, at.x, at.z), at.z), x: at.x, y: terrainHeight(q.part.W, at.x, at.z), z: at.z, rotY: at.r, color: null, dim: 1.9 }); this.part = save; this.last.x = 1e9;
+    if (it) return this.setState(id, { label, hidden: false }); const save = this.part; this.part = q.part; const peg = this.pegs.get(b), at = peg ? { x: peg.x, z: peg.z, r: peg.rotY || 0 } : this._salePlace(q); this._item({ id, kind: 'sale_sign', p: { v: 0, label }, m: new THREE.Matrix4().makeRotationY(at.r).setPosition(at.x, terrainHeight(q.part.W, at.x, at.z), at.z), x: at.x, y: terrainHeight(q.part.W, at.x, at.z), z: at.z, rotY: at.r, color: null, dim: 1.9 }); this.part = save; this.last.x = 1e9;
   }
   /** Free spot beside the gate (or the front door), on the street side, facing the street. */
   _salePlace({ b, gate }) {
@@ -242,6 +286,7 @@ export class Props {
       case 'vane': case 'flag': { const d = G.windDir.value, dir = Math.atan2(d.x, d.y) + (m.name === 'vane' ? Math.PI : 0) - it.rotY + Math.sin(t * 0.9 + ph) * 0.12 + Math.sin(t * 2.3) * 0.05 * w; let q = (dir - m.ang) % (Math.PI * 2); if (q > Math.PI) q -= Math.PI * 2; if (q < -Math.PI) q += Math.PI * 2; m.ang += dt ? q * (1 - Math.exp(-1.5 * dt)) : q; A.makeRotationY(m.ang); break; }
       case 'hull': A.makeRotationFromEuler(_e.set(0.022 * Math.sin(t * 0.9 + ph), 0.03 * Math.sin(t * 0.23 + ph), 0.045 * (0.6 + w) * Math.sin(t * 1.25 + ph))); A.elements[13] = 0.03 * Math.sin(t * 1.05 + ph); break;
       case 'hen': { const c = (t * 0.45 + ph) % 6, pk = c < 2.2 ? Math.max(0, Math.sin(c * 8.5)) : 0; A.makeRotationFromEuler(_e.set(pk * 0.75, Math.sin(t * 0.17 + ph) * 1.6 + Math.sin(t * 0.61 + ph) * 0.4, 0, 'YXZ')); A.elements[12] = Math.sin(t * 0.13 + ph) * 0.1; A.elements[14] = Math.sin(t * 0.19 + ph * 2) * 0.08; if (pk) A.elements[13] = -0.01; break; }
+      case 'sig': { const L = s.light || it.p.light || signalPhase(it.rotY), on = L === m.on || (L === 'redyellow' && m.on !== 'green') || (m.on === 'walk' && L === 'red') || (m.on === 'stand' && L !== 'red' && L !== 'off'); const q = on ? 1 : 0.001; A.makeScale(q, q, q); break; }
       case 'crane': m.ang = 0.75 * Math.sin(t * 0.05 + 1); A.makeRotationY(m.ang); break;
       case 'mixer': if (s.on !== false) m.ang = (m.ang + dt * 2.2) % (Math.PI * 2); _a.makeRotationX(0.85); _b.makeRotationY(m.ang); A.multiplyMatrices(_a, _b).multiply(_a.makeRotationX(-0.85)); break;
       case 'hour': case 'minute': { const h = this.ctx.env?.hour ?? 10.15; A.makeRotationZ(-m.sign * (m.name === 'hour' ? (h % 12) / 12 : h % 1) * Math.PI * 2); break; }
@@ -263,8 +308,8 @@ export class Props {
   }
   /** Season and snow changes are queued and carried out a few ms per frame. */
   _seasons() {
-    const s = this._season(), sn = G.snow.value, turn = this.turn || (this.turn = []), old = s !== this.season; this.season = s;
-    for (const it of this.items) { const D = KINDS[it.kind]; let ch = old && D.states?.includes('growth'); if (D.seasonal && (it.p.snow ? sn < 0.12 : sn > 0.3)) { it.p = { ...it.p, snow: !it.p.snow }; ch = true; } const f = this._frost(it), w = sn > (it.win ? f - 0.02 : f); if (w !== it.win) { it.win = w; if (D.plants) ch = true; } if (ch) turn.push(it); }
+    const s = this._season(), sn = G.snow.value, turn = this.turn || (this.turn = []), old = s !== this.season; this.season = s; for (const t of this.traces.values()) if (KINDS[t.kind].plants && t.w !== sn > (t.w ? 0.04 : 0.06)) this._traceModel(t);
+    for (const it of this.items) { const D = KINDS[it.kind]; let ch = old && D.states?.includes('growth'); if (D.seasonal && (it.p.snow ? sn < 0.12 : sn > 0.3)) { it.p = { ...it.p, snow: !it.p.snow }; ch = true; } const f = this._frost(it), w = this._cold(it, it.win ? f - 0.02 : f); if (w !== it.win) { it.win = w; if (D.plants) ch = true; } if (ch) turn.push(it); }
   }
   _work(ms) { const t0 = performance.now(); while (this.jobs.length) { if (this.jobs[0].it.next().done) this.jobs.shift(); if (performance.now() - t0 > ms) return; } }
   /** Broken lamps stutter: a few short flashes every several seconds. */

@@ -80,8 +80,8 @@ export function rockMaterial(surf, uni) {
 const WARM = [[0.86, 0.84, 0.84], [0.74, 0.74, 0.77], [0.92, 0.85, 0.80], [0.68, 0.67, 0.70]];
 
 /** Stones lining the water. blocked(x,z) → 0 free, 1 keep low (bridge / pier), 2 nothing. */
-export function* bankStones(F, chunkOf, blocked, quality) {
-  const R = rng('banks'), few = quality === 'low' ? 1.5 : 1;
+export function* bankStones(F, chunkOf, blocked, quality, seed = 'banks') {
+  const R = rng(seed), few = quality === 'low' ? 1.5 : 1;
   for (const line of yield* F.shoreLines()) {
     const p = smoothLine(line, 2), at = []; let n = 0;
     walkLine(p, 1.2 * few, (...a) => at.push(a), () => R.range(0.86, 1.14));

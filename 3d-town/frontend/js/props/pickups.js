@@ -1,10 +1,10 @@
-/** Small quest objects lying in the world: buildPickup(kind) → Object3D (origin = bottom centre). */
+/** Small quest objects lying in the world (origin = bottom centre); the rest of them and buildPickup are in kinds/traces.js, pickup.js. */
 import * as THREE from 'three';
 import { Kit, wood, iron, paint, cloth, plain, mat, leafm } from './kit.js';
 import { T, FLOWERS, planks, produce, pot } from './parts.js';
 import { sharedMaterials } from './material.js';
 const PI = Math.PI;
-const MODELS = {
+export const MODELS = {
   keys(k) { k.hoop(0.05, 0.06, 0.01, T.steel, { at: [0, 0.004, 0], seg: 18 }); for (const [a, m, l] of [[0.5, T.brass, 0.15], [-0.35, T.steel, 0.13], [1.4, T.copper, 0.12]]) k.g([Math.sin(a) * 0.05, 0.012, Math.cos(a) * 0.05], [0, a, 0], () => { k.hoop(0.016, 0.034, 0.01, m, { at: [0, 0, 0.03], seg: 12 }).box(0.013, 0.01, l * 0.7, m, { at: [0, 0, 0.06 + l * 0.35], b: 0.002 }).box(0.03, 0.01, 0.013, m, { at: [0.016, 0, 0.055 + l * 0.65], b: 0 }).box(0.024, 0.01, 0.012, m, { at: [0.013, 0, 0.055 + l * 0.5], b: 0 }); }); k.box(0.06, 0.014, 0.1, paint('#d0453a'), { at: [-0.075, 0.004, -0.03], rot: [0, 1.0, 0], b: 0.005 }); },
   wallet(k) { const L = plain('#7a4527', { d: 4, r: 0.6 }); k.box(0.2, 0.022, 0.14, L, { b: 0.009 }).box(0.19, 0.016, 0.125, plain('#dfe8c4'), { at: [0.004, 0.02, 0.006], b: 0.002 }).g([0, 0.034, 0], [0, 0, 0.14], () => k.box(0.2, 0.02, 0.14, L, { b: 0.009 })).box(0.03, 0.014, 0.05, plain('#5c3119'), { at: [0.1, 0.026, 0], b: 0.004 }).cyl(0.009, 0.009, 0.006, T.brass, { at: [0.1, 0.042, 0], seg: 8 }); },
   parcel(k) { const C = plain('#c79660', { d: 4, r: 0.9 }); k.box(0.36, 0.24, 0.28, C, { b: 0.008 }).box(0.365, 0.246, 0.05, plain('#e4cf9f'), { at: [0, -0.002, 0], b: 0 }); k.box(0.012, 0.25, 0.286, T.rope, { at: [0.08, -0.002, 0], b: 0 }).box(0.366, 0.25, 0.012, T.rope, { at: [0, -0.002, 0.06], b: 0 }); for (const s of [-1, 1]) k.tube([[0.08, 0.246, 0.06], [0.08 + s * 0.05, 0.285, 0.05], [0.08 + s * 0.06, 0.25, 0.08], [0.08, 0.246, 0.06]], 0.006, T.rope, { curve: 4, seg: 5 }); k.box(0.12, 0.003, 0.08, T.white, { at: [-0.08, 0.243, -0.08], b: 0 }).text('Кому: …', 0.11, 0.05, { at: [-0.08, 0.2485, -0.08], rot: [-PI / 2, 0, 0], bg: '#fff', fg: '#333', style: 'flat', res: 48 }).text('ХРУПКОЕ', 0.16, 0.05, { at: [0, 0.12, 0.1415], bg: '#c9372c', fg: '#fff', style: 'flat', res: 48 }); },
@@ -16,12 +16,3 @@ const MODELS = {
   toy(k) { const F = plain('#b57a45', { r: 0.95, d: 3 }), L = plain('#e3bd8b', { r: 0.95, d: 3 }); k.sphere(1, F, { at: [0, 0.1, 0], s: [0.085, 0.1, 0.075], seg: 12 }).sphere(1, L, { at: [0, 0.1, 0.03], s: [0.06, 0.075, 0.055], seg: 10 }).sphere(0.08, F, { at: [0, 0.25, 0.01], seg: 12 }).sphere(1, L, { at: [0, 0.235, 0.075], s: [0.036, 0.03, 0.03], seg: 9 }).sphere(0.012, T.black, { at: [0, 0.245, 0.106], seg: 6 }); for (const s of [-1, 1]) { k.sphere(0.03, F, { at: [s * 0.062, 0.315, 0.005], seg: 8 }).sphere(0.018, L, { at: [s * 0.062, 0.316, 0.024], seg: 7 }).sphere(0.01, T.black, { at: [s * 0.03, 0.27, 0.08], seg: 6 }).sphere(1, F, { at: [s * 0.055, 0.035, 0.075], s: [0.035, 0.035, 0.06], seg: 9 }).sphere(0.02, L, { at: [s * 0.055, 0.035, 0.125], seg: 7 }).sphere(1, F, { at: [s * 0.1, 0.14, 0.03], s: [0.028, 0.055, 0.03], rot: [0, 0, s * 0.6], seg: 8 }); } k.box(0.08, 0.035, 0.02, cloth('#d0453a'), { at: [0, 0.175, 0.075], b: 0.008 }).sphere(0.014, cloth('#a8342a'), { at: [0, 0.192, 0.088], seg: 6 }); },
   letter(k) { k.box(0.24, 0.008, 0.16, T.white, { b: 0.002 }).slab([[-0.118, 0.078], [0.118, 0.078], [0, -0.01]], 0.003, plain('#e6dcc4'), { at: [0, 0.0095, 0], rot: [-PI / 2, 0, 0] }).cyl(0.02, 0.018, 0.006, paint('#b8281f', { r: 0.3 }), { at: [0, 0.01, 0.005], seg: 12 }); },
 };
-export const PICKUP_KINDS = Object.keys(MODELS);
-const ALIAS = { bag: 'groceries', food: 'groceries', package: 'parcel', box: 'parcel', key: 'keys', mail: 'letter', bear: 'toy', bouquet: 'flowers', tools: 'toolbox', furniture: 'chair' };
-const geos = new Map();
-export function buildPickup(kind) {
-  const q = MODELS[kind] ? kind : ALIAS[kind] || 'parcel', { solid, atlas } = sharedMaterials();
-  if (!geos.has(q)) { const k = new Kit({ seed: q, signs: atlas }); k.ao = 1; MODELS[q](k); geos.set(q, k.build().solid); }
-  const m = new THREE.Mesh(geos.get(q), solid); m.castShadow = m.receiveShadow = true; m.name = `pickup-${q}`;
-  const g = new THREE.Group(); g.add(m); g.userData.kind = q; return g;
-}

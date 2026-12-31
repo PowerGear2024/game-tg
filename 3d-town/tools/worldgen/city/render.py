@@ -117,7 +117,7 @@ def render(c, out, px=2.5, trees=None):
     for b in o['buildings']:
         polys.append((rect_poly(b['x'], b['z'], b['w'] / 2, b['d'] / 2, b['rotY']), 6, rnd.choice(BC['house'])))
     for b in c.buildings:
-        polys.append((rect_poly(b['x'], b['z'], b['w'] / 2, b['d'] / 2, b['rotY']), b['floors'] * 3, rnd.choice(BC[b['style']])))
+        polys.append((rect_poly(b['x'], b['z'], b['w'] / 2, b['d'] / 2, b['rotY']), b['floors'] * 3, rnd.choice(BC.get(b['style'], BC['house']))))
     for l in c.lots:
         if l.get('house'):
             x, z = l['house'][0], l['house'][1]
@@ -188,7 +188,7 @@ def label(im, c, T, px):
                     d.line([q[0], q[1], ex, ey], fill=(112, 20, 34), width=2)
                     d.ellipse([q[0] - 5, q[1] - 5, q[0] + 5, q[1] + 5], fill=(112, 20, 34))
                 gov = l['id'] in ('oda', 'university_old')
-                halo(d, xy, ('★ ' if gov else '') + name, fl, (150, 96, 0) if gov else (112, 20, 34))
+                halo(d, xy, name, fl, (150, 96, 0) if gov else (112, 20, 34))
                 break
         else:
             print('no room for the name', name)

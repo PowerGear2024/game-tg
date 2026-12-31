@@ -40,6 +40,7 @@ log = logging.getLogger("quests")
 USE_R = 2.6
 SHARED = 8                         # errands of the town itself offered at the same time: broken things, events
 PERSONAL = 7                       # offers one player sees besides those
+NOTES = 2                          # requests of sleeping residents per player: they left a note at the door
 REPEAT_DAYS = 20                   # real days before a finished story may come back while unseen ones exist
 CHORE_DAYS = 0.8                   # the same for everyday chores, used only when no unseen story fits
 SEASONS = ("spring", "summer", "autumn", "winter")
@@ -529,6 +530,22 @@ def goto(at: dict, text: str, r: float = 4.0, **k: Any) -> dict:
     return {"k": "goto", "at": at, "r": r, "text": text, **k}
 
 
+# What lies at a place to examine, for the client (kinds: frontend/js/props/kinds/traces.js): by label or by icon; a step may say it itself with trace="…"
+TRACES = {"Рассмотреть ботинки": "shoe", "Измерить след": "blue_prints", "Рассмотреть клочок шерсти": "fur", "Осмотреть след": "footprints", "Рассмотреть маленькие следы": "footprints_small",
+          "Поднять осколок": "shards", "Осмотреть землю": "footprints_small", "Поискать крошки": "crumbs", "Рассмотреть лужу": "puddle", "Подобрать пару": "laundry",
+          "Заглянуть под ступеньку": "", "Осмотреть дорогу": "", "Осмотреть чайник": "", "Перебрать мешок": "", "Осмотреть крошки": "crumbs",
+          "🐾": "pawprints", "👣": "footprints", "🕳️": "dig", "🍊": "scraps", "🍂": "leaf", "🐚": "shell", "🌈": "puddle", "🪟": "shards", "🥧": "crumbs", "🌭": "crumbs", "🪶": "feather"}
+PRINTS = {"footprints", "footprints_small", "pawprints", "bird_tracks", "ski_track", "tyre_track", "blue_prints", "sticky_prints"}      # they lead to the next place
+
+
+def look(s: dict) -> Optional[str]:
+    """Kind of the trace shown at a quest place, None = only the glow."""
+    m = s.get("trace")
+    if m is None and s.get("dyn") == "spot" and s.get("anim") == "examine" and not s.get("gives"):
+        m = TRACES.get(s["label"], TRACES.get(s["icon"]))
+    return m or None
+
+
 def pick(points: list[dict], text: str, item: Optional[str] = None, icon: str = "❔", label: str = "Подобрать", **k: Any) -> dict:
     return {"k": "points", "dyn": "pickup", "points": points, "n": len(points), "item": item, "icon": icon, "label": label, "text": text,
             "anim": "pickup", "sec": 0.0, **k}
@@ -811,7 +828,7 @@ def _(c):
                 steps=[work([src], "Набрать ведро воды", "Набрать воды", "water", 4, "🪣", gives="water"),
                        work(y, "Подмести дорожку у дома", "Подмести", "sweep", 4, "🧹"),
                        obtain("vitamins", 1, "Купить витамины в клинике"),
-                       give(g, "vitamins", 1, "Отнести витамины: {g}", "Вот спасибо! Садись, расскажу, как этот городок строился… Ну ладно, беги.", fx=[["rel_p", g, 8]])])
+                       give(g, "vitamins", 1, "Отнести витамины: {g}", "Вот спасибо! Садись, расскажу, как наш квартал строился… Ну ладно, беги.", fx=[["rel_p", g, 8]])])
 
 
 @quest("lost_keys", "daily", "Потерянные ключи", weight=1.2)
@@ -973,7 +990,7 @@ def _(c):
 def _(c):
     g = c.who("emma", "igor", "maria", "petr", giver=True)
     return g and dict(g=g, reward="small",
-                      desc="Человек без знакомых в городке как дом без окон. Поговори с пятью разными жителями и возвращайся: расскажешь.",
+                      desc="Человек без знакомых в городе как дом без окон. Поговори с пятью разными жителями и возвращайся: расскажешь.",
                       steps=[{"k": "meet", "n": 5, "text": "Поговорить с разными жителями"},
                              talk(g, "Рассказать {g:d}", "Пять новых знакомых за день!", "Ну вот, теперь ты свой. Здесь двери открывают тем, кого знают в лицо.")])
 
@@ -1097,8 +1114,8 @@ def _(c):
              "На месте площади росла яблоня. Старая, кривая, а яблоки — как мёд. Её косточки по всем садам разошлись.",
              "Помню, как зажгли первый фонарь. Дети хлопали, а старики крестились. Теперь и я в стариках."]
     return dict(g=g, a=o[0], b=o[1], d=o[2], reward="small",
-                desc="Собираю книгу о городке. Поговори с тремя старожилами и запомни их истории, а я запишу.",
-                steps=[talk(i, "Послушать историю: {%s}" % k, "Расскажите о старом городке", l, par=n > 0) for n, (i, k, l) in enumerate(zip(o, "abd", lines))] +
+                desc="Собираю книгу о нашем квартале. Поговори с тремя старожилами и запомни их истории, а я запишу.",
+                steps=[talk(i, "Послушать историю: {%s}" % k, "Расскажите о Старом квартале", l, par=n > 0) for n, (i, k, l) in enumerate(zip(o, "abd", lines))] +
                       [talk(g, "Пересказать истории {g:d}", "Слушайте, что мне рассказали", "Чудо! Глава готова, и твоё имя будет в благодарностях.")])
 
 
@@ -1602,6 +1619,8 @@ class Quests:
         t0 = time.perf_counter()
         try:
             d = t["make"](Caster(self, w, t if forced else None))
+            if d and w and not forced and self._asleep(d.get("g")) and sum(self._asleep(q["giver"]) for q in self.visible(w)) >= NOTES:
+                return None                           # at night those who are awake ask first
             q = d and self._instance(t, dict(d), w)
         except Exception:
             log.exception("quest template %s failed", tid)
@@ -1767,7 +1786,7 @@ class Quests:
                 self._hungry.append(w)
 
     # -- accept, drop, finish --------------------------------------------------------
-    def accept(self, pid: Any, qid: str, force: bool = False) -> Result:
+    def accept(self, pid: Any, qid: str, force: bool = False, note: bool = False) -> Result:
         w, q = norm(pid), self.offers.get(str(qid))
         if q is None:
             q = self.active.get(str(qid))
@@ -1786,7 +1805,7 @@ class Quests:
             if int(getattr(b, "rep", 0) or 0) < q["need_rep"]:
                 return fail("Вам пока не доверяют такое дело")
             g = npc_of(self.sim, q["giver"])
-            if b is not None and g is not None and math.hypot(b.x - g.x, b.z - g.z) > 8:
+            if not note and b is not None and g is not None and math.hypot(b.x - g.x, b.z - g.z) > 8:
                 return fail("Подойдите к тому, кто просит о помощи")
         q["players"].append(w)
         if q["state"] == "offer":
@@ -2276,10 +2295,15 @@ class Quests:
             base = f"q:{q['id']}:{i}:"
             if s["k"] == "points":
                 it = items.get(s.get("item") or "", {})
+                tr = look(s)
                 for n, p in enumerate(s["points"]):
                     if not p.get("ok"):
-                        out[f"{base}{n}"] = {"dyn": s["dyn"], "item": s.get("item"), "icon": it.get("icon", s["icon"]), "label": s["label"], "anim": s["anim"], "sec": s["sec"],
-                                             "obj": p.get("obj"), "x": p["x"], "y": p["y"], "z": p["z"], "rotY": p.get("rotY", 0), "q": q["id"], "s": i, "n": n}
+                        rot = p.get("rotY", 0)
+                        if tr in PRINTS and len(s["points"]) > 1:
+                            a, z = (p, s["points"][n + 1]) if n + 1 < len(s["points"]) else (s["points"][n - 1], p)
+                            rot = round(math.atan2(z["x"] - a["x"], z["z"] - a["z"]), 2)
+                        out[f"{base}{n}"] = {"dyn": s["dyn"], "item": s.get("item"), "icon": it.get("icon", s["icon"]), "label": s["label"], "anim": s["anim"], "sec": s["sec"], "trace": None if p.get("obj") else tr,
+                                             "obj": p.get("obj"), "x": p["x"], "y": p["y"], "z": p["z"], "rotY": rot, "q": q["id"], "s": i, "n": n}
             elif s["k"] == "carry" and s["have"] < s["n"]:
                 it, held = items[s["item"]], bool(s.get("holder"))
                 p = s["to"][s["have"]] if held else s.get("lies") or s["from"][s["have"]]
@@ -2288,29 +2312,81 @@ class Quests:
                     "anim": "pickup", "sec": 0.0, "obj": None, "x": p["x"], "y": p["y"], "z": p["z"], "rotY": p.get("rotY", 0), "q": q["id"], "s": i, "n": s["have"]}
         return out
 
+    def _asleep(self, npc: Any) -> bool:
+        n = npc_of(self.sim, npc) if npc else None
+        return n is not None and activity_of(n)[0] == "sleep"
+
+    def _show(self, oid: str, state: dict, players: Iterable[str]) -> None:
+        """State of a quest thing. It is kept with the other objects for the welcome message, but only its players hear about it."""
+        obj, to = self.sim.objects, set(players)
+        st = getattr(obj, "_st", None)
+        if st is None:
+            obj.set(oid, **state)
+            return
+        old = st.get(oid)
+        new = {**state, "players": sorted(p[2:] for p in to)}
+        if old != new:
+            st[oid] = new
+            for w in to:
+                self.bus.push(("player", w), {"type": "object", "id": oid, **new})
+            for p in set((old or {}).get("players", ())) - set(new["players"]):       # who left the errand
+                self.bus.push(("player", "p:" + str(p)), {"type": "object", "id": oid, "gone": True})
+
+    def _hide(self, oid: str) -> None:
+        self.dyn.pop(oid, None)
+        old = getattr(self.sim.objects, "_st", {}).pop(oid, None) or {}
+        for p in old.get("players", ()):
+            self.bus.push(("player", "p:" + str(p)), {"type": "object", "id": oid, "gone": True})
+        sl = getattr(self.sim, "slots", None)
+        if sl is not None:
+            sl.items.pop(oid, None)
+
+    def _place(self, oid: str, d: dict, players: Iterable[str]) -> None:
+        sl, new = getattr(self.sim, "slots", None), oid not in self.dyn
+        self.dyn[oid] = d
+        state = dict(quest=1, dyn=d["dyn"], item=d["item"], icon=d["icon"], label=d["label"], anim=d["anim"], sec=d["sec"], ref=d["obj"], x=d["x"], y=d["y"], z=d["z"], rotY=d["rotY"])
+        self._show(oid, {**state, "trace": d["trace"]} if d.get("trace") else state, players)
+        if new and sl is not None and hasattr(sl, "items"):       # so that the generic distance check of `use` works
+            sl.items[oid] = {"id": oid, "kind": "quest_" + d["dyn"], "label": d["label"], "b": None, "level": 0, "x": d["x"], "y": d["y"], "z": d["z"], "rotY": d["rotY"],
+                             "ref": oid, "tags": ["quest"], "slots": [{"x": d["x"], "y": d["y"], "z": d["z"], "rotY": d["rotY"], "pose": "stand",
+                                                                      "ax": d["x"], "ay": d["y"], "az": d["z"], "arot": d["rotY"]}]}
+
+    def _notes(self) -> None:
+        """Night: a resident who sleeps has left a note at the own door, the errand can be taken from it."""
+        want = {}
+        for w in online(self.sim):
+            n = 0
+            for q in self.visible(w):
+                if n < NOTES and q.get("for") and self._asleep(q["giver"]) and q["giver"] in RESIDENTS:
+                    q["note"] = q.get("note") or self.places.door(person(q["giver"]))
+                    if q["note"]:
+                        want[f"q:note:{q['id']}"] = q
+                        n += 1
+        for oid in [o for o, d in self.dyn.items() if d.get("note") and o not in want]:
+            self._hide(oid)
+        for oid, q in want.items():
+            if oid not in self.dyn:
+                a = q["note"]
+                self._place(oid, {"dyn": "spot", "item": None, "icon": "📌", "label": f"Записка на двери: {q['title']}", "anim": "read", "sec": 1.5, "obj": None, "trace": "note",
+                                  "x": a["x"], "y": a["y"], "z": a["z"], "rotY": a["rotY"], "q": q["id"], "s": -1, "n": 0, "note": True}, [q["for"]])
+
     def _sync(self, q: dict) -> None:
         want = self._wanted(q)
-        obj, sl = getattr(self.sim, "objects", None), getattr(self.sim, "slots", None)
         for oid in [o for o, d in self.dyn.items() if d["q"] == q["id"] and o not in want]:
-            self.dyn.pop(oid)
-            obj.set(oid, gone=True)
-            getattr(obj, "_st", {}).pop(oid, None)
-            if sl is not None:
-                sl.items.pop(oid, None)
+            self._hide(oid)
         for oid, d in want.items():
-            new = oid not in self.dyn
-            self.dyn[oid] = d
-            obj.set(oid, quest=1, dyn=d["dyn"], item=d["item"], icon=d["icon"], label=d["label"], anim=d["anim"], sec=d["sec"], ref=d["obj"], x=d["x"], y=d["y"], z=d["z"],
-                    rotY=d["rotY"], players=[p[2:] for p in q["players"]])
-            if new and sl is not None and hasattr(sl, "items"):       # so that the generic distance check of `use` works
-                sl.items[oid] = {"id": oid, "kind": "quest_" + d["dyn"], "label": d["label"], "b": None, "level": 0, "x": d["x"], "y": d["y"], "z": d["z"], "rotY": d["rotY"],
-                                 "ref": oid, "tags": ["quest"], "slots": [{"x": d["x"], "y": d["y"], "z": d["z"], "rotY": d["rotY"], "pose": "stand",
-                                                                          "ax": d["x"], "ay": d["y"], "az": d["z"], "arot": d["rotY"]}]}
+            self._place(oid, d, q["players"])
 
     def use(self, pid: Any, oid: str) -> Optional[Result]:
         w, d = norm(pid), self.dyn.get(oid)
         if not d:
             return fail("Этого здесь уже нет") if str(oid).startswith("q:") else None
+        if d.get("note"):
+            q, b = self.offers.get(d["q"]), player_body(self.sim, w)
+            if b is None or self.dist(b, d) > USE_R:
+                return fail("Подойдите ближе")
+            r = self.accept(w, d["q"], note=True)
+            return ok(text=f"Записка от {named(q['giver']):r}: «{q['desc']}»", anim="read", sec=1.5) if r else r
         q = self.active[d["q"]]
         if w not in q["players"]:
             return fail("Это чужое поручение")
@@ -2636,6 +2712,7 @@ class Quests:
         self._t_hungry -= dt
         if self._t_hungry <= 0:
             self._t_hungry = 3.0
+            self._notes()
             self._hungry = sorted((w for w in online(self.sim) if len(self.own.get(w, ())) < PERSONAL), key=lambda w: len(self.own.get(w, ())))
         if self._hungry:
             self._serve()
@@ -2697,6 +2774,8 @@ class Quests:
         for o in [o for o in getattr(obj, "_st", {}) if o.startswith("q:")]:
             obj._st.pop(o)
         self.dyn.clear()
+        for i in [i for i in getattr(getattr(self.sim, "slots", None), "items", {}) if i.startswith("q:")]:
+            self.sim.slots.items.pop(i)
         for q in self.active.values():
             for s in q["steps"]:
                 if s.get("holder"):                    # the thing waits where it was taken from

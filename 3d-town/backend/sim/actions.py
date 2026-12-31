@@ -177,8 +177,6 @@ class Actions:
         self.bus.on("died", self._on_died)
         self.bus.on("worked", self._on_worked)
         self.homes_at: Dict[int, Optional[str]] = {}
-        self.friends = Friends(self)
-        self.handlers.update(self.friends.handlers)
         self._texts: Dict[str, Tuple[float, bool, str]] = {}
         self.careers = getattr(self.sim, "careers", None)
         if self.careers is not None:
@@ -195,6 +193,8 @@ class Actions:
             "apply": self.on_mayor, "mayor": self.on_mayor, "rename": self.on_rename, "jump": self.on_jump,
             "job": self.on_job, **{m.MSG: self.on_economy for m in getattr(self.economy, "modules", ())},
         }
+        self.friends = Friends(self)
+        self.handlers.update(self.friends.handlers)
         self.uses: Dict[str, Callable[[Any, Ctl, Any, dict, int], None]] = {
             "bed": self.use_bed, "sit": self.use_seat, "chess": self.use_seat, "swing": self.use_seat, "computer": self.use_computer,
             "treat": self.use_treat, "fridge": self.use_storage, "chest": self.use_storage, "cook": self.use_cook,
@@ -207,6 +207,29 @@ class Actions:
     # ------------------------------------------------------------------ helpers
     def body(self, pid: Any) -> Any:
         return self.sim.players.get(pid)
+
+    # -- whose place is it: a house is one home, a block has many flats
+    def unit(self, x: Any) -> Optional[str]:
+        """Interact, or the id of a building, room or door -> home; None = stairs, shops, the street."""
+        fn = getattr(self.homes, "unit_of", None)
+        if fn is not None:
+            return fn(x)
+        b = x.get("b") if isinstance(x, dict) else x.split("/")[0]
+        return b if b and b.startswith("house_") else None
+
+    def zone(self, loc: Any) -> Optional[str]:
+        """The home somebody stands in, else the building."""
+        if not loc or not loc[0]:
+            return None
+        return self.unit(loc[2] or loc[0]) or loc[0]
+
+    def mine(self, who: str, it: dict) -> bool:
+        place = self.unit(it) or it["b"]
+        return bool(place) and self.homes.lives_in(who, place)
+
+    def home_unit(self, pid: Any) -> Optional[str]:
+        h = self.homes.home_of(pid)
+        return (h.get("unit") or h["building"]) if h else None
 
     def _index_rooms(self) -> Dict[str, Tuple[float, float, float]]:
         out = {}
@@ -257,8 +280,10 @@ class Actions:
         ok = [p for p in pts if self._dist(b, p[0], p[2]) <= REACH and abs(p[1] - b.y) <= REACH_Y]
         if not ok:
             return False
-        if self._indoors(it) and self.physics.locate(b.x, b.y, b.z)[0] != it["b"]:
-            return False
+        if self._indoors(it):
+            here = self.physics.locate(b.x, b.y, b.z)
+            if here[0] != it["b"] or self.zone(here) != (self.unit(it) or it["b"]) and self.unit(it) is not None:
+                return False
         return any(self._dist(b, p[0], p[2]) < 0.5 or self.physics.line_clear(b.x, b.y + 1.25, b.z, p[0], p[1] + 1.25, p[2]) for p in ok)
 
     def no_house(self, bid: Optional[str]) -> bool:
@@ -282,12 +307,12 @@ class Actions:
         return self._mayors[pid]
 
     # -- free houses: look, don't touch (§20.1). Who may enter and when is decided in homes.py
-    def is_free(self, bid: Optional[str]) -> bool:
-        return bool(bid) and self.homes.is_free(bid)
+    def is_free(self, unit: Optional[str]) -> bool:
+        return bool(unit) and self.homes.is_free(unit)
 
-    def _hands_off(self, s: Any, b: Any, bid: Optional[str], kind: str = "") -> bool:
-        """Nothing in a free house or its yard may be used, wherever the player stands; standing inside, nothing at all."""
-        if kind in ("site", "board", "sale") or not (self.is_free(bid) or b.location and self.is_free(b.location[0])):
+    def _hands_off(self, s: Any, b: Any, thing: Any, kind: str = "") -> bool:
+        """Nothing in a free home or its yard may be used, wherever the player stands; standing inside, nothing at all."""
+        if kind in ("site", "board", "sale") or not (thing and self.is_free(self.unit(thing)) or self.is_free(self.zone(b.location))):
             return False
         self.toast(s.pid, FREE_TEXT, "warn")
         return True
@@ -724,6 +749,7 @@ class Actions:
             if hit and now - hit[0] < 2 and hit[1] == b.online:
                 return hit[2]
             e = self.public(b.pid)
+            del e["avatar"]                      # the same as `look`
             e.update(flags=self._flags(b), lookAt=None, prop=b.prop or ("umbrella" if b.carry == "umbrella" else None))
             text = json.dumps(e, ensure_ascii=False, separators=(",", ":"))
             self._texts[eid] = (now, b.online, text)
@@ -847,11 +873,11 @@ class Actions:
             nx, nz, err = x, z, 0.0
             ny = self.physics.ground(x, z, ny)
         inside = self.physics.locate(nx, ny, nz)
-        was = b.location[0] if b.location else None
-        if inside[0] and inside[0] != was and not self.doors.can_enter(s.who, inside[0]):
+        zone = self.zone(inside) if inside != b.location else None
+        if zone and zone != self.zone(b.location) and not self.homes.can_enter(s.who, zone):
             if now - ctl.trespass > 3:
                 ctl.trespass = now
-                self.toast(s.pid, self.homes.enter_refusal(s.who, inside[0]), "warn")
+                self.toast(s.pid, self.homes.enter_refusal(s.who, zone), "warn")
             self.correct(s.pid, b)
             return
         moved = math.hypot(nx - b.x, nz - b.z)
@@ -951,7 +977,7 @@ class Actions:
             return self.toast(s.pid, "Здесь ничего нет")
         if self.no_house(it["b"]):
             return self.toast(s.pid, "Здесь сейчас нет дома", "warn")
-        if self._hands_off(s, b, it["b"], it["kind"]):
+        if self._hands_off(s, b, it, it["kind"]):
             return
         slot = d.get("slot")
         slot = slot if isinstance(slot, int) and not isinstance(slot, bool) and 0 <= slot < len(it["slots"]) else None
@@ -963,8 +989,9 @@ class Actions:
             return self.toast(s.pid, "Подойдите ближе", "warn")
         if it["kind"] != "site":
             self.leave_site(s.pid)
-        if self._indoors(it) and not self.doors.can_enter(s.who, it["b"]):
-            return self.toast(s.pid, self.homes.enter_refusal(s.who, it["b"]), "warn")
+        place = self.unit(it) or it["b"]
+        if self._indoors(it) and not self.homes.can_enter(s.who, place):
+            return self.toast(s.pid, self.homes.enter_refusal(s.who, place), "warn")
         ok, why = self.homes.may_use(s.who, it)
         if not ok:
             return self.toast(s.pid, why, "warn")
@@ -1001,8 +1028,7 @@ class Actions:
 
     def use_bed(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         # a bed without the `own` tag (or with a forgotten one) is still nobody else's bed
-        building = it["b"]
-        if not building or not self.homes.lives_in(s.who, building):
+        if not self.mine(s.who, it):
             return self.toast(s.pid, self.homes.may_use(s.who, {**it, "tags": ["own"]})[1] or "Спать можно только в своём доме", "warn")
         if not self.take_slot(s, ctl, b, it, slot):
             return
@@ -1103,13 +1129,13 @@ class Actions:
         self.start(s.pid, ctl, b, what, anim, sec, done, "cup" if anim == "drink" else None, label=it.get("label") or "", on_cancel=stop)
 
     def use_wardrobe(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
-        if not it["b"] or not self.homes.lives_in(s.who, it["b"]):
+        if not self.mine(s.who, it):
             return self.toast(s.pid, "Переодеться можно только у себя дома", "warn")
         s.send({"type": "wardrobe", "id": it["id"], "outfits": list(b.look["outfits"]), "current": b.outfitKey or self.sim.clock.season})
         self._emit_used(s.who, it, "wardrobe")
 
     def use_storage(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
-        if not it["b"] or not self.homes.lives_in(s.who, it["b"]):
+        if not self.mine(s.who, it):
             return self.toast(s.pid, "Свои вещи ждут вас дома", "warn")
         self._emit_used(s.who, it, "open")
         self.send_chest(s, "fridge" if classify(it) == "fridge" else "chest")
@@ -1145,7 +1171,7 @@ class Actions:
     def use_cook(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if it["b"] and it["b"].startswith("pub_"):
             return self.use_work(s, ctl, b, it, slot)
-        if self._indoors(it) and not self.homes.lives_in(s.who, it["b"]):
+        if self._indoors(it) and not self.mine(s.who, it):
             return self.toast(s.pid, "Готовить можно на своей кухне или у костра", "warn")
         station = "oven" if "oven" in it["id"] else "stove"
         s.send({"type": "cook", "id": it["id"], "station": station, "recipes": self._recipes(s.who, it)})
@@ -1159,11 +1185,11 @@ class Actions:
         it = self.slots.interact(d.get("id")) if isinstance(d.get("id"), str) else None
         if it is None or self.no_house(it["b"]) or classify(it) not in ("cook", "campfire") or self.busy(ctl):
             return
-        if self._hands_off(s, b, it["b"]):
+        if self._hands_off(s, b, it):
             return
         if not self._reach(b, it, None):
             return self.toast(s.pid, "Подойдите к плите", "warn")
-        if self._indoors(it) and not self.homes.lives_in(s.who, it["b"]):
+        if self._indoors(it) and not self.mine(s.who, it):
             return self.toast(s.pid, "Готовить можно на своей кухне или у костра", "warn")
         rec = next((r for r in self.economy.cookable(s.who) if r["id"] == d.get("recipe")), None)
         if rec is None:
@@ -1193,7 +1219,7 @@ class Actions:
     def use_coffee(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if it["b"] and it["b"].startswith("pub_"):
             return self.use_shop(s, ctl, b, it, slot) if it["b"] in self.economy.shops else self.use_simple(s, ctl, b, it, slot, "examine")
-        if it["b"] and not self.homes.lives_in(s.who, it["b"]):
+        if it["b"] and not self.mine(s.who, it):
             return self.toast(s.pid, "Это кухня хозяев", "warn")
 
         def done() -> None:
@@ -1204,7 +1230,7 @@ class Actions:
         self.start(s.pid, ctl, b, "coffee", "drink", 4.0, done, "cup", label="Кофе")
 
     def use_garden(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
-        if it["b"] and it["b"].startswith("house_") and self.homes.lives_in(s.who, it["b"]):
+        if self.mine(s.who, it):
             return self.own_bed(s, ctl, b, it)
         if self.economy.station(it["id"]) and "work" in it["tags"]:
             return self.use_work(s, ctl, b, it, slot)
@@ -1371,7 +1397,7 @@ class Actions:
 
     def on_work(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         it = self.slots.interact(d.get("id")) if isinstance(d.get("id"), str) else None
-        if it and not self.busy(ctl) and not self.no_house(it["b"]) and not self._hands_off(s, b, it["b"]):
+        if it and not self.busy(ctl) and not self.no_house(it["b"]) and not self._hands_off(s, b, it):
             if not self._reach(b, it, None):
                 return self.toast(s.pid, "Подойдите ближе к рабочему месту", "warn")
             self.use_work(s, ctl, b, it, 0)
@@ -1459,11 +1485,11 @@ class Actions:
         self.start(s.pid, ctl, b, "eat", anim, 2.6, done, "cup" if drink else "plate", label=self.items[item]["name"])
 
     def _at_storage(self, s: Any, b: Any) -> Optional[str]:
-        home = self.homes.home_of(s.pid)
-        if not home or not b.location or b.location[0] != home["building"]:
+        home = self.home_unit(s.pid)
+        if not home or self.zone(b.location) != home:
             return None
         for i in self.slots.items.values():
-            if i["b"] == home["building"] and classify(i) in ("chest", "fridge") and self._dist(b, i["x"], i["z"]) <= REACH + 0.6 and abs(i["y"] - b.y) < REACH_Y:
+            if classify(i) in ("chest", "fridge") and i["b"] and self.unit(i) == home and self._dist(b, i["x"], i["z"]) <= REACH + 0.6 and abs(i["y"] - b.y) < REACH_Y:
                 return classify(i)
         return None
 
@@ -1495,8 +1521,8 @@ class Actions:
 
     def on_outfit(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         o = d.get("outfit")
-        home = self.homes.home_of(s.pid)
-        if not home or not b.location or b.location[0] != home["building"]:
+        home = self.home_unit(s.pid)
+        if not home or self.zone(b.location) != home:
             return self.toast(s.pid, "Переодеться можно только у себя дома", "warn")
         if isinstance(o, str) and (o == "auto" or o in b.look["outfits"]):
             self._wear(b, None if o == "auto" else o)
@@ -1511,7 +1537,7 @@ class Actions:
                 self._wear(b, key if key not in SEASON_NAMES else None)
         else:
             return
-        self.bus.emit("interacted", who=s.who, id=home["building"] + "/wardrobe", kind="wardrobe", action="wear")
+        self.bus.emit("interacted", who=s.who, id=home + "/wardrobe", kind="wardrobe", action="wear")
 
     def on_umbrella(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         """Opens or folds it ({on} optional). An open one is `carry`: vitals keeps its owner dry, others see prop + flag bit2."""
@@ -1538,14 +1564,13 @@ class Actions:
                 self.doors.close(did)
             return
         if not self.doors.open(did, s.who):
-            self.toast(s.pid, self.homes.enter_refusal(s.who, door["building"]) or "Закрыто", "warn")
+            self.toast(s.pid, self.homes.enter_refusal(s.who, self.unit(did) or door["building"]) or "Закрыто", "warn")
 
     def on_knock(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         bid = d.get("buildingId")
-        building = self.buildings.get(bid) if isinstance(bid, str) else None
-        if building is None or self.no_house(bid):
+        if not isinstance(bid, str) or not (bid in self.buildings and not self.no_house(bid) or self.unit(bid) == bid):
             return
-        doors = [x for x in self.doors.doors.values() if x["building"] == bid and x["kind"] in ("entry", "back")]
+        doors = [x for i, x in self.doors.doors.items() if x["building"] == bid and x["kind"] in ("entry", "back") or x["building"] != bid and self.unit(i) == bid]
         if not any(self._dist(b, x["x"], x["z"]) <= REACH + 0.7 for x in doors):
             return self.toast(s.pid, "Подойдите к двери", "warn")
         if self.busy(ctl) or b.slot:
@@ -1566,7 +1591,7 @@ class Actions:
         room = d.get("roomId")
         if not isinstance(room, str) or room not in self.rooms or self.no_house(self.rooms[room]):
             return
-        if self._hands_off(s, b, self.rooms[room]):
+        if self._hands_off(s, b, room):
             return
         here = self.physics.locate(b.x, b.y, b.z)
         near = any(i.get("ref") == room and classify(i) == "light" and self._reach(b, i, None) for i in self.slots.items.values() if i["b"] == self.rooms[room])
@@ -1879,6 +1904,8 @@ class Actions:
             s.send(self.quests_msg(s.pid))
         elif cmd == "event":
             sim.events.start(str(d.get("id") or d.get("kind")))
+        elif cmd == "holiday" and hasattr(sim.holiday, "dev"):
+            sim.holiday.dev(now=d.get("now"), left=d.get("left"), event=str(d.get("event") or "newyear"), reset=bool(d.get("reset")))
         elif cmd == "break":
             sim.events.break_thing(str(d.get("kind")), d.get("id"))
         elif cmd == "object" and isinstance(d.get("id"), str) and isinstance(d.get("state"), dict):

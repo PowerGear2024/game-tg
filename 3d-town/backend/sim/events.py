@@ -441,7 +441,7 @@ class Events:
         if not v:
             return None
         self.eco.transfer("world", "pub_inn", 60, "постояльцы гостиницы")
-        return {**s, "title": "Новый гость в городке", "text": f"В гостинице {'остановился' if g == 'm' else 'остановилась'} {name}", "npc": norm(v), "name": name}
+        return {**s, "title": "Новый гость в городе", "text": f"В гостинице {'остановился' if g == 'm' else 'остановилась'} {name}", "npc": norm(v), "name": name}
 
     def _end_visitor(self, e: dict, how: str, by: Optional[str]) -> None:
         fn = getattr(self.sim, "remove_visitor", None)
@@ -502,7 +502,7 @@ class Events:
         w = norm(who)
         if is_player(w):
             b = player_body(self.sim, w)
-            return str(getattr(b, "name", None) or "гость городка")
+            return str(getattr(b, "name", None) or "гость города")
         return RESIDENTS[w][0] if w in RESIDENTS else w
 
     def _make_storm_damage(self, **_: Any) -> Optional[dict]:

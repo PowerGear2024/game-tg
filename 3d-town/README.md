@@ -80,11 +80,21 @@ DEV_MODE=1 PORT=8080 python3 backend/server.py
 3. Задайте переменные окружения (например, в systemd-сервисе):
    ```ini
    TELEGRAM_BOT_TOKEN=123456:ABC...
-   SESSION_SECRET=случайная-длинная-строка
+   MAYOR_TG_ID=ваш-числовой-Telegram-ID
    DEV_MODE=0
    HOST=127.0.0.1
    PORT=8080
    TOWN_DB_PATH=/opt/3d-town/backend/town.db
+   TOWN_TZ_OFFSET=2
+   ```
+   `TOWN_TZ_OFFSET` — разница с UTC в часах, нужна для праздников, если часы сервера идут по UTC (Харьков: зимой 2, летом 3). Без неё берётся местное время сервера.
+   `MAYOR_TG_ID` — аккаунт губернатора; вместо переменной можно положить число в `backend/mayor_id.txt` (файл не попадает в git).
+
+   Копии базы создаются сами, раз в час и раз в день, в папке `backups` рядом с базой (другая папка — `BACKUP_DIR`):
+   ```bash
+   python3 backend/backup.py list
+   python3 backend/backup.py now
+   python3 backend/backup.py restore latest   # сервер должен быть остановлен
    ```
 4. Скопируйте `nginx/3d-town.conf` в `/etc/nginx/sites-available/3d-town.conf`, замените `your-domain.example`, выпустите SSL-сертификат через Certbot и перезапустите Nginx:
    ```bash

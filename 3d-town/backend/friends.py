@@ -176,7 +176,7 @@ class Friends:
         if (to, s.pid) in self.invites:
             return self.a.toast(s.pid, "Приглашение уже отправлено")
         self.invites[(to, s.pid)] = now + INVITE_SEC
-        self.tell(to, {"type": "home_invite", "from": self.person(s.pid), "buildingId": home["building"],
+        self.tell(to, {"type": "home_invite", "from": self.person(s.pid), "buildingId": home.get("unit") or home["building"],
                        "address": (self.a.buildings.get(home["building"]) or {}).get("address", ""), "sec": INVITE_SEC})
         self.a.toast(s.pid, "Приглашение отправлено", "good")
 
@@ -187,7 +187,7 @@ class Friends:
             return self.a.toast(s.pid, "Приглашение уже не действует", "warn")
         if d.get("ok") is not True:
             return self.a.toast(host, f"{b.name} не сможет прийти")
-        self.a.doors.grant_guest(s.who, home["building"], abs_hours(self.sim) + GUEST_HOURS, f"p:{host}")
+        self.a.doors.grant_guest(s.who, home.get("unit") or home["building"], abs_hours(self.sim) + GUEST_HOURS, f"p:{host}")
         self.a.toast(host, f"{b.name} скоро придёт к вам в гости", "good")
         self.a.toast(s.pid, "Дверь для вас открыта. Приходите!", "good")
 

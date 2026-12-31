@@ -48,6 +48,8 @@ export class Wardrobe {
   _draft() { if (!this.first) return; clearTimeout(this._dt); this._dt = setTimeout(() => { if (!this.closed) this.first.draft(this.look); }, 900); }
   view() { return CATEGORIES.find((c) => c.id === this.cat).view; }
   /** What the model wears right now: hats come off while the hair is being chosen. */
+  /** The season became known after the studio had opened: show its clothes, unless the player already chose a set. */
+  follow(season) { if (this.setChosen || !this.look.outfits[season] || this.set === season) return; this.set = season; this.stage?.setLook(this.look, this.outfit(), true); this.render(); }
   outfit() { const o = this.look.outfits[this.set]; return this.cat === 'hair' || this.cat === 'face' || this.cat === 'eyes' ? { ...o, hat: 'none', ...(this.cat === 'hair' ? {} : { glasses: 'none' }) } : o; }
   pick(id, silent) {
     this.cat = id; for (const b of this.rail.children) { const on = b.dataset.id === id; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); if (on && !silent) b.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }
@@ -63,7 +65,7 @@ export class Wardrobe {
 
   render() {
     const c = CATEGORIES.find((x) => x.id === this.cat), y = this.opts.scrollTop, gen = ++this.gen, out = [], jobs = [];
-    if (c.wear) out.push(h('div.kit__sets', { role: 'radiogroup', 'aria-label': 'Набор одежды' }, SET_NAMES.map(([id, name, ic]) => h('button', { role: 'radio', 'aria-checked': String(this.set === id), cls: this.set === id ? 'on' : '', click: () => { this.set = id; this.stage?.setLook(this.look, this.outfit()); this.render(); } }, icon(ic), name))));
+    if (c.wear) out.push(h('div.kit__sets', { role: 'radiogroup', 'aria-label': 'Набор одежды' }, SET_NAMES.map(([id, name, ic]) => h('button', { role: 'radio', 'aria-checked': String(this.set === id), cls: this.set === id ? 'on' : '', click: () => { this.set = id; this.setChosen = true; this.stage?.setLook(this.look, this.outfit()); this.render(); } }, icon(ic), name))));
     const extra = c.id === 'extra' ? this.cat3.extra.map((key) => ({ kind: 'tiles', at: 'outfit', key, title: EXTRA_TITLE[key], frame: key === 'chain' ? 'top' : 'body', opts: [['none', 'Без этого']] })) : [];
     for (const s of [...extra, ...c.sections]) {
       const box = slot(this.look, this.set, s.at), cur = box[s.key]; if (s.when && !s.when(box, this.look)) continue;

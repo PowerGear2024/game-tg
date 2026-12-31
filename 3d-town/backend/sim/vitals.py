@@ -411,7 +411,7 @@ class Vitals:
     def _bed_quality(self, pid: str) -> float:
         homes = getattr(self.sim, "homes", None)
         home = homes.home_of(pid) if homes else None
-        return 0.85 + 0.075 * homes.comfort(home["building"]) if home else 1.0     # 1★ 0.93 … 5★ 1.23
+        return 0.85 + 0.075 * homes.comfort(homes.place_of(pid)) if home else 1.0     # 1★ 0.93 … 5★ 1.23
 
     def _warmth(self, st: Dict[str, Any], p: Any, w: Any, temp: float, inside: bool, act: str, h: float) -> None:
         kind = pget(w, "kind", "sunny")
@@ -483,7 +483,7 @@ class Vitals:
             return bool(phys.locate(pget(p, "x", 0.0), pget(p, "y", 0.0), pget(p, "z", 0.0))[0])
         if isinstance(loc, (tuple, list)):
             return bool(loc and loc[0])
-        return isinstance(loc, str) and loc.split("/")[0].startswith(("house_", "pub_"))
+        return isinstance(loc, str) and loc.split("/")[0].startswith(("house_", "pub_", "b_"))
 
     def _collect_fires(self) -> List[Any]:
         """(мировые x, z, y, id-кандидаты) всех каминов и костров."""

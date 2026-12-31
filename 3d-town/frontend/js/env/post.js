@@ -22,7 +22,7 @@ export class Post {
         c += 2.0 * (texture2D(tex, vUv + px * vec2(-0.5,0.5)).rgb + texture2D(tex, vUv + px * vec2(0.5,0.5)).rgb + texture2D(tex, vUv + px * vec2(-0.5,-0.5)).rgb + texture2D(tex, vUv + px * vec2(0.5,-0.5)).rgb); gl_FragColor = vec4(c / 12.0 * k, 1.0); }`,
       { tex: { value: null }, px: V2(), k: { value: 1 } }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation });
     this.ao = pass(/* glsl */`varying vec2 vUv; uniform sampler2D dep; uniform vec2 px; uniform vec4 cam; uniform float rad;
-      float lin(vec2 u){ float z = texture2D(dep, u).x * 2.0 - 1.0; return 2.0 * cam.x * cam.y / (cam.y + cam.x - z * (cam.y - cam.x)); }
+      float lin(vec2 u){ float z = textureLod(dep, u, 0.0).x * 2.0 - 1.0; return 2.0 * cam.x * cam.y / (cam.y + cam.x - z * (cam.y - cam.x)); }
       void main(){ float z = lin(vUv); if (z > 70.0) { gl_FragColor = vec4(1.0); return; }
         vec2 dz = vec2(0.0); { float a = lin(vUv + vec2(px.x, 0.0)) - z, b = z - lin(vUv - vec2(px.x, 0.0)); dz.x = abs(a) < abs(b) ? a : b; a = lin(vUv + vec2(0.0, px.y)) - z; b = z - lin(vUv - vec2(0.0, px.y)); dz.y = abs(a) < abs(b) ? a : b; }
         float n = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) * 6.2831853;

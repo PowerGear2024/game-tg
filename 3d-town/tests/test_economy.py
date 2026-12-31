@@ -8,6 +8,7 @@ import logging
 import random
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -16,6 +17,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from sim import economy as em                                              # noqa: E402
 from sim.bus import EventBus                                               # noqa: E402
+from sim import goods as goods_mod                                        # noqa: E402
+from sim.money import text as money_text                                  # noqa: E402
 from sim.economy import RESIDENTS, TABLE, Economy, quest_reward            # noqa: E402
 from sim.homes import Homes                                                # noqa: E402
 
@@ -372,6 +375,7 @@ def test_estate():
     assert s.buyback("house_40") <= price * .7 + 1
     assert not s.offer(10, "house_40", 4999) and not s.offer(10, "house_40", 10 ** 6) and not s.offer(11, "house_40", 9000) and not s.offer(10, "house_40", True)
     assert s.offer(10, "house_40", 9000)
+    assert next(x for x in s.list_msg(10)["mine"] if x["id"] == "house_40")["rules"] == {"min": max(5000, int(s.value("house_40") * .5)), "max": int(s.value("house_40") * 3)}
     newbie = sim.join(12)
     e.transfer("world", 12, 8500, "тест")
     assert not s.buy(12, "house_40")                                             # 9500 coins, 1000 of them start coins
@@ -499,9 +503,20 @@ def test_goods():
     e, g, c = sim.economy, sim.economy.goods, sim.economy.city
     sim.join(MAYOR)
     b, poor = rich(sim, 5, 60000), sim.join(6)
+    m = b.money                                                                 # nothing is sold before somebody makes it work
+    assert g.list_msg()["live"] == [] and not g.buy(5, "vehicles:bicycle") and not g.start_project(MAYOR, "flowers") and not g.set_wish(5, "pets:cat") and b.money == m
+    g.enable("vehicles:bicycle", "nonsense", "pets:dragon")
+    assert g.list_msg()["live"] == ["vehicles:bicycle"] and not g.buy(5, "vehicles:scooter") and g.buy(5, "vehicles:bicycle")["pending"]
+    g.live.clear()                                                              # the module is gone while the order waits
+    approve_all(sim)
+    assert b.money == m and not g.has(5, "vehicles:bicycle") and e.audit() == 0
+    g.enable(*goods_mod.GROUPS)
+    e.handle(5, {"type": "goods", "cmd": "wish", "id": "pets:cat"})
+    assert g.mine_msg(5)["wish"] == "pets:cat" and not g.set_wish(5, "estate:nowhere") and not g.set_wish(5, "pets") and g.buy(5, "pets:cat") and g.wish(5) is None
+    assert g.set_wish(5, "estate:house_40") and g.wish(5) == "estate:house_40" and g.set_wish(5, None) and g.wish(5) is None and g.set_wish(5, "estate:house_40")
     m = b.money
     assert g.buy(5, "furniture:chair:simple", 4, op="c") and g.buy(5, "furniture:chair:simple", 4, op="c").get("dup") and b.money == m - 220
-    assert g.owned(5) == {"furniture:chair:simple": 4} and g.take(5, "furniture:chair:simple") and g.owned(5)["furniture:chair:simple"] == 3
+    assert g.owned(5) == {"pets:cat": 1, "furniture:chair:simple": 4} and g.take(5, "furniture:chair:simple") and g.owned(5)["furniture:chair:simple"] == 3
     m = b.money
     assert g.sell(5, "furniture:chair:simple") and b.money == m + 22 and not g.sell(5, "pets:cat") and not g.sell(6, "furniture:chair:simple")
     for bad in ("furniture:chair", "furniture:chair:gold", "garden:x", "", None, 5, "fashion:opera_night:hat", "vehicles:bicycle:x"):
@@ -521,6 +536,7 @@ def test_goods():
     s = e.estate
     assert not g.renovate(5, "house_40", "walls", "good") and s.buy(5, "house_40")
     approve_all(sim)
+    assert g.wish(5) is None                                                    # the dream came true
     v0, m, b0 = s.value("house_40"), b.money, s.buyback("house_40")
     assert not g.renovate(6, "house_40", "walls", "good")
     for t in ("premium", "simple", "premium", "good"):
@@ -533,6 +549,51 @@ def test_goods():
     assert g.donate(5, "flowers", 5000)["amount"] == 10 and b.money == m - 10 and g.projects()[0]["done"] and not g.donate(5, "flowers", 100)
     json.dumps([g.list_msg(), g.mine_msg(5)])
     assert e.audit() == 0
+
+
+def test_money_page():
+    sim = FakeSim()
+    e, k = sim.economy, sim.economy.money
+    sim.join(MAYOR)
+    b, c = sim.join(5), sim.join(6)
+    e.transfer("world", "treasury", 20000, "тест")
+    p = k.page(5)
+    assert p["in"] == [{"why": money_text(TABLE["start"]["why"], 1), "n": 1000}] and p["gift"]["free"] == 0 and p["gift"]["why"]
+    sim.skip(8)
+    m = b.money
+    r = e.pay_shift(5, "shop_assistant", 270)
+    e.goods.enable("furniture", "vehicles")
+    assert e.goods.buy(5, "furniture:chair:simple")
+    p = k.page(5)
+    assert p["today"]["in"] - p["today"]["out"] == b.money - m == sum(x["n"] for x in p["last"][:-1]) and p["today"] == p["week"]
+    assert {x["why"] for x in p["in"]} <= {"Зарплата за смену", "Чаевые"} and p["today"]["tax"] == sum(-x["n"] for x in p["last"] if "налог" in x["why"].lower()) > 0
+    # a refused order is neither income nor expense, a failed operation leaves no trace
+    e.transfer("world", 5, 5000, "тест")
+    b.level = 5
+    t0, inn = k.page(5)["today"], dict(e.city.today["in"])
+    assert e.goods.buy(5, "vehicles:bicycle")["pending"] and k.page(5)["today"]["out"] == t0["out"] + 1600
+    assert e.city.cancel(5, max(int(a["id"]) for a in e.city.s.rows("apps"))) and k.page(5)["today"] == t0
+    n = len(k.p["p:5"]["last"])
+    assert not e.run(None, "x", 5, lambda: em.fail("нет") if e.transfer(5, "treasury", 100, "налог с продаж") else None)
+    assert k.page(5)["today"] == t0 and len(k.p["p:5"]["last"]) == n and {x: y for x, y in e.city.today["in"].items() if y} == {x: y for x, y in inn.items() if y} and not any(y < 0 for y in e.city.today["out"].values())
+    # own chest: seen, not counted; a purchase in a shop: with its sales tax
+    e.transfer(5, "chest:p:5", 300, "домашний сундук")
+    assert k.page(5)["today"] == t0 and k.page(5)["last"][0] == {"t": round(sim.real), "n": -300, "why": "В сундук"}
+    g = k.page(5)["gift"]
+    assert g["free"] > 0 and e.pay_player(5, 6, 50) and k.page(5)["gift"] == {"free": g["free"] - 50, "left": g["left"] - 50}
+    for i in range(40):
+        e.transfer("world", 5, 1, "тест")
+    st = json.loads(json.dumps(e.to_state()))
+    s2 = FakeSim()
+    s2.real = sim.real
+    s2.economy.load_state(st)
+    a, z = k.page(5), s2.economy.money.page(5)
+    assert len(a["last"]) == 30 and all(a[x] == z[x] for x in ("today", "week", "in", "out")) and a["last"][:10] == z["last"]
+    e.handle(5, {"type": "money", "cmd": "mine"})
+    sim.skip(8)
+    assert k.page(5)["week"] == {"in": 0, "out": 0, "tax": 0} and "p:5" not in k.to_state()["p"]
+    m = e.estate.list_msg(5)
+    assert m["districts"] and {"id", "name"} == set(m["districts"][0])
 
 
 def test_bank():
@@ -603,6 +664,68 @@ def test_flats():
     assert time.process_time() - t < 5 and e.audit() == 0
 
 
+def real_city():
+    """shared/world of CITY as one world dict: the lines, all buildings and lots."""
+    folder = ROOT / "shared" / "world"
+    w = {**json.loads((folder / "index.json").read_text(encoding="utf8")), "buildings": [], "lots": []}
+    for f in sorted(folder.glob("c_*.json")):
+        part = json.loads(f.read_text(encoding="utf8"))
+        w["buildings"] += part.get("buildings", [])
+        w["lots"] += part.get("lots", [])
+    return w
+
+
+def test_real_city():
+    """The real blocks, plots, free houses and shops: speed, prices, room for 600 newcomers."""
+    if not (ROOT / "shared" / "world" / "index.json").exists():
+        return "no city data"
+    from sim.business import Business
+    from sim.estate import Estate
+    w, sim = real_city(), FakeSim()
+    e, sim.world = sim.economy, w
+    for l in w["lots"]:
+        if l.get("state") == "plot":
+            sim.mayor.states[l["houseId"]] = "plot"
+    tracemalloc.start()
+    Estate(e)
+    mb = tracemalloc.get_traced_memory()[1] / 1e6
+    tracemalloc.stop()
+    t = time.process_time()
+    s = e.estate = sim.estate = Estate(e)
+    sec = time.process_time() - t
+    e.modules = tuple(s if m.MSG == "estate" else m for m in e.modules)
+    z = Business(e)
+    assert sec < 1.5 and mb < 40
+    flats = [u for u in s.units.values() if u["kind"] == "flat"]
+    shops = [p["id"] for b in w["buildings"] for p in b.get("premises", ())]
+    assert len(flats) == sum(d["flats"] for d in w["districts"]) and len(w["plots"]) == sum(1 for u in s.units if u.startswith("plot_"))
+    assert shops and not set(shops) & set(s.units) and set(shops) < set(z.units) and all(z.assort(i) for i in shops)
+    top = lambda kind, area: max(s.value(u["id"]) for u in flats if u["type"] == kind and u["district"] == area)
+    for kind in ("two", "three"):
+        assert top(kind, "center") > top(kind, "old_center") * 1.2 > top(kind, "estate") * 1.2
+    assert min(s.value(u) for u in s.units) >= 5000 and all(u["district"] in TABLE["property"]["districts"] for u in s.units.values())
+    pool = s.free_starters()
+    assert pool >= 600 and all(s.units[u]["type"] == "one" and s.units[u]["district"] == "estate" for u in s._pool)
+    for p in range(10, 610):
+        sim.join(p)
+    s.reconcile()
+    beds = {sim.homes.home_of(p)["bed"] for p in range(10, 610)}
+    assert len(beds) == 600 and s.free_starters() == pool - 600 and not any(b.rsplit("/", 1)[0] in shops for b in beds)
+    s.list_msg(10)
+    t = time.process_time()
+    for _ in range(20):
+        m = s.list_msg(10, {"kind": "flat", "max": 5500})
+    assert (time.process_time() - t) / 20 < 0.03 and m["total"] > 300 and e.audit() == 0
+    uid = m["items"][0]["id"]                                                    # a sold flat leaves the list at once
+    sim.join(MAYOR)
+    e.transfer("world", 10, 20000, "тест")
+    assert s.buy(10, uid)
+    approve_all(sim)
+    assert s.owner(uid) == "p:10" and uid not in {u for _, u, _, _ in s._market()}
+    kinds = [z.units[i]["kind"] for i in shops]
+    return {"flats": len(flats), "starter": pool, "sec": round(sec, 2), "MB": round(mb, 1), "shops": {k: kinds.count(k) for k in sorted(set(kinds))}}
+
+
 def business_month(kind, k, clerk, staff, days=30):
     """One business for 30 real days, restocked every day. -> net coins a day after all bills, without the price of the premises."""
     sim = FakeSim()
@@ -658,11 +781,12 @@ def test_messages():
     sim = FakeSim()
     e = sim.economy
     sim.join(MAYOR), sim.join(5)
+    e.goods.enable("projects", "renovation")
     m, rnd = sim.players[5].money, random.Random(3)
     junk = [None, True, -1, 0, 10 ** 30, 1.5, float("nan"), "", "x" * 5000, "house_40", [], {}, ["a"], {"a": 1}, "p:1", 1, 5]
     cmds = {"city": ["report", "my", "cancel", "apps", "approve", "bulk", "tax", "threshold", "grant", "deputy", "log"], "estate": ["list", "card", "buy", "sell", "offer", "live", "undo"],
             "biz": ["list", "buy", "rent", "stock", "price", "deposit", "withdraw", "clerk", "hire", "purchase", "shop"], "svc": ["state", "fine", "appeal", "judge", "mine"],
-            "goods": ["list", "buy", "sell", "renovate", "donate", "project"], "bank": ["state", "open", "close"], "pay": [None]}
+            "goods": ["list", "buy", "sell", "renovate", "donate", "project", "wish"], "bank": ["state", "open", "close"], "money": ["mine"], "pay": [None]}
     logs = []
     em.log.exception = lambda *a, **k: logs.append((a, sys.exc_info()[1]))
     for t, cs in cmds.items():
@@ -700,6 +824,7 @@ class Town:
             self.sim.mayor.states[p["building"]] = "plot"
             self.e.estate.register_plot(p)
         self.taxes, self.back, self.spend, self.wish, self.bought = taxes, back, spend, {}, {}
+        self.e.goods.enable(*goods_mod.GROUPS)
         for p in ("music", "garden"):
             self.e.goods.start_project(MAYOR, p)
         self.levels = []

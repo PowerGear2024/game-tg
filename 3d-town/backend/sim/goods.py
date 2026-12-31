@@ -7,11 +7,16 @@ For others
   reno(unit) -> {work: tier}          BUILD/FURN: finish of the walls, floors... of a house or flat
   wardrobe(who) -> [{collection, piece, slot}]      CHAR/SERVER: pieces the player may wear
   projects() -> [...]                 CITY/PROPS: what the town built together
-C->S {type:'goods', cmd:'list'|'buy'|'sell'|'renovate'|'donate'|'project', ...}   S->C {type:'goods', ...} · {type:'goods_mine', ...}
+  `named` and `projects` belong to ECON: they stay switched off until PROPS shows them (a plaque with the name, the finished thing on its place)
+  enable('furniture', 'vehicles:bicycle', ...)     a module that makes a thing really work calls it when it starts (Economy exists already). Whatever nobody
+                                      has enabled is hidden and cannot be bought. A name is a group (also 'renovation', 'projects') or one good:
+                                      '<group>:<id>', with all tiers or pieces. A paid order that is no longer live gives the coins back.
+C->S {type:'goods', cmd:'list'|'buy'|'sell'|'renovate'|'donate'|'project'|'wish', ...}   wish: id = a good or 'estate:<unit>', null clears   S->C {type:'goods', ...} · {type:'goods_mine', ...}
 Emits: good_bought(who,id,n,price) renovated(who,unit,work,tier) party(who,event) collection_done(who,id) project_done(id,donors)
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from .ledger import TABLE, Result, Store, fail, is_int, norm, ok
@@ -20,6 +25,9 @@ T = TABLE["goods"]
 PLAIN = ("garden", "vehicles", "pets", "named", "events")
 SELLABLE = ("furniture", "garden", "vehicles")
 WEEK = 7 * 86400
+GROUPS = PLAIN + ("furniture", "renovation", "fashion", "projects")
+NOT_YET = "Этого в городе пока нет"
+log = logging.getLogger("3d-town")
 
 
 class Goods:
@@ -27,9 +35,24 @@ class Goods:
 
     def __init__(self, eco: Any) -> None:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
-        self.s = Store(eco, "goods", ("own", "reno", "sets", "last", "projects"))
+        self.s = Store(eco, "goods", ("own", "reno", "sets", "last", "projects", "wish"))
+        self.live: set[str] = set()
         eco.city.sellers["goods"] = (self._deal, lambda app: None)
         self.sets = {c["id"]: c for c in T["collections"]}
+
+    # -- what really works in the world ------------------------------------------------
+    def enable(self, *names: str) -> None:
+        for x in names:
+            g, _, i = str(x).partition(":")
+            known = self.sets if g == "fashion" else T.get(g, {}) if g in GROUPS else {}
+            if g in GROUPS and (not i or i in known):
+                self.live.add(x)
+            else:
+                log.warning("goods.enable: no such good %r", x)
+
+    def is_live(self, gid: str) -> bool:
+        g, i = (gid.split(":") + [""])[:2]
+        return g in self.live or f"{g}:{i}" in self.live
 
     # -- catalogue -------------------------------------------------------------------
     def parse(self, gid: Any) -> Optional[tuple[str, str, str]]:
@@ -105,6 +128,8 @@ class Goods:
         p = self.parse(gid)
         if p is None:
             return "Такого товара нет"
+        if not self.is_live(gid):
+            return NOT_YET
         g, i, _ = p
         own = self.owned(w)
         if g == "furniture":
@@ -133,6 +158,8 @@ class Goods:
         w, e = norm(who), self.eco.estate
         if not all(isinstance(x, str) for x in (unit, work, tier)) or work not in T["renovation"] or tier not in T["tiers"] or unit not in e.units or e.kind(unit) == "plot":
             return fail("Такой работы нет")
+        if not self.is_live(f"renovation:{work}"):
+            return fail(NOT_YET)
         if e.owner(unit) != w and e.tenants.get(unit) != w:
             return fail("Ремонт можно делать только у себя дома")
         if T["renovation"][work].get("only", e.kind(unit)) != e.kind(unit):
@@ -157,7 +184,7 @@ class Goods:
             why = self.why_not(w, d["good"], d["n"])
         else:
             e = self.eco.estate
-            why = "" if w in (e.owner(d["unit"]), e.tenants.get(d["unit"])) else "Дом уже не ваш"
+            why = NOT_YET if not self.is_live(f"renovation:{d['work']}") else "" if w in (e.owner(d["unit"]), e.tenants.get(d["unit"])) else "Дом уже не ваш"
         if why:
             return fail(why)
         tax = int(cost * self.eco.city.rate("sales"))
@@ -165,6 +192,8 @@ class Goods:
         if not all(self.eco.transfer(payer, to, n, why) for to, n, why in
                    (("treasury", tax, "налог с продаж"), ("treasury", margin, "доход городских мастерских"), ("world", cost - tax - margin, "дом, мода и отдых")) if n):
             return fail("Не хватает монет")
+        if payer == "reserve":
+            self.eco.money.tax(w, tax)
         if d["act"] == "reno":
             works = dict((self.s.get("reno", d["unit"]) or {}).get("works") or {})
             works[d["work"]] = {"tier": d["tier"], "cost": cost}
@@ -178,6 +207,8 @@ class Goods:
             self.eco.emit("party", who=w, event=i)
         else:
             self._give(w, d["good"], d["n"])
+        if self.s.get("wish", w) == d["good"]:
+            self.s.drop("wish", w)
         if g == "fashion":
             self._set_done(w, i)
         self.eco.emit("good_bought", who=w, id=d["good"], n=d["n"], price=cost)
@@ -203,6 +234,25 @@ class Goods:
             return ok(price=n, text=f"Продано за {n} монет")
         return self.eco.run(op, "goods", w, go)
 
+    # -- «Коплю на…» -----------------------------------------------------------------------------
+    def set_wish(self, who: Any, x: Any) -> Result:
+        w = norm(who)
+        if x is None:
+            self.s.drop("wish", w)
+            return ok()
+        unit = x[7:] if isinstance(x, str) and x.startswith("estate:") else None
+        if unit is None and self.parse(x) is None or unit is not None and unit not in self.eco.estate.units:
+            return fail("Такого товара нет")
+        if unit is None and not self.is_live(x):
+            return fail(NOT_YET)
+        self.s.put("wish", w, x)
+        return ok()
+
+    def wish(self, who: Any) -> Optional[str]:
+        w = norm(who)
+        x = self.s.get("wish", w)
+        return x if x and (self.eco.estate.owner(x[7:]) != w if x.startswith("estate:") else self.parse(x) and self.is_live(x)) else None
+
     # -- the town builds together -----------------------------------------------------------------
     def projects(self) -> list[dict]:
         out = []
@@ -219,6 +269,8 @@ class Goods:
             return fail("Это может только губернатор")
         if not isinstance(i, str) or i not in T["projects"] or self.s.get("projects", i):
             return fail("Такого проекта нет или он уже начат")
+        if not self.is_live(f"projects:{i}"):
+            return fail(NOT_YET)
         if sum(1 for r in self.s.rows("projects") if not r.get("done")) >= 2:
             return fail("Сначала закончите начатые проекты")
         self.s.put("projects", i, {"id": i, "given": 0, "donors": {}, "t": round(self.eco.now())})
@@ -261,20 +313,25 @@ class Goods:
     def list_msg(self) -> dict:
         plain = {g: [{"id": f"{g}:{i}", "name": v["name"], "price": self.price(f"{g}:{i}"), "max": v.get("max"), "prop": v.get("prop")} for i, v in T[g].items()] for g in PLAIN}
         now = self.fashion_now()
-        return {"type": "goods", "tiers": [{"id": k, **v} for k, v in T["tiers"].items()], "furniture": [{"id": k, "price": self._taxed(v)} for k, v in T["furniture"].items()], **plain,
+        return {"type": "goods", "live": sorted(self.live), "tiers": [{"id": k, **v} for k, v in T["tiers"].items()], "furniture": [{"id": k, "price": self._taxed(v)} for k, v in T["furniture"].items()], **plain,
                 "renovation": [{"id": k, "name": v["name"], "perM2": v["price"], "only": v.get("only")} for k, v in T["renovation"].items()],
                 "fashion": [{**self.sets[i], "until": (int(self.eco.now() // WEEK) + 1 + n) * WEEK} for n, i in enumerate(now)], "projects": self.projects()}
 
     def mine_msg(self, pid: Any) -> dict:
         w = norm(pid)
         units = [r["id"] for r in self.eco.estate.mine(w)] + [u for u, x in self.eco.estate.tenants.items() if x == w]
-        return {"type": "goods_mine", "own": self.owned(w), "sets": self.s.get("sets", w) or [], "reno": {u: self.reno(u) for u in units}}
+        return {"type": "goods_mine", "own": self.owned(w), "sets": self.s.get("sets", w) or [], "wish": self.wish(w), "reno": {u: self.reno(u) for u in units}}
 
     def handle(self, pid: Any, d: dict) -> None:
         cmd, raw = d.get("cmd"), d.get("op")
         op = f"goods:{norm(pid)}:{raw[:40]}" if isinstance(raw, str) and raw else None
         if cmd == "list":
             self.eco.tell(pid, self.list_msg())
+            return self.eco.tell(pid, self.mine_msg(pid))
+        if cmd == "wish":
+            r = self.set_wish(pid, d.get("id"))
+            if not r:
+                self.eco.toast(pid, r["error"], "warn")
             return self.eco.tell(pid, self.mine_msg(pid))
         if cmd == "buy":
             r = self.buy(pid, d.get("id"), d.get("n", 1), op)

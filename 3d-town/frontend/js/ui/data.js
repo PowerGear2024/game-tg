@@ -33,6 +33,11 @@ export const clockText = (c) => { const t = (((c.hour ?? 0) % 24) + 24) % 24, hh
 export const townNo = (p) => { const v = p?.no ?? (typeof p === 'object' ? (/^p:\d+$/.test(p?.id) ? p.id.slice(2) : p?.telegramId) : p), n = Number(String(v ?? '').replace(/^p:/, '')); return Number.isInteger(n) && n > 0 ? n : null; };
 /** Game hours left as text: «1 ч 20 мин» */
 export const leftText = (h) => { if (h <= 0) return 'время вышло'; const m = Math.max(5, Math.ceil((h * 60) / 5) * 5), H = Math.floor(m / 60); return `ещё ${[H ? `${H} ч` : '', m % 60 ? `${m % 60} мин` : ''].filter(Boolean).join(' ')}`; };
+/** What the player decided in the story (keys and answers of shared/campaign.json; layout-check compares them). */
+export const CHOICES = {
+  craft: ['Ваше дело', { cook: 'Кухня', trade: 'Торговля', master: 'Мастерская' }], path: ['Лес у города', { forest: 'Лес не продаём', resort: 'Договорились с компанией', own: 'Принимаем гостей сами' }],
+  truth: ['Правда Фёдора', { confess: 'Фёдор скажет Борису сам', public: 'Знает весь город', silent: 'Осталось между вами' }], fund: ['Общие деньги', { clinic: 'Палата для клиники', school: 'Мастерская при школе', boat: 'Спасательная лодка' }],
+};
 export const distText = (d) => (d < 995 ? `${Math.round(d)} м` : `${(d / 1000).toFixed(1).replace('.', ',')} км`);
 export const hue = (s) => { let v = 7; for (const c of String(s)) v = (v * 31 + c.charCodeAt(0)) >>> 0; return ['#ffb86b', '#8fe08a', '#7cc7ff', '#ff9fb8', '#e3b4ff', '#ffe070', '#7fe3d2', '#ffa07a'][v % 8]; };
 

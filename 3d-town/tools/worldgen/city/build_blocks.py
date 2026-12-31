@@ -9,11 +9,11 @@ import geo
 import plan
 
 STY = {   # widths tried from wide to narrow, depth, floors, setback, chance of a gap after a building, gap size
-    'center': dict(w=(30, 24, 18, 12), d=(11, 11), fl=(3, 5), set=0.0, gap=.26, g=(4.5, 6)),
+    'center': dict(w=(36, 24, 18, 12), d=(11, 11), fl=(3, 5), set=0.0, gap=.26, g=(4.5, 6)),
     'center2': dict(w=(24, 18, 12), d=(11, 11), fl=(2, 3), set=0.0, gap=.4, g=(4.5, 8)),
-    'stalin': dict(w=(36, 30, 24, 18), d=(11, 11), fl=(5, 7), set=1.6, gap=.65, g=(6, 10)),
-    'khru': dict(w=(54, 36, 36, 18), d=(11, 11), fl=(5, 5), set=5.0, gap=1, g=(9, 14)),
-    'panel': dict(w=(72, 54, 54, 36, 18), d=(11, 11), fl=(9, 9), set=8.0, gap=1, g=(14, 20)),
+    'stalin': dict(w=(36, 36, 24, 18), d=(11, 11), fl=(5, 7), set=1.6, gap=.65, g=(6, 10)),
+    'khru': dict(w=(54, 48, 36, 24), d=(11, 11), fl=(5, 5), set=5.0, gap=1, g=(9, 14)),
+    'panel': dict(w=(72, 60, 54, 36, 24), d=(11, 11), fl=(9, 9), set=8.0, gap=1, g=(14, 20)),
     'industry': dict(w=(44, 34, 24), d=(16, 20), fl=(2, 2), set=7.0, gap=1, g=(8, 14)),
 }
 SITES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sites.json')))      # sizes of the finished houses (houses.site_info)
@@ -120,7 +120,7 @@ class Blocks(City):
                         n = math.hypot(b[0] - a[0], b[1] - a[1])
                         nx, nz = -(b[1] - a[1]) / n * side, (b[0] - a[0]) / n * side
                         ext = max((ln.at(t - w / 2 + w * i / 6)[0] - a[0]) * nx + (ln.at(t - w / 2 + w * i / 6)[1] - a[1]) * nz for i in range(7))
-                        off = ext + s['w'] / 2 + s['sw'] + .5 + (typ == 'private') * 1.5 + ez1 + .3
+                        off = ext + s['w'] / 2 + s['sw'] + 1.4 + (typ == 'private') * 1.2 + ez1 + .3
                         x, z = (a[0] + b[0]) / 2 + nx * off, (a[1] + b[1]) / 2 + nz * off
                         rot = math.atan2(-nx, -nz)
                         cx, cz = l2w(x, z, rot, 0, (ez0 + ez1) / 2)
@@ -330,7 +330,7 @@ class Blocks(City):
                             if self.hit(self.obb(x, z, w / 2 - .2, dp / 2 - .2, rot), BLOCK):
                                 continue
                             hs = [self.h(*p) for p in rect_poly(x, z, w / 2, dp / 2, rot)]
-                            if max(hs) - min(hs) > 2.0:
+                            if max(hs) - min(hs) > 2.4:
                                 continue
                             self.lots.append(dict(x=round(x, 2), z=round(z, 2), rotY=round(norm_a(rot), 3), w=round(w - .3, 1), d=dp, street=s['id'], district=D[0], y=sum(hs) / 4))
                             self.mark('lot', self.obb(x, z, w / 2, dp / 2, rot))

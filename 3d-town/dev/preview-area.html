@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset="utf-8"><title>preview: area of the big city</title>
+<!-- The page of preview-core.html with a part of the city instead of shared/world.json (owner CITY).
+     ?area=svobody (file shared/world/area_<area>.json; &flat=1 = the variant without relief) &mods=all; the player starts at area_spawn. -->
+<script type="module">
+const q = new URLSearchParams(location.search), area = q.get('area') || 'svobody', real = window.fetch.bind(window);
+if (!q.get('real')) { q.set('real', '1'); if (!q.get('mods')) q.set('mods', 'all'); history.replaceState(null, '', `${location.pathname}?${q}`); }
+window.fetch = async (u, o) => {
+  if (u !== '/shared/world.json') return real(u, o);
+  const w = await (await real(`/shared/world/area_${area}${q.get('flat') ? '_flat' : ''}.json`)).json();
+  w.spawn = w.area_spawn; return new Response(JSON.stringify(w));
+};
+const html = await (await real('/dev/preview-core.html')).text();
+document.open(); document.write(html); document.close();
+</script>

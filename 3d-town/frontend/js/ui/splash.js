@@ -44,10 +44,14 @@ export function splashProgress(p, text) {
 export const splashError = (text, hint = '', retry = true) => on && trouble('error', text, hint, retry);
 function offline() { trouble('offline', 'Нет интернета', 'Как только связь вернётся, мы продолжим.', true); }
 
+/** The first frames of the town are the heaviest ones: the splash stays until they flow, otherwise nobody would see the camera fly in. */
 export function hideSplash() {
   if (!on || state === 'gone') return;
-  calm(); shown = 100; paint(); state = 'gone'; timers.forEach(clearInterval); el.classList.add('gone');
-  setTimeout(() => { fx?.stop(); el.remove(); }, 1500);
+  calm(); shown = 100; paint(); state = 'gone'; timers.forEach(clearInterval);
+  const t0 = performance.now(), off = () => { fx?.stop(); el.remove(); }; let last = 0, calmFrames = 0;
+  const leave = () => { el.addEventListener('animationend', (e) => { if (e.target === el) off(); }); el.classList.add('gone'); setTimeout(off, 5000); };
+  const wait = (t) => { calmFrames = last && t - last < 90 ? calmFrames + 1 : 0; last = t; if (calmFrames >= 5 || t - t0 > 3000) leave(); else requestAnimationFrame(wait); };
+  if (document.hidden) off(); else requestAnimationFrame(wait);
 }
 
 /** Slight parallax by pointer or by tilt; the easing is a CSS transition, so nothing runs per frame here. */

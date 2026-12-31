@@ -75,43 +75,46 @@ function* terrainGeometry(F, world, fine, circles) {
 }
 
 /** Raised sidewalks (clipped cell mesh) and curb stones along both borders. Lowered at crossings. */
-function* sidewalks(F, out, drop, deck) {
+/** box {x0, z0, sx, sz}: only that part (a chunk of the city), following the relief. */
+export function* sidewalks(F, out, drop, deck, box = null, cell = 1.2) {
+  const B = box || F, H = box ? (x, z) => F.ground(x, z) : () => 0;
   const f = (x, z) => { const s = F.at(F.shore, x, z); return Math.max(F.at(F.wide, x, z), -F.at(F.asphalt, x, z), -F.at(F.street, x, z), 0.35 - s, 0.2 - F.at(F.edge, x, z), -deck(x, z)); };
-  const cell = 1.2, nx = Math.ceil(F.sx / cell), nz = Math.ceil(F.sz / cell), W = nx + 1, v = new Float32Array(W * (nz + 1));
+  const nx = Math.ceil(B.sx / cell - 1e-6), nz = Math.ceil(B.sz / cell - 1e-6), W = nx + 1, v = new Float32Array(W * (nz + 1));
   let any = false;
-  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) { if (i === 0 && j % 12 === 0) yield; const x = F.x0 + i * cell, z = F.z0 + j * cell; const q = F.at(F.wide, x, z) < 1 ? f(x, z) : 1; v[j * W + i] = q || 1e-5; any ||= q < 0; }
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) { if (i === 0 && j % 12 === 0) yield; const x = B.x0 + i * cell, z = B.z0 + j * cell; const q = F.at(F.wide, x, z) < 1 ? f(x, z) : 1; v[j * W + i] = q || 1e-5; any ||= q < 0; }
   if (!any) return;
   const push = (x, y, z, n, k, s) => { out.pos.push(x, y, z); out.nrm.push(n[0], n[1], n[2]); out.kind.push(k); out.s.push(s); return out.kind.length - 1; }, up = [0, 1, 0];
-  const vm = new Map(), vert = (id, x, z) => { let q = vm.get(id); if (q === undefined) vm.set(id, q = push(x, WALK_Y * (0.35 + 0.65 * drop(x, z)), z, up, 1, 0)); return q; };
+  const vm = new Map(), vert = (id, x, z) => { let q = vm.get(id); if (q === undefined) vm.set(id, q = push(x, H(x, z) + WALK_Y * (0.35 + 0.65 * drop(x, z)), z, box ? F.normal(x, z) : up, 1, 0)); return q; };
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     if (i === 0 && j % 16 === 0) yield; if (v[j * W + i] >= 0 && v[j * W + i + 1] >= 0 && v[j * W + W + i] >= 0 && v[j * W + W + i + 1] >= 0) continue;
     const c = [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]], o = [];
     const val = c.map(([a, b]) => v[b * W + a]); if (val.every((q) => q >= 0)) continue;
     for (let k = 0; k < 4; k++) {
       const [a, b] = c[k], [p, q] = c[(k + 1) % 4], va = val[k], vb = val[(k + 1) % 4], ia = b * W + a, ib = q * W + p;
-      if (va < 0) o.push(vert(ia * 3, F.x0 + a * cell, F.z0 + b * cell));
-      if ((va < 0) !== (vb < 0)) { const lo = Math.min(ia, ib), dir = Math.abs(ia - ib) === 1 ? 1 : 2, t = va / (va - vb); o.push(vert(lo * 3 + dir, F.x0 + (a + (p - a) * t) * cell, F.z0 + (b + (q - b) * t) * cell)); }
+      if (va < 0) o.push(vert(ia * 3, B.x0 + a * cell, B.z0 + b * cell));
+      if ((va < 0) !== (vb < 0)) { const lo = Math.min(ia, ib), dir = Math.abs(ia - ib) === 1 ? 1 : 2, t = va / (va - vb); o.push(vert(lo * 3 + dir, B.x0 + (a + (p - a) * t) * cell, B.z0 + (b + (q - b) * t) * cell)); }
     }
     for (let k = 2; k < o.length; k++) out.idx.push(o[0], o[k - 1], o[k]);
   }
-  for (const line of yield* F.contours((x, z) => (F.at(F.wide, x, z) < 1 ? f(x, z) : 1), cell)) {
+  for (const line of yield* F.contours((x, z) => (F.at(F.wide, x, z) < 1 ? f(x, z) : 1), cell, B)) {
     const p = simplify(smoothLine(line, 1), 0.025); let s = 0, prev = null;
     for (let i = 0; i < p.length; i++) {
       if (i % 40 === 0) yield; const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)]; let tx = b[0] - a[0], tz = b[1] - a[1]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
       if (i) s += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
-      let ox = -tz, oz = tx; const [x, z] = p[i]; if (f(x + ox * 0.3, z + oz * 0.3) < f(x - ox * 0.3, z - oz * 0.3)) { ox = -ox; oz = -oz; }   // outwards
+      let ox = -tz, oz = tx; const [x, z] = p[i];
+      if (box && !line.closed && (i === 0 || i === p.length - 1)) { const e = 0.3, gx = f(x + e, z) - f(x - e, z), gz = f(x, z + e) - f(x, z - e), q = Math.hypot(gx, gz); if (q > 1e-4) { ox = gx / q; oz = gz / q; } }   // both chunks see the same direction at their common border if (f(x + ox * 0.3, z + oz * 0.3) < f(x - ox * 0.3, z - oz * 0.3)) { ox = -ox; oz = -oz; }   // outwards
       const road = F.at(F.asphalt, x, z) < 0.25, k = 0.35 + 0.65 * drop(x, z), top = (road ? CURB_Y : 0.058) * k, wIn = road ? 0.2 : 0.12, bev = 0.03;
       const prof = road ? [[-wIn, WALK_Y * k - 0.02], [-wIn + 0.015, top], [0.02 - bev, top], [0.03, top - bev], [0.045, -0.06]] : [[-wIn, top], [0.02 - bev, top], [0.045, -0.06]];
       const ns = road ? [[-0.7, 0.7], [0, 1], [0.25, 0.97], [0.85, 0.5], [1, 0.05]] : [[-0.1, 1], [0.35, 0.93], [1, 0.1]];
-      const row = prof.map(([o, y], q) => push(x + ox * o, y, z + oz * o, [ox * ns[q][0], ns[q][1], oz * ns[q][0]], road ? 2 : 2.4, s));
-      if (prev) { const flip = ox * -tz + oz * tx > 0; for (let q = 0; q + 1 < Math.min(prev.length, row.length); q++) { const A = prev[q], B = row[q], C = row[q + 1], D = prev[q + 1]; if (flip) out.idx.push(A, B, C, A, C, D); else out.idx.push(A, C, B, A, D, C); } }
+      const h = H(x, z), row = prof.map(([o, y], q) => push(x + ox * o, h + y, z + oz * o, [ox * ns[q][0], ns[q][1], oz * ns[q][0]], road ? 2 : 2.4, s));
+      if (prev) { const flip = ox * tz - oz * tx > 0; for (let q = 0; q + 1 < Math.min(prev.length, row.length); q++) { const A = prev[q], B = row[q], C = row[q + 1], D = prev[q + 1]; if (flip) out.idx.push(A, B, C, A, C, D); else out.idx.push(A, C, B, A, D, C); } }
       prev = row;
     }
   }
 }
 
 /** Douglas–Peucker: long straight curbs need few segments. */
-function simplify(p, tol) {
+export function simplify(p, tol) {
   const keep = new Uint8Array(p.length); keep[0] = keep[p.length - 1] = 1; if (p.length > 8) keep[p.length >> 1] = 1;
   const go = (a, b) => { if (b - a < 2) return; const [x, z] = p[a], dx = p[b][0] - x, dz = p[b][1] - z, l = Math.hypot(dx, dz) || 1e-9; let m = 0, k = 0; for (let i = a + 1; i < b; i++) { const d = Math.abs((p[i][0] - x) * dz - (p[i][1] - z) * dx) / l; if (d > m) { m = d; k = i; } } if (m > tol || l > 9) { k ||= (a + b) >> 1; keep[k] = 1; go(a, k); go(k, b); } };
   if (p.length > 8) { go(0, p.length >> 1); go(p.length >> 1, p.length - 1); } else keep.fill(1);

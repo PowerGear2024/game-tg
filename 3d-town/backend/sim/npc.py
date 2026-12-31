@@ -1969,8 +1969,8 @@ class Npc(Mover):
         if self.outfit in ("sleep", "home") and self.building == self.house:
             yield from self.change(self.wanted_outfit())
             self.today["dressed"] = True
-        if math.hypot(x - self.x, z - self.z) > r:
-            q = sim.random_point(x, y, z, r * 0.8)
+        if math.hypot(x - self.x, z - self.z) > r or ev.get("inside"):
+            q = sim.party_point(ev)
             yield from self.goto(q[0], q[1], q[2], self.hurry(), 0.5)
         self.kind_out, self.label = "event", "На празднике: " + ev["title"]
         came = self.today.setdefault("events", {})
@@ -1983,7 +1983,7 @@ class Npc(Mover):
                 if self.anim == "cheer" and self.age < 60:
                     self.hop()
                 yield from self.pause(self.rng.uniform(4, 9))
-            q = sim.random_point(x, y, z, r)
+            q = sim.party_point(ev) if ev.get("inside") else sim.random_point(x, y, z, r)
             yield from self.goto(q[0], q[1], q[2], WALK * 0.8, 0.5)
 
     def act_visit_player(self) -> Act:

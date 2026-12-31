@@ -42,6 +42,47 @@ function* flowField(F, world) {
   return (x, z) => { const i = clamp(Math.round((x - F.x0) / c), 0, w - 1), j = clamp(Math.round((z - F.z0) / c), 0, h - 1); return [fx[j * w + i], fz[j * w + i]]; };
 }
 
+/** city: ribbons without a depth map, the depth follows from the distance to the bank (aEdge.x) and its kind (aEdge.y = walled). */
+export function waterMaterial(uni, surf, waves, map, city = false) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.07, metalness: 0, transparent: true, envMapIntensity: 0.42 });
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uDep: { value: map }, uWav: { value: waves }, uRect: uni.uRect, uHole: uni.uHole || { value: null }, uAlb: surf.uniforms.uAlb, gTime: G.time, gSnow: G.snow, gWind: G.wind, gWindDir: G.windDir, uRain: uni.uRain, uSky: uni.uSky, uReflK: uni.uReflK, uSeason: uni.uSeason, gNight: G.night });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec3 aFlow; varying vec3 vP; varying vec3 vF;' + (city ? '\n attribute vec2 aEdge; varying vec2 vE;' : '')).replace('#include <begin_vertex>', '#include <begin_vertex>\n vP=(modelMatrix*vec4(position,1.)).xyz; vF=aFlow;' + (city ? ' vE=aEdge;' : ''));
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      precision highp sampler2DArray; uniform sampler2DArray uAlb; uniform sampler2D uDep,uWav; uniform vec4 uRect; uniform float gTime,gSnow,gWind,uRain,uReflK,gNight; uniform vec2 gWindDir; uniform vec3 uSky; uniform vec4 uSeason; varying vec3 vP; varying vec3 vF; ${city ? 'varying vec2 vE; uniform vec4 uHole;' : ''}
+      float hh(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
+      vec2 rings(vec2 p){ vec2 n=vec2(0.); for(int k=0;k<3;k++){ vec2 q=p*(2.2+float(k)*1.3)+float(k)*7.3; vec2 c=floor(q); float t=gTime*1.1+hh(c+float(k)*3.)*9.; vec2 o=fract(q)-.5-(vec2(hh(c+floor(t)),hh(c+floor(t)+5.))-.5)*.4; float f=fract(t), r=length(o); n+=o/max(r,.02)*sin((r-f*.45)*44.)*smoothstep(.12,.0,abs(r-f*.45))*(1.-f); } return n; }
+      vec3 wN; float wRough,wFoam,wIce; float wFr;`)
+      .replace('#include <color_fragment>', `
+      vec2 p=vP.xz; ${city ? `vec2 hq=abs(p-uHole.xy)-uHole.zw; if(max(hq.x,hq.y)<0.) discard; vec4 dm=vec4(0.); float te=vE.x+(texture2D(uWav,p/23.).a-.5)*.5*(1.-vE.y); float dep=-.45+mix(.95*smoothstep(-.1,1.9,te)+.9*smoothstep(1.2,5.,te),1.75*smoothstep(.05,.75,te),smoothstep(.35,.8,vE.y));` : 'vec4 dm=texture2D(uDep,(p-uRect.xy)*uRect.zw); float dep=dm.r*2.5-.5;'} float sp=length(vF.xy);
+      vec2 uv=p/4.2, fl=vF.xy*.42; float ph=gTime*.32, a0=fract(ph), a1=fract(ph+.5), mw=abs(2.*a0-1.);
+      vec4 w0=texture2D(uWav,uv-fl*a0), w1=texture2D(uWav,uv*1.02+.37-fl*a1), wl=mix(w0,w1,mw);
+      vec4 w2=texture2D(uWav,p/1.55-gWindDir*gTime*.045+wl.rg*.05), w3=texture2D(uWav,p/9.5+gWindDir*gTime*.018);
+      float cam=distance(cameraPosition,vP), nf=mix(1.,.35,smoothstep(20.,140.,cam));
+      vec2 n=((wl.rg-.5)*(.22+.24*min(sp,1.))+(w2.rg-.5)*(.13+.26*gWind)*mix(1.,.25,smoothstep(18.,55.,cam))+(w3.rg-.5)*.26)*nf;
+      float hgt=wl.a*.5+w2.a*.3+w3.a*.2;
+      float k=1.-exp(-max(dep,0.)*1.55); vec3 sh=vec3(.10,.36,.29), md=vec3(.014,.150,.160), dp=vec3(.006,.060,.082); vec3 col=mix(sh,md,smoothstep(.0,.72,k)); col=mix(col,dp,smoothstep(.70,1.,k)*.9);
+      col*=.80+.50*smoothstep(.45,.95,hgt); col+=vec3(.02,.10,.10)*smoothstep(.55,.95,wl.b*.5+w2.b*.5)*(1.-k*.6)*mix(1.,.4,smoothstep(20.,60.,cam));
+      float al=mix(.42,.95,smoothstep(.0,.85,k));
+      // foam: lapping edge, wakes round posts, streaks running to the falls
+      float lap=.10+.07*sin(gTime*.9+p.x*.7+p.y*.6)+.10*(wl.b-.5); float edge=smoothstep(lap+.05,lap-.06,dep)*smoothstep(-.12,.02,dep); float ln=smoothstep(.05,.0,abs(dep-lap-.16-.05*w3.a))*smoothstep(.55,.9,w2.b)*.4;
+      float ob=smoothstep(.45,.95,dm.g+(w2.b-.5)*.5)*.75; float st=smoothstep(.55,1.05,wl.a*.55+w2.a*.2+vF.z*.42)*vF.z*.9; float cur=smoothstep(.93,1.,wl.b)*smoothstep(.62,.8,w3.a)*smoothstep(.5,1.,sp)*.28;
+      wFoam=clamp(edge*.8+ln+ob+st+cur,0.,1.);
+      if(uRain>.02&&cam<45.) n+=rings(p)*.20*uRain*smoothstep(45.,20.,cam);
+      // ice
+      wIce=smoothstep(.35,.85,gSnow)*smoothstep(.3,.8,uSeason.w); wIce*=mix(1.,smoothstep(.75,.45,dep+(w3.a-.5)*.4),smoothstep(.35,.8,sp));
+      if(wIce>.01){ vec4 c1=texture(uAlb,vec3(p/9.,${L.rock}.)), c2=texture(uAlb,vec3(p/3.3+.4,${L.rock}.)); float cr=smoothstep(.42,.22,c1.a)+.4*smoothstep(.38,.2,c2.a); float sn=smoothstep(.42,.62,w3.a*.6+c1.a*.4); vec3 ic=mix(vec3(.30,.50,.62),vec3(.56,.72,.80),c1.a); ic=mix(ic,vec3(.86,.93,.98),clamp(cr,0.,1.)*.55); ic=mix(ic,vec3(.90,.94,1.),sn*.85);
+        col=mix(col,ic,wIce); al=mix(al,.97,wIce); n=mix(n,vec2(c1.a-.5,c2.a-.5)*.05,wIce); wFoam*=1.-wIce; }
+      diffuseColor=vec4(mix(col,vec3(.86,.94,.96),wFoam),max(al,wFoam*.92)*smoothstep(-.06,.03,dep+wFoam*.03));
+      wN=normalize(vec3(n.x,1.,n.y)); wRough=mix(mix(.07,.55,wFoam),mix(.16,.5,smoothstep(.4,.7,w3.a)),wIce); vec3 V=normalize(cameraPosition-vP); wFr=.02+.98*pow(1.-max(dot(wN,V),0.),5.); diffuseColor.a=mix(diffuseColor.a,1.,wFr*.8*step(.01,dep));`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=wRough;')
+      .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*wN);')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=uSky*wFr*uReflK*(1.-wFoam)*(1.-.6*wIce);');
+  };
+  m.customProgramCacheKey = () => `terrain-water${city ? 'c' : ''}`;
+  return m;
+}
+
 export class Water {
   constructor() { this.group = new THREE.Group(); this.dead = { value: 0 }; }
   *steps(ctx, F, surf, uni) {
@@ -66,42 +107,7 @@ export class Water {
       for (let k = 2; k < o.length; k++) idx.push(o[0], o[k - 1], o[k]);
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(fl, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx);
-    const m = this.material = new THREE.MeshStandardMaterial({ roughness: 0.07, metalness: 0, transparent: true, envMapIntensity: 0.42 });
-    m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uDep: { value: map }, uWav: { value: this.waves }, uRect: uni.uRect, uAlb: surf.uniforms.uAlb, gTime: G.time, gSnow: G.snow, gWind: G.wind, gWindDir: G.windDir, uRain: uni.uRain, uSky: uni.uSky, uReflK: uni.uReflK, uSeason: uni.uSeason, gNight: G.night });
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec3 aFlow; varying vec3 vP; varying vec3 vF;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vP=(modelMatrix*vec4(position,1.)).xyz; vF=aFlow;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        precision highp sampler2DArray; uniform sampler2DArray uAlb; uniform sampler2D uDep,uWav; uniform vec4 uRect; uniform float gTime,gSnow,gWind,uRain,uReflK,gNight; uniform vec2 gWindDir; uniform vec3 uSky; uniform vec4 uSeason; varying vec3 vP; varying vec3 vF;
-        float hh(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
-        vec2 rings(vec2 p){ vec2 n=vec2(0.); for(int k=0;k<3;k++){ vec2 q=p*(2.2+float(k)*1.3)+float(k)*7.3; vec2 c=floor(q); float t=gTime*1.1+hh(c+float(k)*3.)*9.; vec2 o=fract(q)-.5-(vec2(hh(c+floor(t)),hh(c+floor(t)+5.))-.5)*.4; float f=fract(t), r=length(o); n+=o/max(r,.02)*sin((r-f*.45)*44.)*smoothstep(.12,.0,abs(r-f*.45))*(1.-f); } return n; }
-        vec3 wN; float wRough,wFoam,wIce; float wFr;`)
-        .replace('#include <color_fragment>', `
-        vec2 p=vP.xz; vec4 dm=texture2D(uDep,(p-uRect.xy)*uRect.zw); float dep=dm.r*2.5-.5; float sp=length(vF.xy);
-        vec2 uv=p/4.2, fl=vF.xy*.42; float ph=gTime*.32, a0=fract(ph), a1=fract(ph+.5), mw=abs(2.*a0-1.);
-        vec4 w0=texture2D(uWav,uv-fl*a0), w1=texture2D(uWav,uv*1.02+.37-fl*a1), wl=mix(w0,w1,mw);
-        vec4 w2=texture2D(uWav,p/1.55-gWindDir*gTime*.045+wl.rg*.05), w3=texture2D(uWav,p/9.5+gWindDir*gTime*.018);
-        float cam=distance(cameraPosition,vP), nf=mix(1.,.35,smoothstep(20.,140.,cam));
-        vec2 n=((wl.rg-.5)*(.22+.24*min(sp,1.))+(w2.rg-.5)*(.13+.26*gWind)*mix(1.,.25,smoothstep(18.,55.,cam))+(w3.rg-.5)*.26)*nf;
-        float hgt=wl.a*.5+w2.a*.3+w3.a*.2;
-        float k=1.-exp(-max(dep,0.)*1.55); vec3 sh=vec3(.10,.36,.29), md=vec3(.014,.150,.160), dp=vec3(.006,.060,.082); vec3 col=mix(sh,md,smoothstep(.0,.72,k)); col=mix(col,dp,smoothstep(.70,1.,k)*.9);
-        col*=.80+.50*smoothstep(.45,.95,hgt); col+=vec3(.02,.10,.10)*smoothstep(.55,.95,wl.b*.5+w2.b*.5)*(1.-k*.6)*mix(1.,.4,smoothstep(20.,60.,cam));
-        float al=mix(.42,.95,smoothstep(.0,.85,k));
-        // foam: lapping edge, wakes round posts, streaks running to the falls
-        float lap=.10+.07*sin(gTime*.9+p.x*.7+p.y*.6)+.10*(wl.b-.5); float edge=smoothstep(lap+.05,lap-.06,dep)*smoothstep(-.12,.02,dep); float ln=smoothstep(.05,.0,abs(dep-lap-.16-.05*w3.a))*smoothstep(.55,.9,w2.b)*.4;
-        float ob=smoothstep(.45,.95,dm.g+(w2.b-.5)*.5)*.75; float st=smoothstep(.55,1.05,wl.a*.55+w2.a*.2+vF.z*.42)*vF.z*.9; float cur=smoothstep(.93,1.,wl.b)*smoothstep(.62,.8,w3.a)*smoothstep(.5,1.,sp)*.28;
-        wFoam=clamp(edge*.8+ln+ob+st+cur,0.,1.);
-        if(uRain>.02&&cam<45.) n+=rings(p)*.20*uRain*smoothstep(45.,20.,cam);
-        // ice
-        wIce=smoothstep(.35,.85,gSnow)*smoothstep(.3,.8,uSeason.w); wIce*=mix(1.,smoothstep(.75,.45,dep+(w3.a-.5)*.4),smoothstep(.35,.8,sp));
-        if(wIce>.01){ vec4 c1=texture(uAlb,vec3(p/9.,${L.rock}.)), c2=texture(uAlb,vec3(p/3.3+.4,${L.rock}.)); float cr=smoothstep(.42,.22,c1.a)+.4*smoothstep(.38,.2,c2.a); float sn=smoothstep(.42,.62,w3.a*.6+c1.a*.4); vec3 ic=mix(vec3(.30,.50,.62),vec3(.56,.72,.80),c1.a); ic=mix(ic,vec3(.86,.93,.98),clamp(cr,0.,1.)*.55); ic=mix(ic,vec3(.90,.94,1.),sn*.85);
-          col=mix(col,ic,wIce); al=mix(al,.97,wIce); n=mix(n,vec2(c1.a-.5,c2.a-.5)*.05,wIce); wFoam*=1.-wIce; }
-        diffuseColor=vec4(mix(col,vec3(.86,.94,.96),wFoam),max(al,wFoam*.92)*smoothstep(-.06,.03,dep+wFoam*.03));
-        wN=normalize(vec3(n.x,1.,n.y)); wRough=mix(mix(.07,.55,wFoam),mix(.16,.5,smoothstep(.4,.7,w3.a)),wIce); vec3 V=normalize(cameraPosition-vP); wFr=.02+.98*pow(1.-max(dot(wN,V),0.),5.); diffuseColor.a=mix(diffuseColor.a,1.,wFr*.8*step(.01,dep));`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=wRough;')
-        .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*wN);')
-        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=uSky*wFr*uReflK*(1.-wFoam)*(1.-.6*wIce);');
-    };
-    m.customProgramCacheKey = () => 'terrain-water';
+    const m = this.material = waterMaterial(uni, surf, this.waves, map);
     const mesh = this.mesh = new THREE.Mesh(g, m); mesh.name = 'water'; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.matrixAutoUpdate = false; this.group.add(mesh);
     this.tris = idx.length / 3;
     yield* this._plants(F, world, level, q); yield* this._falls(F, level, uni); return this;
@@ -173,8 +179,8 @@ export class Water {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n varying vec2 vQ; uniform sampler2D uWav; uniform float gTime,gSnow; uniform vec3 uSky; uniform vec4 uSeason;')
         .replace('#include <color_fragment>', `float lay=step(50.,vQ.y), y=vQ.y-lay*100., ice=smoothstep(.4,.9,gSnow)*uSeason.w*.75; float ty=sqrt(max(y,0.)+.05); float sp=gTime*(.62+.12*lay)*(1.-ice);
           float s1=texture2D(uWav,vec2(vQ.x*.30,ty*.55-sp)).a, s2=texture2D(uWav,vec2(vQ.x*.85+.3,ty*.9-sp*1.5)).a, s3=texture2D(uWav,vec2(vQ.x*1.9,ty*.35-sp*.8)).b; float st=s1*.45+s2*.35+s3*.3; float top=1.-smoothstep(.02,.5,y);
-          float wh=smoothstep(.50,.80,st+.08*smoothstep(0.,8.,y)-top*.22); diffuseColor.rgb=mix(vec3(.09,.36,.42),vec3(.93,.97,.97),clamp(wh+.22*smoothstep(1.,9.,y),0.,1.)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.70,.86,.95),ice*.7);
-          float a=mix(.95,smoothstep(.22,.60,st+.12),lay*.75+.25*smoothstep(2.,12.,y)); a*=smoothstep(21.,11.,y+s1*4.)*mix(smoothstep(0.,.03,y),1.,lay); diffuseColor.a=a*mix(.96,.75,lay); if(diffuseColor.a<.18) discard;`)
+          float wh=smoothstep(.50,.80,st+.08*smoothstep(0.,8.,y)-top*.22); diffuseColor.rgb=mix(vec3(.09,.36,.42),vec3(.93,.97,.97),clamp(wh+.22*smoothstep(1.,9.,y)+.8*smoothstep(8.,15.,y),0.,1.)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.70,.86,.95),ice*.7);
+          float a=mix(.95,smoothstep(.22,.60,st+.12),lay*.75+.25*smoothstep(2.,12.,y)); a*=smoothstep(21.,11.,y+s1*4.)*mix(smoothstep(0.,.03,y),1.,lay); diffuseColor.a=a*mix(.96,.75,lay); if(diffuseColor.a<.06) discard;`)
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=uSky*.10*wh;');
     };
     m.customProgramCacheKey = () => 'terrain-falls';

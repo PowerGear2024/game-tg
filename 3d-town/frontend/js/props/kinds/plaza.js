@@ -8,15 +8,22 @@ const PI = Math.PI;
 const wrap = (t, n = 11) => String(t).split('\n').flatMap((l) => l.split(' ').reduce((a, w) => { const q = a[a.length - 1]; if (q !== undefined && (q + ' ' + w).length <= n) a[a.length - 1] = q + ' ' + w; else a.push(w); return a; }, [])).join('\n');
 
 function bowl(k, y, r, h, m) { k.lathe([[r * 0.18, y - h], [r * 0.42, y - h * 0.86], [r * 0.78, y - h * 0.5], [r * 0.95, y - h * 0.18], [r * 1.0, y - 0.06], [r * 1.03, y - 0.05], [r * 1.03, y + 0.03], [r * 0.96, y + 0.045], [r * 0.9, y - 0.02], [r * 0.6, y - h * 0.3], [0, y - h * 0.4]], m, { seg: 26, crease: 0.6, keep: true }); if (!k.lod) k.ring(Math.round(r * 18), () => k.box(0.05, h * 0.36, 0.03, m, { at: [0, y - h * 0.62, r * 0.86], rot: [0.62, 0, 0], b: 0.008 })); }
+/** Ice sheet with snow blown against the rim, y = water level. */
+const ICE = plain('#b4d8e6', { r: 0.14, j: 0.02, flow: 1 });
+function ice(k, y, r, seg = 22) { k.lathe([[r, y], [r * 0.6, y + 0.004], [0, y]], ICE, { seg, keep: true }); k.lathe([[r, y + 0.07], [r * 0.9, y + 0.055], [r * 0.74, y + 0.004], [r * 0.72, y - 0.01]], T.snow, { seg, crease: -1, keep: k.lod < 2 }); }
+/** Snow lying on a ring-shaped rim (radius r, half width w). */
+const rimSnow = (k, y, r, w, seg = 26) => k.lathe([[r + w, y - 0.01], [r + w * 0.85, y + 0.045], [r, y + 0.075], [r - w * 0.85, y + 0.045], [r - w, y - 0.01]], T.snow, { seg, crease: -1, keep: true });
+function icicles(k, y, r, n) { if (k.lod < 2) for (let i = 0; i < n; i++) { const a = (i / n) * PI * 2 + k.R() * 0.3, h = 0.09 + k.R() * 0.2; k.lathe([[0, -h], [0.009, -h * 0.55], [0.02, 0]], ICE, { at: [Math.sin(a) * r, y, Math.cos(a) * r], seg: 5, crease: -1, keep: true }); } }
 def('fountain_main', (k, p) => {
   const S = T.stone, L = T.stoneL; k.aoH = 0.3;
   course(k, 34, 3.06, 0, 0.2, 0.28, T.stoneD, { irr: 0.03 }); course(k, 30, 2.95, 0.18, 0.24, 0.32, S, { a0: 0.1, irr: 0.03 }); course(k, 26, 2.93, 0.4, 0.11, 0.46, L, { a0: 0.05, irr: 0.018, b: 0.028 });
-  k.lathe([[2.76, 0.45], [2.74, 0.05]], T.stoneD, { seg: 36 }); k.lathe([[2.8, 0.06], [0, 0.06]], stone('#5f8f98'), { seg: 24, keep: true }); pool(k, 0.37, 2.76, { seg: 36 });
+  k.lathe([[2.76, 0.45], [2.74, 0.05]], T.stoneD, { seg: 36 }); k.lathe([[2.8, 0.06], [0, 0.06]], stone('#5f8f98'), { seg: 24, keep: true }); if (p.w) { ice(k, 0.3, 2.74, 36); rimSnow(k, 0.51, 2.93, 0.22, 36); } else pool(k, 0.37, 2.76, { seg: 36 });
   k.lathe([[0.75, 0.05], [0.75, 0.3], [0.66, 0.36], [0.5, 0.42], [0.42, 0.55], [0.36, 0.8], [0.4, 0.95], [0.3, 1.02], [0.3, 1.1]], S, { seg: 18, crease: 0.6, keep: true }); if (!k.lod) k.ring(8, () => k.box(0.1, 0.34, 0.1, L, { at: [0, 0.46, 0.4], tz: 0.7, b: 0.02 }));
-  bowl(k, 1.42, 1.5, 0.42, L); pool(k, 1.4, 1.38);
-  k.lathe([[0.34, 1.2], [0.36, 1.45], [0.26, 1.52], [0.2, 1.7], [0.18, 1.95], [0.22, 2.05], [0.18, 2.15]], S, { seg: 16, crease: 0.6, keep: true }); bowl(k, 2.32, 0.95, 0.32, L); pool(k, 2.3, 0.86);
-  k.lathe([[0.22, 2.1], [0.23, 2.34], [0.16, 2.4], [0.12, 2.6], [0.12, 2.75], [0.15, 2.82]], S, { seg: 14, crease: 0.6, keep: true }); bowl(k, 2.98, 0.5, 0.22, L); pool(k, 2.965, 0.45);
+  bowl(k, 1.42, 1.5, 0.42, L); const cap = (y, r, n) => { rimSnow(k, y + 0.035, r * 0.98, 0.07); k.lathe([[r * 0.93, y - 0.01], [r * 0.6, y + 0.05], [0.1, y + 0.13], [0, y + 0.13]], T.snow, { seg: 22, crease: -1, keep: true }); icicles(k, y - 0.05, r * 1.0, n); }; p.w ? cap(1.42, 1.5, 30) : pool(k, 1.4, 1.38);
+  k.lathe([[0.34, 1.2], [0.36, 1.45], [0.26, 1.52], [0.2, 1.7], [0.18, 1.95], [0.22, 2.05], [0.18, 2.15]], S, { seg: 16, crease: 0.6, keep: true }); bowl(k, 2.32, 0.95, 0.32, L); p.w ? cap(2.32, 0.95, 20) : pool(k, 2.3, 0.86);
+  k.lathe([[0.22, 2.1], [0.23, 2.34], [0.16, 2.4], [0.12, 2.6], [0.12, 2.75], [0.15, 2.82]], S, { seg: 14, crease: 0.6, keep: true }); bowl(k, 2.98, 0.5, 0.22, L); p.w ? cap(2.98, 0.5, 11) : pool(k, 2.965, 0.45);
   k.lathe([[0.1, 2.9], [0.11, 3.05], [0.07, 3.1], [0.06, 3.3], [0.1, 3.38], [0.11, 3.45], [0.05, 3.52], [0, 3.54]], L, { seg: 12, crease: 0.5, keep: true });
+  if (p.w) { if (!k.lod) k.ring(8, () => k.cyl(0.05, 0.03, 0.09, T.brass, { at: [0, 0.45, 2.66], rot: [-0.4, 0, 0], seg: 8 }), 0.2); k.lathe([[0.1, 3.44], [0.09, 3.52], [0.05, 3.6], [0, 3.62]], T.snow, { seg: 10, crease: -1, keep: true }); return; }
   curtain(k, 1.54, 1.43, 1.78, 0.38, { seg: 44 }); curtain(k, 0.97, 2.33, 1.14, 1.42, { seg: 32 }); curtain(k, 0.51, 3.0, 0.64, 2.32, { seg: 20 });
   k.lathe([[0, 4.14], [0.05, 4.05], [0.05, 3.6], [0.09, 3.5], [0.2, 3.25], [0.28, 2.98]], WATER.fall, { seg: 12, crease: -1, keep: true }); k.lathe([[0.02, 4.18], [0.13, 4.06], [0.2, 3.7], [0.26, 3.0]], WATER.fall, { seg: 14, crease: -1, keep: true });
   if (k.lod < 2) k.ring(8, () => k.tube([[0, 0.5, 2.62], [0, 1.15, 2.3], [0, 1.25, 2.0], [0, 0.95, 1.66], [0, 0.4, 1.5]], 0.022, WATER.fall, { curve: 4, seg: 5, r1: 0.05, keep: true }), 0.2); if (!k.lod) k.ring(8, () => k.cyl(0.05, 0.03, 0.09, T.brass, { at: [0, 0.45, 2.66], rot: [-0.4, 0, 0], seg: 8 }), 0.2);
@@ -24,8 +31,9 @@ def('fountain_main', (k, p) => {
 });
 def('fountain_small', (k, p) => {
   course(k, 14, 0.93, 0, 0.34, 0.24, T.stone, { irr: 0.025 }); course(k, 12, 0.93, 0.33, 0.09, 0.32, T.stoneL, { a0: 0.12, irr: 0.012 });
-  k.lathe([[0.84, 0.06], [0, 0.06]], stone('#5f8f98'), { seg: 16, keep: true }); k.lathe([[0.83, 0.4], [0.82, 0.04]], T.stoneD, { seg: 20 }); pool(k, 0.31, 0.83);
-  k.lathe([[0.2, 0.05], [0.2, 0.3], [0.13, 0.38], [0.09, 0.6], [0.12, 0.78], [0.08, 0.85]], T.stone, { seg: 14, crease: 0.6 }); bowl(k, 1.0, 0.5, 0.2, T.stoneL); pool(k, 0.985, 0.45); curtain(k, 0.51, 1.01, 0.6, 0.32, { seg: 20 });
+  k.lathe([[0.84, 0.06], [0, 0.06]], stone('#5f8f98'), { seg: 16, keep: true }); k.lathe([[0.83, 0.4], [0.82, 0.04]], T.stoneD, { seg: 20 }); if (p.w) { ice(k, 0.27, 0.82, 20); rimSnow(k, 0.42, 0.92, 0.14, 24); } else pool(k, 0.31, 0.83);
+  k.lathe([[0.2, 0.05], [0.2, 0.3], [0.13, 0.38], [0.09, 0.6], [0.12, 0.78], [0.08, 0.85]], T.stone, { seg: 14, crease: 0.6 }); bowl(k, 1.0, 0.5, 0.2, T.stoneL); if (!p.w) { pool(k, 0.985, 0.45); curtain(k, 0.51, 1.01, 0.6, 0.32, { seg: 20 }); }
+  if (p.w) { k.lathe([[0.07, 0.9], [0.06, 1.12], [0.1, 1.2], [0.08, 1.28], [0, 1.32]], T.stoneL, { seg: 10 }); k.lathe([[0.52, 1.01], [0.49, 1.07], [0.3, 1.13], [0.08, 1.16], [0, 1.16]], T.snow, { seg: 18, crease: -1, keep: true }).lathe([[0.1, 1.26], [0.085, 1.33], [0.04, 1.38], [0, 1.39]], T.snow, { seg: 10, crease: -1, keep: true }); icicles(k, 0.95, 0.505, 13); return; }
   k.lathe([[0.07, 0.9], [0.06, 1.12], [0.1, 1.2], [0.08, 1.28], [0, 1.32]], T.stoneL, { seg: 10 }).lathe([[0, 1.58], [0.05, 1.5], [0.08, 1.35], [0.16, 1.0]], WATER.fall, { seg: 10, crease: -1, keep: true });
   k.light([0, 0.9, 0], { color: '#58b8ff', range: 5, intensity: 0.6, halo: 0 }); k.emitter('splash', [0, 0.33, 0], { r: 0.6, n: 40, h: 0.25 });
 });
@@ -210,7 +218,7 @@ def('memorial_stone', (k, p) => {
   if (k.winter && k.lod < 2) { k.winter = false; for (const [x, a] of [[-0.18, -0.5], [-0.12, 0.3], [-0.15, 0]]) k._sprig([x, 0.13, 0.09], [a, 0.55, 0.45], 0.2); k._berries([-0.13, 0.27, 0.14], 4, 0.06); k.winter = true; }
   if (k.lod < 2) { for (let i = 0; i < 5; i++) { k.flower([-0.2 + i * 0.045, 0.16 + (i % 2) * 0.02, 0.1], 0.035, plain(FLOWERS.rose[i % 4]), [0, 0.8, 1]); k.leaf([-0.2 + i * 0.045, 0.12, 0.09], [0.4, 0.5, 0.6], 0.09, 0.04, leafm()); } k.cyl(0.03, 0.03, 0.06, glow('#e7452e', 0.5), { at: [0.2, 0.12, 0.09], seg: 8 }); }
 }, { variants: 3 });
-def('birdbath', (k) => { k.lathe([[0, 0], [0.26, 0], [0.25, 0.06], [0.14, 0.12], [0.1, 0.25], [0.085, 0.6], [0.13, 0.76], [0.36, 0.86], [0.4, 0.95], [0.4, 1.0], [0.37, 1.0], [0.3, 0.92], [0, 0.89]], T.stoneL, { seg: 20, crease: 0.55, keep: true }); pool(k, 0.96, 0.345); k.g([0.27, 1.02, 0.2], [0, 0.7, 0], () => { k.sphere(1, plain('#5f7fae'), { s: [0.035, 0.035, 0.055], seg: 8 }).sphere(0.028, plain('#5f7fae'), { at: [0, 0.04, 0.045], seg: 7 }).sphere(1, plain('#e9935a'), { at: [0, -0.005, 0.03], s: [0.025, 0.025, 0.03], seg: 6 }).cyl(0.008, 0.001, 0.025, plain('#e8b23b'), { at: [0, 0.04, 0.07], rot: [PI / 2, 0, 0], seg: 5 }).box(0.03, 0.008, 0.06, plain('#46618c'), { at: [0, 0.0, -0.07] }); }); });
+def('birdbath', (k, p) => { k.lathe([[0, 0], [0.26, 0], [0.25, 0.06], [0.14, 0.12], [0.1, 0.25], [0.085, 0.6], [0.13, 0.76], [0.36, 0.86], [0.4, 0.95], [0.4, 1.0], [0.37, 1.0], [0.3, 0.92], [0, 0.89]], T.stoneL, { seg: 20, crease: 0.55, keep: true }); if (p.w) { k.lathe([[0.4, 1.0], [0.36, 1.05], [0.2, 1.1], [0, 1.115]], T.snow, { seg: 16, crease: -1, keep: true }); return; } pool(k, 0.96, 0.345); k.g([0.27, 1.02, 0.2], [0, 0.7, 0], () => { k.sphere(1, plain('#5f7fae'), { s: [0.035, 0.035, 0.055], seg: 8 }).sphere(0.028, plain('#5f7fae'), { at: [0, 0.04, 0.045], seg: 7 }).sphere(1, plain('#e9935a'), { at: [0, -0.005, 0.03], s: [0.025, 0.025, 0.03], seg: 6 }).cyl(0.008, 0.001, 0.025, plain('#e8b23b'), { at: [0, 0.04, 0.07], rot: [PI / 2, 0, 0], seg: 5 }).box(0.03, 0.008, 0.06, plain('#46618c'), { at: [0, 0.0, -0.07] }); }); });
 def('snowman', (k, p) => {
   if (!p.snow) { // out of season the spot is a painted tub with flowers
     barrel(k, [0, 0, 0], 0.42, 0.55, { fill: T.soil, wood: T.oakL }); k.foliage([0, 0.62, 0], 0.42, 0.32, 0.42, { n: 60, flowers: 36, colors: FLOWERS.mixed, r: 0.055, low: 0 }); return; }

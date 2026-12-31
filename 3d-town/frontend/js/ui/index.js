@@ -19,6 +19,11 @@ import { setBuilder } from './studio.js';
 import { Wardrobe } from './wardrobe.js';
 import { Layout } from './layout.js';
 import { Creation } from './create.js';
+import { Property, PROPERTY_SCREENS } from './property.js';
+import { People, PEOPLE_SCREENS } from './people.js';
+import { Goods, GOODS_SCREENS } from './goods.js';
+
+Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS); for (const n of ['goods', 'estate']) WIDE.add(n);
 
 export class UI {
   constructor(handlers = {}) {
@@ -26,6 +31,7 @@ export class UI {
     this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
     this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
     this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = null; this.items = {}; this.online = null; this.season = null; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
+    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this);
     this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.lay = new Layout(this); this.first = new Creation(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this._timer = setInterval(() => { if (document.hidden) return; this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
@@ -48,12 +54,25 @@ export class UI {
   application(m) { this._office('application', m); }
   board(m) { this._office('board', m); }
   buildingState(m) { this.officeUI?.buildingState?.(m); }
-  city(m) { this._office('city', m); }
-  cityMy(m) { this._office('city', m); }
+  city(m) { this.prop.city(m); this._office('city', m); }
+  cityMy(m) { this.prop.city(m); this._office('city', m); }
   cityLog(m) { this._office('city', m); }
   cityApps(m) { this._office('city', m); }
   /** ./jobs.js (JOBS): the shift, its riddles and payday */
   job(m) { (this._jobsP ||= import('./jobs.js').then((x) => (this.jobsUI = x.mountJobs(this))).catch((e) => { console.warn('ui: jobs not available', e.message); return null; })).then((j) => j?.msg(m)); }
+  // ── homes for sale, money, bank, goods (property.js, goods.js), friends (people.js) ──
+  estate(m) { this.prop.estate(m); }
+  estateCard(m) { this.prop.card(m); }
+  estateSign(m) { this.prop.sign(m); }
+  bank(m) { this.prop.bankMsg(m); }
+  moneyPage(m) { this.prop.moneyPage(m); }
+  goods(m) { this.shopG.goods(m); }
+  goodsMine(m) { this.shopG.goodsMine(m); }
+  friends(m) { this.people.friends(m); }
+  friendRequest(m) { this.people.request(m); }
+  homeInvite(m) { this.people.invited(m); }
+  giftIn(m) { this.people.giftIn(m); }
+  giftOk(m) { this.people.giftOk(m); }
   openJobs() { this.send('job', { cmd: 'board' }); }
   /** Answer to a wish for another nickname: price, reason of a refusal, or done. */
   rename(m) { this.renameData = m; if (this.win.name === 'rename') { if (m.ok && this.renaming) { this.renaming = false; this.win.close(); } else this.win.refresh('rename'); } else if (m.error) this.toast(m.error, 'warn'); }
@@ -75,14 +94,14 @@ export class UI {
     this.hud.setSelf(this.self); this.win.refresh('me'); if (this.self.mayor && !this._officeP) this._office('ready'); this._roleUI();
   }
   /** c.season is the value that also makes the snow (app.js puts the holiday into it): the only source of the season here. */
-  setClock(c) { if (!c) return; if (c.absHours != null) this.abs = { h: c.absHours, t: performance.now(), sec: c.hourSeconds || 0 }; const s = c.season || this.season; if (s && s !== this.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); } this.hud.setClock(c); }
+  setClock(c) { if (!c) return; if (c.absHours != null) this.abs = { h: c.absHours, t: performance.now(), sec: c.hourSeconds || 0 }; const s = c.season || this.season; if (s && s !== this.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); this.studio?.follow?.(s); } this.hud.setClock(c); }
   /** Game hours until an absolute game hour, running on between the clock messages; null while the clock is unknown. */
   hoursTo(until) { const a = this.abs; return a && until != null ? until - a.h - (a.sec ? (performance.now() - a.t) / 1000 / a.sec : 0) : null; }
   left(until) { const v = this.hoursTo(until); return v == null ? '' : leftText(v); }
   setWeather(w) { this.hud.setWeather(w); }
   setVitals(v) { this.hud.setVitals(v); if (v.dead === undefined ? v.health > 0 : !v.dead) this._alive(); }
   _alive() { if (this.death_) { this.death_.remove(); this.death_ = null; this.syncOpen(); this.win.flush(); } }
-  setMoney(n) { this.money = Number(n) || 0; this.hud.setMoney(this.money); this.win.refresh('shop'); }
+  setMoney(n) { this.money = Number(n) || 0; this.hud.setMoney(this.money); this.win.refresh('shop'); this.prop._soft(); }
   setPrompt(p) { this.hud.setPrompt(p); }
   setSitting(b) { this.hud.setSitting(b); }
   setPlace(n) { this.hud.setPlace(n); }
@@ -112,7 +131,7 @@ export class UI {
     const n = this.q.active.length; this.hud.qdot.hidden = !n; setText(this.hud.qdot, n); this._track(); this.win.refresh('journal'); if (q.open) this.open('journal', 'offers');
   }
   campaign(c) {
-    const prev = this.camp; this.camp = c; this.hud.setDay(c.day, c.total);
+    const prev = this.camp; this.camp = c; if (c.nextDayIn != null && this.abs) c.nextAt = c.nextDayIn - this.hoursTo(0); this.hud.setDay(c.day, c.total);
     if (prev && prev.day === c.day) for (const t of c.tasks || []) if (t.done && !prev.tasks?.find((x) => x.id === t.id)?.done) { this.hud.setTrack({ text: t.text, sub: 'Готово', done: true }); clearTimeout(this._tt); this._tt = setTimeout(() => { this._tt = 0; this._track(); }, 2600); }
     this._track(); this.win.refresh('journal'); if (this.win.name === 'day') this.win.refresh('day');
     let seen = null; try { seen = localStorage.getItem('town.day'); } catch { /* private mode */ }
@@ -125,6 +144,7 @@ export class UI {
     const T = (c?.tasks || []).filter((t) => !t.done), main = T.find((t) => t.main) || null, t = pq ? null : main || T.find((x) => x.target) || T[0];
     if (!pq && c?.canSleep) { const b = this.houseOf(this.homeId), n = T.length; this.hud.setTrack({ text: 'Можно ложиться спать', sub: n ? `Можно успеть ещё: ${n}` : 'Утром начнётся новый день', target: b ? { x: b.x, z: b.z, label: 'Мой дом' } : null }); }
     else if (t) { const p = Array.isArray(t.progress) ? `${t.progress[0]} из ${t.progress[1]}` : ''; this.hud.setTrack({ text: t.text, target: t.target, note: p, sub: p || `День ${c.day}` }); }
+    else if (!pq && c?.nextAt != null && !Q.length) this.hud.setTrack({ text: 'Новый день истории', sub: '', until: c.nextAt });
     else if (pq || Q.length) { const q = pq || Q[0], s = step(q); this.hud.setTrack({ text: s?.text || q.title, target: s?.target, sub: q.title, until: s?.until }); }
     else this.hud.setTrack(this.q.available.length ? { text: 'Жителям нужна помощь', sub: `Просьб: ${this.q.available.length}` } : null);
   }

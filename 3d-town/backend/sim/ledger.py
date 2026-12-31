@@ -403,7 +403,7 @@ class Ledger:
             if not self.flows[why]:
                 del self.flows[why]
             for fn in self.on_book:
-                fn(c, a, -n, why)
+                fn(a, c, -n, why)
         del b.undo[undo:], b.entries[entries:], b.patches[patches:], b.after[after:]
         for op in list(b.ops)[ops:]:
             del b.ops[op]

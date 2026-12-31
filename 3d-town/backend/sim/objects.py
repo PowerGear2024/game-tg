@@ -37,6 +37,8 @@ class Doors:
         self.physics, self.bus, self.clock = physics, bus, clock
         self.near: Optional[Callable[[float, float, float, float], bool]] = None
         self.whereis: Optional[Callable[[str], Optional[str]]] = None
+        self.unit_of: Optional[Callable[[str], Optional[str]]] = None         # door id -> home (homes.py): a block has many
+        self.inside_unit: Optional[Callable[[str], Optional[str]]] = None     # who -> the home he stands in
         self.access_rules: list[Callable[[str, str], bool]] = []
         self.doors: dict[str, dict] = {}        # static info with WORLD x,y,z,rotY
         self.buildings: dict[str, dict] = {}
@@ -108,7 +110,12 @@ class Doors:
         d = self.doors.get(door_id)
         if d is None:
             return False
-        if by is None or d["kind"] not in ("entry", "back"):
+        if by is None:
+            return True
+        unit = self.unit_of(door_id) if self.unit_of is not None else None
+        if unit and unit != d["building"]:               # the front door of a flat or a door inside of it
+            return self.inside_unit is not None and self.inside_unit(by) == unit or self.can_enter(by, unit)
+        if d["kind"] not in ("entry", "back"):
             return True
         if self.whereis is not None and self.whereis(by) == d["building"]:
             return True

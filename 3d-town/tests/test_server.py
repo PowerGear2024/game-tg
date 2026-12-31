@@ -575,6 +575,7 @@ async def friendship(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
     await b.tp([door["x"] + math.sin(door["rotY"]), door["y"], door["z"] + math.cos(door["rotY"])])
     m = await b.ask("door", "door", lambda m: m["id"] == door["id"] and m["open"], id=door["id"])
     check(m, "the guest may enter", m)
+    await b.tp("poi_plaza")                      # out of the doorway, or the door stays open
 
 
 async def shopping(a: Client) -> None:
@@ -1161,7 +1162,7 @@ async def damaged(srv: Server, http: aiohttp.ClientSession) -> None:
     w2 = await c.connect()
     check(w2["self"]["money"] == w["self"]["money"] and w2["self"]["no"] == w["self"]["no"] and w2["self"]["items"] == w["self"]["items"], "damaged database: the town goes on from the latest copy",
           (w["self"]["money"], w2["self"]["money"]))
-    check(list(srv.db.parent.glob("town.db.damaged-*")), "the damaged file is kept")
+    check(list(srv.db.parent.glob("town.db-damaged-*")), "the damaged file is kept")
     await c.close()
     check(await asyncio.to_thread(srv.stop) == 0, "graceful stop")
     p = await asyncio.to_thread(tool, "restore", "latest")

@@ -8,10 +8,13 @@ import './kinds/street.js';
 import './kinds/plaza.js';
 import './kinds/yard.js';
 import './kinds/cars.js';
+import './kinds/city.js';
+import './kinds/traces.js';
 import './fences.js';
 
 // kinds with living plants outdoors: they get a winter model (param w) once snow lies
 for (const k of ['bicycle', 'cafe_table', 'flower_cart', 'hand_cart', 'barrel', 'planter', 'flower_pot', 'arch_gate', 'pergola_out', 'memorial_stone', 'snowman', 'garden_bed', 'crop_row', 'fence_stone']) KINDS[k].plants = true;
+for (const k of ['fountain_main', 'fountain_small', 'birdbath']) KINDS[k].plants = KINDS[k].freeze = true; // water stands still under ice and snow
 
 export { KINDS };
 export class Library {
@@ -30,7 +33,7 @@ export class Library {
   /** p must not contain colour of painted kinds (that is an instance colour). */
   get(kind, p, lod, opt = {}) {
     const key = this.key(kind, p) + lod; let e = this.map.get(key); if (e) return e;
-    const t0 = performance.now(), D = KINDS[kind], k = new Kit({ lod, seed: `${kind}${p.v || 0}`, signs: this.atlas, winter: p.w }); k.bake = !!opt.bake; if (lod < 3) this.atlas.log = [];
+    const t0 = performance.now(), D = KINDS[kind], k = new Kit({ lod, seed: `${kind}${p.v || 0}`, signs: this.atlas, winter: p.w, bare: D.bare }); k.bake = !!opt.bake; if (lod < 3) this.atlas.log = [];
     try { D.fn(k, { ...p }); } catch (err) { console.error(`props: ${kind} lod${lod}`, err); }
     const signs = this.atlas.log; this.atlas.log = null; const b = k.build(), count = (g) => (g ? g.index.count / 3 : 0);
     if (lod === 3) { e = { raw: b, movers: b.movers }; this.map.set(key, e); this.ms += performance.now() - t0; return e; } // chunk source only, never registered

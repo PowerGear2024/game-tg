@@ -4,7 +4,7 @@ Money moves only through the ledger (ledger.py: operations, idempotency, the ser
 Accounts: resident id ('anna', also 'n:anna'), player ('p:<no>', or a bare number), shop/building id, 'treasury' (the city budget),
 'reserve' (coins waiting for the governor), 'biz:<id>' (players' businesses), 'world' (outside; may go negative).
 Economy also owns the parts that need no wiring of their own: .city (taxes, budget, governor), .estate (property), .services, .business,
-.goods (furniture, renovation, fashion, pets, vehicles, parties, city projects), .bank (term deposits).
+.goods (furniture, renovation, fashion, pets, vehicles, parties, city projects), .bank (term deposits), .money (the money page of a player).
 
 For other modules:
   shop_view(shop_id) -> message `shop`          buy(who, shop, item, qty, op=None) / sell(...) -> Result (falsy on failure, ['error'])
@@ -13,7 +13,7 @@ For other modules:
   pay_shift(who, job, minutes, quality, rank, demand, tip, tired, op) -> Result(pay,tips,tax,net,capped)
   reward(pid, money, xp, rep, items, payer, why, op)     charge(who, service, op)     pay_player(a, b, amount, op)
   grant_start(who)              once per account: the start capital, or a top-up of an account from v2
-  handle(pid, msg) -> bool      client messages `city` `estate` `biz` `svc` `goods` `bank` `pay`; True when the message was ours
+  handle(pid, msg) -> bool      client messages `city` `estate` `biz` `svc` `goods` `bank` `money` `pay`; True when the message was ours
 Emits: item_bought(who,shop,item,qty,price) item_sold cooked(who,recipe,item,qty) worked(who,building,station,minutes,pay)
        delivery(shop,items) wage_paid(who,amount) economy_alert(who,alert,value)
 """
@@ -167,6 +167,7 @@ class Economy(Ledger):
         from .city import City
         from .estate import Estate
         from .goods import Goods
+        from .money import Money
         from .services import Services
         self.city = self.sim.city = City(self)
         self.estate = self.sim.estate = Estate(self)
@@ -174,7 +175,8 @@ class Economy(Ledger):
         self.business = self.sim.business = Business(self)
         self.goods = self.sim.goods = Goods(self)
         self.bank = self.sim.bank = Bank(self)
-        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank)
+        self.money = Money(self)
+        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank, self.money)
 
     # -- accounts ----------------------------------------------------------
     def _holder(self, who: str) -> Any:
@@ -455,6 +457,7 @@ class Economy(Ledger):
         if not self.transfer(payer, shop, cost, "покупка"):
             return fail("Не хватает монет")
         self.transfer(shop, "treasury", cost * self.city.rate("sales"), "налог с продаж")
+        self.money.tax(w, cost * self.city.rate("sales"))
         self.give(w, item, qty)
         self.emit("item_bought", who=w if is_player(w) else "n:" + w, shop=shop, item=item, qty=qty, price=cost)
         return ok(item=item, qty=qty, price=cost, balance=self.balance(w))
@@ -957,7 +960,7 @@ class Economy(Ledger):
     def to_state(self) -> dict:
         off = {w: d for w, d in self.inv.items() if d}
         return {**self.ledger_state(), "stock": self.stock, "seen": {w: m for w, m in self.seen.items() if not w.startswith("p:")},
-                "opened": self.opened, "city": self.city.to_state(),
+                "opened": self.opened, "city": self.city.to_state(), "money": self.money.to_state(),
                 "inv": off, "pantry": self.pantry, "condition": self.condition, "minutes": self.minutes, "orders": self.orders,
                 "blocked": self.blocked, "modifiers": self.modifiers, "open": self.open_shops, "worked": self.worked_today,
                 "log": list(self.log)[-80:]}
@@ -971,6 +974,7 @@ class Economy(Ledger):
                 self.stock[s].update({i: n for i, n in d.items() if i in self.items})
         self.load_ledger(st)
         self.city.load_state(st.get("city"))
+        self.money.load_state(st.get("money"))
         self.seen = st.get("seen", {})
         for w, m in self.seen.items():            # SIM restores npc.money itself; if it does not, use ours
             h = self._holder(w)

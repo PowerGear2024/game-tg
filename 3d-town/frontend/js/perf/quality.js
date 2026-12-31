@@ -16,7 +16,7 @@ export class QualityManager {
     this.mobile = /Android|iPhone|iPad|Mobile/i.test(ua) || (nav.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
     const url = new URLSearchParams(location.search).get('q'), saved = store.get(QKEY);
     this.setting = LEVELS.includes(url) ? url : LEVELS.includes(saved) ? saved : 'auto';
-    this.eco = 0; this.fps = 60; this.frame = 16; this.cpu = 0; this.hold = 4; this.t = 0; this.n = 0; this.slow = 0; this.calm = 0; this.wait = 8; this.dead = 0; this.lastUp = null;
+    this.eco = 0; this.fps = 60; this.frame = 16; this.cpu = 0; this.hold = 4; this.t = 0; this.n = 0; this.slow = 0; this.calm = 0; this.wait = 8; this.dead = 0; this.lastUp = null; this.huge = 0; this.age = 0; this.bad = 0;
     this.dts = new Float32Array(256); this.log = [];
     this._best = this._guess(); this.level = this.setting === 'auto' ? this._best : this.setting;
     this.dpr = Math.min(this.cap(), this.mobile ? 1.5 : 1.75);
@@ -63,13 +63,15 @@ export class QualityManager {
 
   /** raw = seconds since the previous frame, cpu = ms of our own work in this frame */
   update(raw, cpu = 0) {
-    if (raw > 0.4) { this.t = this.n = 0; return; } // tab switch, not slowness
-    this.cpu += (cpu - this.cpu) * 0.04; this.t += raw; if (this.n < 256) this.dts[this.n++] = raw;
-    if (this.t < 1.5) return;
+    if (raw > 0.4) { if (raw > 2 || ++this.huge < 4) { this.t = this.n = 0; if (raw > 2) this.huge = 0; return; } } else if (this.huge) this.huge = Math.max(0, this.huge - 0.1); // one long gap is a tab switch, several in a row are slowness
+    this.age += raw; this.cpu += (cpu - this.cpu) * 0.04; this.t += raw; if (this.n < 256) this.dts[this.n++] = raw;
+    const early = this.setting === 'auto' && this.level !== 'low' && this.age < 40; // the first seconds: a wrong guess is put right at once
+    if (this.t < (early ? 1 : 1.5)) return;
     // Judge by the typical frame, not the mean: one hitch says nothing about the speed.
     const m = this.dts.subarray(0, this.n).sort()[Math.floor(this.n * 0.6)] || 0.016, span = this.t;
     this.frame = m * 1000; this.fps = 1 / m; this.t = this.n = 0;
     if (!this.steady && performance.now() > 60000) { this.steady = true; store.set(BOOT, null); }
+    if (early && this.app.restLoaded && this.frame > 60) { if (++this.bad >= 2) { this.bad = 0; this.eco = 0; this.dpr = Math.min(this.dpr, 0.85 * Math.min(1.25, window.devicePixelRatio || 1)); this.apply('low'); this.wait = Math.max(this.wait, 40); this._note('сразу на лёгкий уровень'); return; } } else this.bad = 0;
     if ((this.hold -= span) > 0) return;
     const target = this.mobile ? 29 : 42, fast = this.mobile ? 48 : 56;
     if (this.fps < target) { this.calm = 0; if (++this.slow >= (this.fps < target * 0.6 ? 1 : 2)) { this.slow = 0; this._down(this.fps / target); } } else { this.slow = 0; if (this.fps > fast && this.cpu < 9) { this.calm += span; if (this.calm > this.wait) { this.calm = 0; this._up(); } } else this.calm = Math.max(0, this.calm - span); if (this.lastUp && performance.now() - this.lastUp.at > 20000) this.lastUp = null; }

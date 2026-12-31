@@ -10,6 +10,12 @@ import random
 from collections import deque
 from typing import Any, Optional
 
+try:
+    from .holiday import WORDS
+except ImportError:                         # without the calendar there is no feast either
+    WORDS = {}
+
+FEAST_TALKS = 2                             # conversations at once by the New Year tree
 STAGES = (("enemy", -60), ("conflict", -20), ("stranger", 8), ("acquaintance", 40), ("friend", 75), ("bestfriend", 101))
 STAGE_RU = {"enemy": "враг", "conflict": "в ссоре", "stranger": "незнакомец", "acquaintance": "знакомый", "friend": "друг", "bestfriend": "лучший друг"}
 STAGE_RU_F = {**STAGE_RU, "stranger": "незнакомка", "acquaintance": "знакомая", "friend": "подруга", "bestfriend": "лучшая подруга"}
@@ -185,6 +191,9 @@ class Social:
         self.count = {"talks": 0, "argues": 0, "greets": 0, "invites": 0, "gifts": 0, "walks": 0, "laughs": 0}
         self.by_npc: dict[str, dict[str, int]] = {}
         self._scan = 0.0
+        self.feast: Optional[dict] = None         # the New Year gathering that is going on now
+        self._wished: list[str] = []
+        self._hail = 0.0
         b = sim.bus
         b.on("quest_done", self._on_quest_done)
         b.on("gave", self._on_gave)
@@ -233,9 +242,49 @@ class Social:
         for t in list(self.talks):
             self._tick_talk(t, dt)
         self._scan -= dt
+        self._hail -= dt
         if self._scan <= 0:
             self._scan = 0.5
+            self._read_feast()
             self._meetings()
+
+    # -- New Year by the tree ------------------------------------------------------
+    def _read_feast(self) -> None:
+        """While the town waits for midnight by the tree nobody talks about the work or the weather."""
+        e = next((e for e in self.sim.events_now().values() if e["kind"] == "newyear"), None)
+        h = self.sim.holiday
+        if e is None or h is None:
+            self.feast = None
+            return
+        ev, _, left = h.current()
+        w = WORDS[ev]
+        self.feast = {"x": e["x"], "z": e["z"], "r": float(e.get("r") or 12) + 10, "words": w["before" if left > 0 else "after"], "hi": w["meet"] if left > 0 else w["after"][:2],
+                      "hush": -20 < left < 20}               # the countdown and the first cheers belong to everybody
+        if self.feast["hush"]:
+            for t in [t for t in self.talks if t.m and self.at_feast(t.m[0])]:
+                self._end(t, False)
+
+    def at_feast(self, n: Any) -> bool:
+        f = self.feast
+        return f is not None and n.outdoors and math.hypot(n.x - f["x"], n.z - f["z"]) < f["r"]
+
+    def wish(self) -> str:
+        """A line for the feast that nobody has said lately."""
+        s = self.rng.choice([x for x in self.feast["words"] if x not in self._wished] or list(self.feast["words"]))
+        self._wished = [*self._wished[-5:], s]
+        return s
+
+    def aloud(self, n: Any) -> bool:
+        """In the crowd by the tree most people just wave: one greeting in words every five seconds."""
+        if not self.at_feast(n):
+            return True
+        if self._hail > 0 or self.feast["hush"]:
+            return False
+        self._hail = 5.0
+        return True
+
+    def hello(self, n: Any) -> str:
+        return self.rng.choice(self.feast["hi"]) if self.at_feast(n) else n.line("greet")
 
     def available(self, n: Any) -> bool:
         return (n.convo is None and n.dialog_pid is None and n.no_talk <= 0 and not n.asleep and n.act_name not in ("sleep", "dress", "shelter", "follow")
@@ -267,6 +316,10 @@ class Social:
         if not clear:
             self.cool[k] = t + 0.05
             return
+        feast = self.at_feast(a)
+        if feast and self.feast["hush"]:
+            self.cool[k] = t + 0.1
+            return
         family = a.house == b.house
         first = self.greeted.get(k, -99) < t - 5
         ga, gb = a.eff.get("greet", 1.0) * (0.35 + a.friendliness), b.eff.get("greet", 1.0) * (0.35 + b.friendliness)
@@ -278,7 +331,7 @@ class Social:
             else:
                 said = False
                 for x, y, g in ((a, b, ga), (b, a, gb)):
-                    if rng.random() < g * (0.75 if v < 8 else 1.1) and (v > -20 or rng.random() < 0.2):
+                    if rng.random() < g * (0.25 if feast else 0.75 if v < 8 else 1.1) and (v > -20 or rng.random() < 0.2):
                         self._greet(x, y, said)
                         said = True
         # shall we talk?
@@ -294,6 +347,8 @@ class Social:
         if family:
             p *= 0.6
         p *= 1.0 + 0.5 * a.eff.get("romance", 1.0) * (self.rel.kind.get((a.id, b.id)) in ("влюблён", "нравится", "симпатия"))
+        if feast and sum(self.at_feast(x.m[0]) for x in self.talks if x.m) >= FEAST_TALKS:
+            p = 0.0                                   # the rest look at the tree and dance
         if rng.random() < min(0.9, p):
             self.cool[k] = t + rng.uniform(1.2, 2.6)
             self.try_talk(a, b)
@@ -303,8 +358,8 @@ class Social:
     def _greet(self, a: Any, b: Any, reply: bool) -> None:
         self.count["greets"] += 1
         self._stat(a, "greets")
-        if self.sim.near_players(a, 32):
-            a.say(b.name + "! " + a.line("greet") if a.rng.random() < 0.3 and not reply else a.line("greet"), 2.8, "happy" if self.rel.value(a.eid, b.eid) > 15 else None)
+        if self.sim.near_players(a, 32) and self.aloud(a):
+            a.say(b.name + "! " + self.hello(a) if a.rng.random() < 0.3 and not reply else self.hello(a), 2.8, "happy" if self.rel.value(a.eid, b.eid) > 15 else None)
         a.do_overlay("wave", "happy" if a.friendliness > 0.5 else "neutral", 1.6)
         a.look_at, a.look_t = b.eid, 2.5
 
@@ -324,12 +379,13 @@ class Social:
             elif self.rng.random() < a.eff.get("greet", 1.0) * (0.3 + 0.6 * a.friendliness) + (0.3 if r["value"] > 20 else 0):
                 a.do_overlay("wave", "happy", 1.8)
                 name = getattr(p, "name", None)
-                a.say((f"{name}! " if r["value"] > 15 and name else "") + a.line("greet"), 3.0, "happy")
+                if self.aloud(a):
+                    a.say((f"{name}! " if r["value"] > 15 and name else "") + self.hello(a), 3.0, "happy")
 
     def _join(self) -> None:
         """A third or a fourth person joins an open conversation."""
         for t in self.talks:
-            if t.phase != "talk" or len(t.m) >= 4 or t.fight or t.left < 2:
+            if t.phase != "talk" or len(t.m) >= 4 or t.fight or t.left < 2 or self.at_feast(t.m[0]):
                 continue
             c = t.m[0]
             for n in self.sim.npcs_near(c.x, c.z, 3.4):
@@ -488,7 +544,9 @@ class Social:
                 p_fight += 0.3
             if sp.house == hear.house:
                 p_fight *= 0.4
-            if rng.random() < min(0.7, p_fight) and not (sp.child != hear.child):
+            if t.topic[0] == "wish":
+                text, emo, anim, mood = self.wish(), "happy", rng.choice(("laugh", "gesture", "talk")), 1.4
+            elif rng.random() < min(0.7, p_fight) and not (sp.child != hear.child):
                 t.fight, t.pair, t.left = True, (sp, hear), max(2, min(4, t.left + 1))
                 text, emo, anim, mood = sp.line("argue"), "angry", "argue", -3.0
                 self.count["argues"] += 1
@@ -539,6 +597,8 @@ class Social:
 
     def _new_topic(self, a: Any, b: Any, t: Talk) -> tuple[str, str, str]:
         rng, sim = self.rng, self.sim
+        if self.at_feast(a):
+            return "wish", "", self.wish()
         w: list[tuple[float, str]] = [(3.0, "small"), (1.1, "weather"), (0.9 + (1.2 if t.work else 0), "work"), (0.7 + 0.5 * a.friendliness, "joke")]
         if a.eff.get("novelty", 1.0) > 1 or "новости" in a.interests or "болтливый" in a.traits:
             w.append((1.6, "gossip"))
@@ -593,7 +653,7 @@ class Social:
         if not t.work and self._outcome(a, b):
             return
         for i, n in enumerate(m):
-            if self.sim.near_players(n, 32) and (i < 2) and self.rng.random() < 0.75:
+            if self.sim.near_players(n, 32) and (i < 2) and self.rng.random() < 0.75 and not self.at_feast(n):
                 n.say(n.line("bye"), 2.4, "happy")
             if not n.seated and self.rng.random() < 0.6:
                 n.do_overlay("wave", "happy", 1.4)
@@ -601,7 +661,7 @@ class Social:
     def _outcome(self, a: Any, b: Any) -> bool:
         """A talk may lead somewhere: a walk together, an invitation, a treat."""
         rng, v = self.rng, self.rel.value(a.eid, b.eid)
-        if a.house == b.house or a.child != b.child or v < 22:
+        if a.house == b.house or a.child != b.child or v < 22 or self.at_feast(a):
             return False
         for x, y in ((a, b), (b, a)):
             u, e = rng.random(), x.eff
@@ -1082,6 +1142,127 @@ class Social:
 ACC = {"рыбалка": "рыбалку", "книги": "книги", "стройка": "стройку", "готовка": "готовку", "музыка": "музыку", "выпечка": "выпечку", "погода": "погоду", "природа": "природу", "мода": "моду",
        "наука": "науку", "история": "историю"}
 _INS = {"Пётр": "Петром", "Любовь": "Любовью"}
+
+
+# paid by a player (goods «events»): place, guests, hours, what they do there, what it gives to the host who stays with the guests
+PARTIES: dict[str, dict] = {
+    "picnic": {"title": "Пикник", "poi": "poi_park", "guests": 5, "hours": 3.0, "anims": ("eat", "laugh", "talk", "drink", "gesture"), "host": {"hunger": 35, "thirst": 25, "energy": 6}},
+    "dinner": {"title": "Званый ужин", "poi": None, "guests": 4, "hours": 3.0, "anims": ("eat", "drink", "talk", "laugh", "gesture"), "host": {"hunger": 60, "thirst": 40, "energy": 7}},
+    "birthday": {"title": "Большой день рождения", "poi": None, "guests": 9, "hours": 4.0, "anims": ("cheer", "dance", "laugh", "eat", "drink", "gesture"), "host": {"hunger": 50, "thirst": 40, "energy": 12}},
+    "garden_party": {"title": "Праздник двора", "poi": "yard", "guests": 11, "hours": 4.0, "anims": ("dance", "dance", "cheer", "laugh", "drink"), "host": {"hunger": 35, "thirst": 30, "energy": 12}},
+}
+
+
+class Parties:
+    """Feasts bought by players. The guests are the residents who know the host best; they come, eat, dance and remember it."""
+
+    def __init__(self, sim: Any) -> None:
+        self.sim, self._t = sim, 0.0
+        self.plans: list[dict] = []                  # {who, kind, at} paid, waiting for the hour and for the host
+        self.on: dict[str, dict] = {}                # event id -> {who, kind, stay, late}
+        sim.bus.on("party", self._paid)
+        sim.bus.on("event_ended", self._over)
+
+    def _paid(self, ev: dict) -> None:
+        kind, who, h = str(ev.get("event")), str(ev["who"]), self.sim.clock.hour
+        if kind not in PARTIES:
+            return
+        wait = 0.5 if 9 <= h < 19.5 else (10 - h) % 24
+        self.plans.append({"who": who, "kind": kind, "at": self.sim.clock.abs_hours + wait})
+        when = "Гости соберутся через минуту" if wait == 0.5 else "Все спят, гости придут утром к десяти"
+        self.sim.economy.toast(who, f"{PARTIES[kind]['title']}: приглашения разосланы. {when}", "good")
+
+    def guests(self, who: str, n: int) -> list[str]:
+        rel = self.sim.relations
+        c = [x for x in self.sim.npcs.values() if not x.ill and not getattr(x, "visitor", False) and rel.value(x.eid, who) > -10]
+        c.sort(key=lambda x: (rel.value(x.eid, who) + 10 * x.friendliness, x.id), reverse=True)
+        return [x.id for x in c[:n]]
+
+    def _where(self, who: str, d: dict) -> Optional[dict]:
+        sim, home = self.sim, self.sim.home_spot(who)
+        p = sim.places.pois.get(d["poi"] or "")
+        if p:
+            return {"x": p["x"], "y": p.get("y") or 0.0, "z": p["z"], "label": sim.places.label(p["id"])}
+        if home is None:
+            return None
+        e, label = sim.places.entry[home["house"]], sim.homes.address_of(who)
+        if d["poi"] == "yard":
+            q = sim.nav.nearest_free(e["x"] + e["nx"] * 5, 0.0, e["z"] + e["nz"] * 5, 4.0)
+            return q and {"x": q[0], "y": q[1], "z": q[2], "label": label}
+        q = home["at"] or sim.inner_point(home["house"])
+        return {"x": q[0], "y": q[1], "z": q[2], "label": label, "inside": home["house"], "flat": home["flat"], "at": home["at"]}
+
+    def tick(self) -> None:
+        """Once a second."""
+        sim, t = self.sim, self.sim.clock.abs_hours
+        for p in list(self.plans):
+            if t < p["at"] or not self._here(p["who"]) or not 9 <= sim.clock.hour < 20:
+                continue
+            if sim.weather.raining and PARTIES[p["kind"]]["poi"]:
+                if not p.get("wet"):
+                    p["wet"] = True
+                    sim.economy.toast(p["who"], f"{PARTIES[p['kind']]['title']} начнётся, как только кончится дождь", "info")
+                continue
+            self.plans.remove(p)
+            self._begin(p["who"], p["kind"])
+        for i, s in list(self.on.items()):
+            e = sim.events.active.get(i)
+            if e is None:
+                del self.on[i]
+                continue
+            b = sim.player(s["who"].removeprefix("p:"))
+            if b is not None and getattr(b, "online", True) and math.hypot(b.x - e["x"], b.z - e["z"]) < 14:
+                s["stay"] += 1
+            if not s["late"] and t - e["start"] > 0.4:         # whoever promised and got stuck in the own affairs
+                s["late"] = True
+                for n in (sim.npcs.get(k) for k in e["invited"]):
+                    if n is not None and n.act_name not in ("event", "sleep", "work", "school") and n.convo is None and n.dialog_pid is None:
+                        q = sim.party_point(e)
+                        sim.order(n.eid, "goto", x=q[0], y=q[1], z=q[2], hours=max(0.4, min(1.5, e["until"] - t)), anim=n.rng.choice(e["anims"]), label="На празднике: " + e["title"])
+
+    def _here(self, who: str) -> bool:
+        b = self.sim.player(who.removeprefix("p:"))
+        return b is not None and bool(getattr(b, "online", True))
+
+    def _begin(self, who: str, kind: str) -> None:
+        sim, d = self.sim, PARTIES[kind]
+        at = self._where(who, d)
+        e = at and sim.events.start("party", host=who, at=at, invited=self.guests(who, d["guests"]), hours=d["hours"], title=d["title"])
+        if not e:
+            self.plans.append({"who": who, "kind": kind, "at": sim.clock.abs_hours + 1.0})      # no place now: the money is not lost
+            return
+        e.update(anims=list(d["anims"]), r=6.0, inside=at.get("inside"), flat=at.get("flat"), at=at.get("at"))
+        self.on[e["id"]] = {"who": who, "kind": kind, "stay": 0, "late": False}
+        if at.get("inside"):
+            for i in e["invited"]:
+                for b in (at["inside"], at.get("flat")):
+                    if b:
+                        sim.doors.grant_guest("n:" + i, b, e["until"] + 0.5, who)
+        sim._events_at = -1.0
+        sim.economy.toast(who, f"{d['title']} начинается! Место: {at['label']}", "good")
+
+    def _over(self, ev: dict) -> None:
+        s = self.on.pop(str(ev.get("id")), None)
+        if s is None:
+            return
+        sim, d, e = self.sim, PARTIES[s["kind"]], ev["event"]
+        came = [i for i in e["invited"] if i in e.get("came", ())]
+        share = min(1.0, s["stay"] / max(1.0, d["hours"] * sim.clock.hour_seconds / sim.clock.speed * 0.4))      # two fifths of the feast are enough
+        for i in came:
+            sim.npcs[i].needs.add("fun", 25)
+            sim.npcs[i].needs.add("hunger", 25)
+            if share > 0.2:
+                sim.relations.change("n:" + i, s["who"], 6.0 * share, d["title"].lower())
+                sim.relations.remember("n:" + i, s["who"], "party", f"Был праздник: {d['title'].lower()}")
+        if share > 0.2 and sim.vitals is not None:
+            sim.vitals.apply(s["who"].removeprefix("p:"), {k: v * share for k, v in d["host"].items()})
+        sim.economy.toast(s["who"], f"{d['title']}: гостей было {len(came)}. " + ("Все довольны!" if share > 0.2 and came else "Жаль, что вы были заняты"), "good")
+
+    def to_state(self) -> dict:
+        return {"plans": self.plans, "on": self.on}
+
+    def load_state(self, st: Optional[dict]) -> None:
+        self.plans, self.on = list((st or {}).get("plans", ())), dict((st or {}).get("on", {}))
 
 
 def ins(o: Any) -> str:

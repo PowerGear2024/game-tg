@@ -233,6 +233,10 @@ const STEP = {
 };
 
 const FX = {
+  firework_launch: [0.1, (a, o) => a._tone(o, 500, 1.1, { to: 1900, gain: 0.35 })],
+  firework_burst: [0.4, (a, o) => a._noise(o, 1.4, { type: 'lowpass', f: 420, to: 70, brown: true })],
+  firework_crackle: [0.12, (a, o) => [0, 0.1, 0.17, 0.3, 0.38].forEach((at) => a._noise(o, 0.04, { f: 3200, at }))],
+  countdown: [0.15, (a, o) => a._tone(o, 880, 0.18)],
   click: [0.1, (a, o) => a._tone(o, 620, 0.06, { type: 'triangle', to: 780 })],
   open: [0.09, (a, o) => { a._tone(o, 440, 0.09, { to: 590 }); a._tone(o, 660, 0.12, { at: 0.06, to: 740 }); }],
   chat: [0.1, (a, o) => { a._tone(o, 660, 0.09); a._tone(o, 880, 0.14, { at: 0.07 }); }],

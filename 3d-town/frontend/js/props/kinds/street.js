@@ -66,11 +66,12 @@ def('street_sign', (k, p) => {
 });
 const ROAD = { crossing: 'roadCross', cross: 'roadCross', pedestrian: 'roadCross', limit: 'roadLimit', speed: 'roadLimit', parking: 'roadParking', stop: 'roadStop', kids: 'roadKids', children: 'roadKids', school: 'roadKids', yield: 'roadGive', give: 'roadGive', bus: 'bus' }, ROADS = ['roadCross', 'roadLimit', 'roadKids', 'roadParking', 'roadGive', 'roadStop'];
 def('road_sign', (k, p) => {
-  const st = ROAD[p.sign || p.type || p.kind2 || p.text] || ROADS[p.v], y = 2.13, TRI = [[0, 0.5], [-0.5, -0.4], [0.5, -0.4]], GIV = [[0, -0.5], [0.5, 0.4], [-0.5, 0.4]], OCT = Array.from({ length: 8 }, (_, i) => [Math.cos((i + 0.5) * PI / 4) / 2, Math.sin((i + 0.5) * PI / 4) / 2]);
+  const stop = p.kind === 'stop', st = stop ? 'bus' : ROAD[p.sign || p.type || p.kind || p.kind2 || p.text] || ROADS[p.v], y = 2.13, TRI = [[0, 0.5], [-0.5, -0.4], [0.5, -0.4]], GIV = [[0, -0.5], [0.5, 0.4], [-0.5, 0.4]], OCT = Array.from({ length: 8 }, (_, i) => [Math.cos((i + 0.5) * PI / 4) / 2, Math.sin((i + 0.5) * PI / 4) / 2]);
   k.cyl(0.05, 0.05, 0.06, T.concrete, { seg: 8 }).cyl(0.02, 0.02, 2.36, T.steel, { at: [0, 0, -0.03], seg: 8, keep: true });
   const w = 0.46, poly = st === 'roadKids' ? TRI : st === 'roadGive' ? GIV : st === 'roadStop' ? OCT : null, disc = st === 'roadLimit';
   if (disc) k.cyl(w / 2, w / 2, 0.018, T.steel, { at: [0, y, -0.012], rot: [PI / 2, 0, 0], seg: 24, b: 0, keep: true }); else k.slab((poly || [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]).map(([a, b]) => [a * w, b * w]), 0.018, T.steel, { at: [0, y, 0], keep: true });
   k.text(st === 'roadLimit' ? String(p.limit || 30) : '', w * 0.985, w * 0.985, { at: [0, y, 0.0105], style: st, poly, disc, res: 128 });
+  if (stop && p.text) k.box(0.78, 0.2, 0.02, paint('#1c5fb8'), { at: [0, y - 0.52, 0], keep: true }).text(p.text, 0.75, 0.17, { at: [0, y - 0.42, 0.0115], bg: '#1c5fb8', fg: '#ffffff', style: 'flat', res: 72 });
 }, { variants: 6 });
 
 def('mailbox', (k, p) => {

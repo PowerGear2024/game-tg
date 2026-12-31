@@ -11,8 +11,46 @@ from typing import Any, Optional
 
 from .npc import Act, ActFail, Mover, WALK
 
+SOLD = {"pets:cat": "cat", "pets:dog": "dog"}            # goods that really appear in the world
 NEEDS = {"hunger": 7.0, "sleep": 6.0, "fun": 8.0, "walk": 4.0}      # loss per game hour
 PARROT = ["Шах!", "Кеша хор-роший!", "Дай семечко!", "Кто там?", "Шах и мат!", "Привет-привет!", "Дождь будет!", "Не зевай!"]
+
+
+NAMES = {"dog": ["Рыжик", "Дружок", "Тузик", "Граф", "Пират", "Умка", "Норд", "Лаки", "Буран", "Черныш", "Джек", "Байкал"],
+         "cat": ["Васька", "Пушок", "Маркиз", "Кузя", "Персик", "Тишка", "Уголёк", "Симба", "Барс", "Фунтик", "Марсик", "Феликс"]}
+
+
+class Master:
+    """The player as the owner of a pet: the body may be away, the home may change."""
+
+    kind_out, convo = "", None
+
+    def __init__(self, sim: Any, pid: Any) -> None:
+        self.sim, self.pid, self.eid = sim, pid, f"p:{pid}"
+
+    @property
+    def body(self) -> Any:
+        return self.sim.player(self.pid)
+
+    @property
+    def building(self) -> Optional[str]:
+        b = self.body
+        return self.sim.building_of(b) if b is not None else ""
+
+    @property
+    def g(self) -> str:
+        return "f" if (getattr(self.body, "look", None) or {}).get("gender") in ("f", "female") else "m"
+
+    @property
+    def seated(self) -> bool:
+        return getattr(self.body, "slot", None) is not None
+
+    def do_overlay(self, *_: Any) -> None:
+        """A player's gestures are the player's own."""
+
+    def __getattr__(self, k: str) -> Any:               # x y z speed moving ...
+        b = self.__dict__["sim"].player(self.__dict__["pid"])
+        return getattr(b, k, 0.0) if b is not None else 1e6 if k in "xyz" else 0.0
 
 
 class Pet(Mover):
@@ -20,8 +58,10 @@ class Pet(Mover):
         super().__init__(sim, "a:" + data["id"])
         self.data, self.id, self.name = data, data["id"], data["name"]
         self.species, self.owner_id = data["species"], data["owner"]
-        self.owner = sim.npcs[self.owner_id]
-        self.house = self.owner.house
+        self.bought = "good" in data                 # belongs to a player: lives in the player's home, moves with them
+        self.owner = Master(sim, data["pid"]) if self.bought else sim.npcs[self.owner_id]
+        self.house = data["house"] if self.bought else self.owner.house
+        self.flat: Optional[str] = data.get("flat")  # 'b_012/17' when the home is a flat of the house
         self.rng = random.Random(sim.seed * 71 + k)
         self.r = {"dog": 0.12 + 0.13 * data.get("size", 0.5), "cat": 0.14}.get(self.species, 0.1)
         self.needs = {n: self.rng.uniform(55, 95) for n in NEEDS}
@@ -143,6 +183,16 @@ class Pet(Mover):
                 a.close()
         return g
 
+    def spot(self) -> tuple:
+        """Somewhere at home; in a block of flats inside the own flat only."""
+        if self.flat is None:
+            return self.sim.random_in(self.house)
+        return self.sim.flat_point(self.flat, self.data["at"])
+
+    def things(self, kinds: tuple) -> list[dict]:
+        l = self.sim.places.inside(self.house, kinds)
+        return l if self.flat is None else [i for i in l if self.sim.homes.unit_of(i) == self.flat]
+
     def dist_home(self) -> float:
         b = self.sim.buildings.get(self.house)
         return math.hypot(b["x"] - self.x, b["z"] - self.z) if b else 0.0
@@ -154,7 +204,7 @@ class Pet(Mover):
 
     def _home(self) -> Act:
         self.label = "Бежит домой"
-        p = self.sim.random_in(self.house)
+        p = self.spot()
         yield from self.goto(p[0], p[1], p[2], 2.6, 0.5)
         self.order_ = None
         self.label = "Дома"
@@ -166,7 +216,7 @@ class Pet(Mover):
             yield from self._home()
         spot = None
         if self.species == "cat" and self.rng.random() < 0.8:
-            c = [(it, i) for it, i in sim.places.seats(sim.places.inside(self.house, ("sofa", "sofa_corner", "armchair"))) if it["level"] == self.level]
+            c = [(it, i) for it, i in sim.places.seats(self.things(("sofa", "sofa_corner", "armchair"))) if it["level"] == self.level]
             spot = self.rng.choice(c) if c else None
         if spot:
             try:
@@ -174,7 +224,7 @@ class Pet(Mover):
             except ActFail:
                 spot = None
         if not spot:
-            p = sim.random_in(self.house) if self.species == "cat" else self._beside(self.owner) or sim.random_in(self.house)
+            p = self.spot() if self.species == "cat" else self._beside(self.owner) or self.spot()
             yield from self.goto(p[0], p[1], p[2], 1.1, 0.4)
         self.anim = "lie"
         yield from self.pause(4)
@@ -207,7 +257,7 @@ class Pet(Mover):
     def _wander(self) -> Act:
         self.label = "Обходит дом"
         for _ in range(self.rng.randint(2, 4)):
-            p = self.sim.random_in(self.house) if self.building == self.house else self._yard_point()
+            p = self.spot() if self.building == self.house else self._yard_point()
             yield from self.goto(p[0], p[1], p[2], 1.3, 0.4)
             self.anim = "sniff"
             yield from self.pause(self.rng.uniform(3, 6))
@@ -235,7 +285,7 @@ class Pet(Mover):
     def _play(self) -> Act:
         self.label = "Играет"
         for _ in range(3):
-            p = self.sim.random_in(self.house) if self.building == self.house else self._yard_point()
+            p = self.spot() if self.building == self.house else self._yard_point()
             yield from self.goto(p[0], p[1], p[2], 2.8, 0.4)
             self.anim = "play"
             yield from self.pause(self.rng.uniform(2, 5))
@@ -243,7 +293,7 @@ class Pet(Mover):
 
     def _eat(self) -> Act:
         self.label = "Ест из миски"
-        k = self.sim.places.inside(self.house, ("fridge", "kitchen_sink", "kitchen_base"))
+        k = self.things(("fridge", "kitchen_sink", "kitchen_base"))
         if k:
             p = self.sim.nav.nearest_free(k[0]["x"], k[0]["y"], k[0]["z"], 1.5)
             if p:
@@ -469,6 +519,9 @@ class Pets(dict):
         for k, p in enumerate(data):
             if p["owner"] in sim.npcs:
                 self[p["id"]] = Pet(sim, p, k)
+        self._t = 0.0
+        self._new = False
+        sim.bus.on("good_bought", self._bought)
         sim.bus.on("door_knock", self._knock)
         sim.bus.on("knocked", self._knock)
 
@@ -490,9 +543,90 @@ class Pets(dict):
         if p.leashed is None:
             p._restart()
             p.act = p._petted(w)
-        if p.love[w] <= 5:
+        if p.bought:
+            if w == p.owner.eid:
+                self._walk(p)
+        elif p.love[w] <= 5:
             self.sim.relations.change(w, p.owner.eid, 0.8, "погладили питомца")
 
+    # -- pets of players -------------------------------------------------------------
+    def _bought(self, ev: dict) -> None:
+        self._new = self._new or str(ev.get("id")).startswith("pets:")
+
     def tick(self, dt: float) -> None:
+        """Once a second: every pet a player has paid for exists and knows where its home is. The list of purchases is the truth, so nothing is lost in a crash."""
+        self._t += dt
+        if self._t < 5.0 and not self._new:
+            return
+        self._t, self._new = 0.0, False
+        sim, goods = self.sim, getattr(self.sim, "goods", None)
+        if goods is None or sim.homes is None:
+            return
+        mine: dict[Any, list[Pet]] = {}
         for p in self.values():
-            p.tick(dt)
+            if p.bought:
+                mine.setdefault(p.owner.eid, []).append(p)
+        for pid in list(sim.players):
+            own = goods.owned(f"p:{pid}")
+            pets = mine.get(f"p:{pid}", [])
+            want = [(g, s) for g, s in SOLD.items() for _ in range(own.get(g, 0) - sum(p.data["good"] == g for p in pets))]
+            if not want and not pets:
+                continue
+            home = sim.home_spot(pid)
+            if home is None:
+                continue
+            for g, s in want:
+                self._arrive(pid, g, s, home)
+            for p in pets:
+                self._settle(p, home)
+
+    def _settle(self, p: Pet, home: dict) -> None:
+        if p.house == home["house"] and p.flat == home["flat"]:
+            return
+        for x in (p.house, p.flat):
+            self.sim.doors.remove_member(x, p.eid)
+        p.data.update(home)
+        p.house, p.flat = home["house"], home["flat"]
+        self._keys(p)
+        p.order("home")
+
+    def _arrive(self, pid: Any, good: str, species: str, home: dict) -> None:
+        """From the shelter straight to the new owner."""
+        sim, k = self.sim, 1
+        while f"own_{pid}_{k}" in self:
+            k += 1
+        used = {p.name for p in self.values()}
+        name = sim.rng.choice([n for n in NAMES[species] if n not in used] or NAMES[species])
+        p = self.adopt({"id": f"own_{pid}_{k}", "pid": pid, "owner": f"p:{pid}", "good": good, "species": species, "name": name, "size": round(sim.rng.uniform(0.3, 0.8), 2), **home})
+        b = sim.player(pid)
+        at = sim.nav.nearest_free(b.x + math.sin(b.rot) * 1.2, b.y, b.z + math.cos(b.rot) * 1.2, 2.0) if b is not None and not getattr(b, "hidden", False) else None
+        if at and sim.building_of_point(at) != sim.building_of(b):
+            at = (b.x, b.y, b.z)
+        p.x, p.y, p.z = at or p.spot()
+        p.locate()
+        if at:
+            p.order("follow", who=f"p:{pid}", hours=3)
+        sim.economy.toast(pid, f"{'Это' if at else 'Дома вас ждёт'} {name}, {'ваш новый пёс' if species == 'dog' else 'ваш новый кот'}. Погладьте, чтобы позвать с собой или отпустить домой", "good")
+
+    def adopt(self, data: dict) -> Pet:
+        p = self[data["id"]] = Pet(self.sim, data, len(self))
+        self._keys(p)
+        return p
+
+    def _keys(self, p: Pet) -> None:
+        for x in (p.house, p.flat):
+            if x:
+                self.sim.doors.add_member(x, p.eid)
+
+    def _walk(self, p: Pet) -> None:
+        """The owner's hand: come along, the next time go home."""
+        on = p.order_ is not None and p.order_["kind"] == "follow"
+        act, p.act = p.act, None
+        p.order("home") if on else p.order("follow", who=p.owner.eid, hours=3)
+        p.act = act                                     # first enjoys the hand
+        if not on:
+            p.add("walk", 60)
+        self.sim.economy.toast(p.owner.pid, f"{p.name} бежит домой" if on else f"{p.name} идёт с вами", "good")
+
+    def bought(self) -> list[dict]:
+        return [p.data for p in self.values() if p.bought]

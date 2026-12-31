@@ -1,9 +1,11 @@
 """Apartment houses are put together from repeated parts; this file makes the parts and joins them.
 
-A block house has sections of 12 m (staircase + one 3-room flat a floor) or 18 m (staircase + two flats a floor), depth 11 m,
-front (+z) with the entrance. templates() -> {'core12_ground', 'core18_mid', ..., 'F12', 'F18L', 'F18R', 'U12_cafe', 'U18L_cafe', ...}.
+A block house has equal sections (= entrances) of one type, depth 11 m, front (+z) with the entrance:
+  A: 12 m, staircase at the side + one flat "three" a floor      B: 18 m, staircase + two flats "two"      C: 12 m, staircase + two flats "one"
+templates() -> {'coreA_ground', 'coreB_mid', ..., 'FA', 'FBL', 'FBR', 'FCL', 'FCR' (flats), 'UA_cafe', 'UBL_cafe', ... (premises)}.
 expand(building, templates, archetypes) -> an ordinary building record of docs/BUILDINGS.md (the reference for the runtime).
-Inner ids: <building>/<name>_<n>~s<section>f<floor><part>, part = '' (staircase), 'A' (flat / premises left), 'B' (right).
+Units (flats and premises) are numbered as in real life: entrance by entrance, floor by floor (docs/ECONOMY.md, register_block).
+Inner ids: flat 17 of b_012: b_012/17/bed_main; premises 1: b_012/cash_desk_1~1; staircase of entrance 2, floor 3: b_012/stairs~e2f3.
 """
 import copy
 import json
@@ -248,6 +250,61 @@ def flat(sg, xd, W, strip, big):
     return p.o
 
 
+def flat1(sg, xd, W, strip):
+    """one-room flat"""
+    p = Part(sg, xd)
+    out, hg = 'right' if sg > 0 else 'left', 1 if sg > 0 else -1
+    p.room('hall', 'hall', 'Прихожая', [[0, .2, 1.7, WIN]], 'tile', '#b8a488', '#e6d9c0')
+    p.room('bath', 'bath', 'Ванная', [[1.7, .2, W, 2.4]], 'tile', '#cfdadb', '#d9e6e6')
+    p.room('kitchen', 'kitchen', 'Кухня', [[1.7, 2.4, W, WIN]], 'checker', '#d8cbb2', '#f0e4c8')
+    p.room('living', 'living', 'Комната', [[-strip, -WIN, W, .2]], 'parquet', '#b98a58', '#ece2cf')
+    p.wall(0, .2, 0, WIN, 'hall', room2='stair', op=[(4.3, .92, 'door', dict(id='door_flat', color='#6b4630', hinge=hg, swing=sg))])
+    p.wall(0, WIN, 1.7, WIN, 'hall', 'front')
+    p.wall(1.7, WIN, W, WIN, 'kitchen', 'front', op=[((W - 1.7) / 2, 1.5, 'window', {})])
+    p.wall(W, .2, W, 2.4, 'bath', out)
+    p.wall(W, 2.4, W, WIN, 'kitchen', out)
+    p.wall(W, -WIN, W, .2, 'living', out)
+    p.wall(1.7, .2, 1.7, 2.4, 'hall', room2='bath', op=[(1.15, .82, 'door', dict(id='door_bath', hinge=hg, swing=-sg))])
+    p.wall(1.7, 2.4, 1.7, WIN, 'hall', room2='kitchen', op=[(.68, .95, 'arch', {})])
+    p.wall(1.7, 2.4, W, 2.4, 'bath', room2='kitchen')
+    p.wall(0, .2, 1.7, .2, 'hall', room2='living', op=[(.85, .86, 'door', dict(id='door_living', hinge=1))])
+    p.wall(1.7, .2, W, .2, 'living', room2='bath')
+    p.wall(-strip, .2, 0, .2, 'living', room2='stair')
+    p.wall(-strip, -WIN, W, -WIN, 'living', 'back', op=[(strip + 1.0, 1.8, 'window', {}), (strip + 3.3, .9, 'window', {})])
+    if sg > 0:
+        p.wall(-strip, -WIN, -strip, .2, 'living')
+    e, b0, zb = W - .11, -strip + .06, -WIN + .11
+    p.put('coat_rack', .85, 5.12, 'b', 'hall')
+    p.put('mirror', 1.6, 4.5, 'i', 'hall')
+    p.lamp(.85, 2.6, 'hall')
+    p.put('washing_machine', 2.12, .58, 'f', 'bath', 'washing', col='#f2f2ee')
+    p.put('bath_sink', 2.71, .53, 'f', 'bath', 'sink', col='#f7f7f4', tags=('drink', 'wash'))
+    p.put('toilet', e - .35, .62, 'i', 'bath', 'toilet', col='#f7f7f4')
+    p.put('shower', e - .47, 1.85, 'i', 'bath', 'shower', col='#cfe0e4', tags=('own', 'wash'))
+    p.lamp(3.0, 1.4, 'bath')
+    z = 2.48
+    for k, act, tg in (('fridge', 'fridge', ('own', 'food')), ('kitchen_sink', 'sink', ('drink', 'wash')), ('stove', 'stove', ('cook',))):
+        w = CAT[k]['w']
+        p.put(k, e - CAT[k]['d'] / 2, z + w / 2, 'i', 'kitchen', act, tags=tg, col='#e6dcc6' if 'kitchen' in k else '#eceae4', col2='#7d8f7a')
+        z += w + .02
+    p.put('round_table', 2.32, 4.72, 'f', 'kitchen', col='#9c6b3f')
+    p.put('chair', 2.32 + .7, 4.78, 'i', 'kitchen', 'sit', side=-sg, col='#9c6b3f')
+    p.lamp(2.8, 3.6, 'kitchen')
+    p.put('bed_double', b0 + 1.04, -3.6, 'o', 'living', 'lie', i='bed_main', col='#a9713f', col2='#6f8fae', side=-sg, tags=('bed', 'own'))
+    p.put('nightstand', b0 + .22, -2.54, 'o', 'living')
+    p.put('wardrobe', b0 + .64, -.2, 'b', 'living', 'wardrobe', col='#9c6b3f', tags=('own',))
+    p.put('tv_stand', 3.3, zb + .24, 'f', 'living', col='#7a5638')
+    p.put('tv', 3.3, zb + .22, 'f', 'living', 'tv', y=.5, col='#22262b', slot=(1.75, -4.3, 0, 1.75, -4.3))
+    p.put('sofa', 3.2, -2.3, 'b', 'living', 'sit', col='#5f7f8f', col2='#e2b765')
+    p.put('rug', 3.2, -3.5, 'b', 'living', col='#b5533c', col2='#e9d2a0')
+    p.put('desk', 3.3, -.2, 'b', 'living', col='#a9713f')
+    p.put('office_chair', 3.3, -.8, 'f', 'living')
+    p.put('computer', 3.3, -.1, 'b', 'living', 'computer', y=.75, slot=(3.3, -.8, .48, 2.55, -1.0))
+    p.put('chest', 1.72, -.18, 'b', 'living', 'chest', col='#7a5638', tags=('own', 'storage'))
+    p.lamp(1.5, -2.6, 'living')
+    return p.o
+
+
 def unit(sg, xd, W, strip, use):
     """premises on the ground floor with an own door to the street"""
     p = Part(sg, xd)
@@ -325,16 +382,44 @@ def unit(sg, xd, W, strip, use):
     return p.o
 
 
+TYPES = dict(A=dict(w=12, xs=-4.44, flats=('FA',), kinds=('three',)), B=dict(w=18, xs=0.0, flats=('FBL', 'FBR'), kinds=('two', 'two')), C=dict(w=12, xs=0.0, flats=('FCL', 'FCR'), kinds=('one', 'one')))
+SIDE = dict(A=(1, -2.99, 8.88, 2.9), BL=(-1, -1.45, 7.44, 1.45), BR=(1, 1.45, 7.44, 1.45), CL=(-1, -1.45, 4.44, 1.45), CR=(1, 1.45, 4.44, 1.45))
+
+
 def templates():
     t = {}
-    for w, xs in ((12, -4.44), (18, 0.0)):
-        for k in ('ground', 'mid', 'top'):
-            t[f'core{w}_{k}'] = core(xs, k)
-    a12, aR, aL = (1, -2.99, 8.88, 2.9), (1, 1.45, 7.44, 1.45), (-1, -1.45, 7.44, 1.45)
-    t['F12'], t['F18R'], t['F18L'] = flat(*a12, True), flat(*aR, False), flat(*aL, False)
-    for u in USES:
-        t[f'U12_{u}'], t[f'U18R_{u}'], t[f'U18L_{u}'] = unit(*a12, u), unit(*aR, u), unit(*aL, u)
+    for k, q in TYPES.items():
+        for f in ('ground', 'mid', 'top'):
+            t[f'core{k}_{f}'] = core(q['xs'], f)
+    for k, a in SIDE.items():
+        t['F' + k] = flat1(*a) if k[0] == 'C' else flat(*a, k == 'A')
+        if k[0] != 'C':
+            for u in USES:
+                t[f'U{k}_{u}'] = unit(*a, u)
     return t
+
+
+def door_x(k):
+    """local x of the street door of premises on side k ('A', 'BL', 'BR')"""
+    sg, xd, W, _ = SIDE[k]
+    return xd + sg * W / 2
+
+
+def units(b):
+    """[(number, entrance, floor, part name)] of a compact block house, numbered entrance by entrance, floor by floor"""
+    fl = TYPES[b['type']]['flats']
+    shop = b.get('shops') or {}
+    n, out = 0, []
+    for e in range(b['entrances']):
+        for f in range(b['floors']):
+            for t in fl:
+                n += 1
+                out.append((n, e, f, 'U' + t[1:] + '_' + shop[str(n)] if str(n) in shop else t))
+    return out
+
+
+def flats_of(b):
+    return [f"{b['id']}/{n}" for n, _, _, t in units(b) if t[0] == 'F']
 
 
 def _move(o, bid, tag, core_tag, dx, y, lvl):
@@ -343,7 +428,7 @@ def _move(o, bid, tag, core_tag, dx, y, lvl):
 
     def P(i, t=tag):
         a, _, c = i.partition('#')
-        return f'{bid}/{a}~{t}' + ('#' + c if c else '')
+        return (f'{bid}/{t[1:]}/{a}' if t[0] == 'F' else f'{bid}/{a}~{t.lstrip("U")}') + ('#' + c if c else '')
     for r in q['rooms']:
         r['id'], r['rects'] = P(r['id']), [[R(a + dx), b, R(c + dx), d] for a, b, c, d in r['rects']]
     for w in q['walls']:
@@ -382,8 +467,9 @@ def _move(o, bid, tag, core_tag, dx, y, lvl):
 LISTS = ('doors', 'furniture', 'lights', 'supports', 'colliders', 'interact', 'stairs')
 
 
-def expand(b, tpl, arch=None):
-    """compact building -> full record. arch 'block': sections x floors of parts; another arch: a copy of that building"""
+def expand(b, tpl, arch=None, full=99):
+    """compact building -> full record. arch 'block': entrances x floors of parts; another arch: a copy of that building.
+    full = number of storeys with interiors; the ones above get outer walls only (far view, test worlds)"""
     by = b.get('y', 0)
     if 'arch' not in b:
         return b
@@ -408,35 +494,38 @@ def expand(b, tpl, arch=None):
         src.update({k: v for k, v in b.items() if k not in ('style', 'arch')})
         src['style'] = style
         return src
-    out = {k: v for k, v in b.items() if k != 'sections'}
+    out = dict(b)
     out.update({k: [] for k in LISTS}, levels=[], features=b.get('features', []))
-    W, n = b['w'], b['floors']
+    W, n, T = b['w'], b['floors'], TYPES[b['type']]
+    by_place = {}
+    for no, e, f, name in units(b):
+        by_place.setdefault((e, f), []).append((name[0] + str(no), name))
     for f in range(n):
         y = by + .2 + f * STO
         lv = dict(level=f, y=R(y), h=2.8, outline=[[-W / 2, -D2], [W / 2, -D2], [W / 2, D2], [-W / 2, D2]], rooms=[], walls=[], holes=[])
-        for si, s in enumerate(b['sections']):
-            w, dx, ct = s['w'], s['x'], f's{si}f{f}'
-            row = s['parts'][min(f, len(s['parts']) - 1)]
-            for tag, name in [('', f'core{w}_' + ('ground' if f == 0 else 'top' if f == n - 1 else 'mid'))] + list(zip('AB', row)):
-                q = _move(tpl[name], b['id'], ct + tag, ct, dx, y, f)
+        for e in range(b['entrances']):
+            w = T['w']
+            dx, ct = -W / 2 + w * (e + .5), f'e{e + 1}f{f}'
+            for tag, name in [(ct, f"core{b['type']}_" + ('ground' if f == 0 else 'top' if f == n - 1 else 'mid'))] + by_place[e, f]:
+                part = tpl[name]
+                if f >= full or full < n and f == full - 1 and name[:4] == 'core':
+                    part = dict(part, stairs=[], supports=[], colliders=[c for c in part['colliders'] if c['tag'] != 'rail'])
+                if f >= full:
+                    part = dict({k: [] for k in part}, walls=[{k: v for k, v in w.items() if k != 'room2'} for w in part['walls'] if w['ext']], rooms=part['rooms'], colliders=[])
+                q = _move(part, b['id'], tag, ct, dx, y, f)
                 for k in ('rooms', 'walls', 'holes'):
                     lv[k] += q[k]
                 for k in LISTS:
                     out[k] += q[k]
-            xs = dx + (-4.44 if w == 12 else 0)
+            xs = dx + T['xs']
             rects = [(dx - w / 2, -D2, dx + w / 2, D2)] if f == 0 else [(dx - w / 2, -D2, xs - 1.42, D2), (xs + 1.42, -D2, dx + w / 2, D2), (xs - 1.45, -D2, xs + 1.45, .24)]
             for k, (x0, z0, x1, z1) in enumerate(rects):       # slab: whole on the ground, around the staircase above
-                if x1 - x0 > .05:
+                if x1 - x0 > .05 and f < full:
                     out['supports'].append(dict(id=f"{b['id']}/fl{k}~{ct}", x=R((x0 + x1) / 2), z=R((z0 + z1) / 2), hw=R((x1 - x0) / 2), hd=R((z1 - z0) / 2), rotY=0, kind='flat', y=R(y), tag='floor', level=f))
         out['levels'].append(lv)
     for e in out['interact']:
         e['b'] = b['id']
     return out
-
-
-def flats_of(b):
-    """ids of all flats of a compact block house"""
-    return [f"{b['id']}~s{si}f{f}{t}" for si, s in enumerate(b.get('sections', ())) for f in range(b['floors']) for t, n in zip('AB', s['parts'][min(f, len(s['parts']) - 1)]) if n[0] == 'F']
 
 
 def check(tpl):

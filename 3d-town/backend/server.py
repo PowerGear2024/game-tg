@@ -55,13 +55,14 @@ NEAR_R, NEAR_MAX = 70.0, 60
 AOI_R = float(os.environ.get("AOI_R", "200"))
 CELL = 40.0
 CROWD = 160                    # more visible bodies than this: a smaller NEAR_MAX, far ones every third second
+SEEN_MAX = 150                 # a client is told about this many bodies at most, the closest; one more than 40 places behind is let go
 ENTER_MAX = 60                 # new faces per second and client, closest first
 SAVE_EVERY = float(os.environ.get("SAVE_EVERY", "30"))
 # A reload or a lost mobile connection within this time continues where the player stood; later the body goes home (§8).
 DISCONNECT_GRACE = float(os.environ.get("DISCONNECT_GRACE", "12"))
 MAX_AWAY_HOURS = float(os.environ.get("MAX_AWAY_HOURS", "12"))   # game hours the town catches up after a restart
 WORLD_SEED = int(os.environ.get("WORLD_SEED", "2026"))
-MAX_BACKLOG, MAX_BACKLOG_BYTES = 600, 4_000_000
+MAX_BACKLOG, MAX_BACKLOG_BYTES = 600, 16_000_000       # messages waiting for ten seconds / bytes at any moment
 SESSION_TTL = float(os.environ.get("SESSION_TTL", "86400"))      # unused this long = a new login by Telegram
 MAX_MSG = 16384
 MAX_CONNECTIONS = int(os.environ.get("MAX_CONNECTIONS", "1200"))
@@ -107,6 +108,7 @@ class Session:
         self.near: List[str] = []
         self.flood = Bucket(45.0, 150.0)
         self.dropped = 0
+        self.late = 0                        # looks around in a row with a long queue
         self.queue: Deque[str] = deque()
         self.bytes = 0
         self.wake = asyncio.Event()
@@ -124,10 +126,10 @@ class Session:
         """Only queues; `release` lets it out when the state behind it is safe."""
         if self.ws.closed:
             return
-        if len(self.queue) > MAX_BACKLOG or self.bytes > MAX_BACKLOG_BYTES:
+        if self.bytes > MAX_BACKLOG_BYTES or self.late > 50:
             logger.warning("Session %s: backlog, closing", self.pid)
             self.queue.clear()
-            self.bytes = 0
+            self.bytes = self.late = 0
             asyncio.ensure_future(self.ws.close(code=1013))
             return
         self.queue.append(text)
@@ -440,12 +442,26 @@ class TownServer:
         for eid, (_, x, z) in self.rows.items():
             cells.setdefault((int(x // CELL), int(z // CELL)), []).append((x, z, eid))
         self._cells = cells
+        self._crowds: Dict[Tuple[int, int], List[Tuple[float, float, str]]] = {}
         a, b = self.rows.keys(), old.keys()
         return (set(), set()) if a == b else (a - b, b - a)
 
     def visible(self, x: float, z: float, r: float) -> List[Tuple[float, str]]:
-        """(distance², id), closest first."""
+        """(distance², id), closest first. In a big town the neighbours of one square share one list of the bodies closest to it."""
         out, q = [], r * r
+        if len(self.rows) > CROWD * 2:
+            at = (int(x // CELL), int(z // CELL))
+            near = self._crowds.get(at)
+            if near is None:
+                cx, cz = (at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL
+                k = int((r + CELL) // CELL) + 1
+                near = [((ex - cx) * (ex - cx) + (ez - cz) * (ez - cz), ex, ez, eid) for i in range(at[0] - k, at[0] + k + 1) for j in range(at[1] - k, at[1] + k + 1)
+                        for ex, ez, eid in self._cells.get((i, j), ())]
+                near.sort()
+                near = self._crowds[at] = [b[1:] for b in near[:(SEEN_MAX + 40) * 3 // 2]]
+            out = [(d, eid) for ex, ez, eid in near if (d := (ex - x) * (ex - x) + (ez - z) * (ez - z)) <= q]
+            out.sort()
+            return out
         for i in range(int((x - r) // CELL), int((x + r) // CELL) + 1):
             for j in range(int((z - r) // CELL), int((z + r) // CELL) + 1):
                 here = self._cells.get((i, j))
@@ -479,6 +495,7 @@ class TownServer:
                         s.known.add(eid)
                         s.near.append(eid)
                 look = s.near
+            s.late = s.late + 1 if len(s.queue) > MAX_BACKLOG else 0      # a burst is no reason to throw anybody out
             if len(s.queue) > 25:
                 continue                      # a slow connection gets fewer snapshots, not older ones
             out = []
@@ -498,24 +515,26 @@ class TownServer:
     def _look_around(self, s: Session, x: float, z: float) -> List[str]:
         """Who came into sight, who left it, who is close; returns the ids whose rows are due now."""
         seen = self.visible(x, z, AOI_R + 20)
+        everybody = len(seen)
+        del seen[SEEN_MAX + 40:]
         ids = {eid for _, eid in seen}
         for eid in s.known - ids:
             self._forget(s, eid)
         fresh, limit = 0, AOI_R ** 2
-        for d, eid in seen:
+        for d, eid in seen[:SEEN_MAX]:
             if eid not in s.known and eid != s.who and d <= limit:
                 s.send_raw('{"type":"enter","entity":%s}' % self.actions.full_text(eid))
                 s.known.add(eid)
                 fresh += 1
-                if fresh >= ENTER_MAX:
+                if fresh >= (ENTER_MAX if everybody < CROWD else ENTER_MAX // 4):
                     break
-        crowd = len(seen) > CROWD
-        near, known = NEAR_MAX * 2 // 3 if crowd else NEAR_MAX, s.known
+        crowd = everybody > CROWD
+        near, known = NEAR_MAX // 2 if crowd else NEAR_MAX, s.known
         s.near = [eid for d, eid in seen[:near] if d <= NEAR_R ** 2 and eid in known]
         if not crowd:
             return [eid for _, eid in seen if eid in known]
         turn = (self._pass // 5) % 3
-        return s.near + [eid for k, (_, eid) in enumerate(seen[near:]) if eid in known and (k < 100 or k % 3 == turn)]
+        return s.near + [eid for k, (_, eid) in enumerate(seen[near:]) if eid in known and k % 3 == turn]
 
     # -- loop --------------------------------------------------------------
     async def run_loop(self) -> None:
@@ -857,7 +876,7 @@ class TownServer:
             s.bytes -= len(s.queue.pop())
         self.refresh_entities()
         b = self.actions.body(s.pid)
-        seen = [eid for _, eid in self.visible(b.x, b.z, AOI_R) if eid != s.who][:ENTER_MAX * 2]
+        seen = [eid for _, eid in self.visible(b.x, b.z, AOI_R) if eid != s.who][:ENTER_MAX]
         s.known = set(seen)
         s.near = seen[:NEAR_MAX]
         s.send_raw(dumps(welcome)[:-1] + ',"entities":[' + ",".join(self.actions.full_text(i) for i in seen) + "]}")

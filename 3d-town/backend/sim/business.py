@@ -2,7 +2,7 @@
 
 Coins of a business lie on the account 'biz:<id>'. Start coins cannot get there. Residents and visitors buy a limited amount of goods per real
 day (`npcSalesPerDay` of the premises price), so an unattended shop is a modest income and not a machine.
-Premises come from economy.json business.units; CITY adds its own with `register({id, kind, name, at})`.
+Premises come from economy.json business.units and from the shops of blocks of flats in the world: buildings[].premises [{id, use, name}].
 C->S {type:'biz', cmd:'list'|'open'|'buy'|'rent'|'close'|'stock'|'price'|'deposit'|'withdraw'|'clerk'|'hire'|'fire'|'shop'|'purchase', id, ...}
 S->C {type:'biz', units:[..], mine:[..]} · {type:'biz_shop', id, name, open, items:[..]}
 Emits: business_opened(id, owner) · business_closed(id, owner, why)
@@ -24,6 +24,11 @@ class Business:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
         self.s = Store(eco, "business", ("biz", "held"))
         self.units: dict[str, dict] = {u["id"]: u for u in T["units"]}
+        for b in (getattr(self.sim, "world", None) or {}).get("buildings", ()):
+            for p in b.get("premises", ()):
+                kind, n = T["uses"].get(p["use"], p["use"]), str(p["id"]).rsplit("/", 1)[-1]
+                if kind in T["premises"]:
+                    self.register({"id": p["id"], "kind": kind, "name": f"{p['name']}, {b.get('address', '')}".rstrip(", "), "at": f"{b['id']}/cash_desk_1~{n}"})
         eco.city.sellers["business"] = (self._deal, self._release)
         self._acc = 0.0
 
@@ -221,6 +226,7 @@ class Business:
         b = self.s.get("biz", uid)
         self.eco.transfer(payer, "biz:" + uid, cost, "покупка в деле игрока")
         self.eco.transfer("biz:" + uid, "treasury", cost * self.eco.city.rate("sales"), "налог с продаж")
+        self.eco.money.tax(payer, cost * self.eco.city.rate("sales"))
         npc = cost if payer == "world" else 0
         self.s.edit("biz", uid, stock={k: v for k, v in {**b["stock"], item: b["stock"][item] - qty}.items() if v > 0},
                     day={**b["day"], "rev": b["day"]["rev"] + cost, "npc": b["day"]["npc"] + npc})
@@ -287,18 +293,23 @@ class Business:
                     self._close(b, "вернулось городу за долги", 0 if b["rent"] else int(self.cost(uid) * 0.5))
 
     # -- messages --------------------------------------------------------------------------------
-    def list_msg(self, pid: Any) -> dict:
-        w = norm(pid)
+    def list_msg(self, pid: Any, d: Optional[dict] = None) -> dict:
+        """Premises, free ones first, 40 a page; filters kind, free and page come from the client and are only compared."""
+        w, d = norm(pid), d or {}
+        taken = {**self.s.t["biz"], **self.s.t["held"]}
+        ids = sorted((i in taken, n) for n, (i, u) in enumerate(self.units.items()) if d.get("kind") in (None, u["kind"]) and not (d.get("free") is True and i in taken))
+        keys, page = list(self.units), d.get("page") if is_int(d.get("page"), 0, 1000) else 0
+        shown = [keys[n] for _, n in ids[page * 40:page * 40 + 40]]
         units = [{**{k: u.get(k) for k in ("id", "kind", "name", "at")}, "price": self.cost(i), "rentPerWeek": self.rent(i), "clerkPerDay": self.clerk_wage(i),
-                  "owner": (self.s.get("biz", i) or {}).get("owner"), "held": bool(self.s.get("held", i))} for i, u in self.units.items()]
+                  "owner": (self.s.get("biz", i) or {}).get("owner"), "held": bool(self.s.get("held", i))} for i in shown for u in (self.units[i],)]
         mine = [{**{k: v for k, v in b.items() if k != "want"}, "balance": self.eco.balance("biz:" + b["id"]), "assort": self.assort(b["id"])} for b in self.s.rows("biz") if b["owner"] == w]
-        return {"type": "biz", "units": units, "mine": mine, "limits": {k: T[k] for k in ("priceMin", "priceMax", "wageMin", "wageMax", "maxStaff", "wholesale")}}
+        return {"type": "biz", "units": units, "total": len(ids), "page": page, "kinds": sorted({u["kind"] for u in self.units.values()}), "mine": mine, "limits": {k: T[k] for k in ("priceMin", "priceMax", "wageMin", "wageMax", "maxStaff", "wholesale")}}
 
     def handle(self, pid: Any, d: dict) -> None:
         cmd, uid, raw = d.get("cmd"), d.get("id"), d.get("op")
         op = f"biz:{norm(pid)}:{raw[:40]}" if isinstance(raw, str) and raw else None
         if cmd == "list":
-            return self.eco.tell(pid, self.list_msg(pid))
+            return self.eco.tell(pid, self.list_msg(pid, d))
         if cmd == "shop":
             if isinstance(uid, str) and self.s.get("biz", uid):
                 self.eco.tell(pid, self.shop_msg(uid))

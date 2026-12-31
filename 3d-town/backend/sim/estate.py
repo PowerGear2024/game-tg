@@ -18,6 +18,7 @@ Emits: property_sold(id, building, seller, buyer, price)
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Optional
 
 from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok
@@ -38,16 +39,22 @@ class Estate:
         self.at: dict[str, list[str]] = {}               # building -> units inside
         world = getattr(self.sim, "world", None) or {}
         lots = {l.get("houseId"): _area(l["poly"]) for l in world.get("lots", ()) if l.get("poly")}
+        where = {l.get("houseId"): l.get("district") for l in world.get("lots", ())}
+        self.here: set[str] = set()                      # districts that have something to buy or to live in
+        self._offers: tuple[float, list] = (-1e9, [])
+        types = {d["id"]: P["districtTypes"].get(d.get("type")) for d in world.get("districts", ())}      # district of the map -> district of the price list
+        area: dict[str, Optional[str]] = {}
         for b in world.get("buildings", ()):
-            if b.get("playerHome"):
+            area[b["id"]] = types.get(b.get("district") or where.get(b["id"]))
+            if b.get("playerHome") or b.get("free"):     # `free`: the empty houses of the private sector
                 floors = int(b.get("floors_count") or 2)
-                self.register({"id": b["id"], "kind": "house", "building": b["id"], "district": b.get("district") or self._district(b["id"]),
+                self.register({"id": b["id"], "kind": "house", "building": b["id"], "district": area[b["id"]] or (b.get("district") if b.get("district") in P["districts"] else self._district(b["id"])),
                                "m2": round(float(b.get("w", 11)) * float(b.get("d", 9)) * floors), "floors": floors, "rooms": int(b.get("rooms_count") or 6),
                                "address": b.get("address", ""), "lot": round(lots.get(b["id"], 300))})
         self.tenants: dict[str, str] = {}                # starter flat -> player, from the rows of `starter`
         self._pool: list[str] = []                       # starter flats in the order they are given out
         for b in world.get("blocks", ()):
-            self.register_block(b)
+            self.register_block({**b, "district": area.get(b["id"]) or b["district"]})
         for p in world.get("plots", ()):
             self.register_plot(p)
         eco.city.sellers["property"] = (self._deal, self._release)
@@ -61,19 +68,25 @@ class Estate:
 
     def register(self, u: dict) -> None:
         self.units[u["id"]] = u
+        self.here.add(u["district"])
+        self._offers = (-1e9, [])
         self.at.setdefault(u["building"], [])
         if u["id"] not in self.at[u["building"]]:
             self.at[u["building"]].append(u["id"])
 
     def register_block(self, b: dict) -> list[str]:
-        """A block of flats: {id, address, district, entrances, floors, perLanding: [type,..], starter?: share}. Flats are numbered as in real
-        houses: entrance by entrance, floor by floor. The unit id `<block>/<number>` never changes, so more blocks can be added at any time."""
+        """A block of flats: {id, address, district, entrances, floors, perLanding: [type,..], starter?: share, skip?: [number,..]}. Flats are numbered as in real
+        houses: entrance by entrance, floor by floor. The unit id `<block>/<number>` never changes, so more blocks can be added at any time.
+        The numbers in `skip` are shops, not flats."""
         P["districts"][b["district"]]                    # an unknown district is an error of the map
+        skip = {int(x) for x in b.get("skip", ())}
         out, n, share = [], 0, float(b.get("starter", P["starterShare"]))
         for e in range(1, int(b["entrances"]) + 1):
             for f in range(1, int(b["floors"]) + 1):
                 for t in b["perLanding"]:
                     n += 1
+                    if n in skip:
+                        continue
                     ft, uid = P["flatTypes"][t], f"{b['id']}/{n}"
                     lo, hi = ft["m2"]
                     self.register({"id": uid, "kind": "flat", "building": b["id"], "district": b["district"], "type": t, "number": n, "entrance": e, "floor": f, "floors": 1,
@@ -234,6 +247,7 @@ class Estate:
         u = self.units[uid]
         title = ("Покупка: " if act == "buy" else "Продажа городу: ") + self.title(uid)
         self.s.put("held", uid, {"id": uid, "who": w, "act": act})
+        self._offers = (-1e9, [])
         return self.eco.city.request(w, "property", amount, title, {"unit": uid, "act": act, "building": u["building"], "value": self.value(uid), **data})
 
     def title(self, uid: str) -> str:
@@ -259,13 +273,16 @@ class Estate:
         why = self._not_sellable(w, uid)
         if why:
             return fail(why)
-        v = self.value(uid)
-        lo, hi = max(P["floorPrice"], int(v * P["listingMin"])), int(v * P["listingMax"])
+        lo, hi = self.listing_range(uid)
         if not is_int(price, lo, hi):
             return fail(f"Цена может быть от {lo} до {hi} монет")
         self.s.edit("props", uid, listing={"price": price, "furniture": furniture is True, "t": round(self.eco.now())})
         self._sign(uid)
         return ok(text=f"Выставлено на продажу за {price} монет")
+
+    def listing_range(self, uid: str) -> tuple[int, int]:
+        v = self.value(uid)
+        return max(P["floorPrice"], int(v * P["listingMin"])), int(v * P["listingMax"])
 
     def unoffer(self, who: Any, uid: Any) -> Result:
         r = self.s.get("props", uid) if isinstance(uid, str) else None
@@ -305,6 +322,7 @@ class Estate:
         eco.transfer("reserve", "treasury", tax, "налог на сделки")
         if seller:
             eco.transfer("reserve", seller, price - tax, "продажа жилья")
+            eco.money.tax(seller, tax)
         else:
             land = int(price * P["townSaleToBudget"])
             eco.transfer("reserve", "treasury", land, "продажа городского жилья")
@@ -492,6 +510,7 @@ class Estate:
         return {u: s for u in self.units if self.units[u]["kind"] != "flat" and (s := self.sign(u, occ))}
 
     def _sign(self, uid: str) -> None:
+        self._offers = (-1e9, [])
         self.bus.push("all", {"type": "estate_sign", "id": uid, "building": self.units[uid]["building"], "sign": self.sign(uid)})
 
     # -- bills: real weeks, and none for people who are away ---------------------------------
@@ -548,20 +567,27 @@ class Estate:
                 "condition": round(self.eco.condition.get(u["building"], 80)), "price": self.price(uid), "value": self.value(uid), "status": self.status(uid),
                 "seller": r["owner"] if r else None, "sellerName": self.eco.name_of(r["owner"]) if r else "Город", "furniture": bool(r and (r.get("listing") or {}).get("furniture"))}
 
+    def _market(self) -> list[tuple]:
+        """Everything on offer by price: (price, unit, kind, district). Thousands of flats, so it is kept for some seconds; deals and offers renew it."""
+        now = time.monotonic()
+        if now - self._offers[0] > 10:
+            occ = self._occupied()
+            self._offers = (now, sorted((self.price(u), u, self.kind(u), x["district"]) for u, x in self.units.items() if self.status(u, occ) in ("free", "listed", "held")))
+        return self._offers[1]
+
     def list_msg(self, pid: Any, d: Optional[dict] = None) -> dict:
         """Offers by price, 40 a page; filters kind, district, max (coins) and page come from the client and are only compared."""
         w, d = norm(pid), d or {}
         top = d.get("max") if is_int(d.get("max"), 1) else None
-        occ = self._occupied()
-        ids = [u for u, x in self.units.items() if d.get("kind") in (None, self.kind(u)) and d.get("district") in (None, x["district"])
-               and self.status(u, occ) in ("free", "listed", "held") and self.owner(u) != w]
-        ids = sorted((p, u) for p, u in ((self.price(u), u) for u in ids) if top is None or p <= top)
+        kind, area, ps = d.get("kind"), d.get("district"), self.s.t["props"]
+        ids = [(p, u) for p, u, k, x in self._market() if (top is None or p <= top) and kind in (None, k) and area in (None, x) and (u not in ps or ps[u]["owner"] != w)]
         page = d.get("page") if is_int(d.get("page"), 0, 1000) else 0
         sale = [self.view(u) for _, u in ids[page * 40:page * 40 + 40]]
         mine = [{**self.view(r["id"]), "lived": bool(r.get("lived")), "buyback": self.buyback(r["id"]), "resaleAt": r["bought"] + P["resaleCooldownDays"] * DAY,
-                 "listing": r.get("listing")} for r in self.mine(w)]
+                 "listing": r.get("listing"), "rules": dict(zip(("min", "max"), self.listing_range(r["id"])))} for r in self.mine(w)]
+
         up, tax = self.bill_of(w)
-        return {"type": "estate", "items": sale, "total": len(ids), "page": page, "mine": mine, "bill": {"utilities": up, "tax": tax, **(self.s.get("bills", w) or {})},
+        return {"type": "estate", "items": sale, "total": len(ids), "page": page, "mine": mine, "districts": [{"id": k, "name": v["name"]} for k, v in P["districts"].items() if k in self.here], "bill": {"utilities": up, "tax": tax, **(self.s.get("bills", w) or {})},
                 "dealTax": self.eco.city.rate("deals"), "storage": self.s.get("storage", w, [])}
 
     def handle(self, pid: Any, d: dict) -> None:

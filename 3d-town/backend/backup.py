@@ -98,7 +98,7 @@ def latest_good(db_path: str) -> Optional[str]:
 
 
 def _aside(db_path: str, tag: str) -> str:
-    to = f"{db_path}.{tag}-{time.strftime('%Y%m%d-%H%M%S')}"
+    to = f"{db_path}-{tag}-{time.strftime('%Y%m%d-%H%M%S')}"
     n, base = 1, to
     while os.path.exists(to):
         n += 1
@@ -113,7 +113,7 @@ def restore(db_path: str, copy: Optional[str] = None, tag: str = "before-restore
     src = latest_good(db_path) if copy in (None, "latest") else copy if os.path.isfile(copy) else os.path.join(folder(db_path), copy)
     if not src or not is_good(src):
         raise RuntimeError("no good backup to restore from")
-    tmp = db_path + ".restoring"
+    tmp = db_path + "-restoring"
     shutil.copyfile(src, tmp)
     if os.path.exists(db_path):
         log.warning("The current database is kept as %s", _aside(db_path, tag))
@@ -138,7 +138,7 @@ class Lock:
     """One server per database. The system frees the lock by itself when the process dies."""
 
     def __init__(self, db_path: str) -> None:
-        self.f: Any = open(db_path + ".lock", "a+b")
+        self.f: Any = open(db_path + "-lock", "a+b")
         try:
             if os.name == "nt":
                 import msvcrt
