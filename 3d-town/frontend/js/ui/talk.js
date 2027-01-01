@@ -52,11 +52,11 @@ export function showDay(ui, prev) {
 }
 
 /** A knock: another player at the door, or a family invitation. */
-export function showKnock(ui, { title, text, look, ic = 'knock', sec = 25, yes, no, onYes, onNo }) {
+export function showKnock(ui, { title, text, look, ic = 'knock', sec = 25, calm, yes, no, onYes, onNo }) {
   ui.knock?.remove(); let done = false;
-  const end = (f) => { if (done) return; done = true; clearTimeout(tm); el.remove(); if (ui.knock === el) ui.knock = null; f?.(); }, tm = setTimeout(() => end(onNo), sec * 1000);
+  const end = (f) => { if (done) return; done = true; clearInterval(tm); el.remove(); if (ui.knock === el) ui.knock = null; f?.(); }; let left = sec; const tm = setInterval(() => { if (!(calm && ui.el.dataset.open) && (left -= 0.25) <= 0) end(onNo); }, 250); // a calm one waits behind an open window
   const p = h('span.pic', icon(ic)); if (look) { p.classList.add('face-pic'); p.replaceChildren(faceEl(ui, normalizeLook(look))); }
-  const el = ui.knock = h('section.knock', { role: 'alertdialog', 'aria-label': title }, h('div.knock__t', p, h('div.grow', h('h3', title), h('p', text))), h('div.row', btn(yes, () => end(onYes), { cls: 'btn--sm' }), btn(no, () => end(onNo), { kind: 'quiet', cls: 'btn--sm' })), h('div.knock__time', h('i', { style: { animationDuration: `${sec}s` } })));
+  const el = ui.knock = h('section.knock', { cls: calm ? 'knock--calm' : '', role: 'alertdialog', 'aria-label': title }, h('div.knock__t', p, h('div.grow', h('h3', title), h('p', text))), h('div.row', btn(yes, () => end(onYes), { cls: 'btn--sm' }), btn(no, () => end(onNo), { kind: 'quiet', cls: 'btn--sm' })), h('div.knock__time', h('i', { style: { animationDuration: `${sec}s` } })));
   ui.el.append(el); const off = ui.lay.dock(el, { want: 370, min: 250, prio: 0.5, must: true, fit: false }), rm = el.remove.bind(el); el.remove = () => { off(); rm(); };
 }
 

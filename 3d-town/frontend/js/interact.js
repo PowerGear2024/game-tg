@@ -317,7 +317,7 @@ export class Interactions {
     r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = 'Задание'; return r; }
     if (label === 'Купить' && o.building && (/^pub_(inn|post)/.test(o.building) || premiseOf(o.id, this.buildings.get(o.building))?.use === 'salon')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
-    if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; r.label = o.label || 'Участок'; r.hint = o.hint || 'Участок под дом'; return r; }
+    if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || o.label || 'Участок'; r.hint = own?.hint || o.hint || 'Участок под дом'; return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
     if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления мэру'; r.hint = 'Стройка, снос, покраска'; return r; }
     const place = o.building ? this.placeOf(o.building, o.id) : null;
@@ -387,6 +387,11 @@ export class Interactions {
   }
 
   /** Closed doors that may be opened do not block a path. */
+  doorsAround(x, y, z, r) {
+    const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL), out = [];
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of this.grid.get(key(i, j)) || []) if (o.type === 'door' && Math.abs(o.y - y) < 1 && !this.absent.has(o.building) && Math.hypot(o.x - x, o.z - z) < r) out.push(o);
+    return out.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
   doorNear(x, y, z, r = 0.75) {
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
     let best = null, bd = r;
@@ -403,90 +408,4 @@ export class Interactions {
   }
 }
 
-// ---------------------------------------------------------------- tap-to-walk
-const G = 0.3;
-const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-
-/** Small weighted A* on the collision world. Returns [[x,y,z]...] to the goal or to the closest place reached; null = no way. */
-export function findPath(...a) { const it = pathSteps(...a); let r; do r = it.next(); while (!r.done); return r.value; }
-/** The same in small parts (< 1 ms each), so a long way never holds up a frame. */
-export function* pathSteps(physics, inter, me, goal) {
-  const from = { x: me.x, y: me.y, z: me.z, building: me.building };
-  const a = yield* search(physics, inter, from, goal, G, 0.27, 5000);
-  if (a.full) return a.path;
-  // Between a bed and a wardrobe the gap is narrower than the coarse grid can see.
-  if (!physics.locate(from.x, from.y + 0.05, from.z)[0] && !physics.locate(goal.x, (goal.y || 0) + 0.05, goal.z)[0]) return a.path;
-  const b = yield* search(physics, inter, from, goal, 0.13, 0.252, 24000);
-  return b.full || b.rest < a.rest - 0.3 ? b.path : a.path;
-}
-function* search(physics, inter, from, goal, G, R, limit) {
-  const g = physics.ground(goal.x, goal.z, goal.y + 0.2);
-  const gy = g ?? goal.y;
-  const nodes = [], open = [], seen = new Map(), cells = new Map();
-  const id = (i, j, y) => `${i},${j},${Math.round(y / 1.3)}`;
-  const h = (x, y, z) => Math.hypot(x - goal.x, z - goal.z) + Math.abs(y - gy) * 2.5;
-  const push = (n) => { let i = open.push(n) - 1; while (i) { const p = (i - 1) >> 1; if (open[p].f <= n.f) break; open[i] = open[p]; i = p; } open[i] = n; };
-  const pop = () => {
-    const top = open[0], n = open.pop();
-    if (open.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= open.length) break; if (c + 1 < open.length && open[c + 1].f < open[c].f) c++; if (open[c].f >= n.f) break; open[i] = open[c]; i = c; } open[i] = n; }
-    return top;
-  };
-  const start = { x: from.x, y: from.y, z: from.z, i: Math.round(from.x / G), j: Math.round(from.z / G), g: 0, f: 0, p: null };
-  push(start); seen.set(id(start.i, start.j, start.y), 0);
-  let best = start, bh = h(start.x, start.y, start.z), n = 0;
-  while (open.length && n++ < limit) {
-    if (!(n & 15)) yield;
-    const c = pop();
-    if (c.dead) continue;
-    const hc = h(c.x, c.y, c.z);
-    if (hc < bh) { bh = hc; best = c; if (hc < 0.32) break; }
-    for (const [di, dj] of DIRS) {
-      const i = c.i + di, j = c.j + dj, x = i * G, z = j * G;
-      // A cell is asked for by up to eight neighbours at much the same height: test it once.
-      const ck = (i + 4096) * 67108864 + (j + 4096) * 8192 + Math.round(c.y * 12) + 512;
-      let q = cells.get(ck);
-      if (q === undefined) { const gy0 = physics.ground(x, z, c.y); q = gy0 == null ? null : { y: gy0, free: physics.canStand(x, z, gy0, R) }; cells.set(ck, q); }
-      if (!q) continue;
-      const y = q.y;
-      if (c.y - y > 0.55) continue;
-      let cost = di && dj ? 1.414 * G : G;
-      if (!q.free) {
-        const d = inter?.doorNear(x, y, z);
-        if (!d || inter.doorState(d.id).open || !inter.passable(d, from)) continue;
-        const dx = x - d.x, dz = z - d.z, off = Math.abs(dx * d.cos - dz * d.sin);
-        if (off > d.w / 2 - 0.24) continue;
-        cost += 0.8;
-      }
-      const k = id(i, j, y), ng = c.g + cost, old = seen.get(k);
-      if (old !== undefined && old <= ng) continue;
-      seen.set(k, ng);
-      push({ x, y, z, i, j, g: ng, f: ng + h(x, y, z) * 1.25, p: c });
-    }
-  }
-  const full = bh < 0.4;
-  if (best === start) return { full, rest: bh, path: full ? [] : null };
-  for (let c = best; c; c = c.p) nodes.push(c);
-  nodes.reverse();
-  // String pulling: drop nodes that can be skipped in a straight walk.
-  const out = [];
-  let a = nodes[0];
-  for (let i = 1; i < nodes.length;) {
-    let j = i;
-    while (j + 1 < nodes.length && j - i < 60 && straight(physics, a, nodes[j + 1])) j++;
-    a = nodes[j]; out.push([a.x, a.y, a.z]); i = j + 1; yield;
-  }
-  if (bh < 0.32 && g != null && physics.canStand(goal.x, goal.z, gy, 0.26)) out.push([goal.x, gy, goal.z]);
-  return { full, rest: bh, path: out };
-}
-
-function straight(physics, a, b) {
-  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.2);
-  let y = a.y;
-  for (let i = 1; i <= n; i++) {
-    const x = a.x + ((b.x - a.x) * i) / n, z = a.z + ((b.z - a.z) * i) / n, g = physics.ground(x, z, y);
-    if (g == null || y - g > 0.5 || !physics.canStand(x, z, g, 0.29)) return false;
-    y = g;
-  }
-  return Math.abs(y - b.y) < 0.3;
-}
-
+export { findPath, pathSteps, doorAhead } from './ways.js';

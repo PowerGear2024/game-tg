@@ -44,7 +44,9 @@ export class Creation {
 
   // ── the plate by the door ──
   nick(name, suggest) {
-    this.input = h('input', { type: 'text', value: name || '', maxlength: String(this.max + 8), placeholder: 'Ваш ник', 'aria-label': 'Ваш ник', 'aria-describedby': 'nick-say', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'next', on: { input: () => this.check(), keydown: (e) => { if (e.key !== 'Escape') e.stopPropagation(); } } });
+    if (/^Гость\b|^Гость /.test(name || '')) name = ''; // nobody wants to delete a name the game has made up
+    let fresh = true;
+    this.input = h('input', { type: 'text', value: name || '', maxlength: String(this.max + 8), placeholder: 'Ваш ник', 'aria-label': 'Ваш ник', 'aria-describedby': 'nick-say', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'next', on: { focus: () => { if (fresh) setTimeout(() => { if (fresh && document.activeElement === this.input) this.input.select(); }, 80); }, input: () => { fresh = false; this.check(); }, keydown: (e) => { if (e.key !== 'Escape') e.stopPropagation(); } } });
     this.say = h('p.nick__say', { id: 'nick-say', role: 'status', 'aria-live': 'polite' }); this.sug = h('div.nick__sug'); this.go = btn('Дальше', null, { ic: 'check' }); this.go.type = 'submit';
     const pane = faceEl(this.ui, normalizeLook(this.look || {}), { pane: true, emo: 'happy' });
     const form = h('form.create__card', { on: { submit: (e) => { e.preventDefault(); this.next(); } } }, h('div.win__eave'),

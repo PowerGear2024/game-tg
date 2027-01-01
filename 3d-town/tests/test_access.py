@@ -132,6 +132,11 @@ class Access(unittest.TestCase):
         self.assertEqual(0, r.returncode)
         self.assertGreaterEqual(json.loads(r.stdout)["total"], 450)
 
+    def test_auto_walk(self) -> None:
+        """Some hundred walks from street to street and from door to street arrive or say at once that there is no way, and never lead through foreign places."""
+        r = subprocess.run(["node", os.path.join(ROOT, "tests", "walks.mjs"), ROOT.replace("\\", "/"), "400"], capture_output=True, text=True, encoding="utf8")
+        self.assertEqual(0, r.returncode, r.stdout[:3000] + r.stderr[-1500:])
+
     def test_branch_shops_sell(self) -> None:
         """A shop of a block and of another district has goods on its shelves."""
         eco = self.sim.economy

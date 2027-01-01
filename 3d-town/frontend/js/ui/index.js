@@ -69,6 +69,13 @@ export class UI {
   // ── homes for sale, money, bank, goods (property.js, goods.js), friends (people.js) ──
   estate(m) { this.prop.estate(m); }
   estateCard(m) { this.prop.card(m); }
+  /** What the sign of an empty plot says to this player; null = free */
+  plotOf(bid, signs) {
+    const P = this.prop; if (!P.mine) { if (!this._askedPlots) { this._askedPlots = true; P._mine(); } return null; }
+    const own = P.mine.find((x) => x.building === bid); if (own) { const p = P.plan(own); return { label: 'Ваш участок', hint: !p || p.choose ? 'Выбрать дом' : p.text }; }
+    const S = Object.values(signs || {}), s = S.find((x) => x.building === bid); if (!S.length || s?.status === 'free') return null;
+    return s ? { label: s.status === 'held' ? 'Участок покупают' : 'Участок продаёт житель', hint: s.status === 'held' ? 'Ответ за мэрией' : 'Посмотреть цену' } : { label: 'Участок занят', hint: 'У него есть хозяин' };
+  }
   estateSign(m) { this.prop.sign(m); }
   bank(m) { this.prop.bankMsg(m); }
   moneyPage(m) { this.prop.moneyPage(m); }

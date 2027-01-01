@@ -10,7 +10,7 @@ import { TelegramBridge } from './tg.js';
 import { TownAudio } from './audio.js';
 import { CameraRig } from './camera.js';
 import { Controls } from './controls.js';
-import { Interactions, pathSteps } from './interact.js';
+import { Interactions, pathSteps, doorAhead } from './interact.js';
 import { WayOut } from './wayout.js';
 import { Perf } from './perf/index.js';
 import { CityStream } from './stream.js';
@@ -1005,6 +1005,7 @@ export class TownApp {
     this._safe('board', (b) => b.setBuildingState?.(s));
     // A plot has a peg to apply at, a site has a place to lend a hand.
     const q = s.spot && !(s.state === 'built' && s.paint == null) ? s.spot : null, work = q && s.state !== 'plot';
+    this.inter.plotOf ||= (b) => this.ui.plotOf?.(b, this.signs); // whose plot it is
     this.inter.setDynamic(`site/${id}`, q ? { kind: 'site', x: q.x, y: this.stream ? terrainHeight(this.world, q.x, q.z) : 0, z: q.z, rotY: q.rotY, label: work ? 'Помочь на стройке' : 'Свободный участок', hint: work ? [s.label, s.hours ? `осталось ${s.hours} ч` : ''].filter(Boolean).join(', ') : 'Подать заявку на дом' } : { gone: true });
     if (q) this.objects.set(`site/${id}`, { work: Boolean(work) }); else this.objects.delete(`site/${id}`);
   }
@@ -1347,7 +1348,8 @@ export class TownApp {
     job.done.then((path) => { if (this._seek !== job) return; this._seek = null; if (!this.me.seat && !this.dead && !this.creating) this._goPath(path, goal, run, target, tries); });
   }
   _goPath(path, goal, run, target, tries) {
-    if (!path) { this.ui.toast('Туда не пройти', 'info'); return; }
+    if (!path) { this.ui.toast(target ? 'Туда не пройти' : 'Здесь не пройти, выберите другое место', 'info'); return; }
+    if (path.part && !tries) this.ui.toast('Прямо туда не пройти, подойдём поближе', 'info');
     if (!path.length) { if (target) this.act(this.inter.describe(target, this.me)); return; }
     this.walk = { path, i: 0, run: run || Math.hypot(goal.x - this.me.x, goal.z - this.me.z) > 14, target, goal, stuck: 0, best: Infinity, tries };
     this.beacons.tap?.set(goal);
@@ -1365,21 +1367,16 @@ export class TownApp {
     let p = w.path[w.i], dx = p[0] - me.x, dz = p[2] - me.z, d = Math.hypot(dx, dz);
     const last = w.i === w.path.length - 1;
     if (d < (last || Math.abs(p[1] - me.y) > 0.12 ? 0.12 : 0.3)) { // on stairs exactly: two steps too early the landing beside is still too high
-      if (last) { this.walk = null; if (w.target) this.act(this.inter.describe(w.target, me)); return false; }
+      if (last) { this.walk = null; if (w.target && !w.path.part) this.act(this.inter.describe(w.target, me)); return false; }
       w.i++; w.best = Infinity; w.stuck = 0; p = w.path[w.i]; dx = p[0] - me.x; dz = p[2] - me.z; d = Math.hypot(dx, dz);
     }
     if (d < w.best - 0.05) { w.best = d; w.stuck = 0; } else if ((w.stuck += dt) > 1.1) {
       if (++w.tries > 3) return this._walkFails();
       const { hx, hz, still } = w; w.stuck = 0; w.best = Infinity; this.walkTo(w.goal, w.run, w.target, w.tries); if (this.walk && this.walk !== w) Object.assign(this.walk, { hx, hz, still }); return false;
     }
-    const door = this.inter.doorNear(me.x + (dx / d) * 0.5, me.y, me.z + (dz / d) * 0.5, 0.9);
-    if (door && door !== w.target) {
-      // Only a door that the way leads through: the leaf of any other one would swing into the corridor and shut us in.
-      const side = (x, z) => (x - door.x) * door.sin + (z - door.z) * door.cos, off = (x, z) => (x - door.x) * door.cos - (z - door.z) * door.sin, half = (door.d?.w || 1) / 2 + 0.25;
-      const through = (ax, az, bx, bz) => { const a = side(ax, az), b = side(bx, bz); return a * b < 0 && Math.abs(off(ax + (bx - ax) * a / (a - b), az + (bz - az) * a / (a - b))) < half; };
-      let ahead = through(me.x, me.z, p[0], p[2]); for (let i = w.i; !ahead && i < w.path.length - 1 && i < w.i + 4; i++) ahead = through(w.path[i][0], w.path[i][2], w.path[i + 1][0], w.path[i + 1][2]);
-      if (ahead && this.inter.passable(door, me)) { this._openDoor(door); if ((this.doorAnim.get(door.id)?.v ?? 0) < 0.65) { out.mag = 0; w.stuck = Math.min(w.stuck, 0.6); return true; } }
-    }
+    // Only a door that the way leads through: the leaf of any other one would swing into the corridor and shut us in.
+    const door = doorAhead(this.inter, me, w.path, w.i);
+    if (door && door !== w.target && Math.hypot(door.x - me.x, door.z - me.z) < 1.3 && this.inter.passable(door, me)) { this._openDoor(door); if ((this.doorAnim.get(door.id)?.v ?? 0) < 0.65) { out.mag = 0; w.stuck = Math.min(w.stuck, 0.6); return true; } }
     out.x = dx / d; out.z = dz / d; out.mag = 1; out.run = w.run && (d > 1.2 || !last); out.maxStep = d;
     return true;
   }

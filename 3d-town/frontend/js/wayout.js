@@ -4,6 +4,7 @@
  * stepTo(me, t, inter, physics) → t itself, or {x, y, z, label, lift, door, via: true}
  */
 import { flatOf, premiseOf } from './access.js';
+import { street } from './ways.js';
 
 export function stepTo(me, t, inter, physics) {
   if (!t || t.x == null || !me?.building) return t;
@@ -91,30 +92,8 @@ function seen(P, me, x, z, end) {
   }
   return true;
 }
-/** A* over whole metres, in small portions. Returns [[x, z]...] to the goal, or to the nearest place reached if that is clearly nearer than now. */
+/** The way outside that auto-walk takes too (ways.js), in small portions. Returns [[x, z]...] to the goal, or to the nearest place reached if that is clearly nearer than now. */
 export function* roundHouses(P, me, goal, limit = LIMIT) {
-  const X0 = Math.round(me.x), Z0 = Math.round(me.z), h = (i, j) => Math.hypot(X0 + i - goal.x, Z0 + j - goal.z), K = (i, j) => (i + 512) * 1024 + j + 512;
-  const start = { i: 0, j: 0, x: me.x, z: me.z, y: me.y, g: 0, h: h(0, 0), p: null }, best = new Map([[K(0, 0), 0]]), free = new Map();
-  const buckets = []; let low = 0, top = start, n = 0;             // a queue by whole half metres is enough here
-  const put = (c) => { const k = Math.floor((c.g + c.h - start.h) * 2); (buckets[Math.max(0, k)] ||= []).push(c); if (k < low) low = Math.max(0, k); };
-  put(start);
-  while (n++ < limit) {
-    if (!(n & 15)) yield;
-    while (low < buckets.length && !buckets[low]?.length) low++;
-    if (low >= buckets.length) break;
-    const c = buckets[low].pop(); if (best.get(K(c.i, c.j)) < c.g) continue;
-    if (c.h < top.h) top = c;
-    if (c.h < 2 || start.h - c.h > AHEAD) break;
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-      if (!a && !b) continue;
-      const i = c.i + a, j = c.j + b; if (i < -500 || i > 500 || j < -500 || j > 500) continue;
-      const k = K(i, j), g = c.g + (a && b ? 1.414 : 1); if (best.has(k) && best.get(k) <= g) continue;
-      const x = X0 + i, z = Z0 + j; let y = free.get(k);
-      if (y === undefined) { y = land(P, x, z, c.y); if (P.locate(x, y + 0.1, z)[0] || !P.canStand(x, z, y, 0.3)) y = null; free.set(k, y); }
-      if (y === null || Math.abs(y - c.y) > 1.2 || !P.lineClear(c.x, c.y + 0.5, c.z, x, y + 0.5, z, 0.1)) continue;
-      best.set(k, g); put({ i, j, x, z, y, g, h: h(i, j), p: c });
-    }
-  }
-  if (start.h - top.h < 3 && top.h > 2) return null;
-  const out = []; for (let c = top; c; c = c.p) out.push([c.x, c.z]); return out.reverse();
+  const r = yield* street(P, me, goal, { limit, ahead: AHEAD, reach: 2, raw: true });
+  return !r.path || (!r.full && Math.hypot(me.x - goal.x, me.z - goal.z) - r.rest < 3) ? null : r.path.map((q) => [q[0], q[2]]);
 }
