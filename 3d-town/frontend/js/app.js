@@ -1289,6 +1289,7 @@ export class TownApp {
     if (r.sound) this.audio.play(r.sound, o);
     if (r.local === 'player') return this.playerCard(o);
     if (r.local === 'job') return this.ui.openJobs(o.id);
+    if (r.local === 'tram_walk') return this.walkTo({ x: o.x, y: this.physics.ground(o.x, o.z, this.me.y + 0.5) ?? this.me.y, z: o.z }, true, { type: 'board', car: o.car, door: o.door });
     this.net.send(r.send, r.payload);
   }
   buildPreview() { const m = this.mod.characters; return this._buildPreview || (this._buildPreview = m?.buildPreview ? m.buildPreview.bind(m) : null); }
@@ -1356,6 +1357,7 @@ export class TownApp {
       if (e.kind === 'npc' && d > 9) return this.net.send('ask', { what: 'card', id: plain(e.id) });
       return this.approach(e, dbl);
     }
+    if (this.transport?.tap?.(x, y, innerWidth, innerHeight, this.camera, this._v, me, touch ? 44 : 30)) return;
     const o = this.inter.pickScreen(x, y, innerWidth, innerHeight, this.camera, this._v, me, this.rig.place, touch ? 40 : 26);
     const g = this._pickGround(x, y);
     // An object wins over the floor right under the finger only when it is not hidden behind a house.
@@ -1368,7 +1370,7 @@ export class TownApp {
     const now = performance.now();
     if (now - (this._hovAt || 0) < 120 || !this.ready) return;
     this._hovAt = now;
-    const hit = this._pickEntity(x, y, 16) || (this.rig.mode === 'follow' && this.inter.pickScreen(x, y, innerWidth, innerHeight, this.camera, this._v, this.me, this.rig.place, 18));
+    const hit = this._pickEntity(x, y, 16) || (this.rig.mode === 'follow' && (this.transport?.pickHover?.(x, y, innerWidth, innerHeight, this.camera, this._v, this.me, 24) || this.inter.pickScreen(x, y, innerWidth, innerHeight, this.camera, this._v, this.me, this.rig.place, 18)));
     this.canvas.style.cursor = hit ? 'pointer' : 'default';
   }
   /** Go to a target and use it on arrival. */
@@ -1393,10 +1395,18 @@ export class TownApp {
     const job = (this._seek = this.perf.jobs.add(it, { prio: 0, name: 'path', owner: 'core' }));
     job.done.then((path) => { if (this._seek !== job) return; this._seek = null; if (!this.me.seat && !this.dead && !this.creating) this._goPath(path, goal, run, target, tries); });
   }
+  _finishTarget(target) {
+    if (!target) return;
+    if (target.type === 'board') return this.net.send('transport', { cmd: 'board', car: target.car, door: target.door });
+    if (target.type === 'metro_down') return this.net.send('transport', { cmd: 'metro', do: 'down' });
+    if (target.type === 'metro_gate') return this.net.send('transport', { cmd: 'metro', do: 'gate' });
+    const d = this.inter.describe(target, this.me);
+    if (d) this.act(d);
+  }
   _goPath(path, goal, run, target, tries) {
     if (!path) { this.ui.toast(target ? t('app.noPathTarget') : t('app.noPathHere'), 'info'); return; }
     if (path.part && !tries) this.ui.toast(t('app.pathPart'), 'info');
-    if (!path.length) { if (target) this.act(this.inter.describe(target, this.me)); return; }
+    if (!path.length) { if (target) this._finishTarget(target); return; }
     this.walk = { path, i: 0, run: run || Math.hypot(goal.x - this.me.x, goal.z - this.me.z) > 14, target, goal, stuck: 0, best: Infinity, tries };
     this.beacons.tap?.set(goal);
   }
@@ -1404,6 +1414,12 @@ export class TownApp {
   _autoSteer(dt, out) {
     const w = this.walk, me = this.me;
     if (!w || (this.stream && !this.stream.ground(me.x, me.z))) return false;
+    if (w.target?.type === 'board') {
+      const c = this.transport?.car?.(w.target.car);
+      if (!c || !c.side) { this.walk = null; this.beacons.tap?.hide?.(); this.ui.toast('Двери уже закрылись, дождитесь следующего', 'info'); return false; }
+      const q = c.local(me.x, me.z, this._tb ||= {}), outD = -c.side * q.x, doors = [-4.35, 0, 4.35];
+      if (outD >= 0.85 && Math.hypot(q.z - doors[w.target.door], outD - 1.2) < 2.6) { this.walk = null; this.beacons.tap?.hide?.(); this.net.send('transport', { cmd: 'board', car: w.target.car, door: w.target.door }); return false; }
+    }
     if (w.target && w.target.type === undefined) { // moving creature: re-aim when it wanders off
       if (Math.hypot(w.target.x - me.x, w.target.z - me.z) < (w.target.kind === 'pet' ? 1.3 : 1.7)) { this.walk = null; this.act(this.inter.describe(w.target, me)); return false; }
       if ((w.re = (w.re || 0) + dt) > 1.2) { const s = this.inter.standFor(w.target, me); if (Math.hypot(s.x - w.goal.x, s.z - w.goal.z) > 1) { const t = w.target; if (++w.tries > 12) { this.walk = null; return false; } w.goal = s; this.walkTo(s, w.run, t, w.tries); if (this.walk !== w) return Boolean(this.walk) && this._autoSteer(dt, out); } w.re = 0; }
@@ -1413,7 +1429,7 @@ export class TownApp {
     let p = w.path[w.i], dx = p[0] - me.x, dz = p[2] - me.z, d = Math.hypot(dx, dz);
     const last = w.i === w.path.length - 1;
     if (d < (last || Math.abs(p[1] - me.y) > 0.12 ? 0.12 : 0.3)) { // on stairs exactly: two steps too early the landing beside is still too high
-      if (last) { this.walk = null; if (w.target && !w.path.part) this.act(this.inter.describe(w.target, me)); return false; }
+      if (last) { this.walk = null; if (w.target && !w.path.part) this._finishTarget(w.target); return false; }
       w.i++; w.best = Infinity; w.stuck = 0; p = w.path[w.i]; dx = p[0] - me.x; dz = p[2] - me.z; d = Math.hypot(dx, dz);
     }
     if (d < w.best - 0.05) { w.best = d; w.stuck = 0; } else if ((w.stuck += dt) > 1.1) {

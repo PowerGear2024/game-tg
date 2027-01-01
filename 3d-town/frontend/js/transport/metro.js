@@ -126,16 +126,93 @@ export class Metro {
     const r = this.ride; if (r) { const c = r.car; return `Метро · ${c.side ? 'станция' : 'следующая'}: ${c.line.stops[c.call[2]].name}`; }
     const a = this.here; if (!a || a[3] < -40) return null; if (a[3] > -1.5) return null; const h = this.hallOf(); return `Метро «${h ? h.name : a[0].name}»`;
   }
-  gate() { const a = this.here; if (!a) return null; const P = a[0].plan; return Math.abs(a[3] - P.V) < 0.6 && Math.abs(a[1]) < 4.2 && Math.abs(a[2] - P.gate) < 1.5 ? a : null; }
+  gate() { const a = this.here; if (!a) return null; const P = a[0].plan; return Math.abs(a[3] - P.V) < 0.6 && Math.abs(a[1]) < 4.2 && Math.abs(a[2] - P.gate) < 2.0 ? a : null; }
   prompt(me, p) {
-    if (!this.below) { const s = this.stations.find((q) => Math.abs(q.x - me.x) < 12 && Math.abs(q.z - me.z) < 12 && Math.abs(me.y - q.y) < 1); if (!s) return undefined; const [x, z] = this.local(s, me.x, me.z); if (Math.abs(x) > 2.4 || z < 0.5 || z > 6.5 || z < 3 && Math.cos(me.rot - s.rot) > 0) return undefined; return p(`down${s.i}`, 'metro', 'Спуститься в метро', `Проезд ${coins(this.fare)}`, { cmd: 'metro', do: 'down' }, { x: s.x, z: s.z }); }
-    const a = this.gate(), to = a && a[2] < a[0].plan.gate ? 1 : -1; if (a && to * Math.cos(me.rot - a[0].rot) > 0.2) { const inside = to > 0, q = this.world(a[0], a[1], 0, a[0].plan.gate); return p(`gate${inside ? 1 : 0}`, 'door', inside ? 'Выйти через турникет' : 'Пройти через турникет', inside ? 'Выход бесплатно' : `Проезд ${coins(this.fare)}, пересадки бесплатно`, { cmd: 'metro', do: 'gate' }, { x: q[0], z: q[2] }); }
+    if (!this.below) {
+      const s = this.stations.find((q) => Math.abs(q.x - me.x) < 12 && Math.abs(q.z - me.z) < 12 && Math.abs(me.y - q.y) < 1.2);
+      if (!s) return undefined;
+      const [x, z] = this.local(s, me.x, me.z);
+      if (Math.abs(x) > 5.5 || z < -5.5 || z > 7.5 || (Math.abs(x) <= 2.1 && z < 2.4 && Math.cos(me.rot - s.rot) > 0.2)) return undefined;
+      return p(`down${s.i}`, 'metro', 'Спуститься в метро', `Проезд ${coins(this.fare)}`, { cmd: 'metro', do: 'down' }, { x: s.x, z: s.z });
+    }
+    const a = this.gate(), to = a && a[2] < a[0].plan.gate ? 1 : -1;
+    if (a && to * Math.cos(me.rot - a[0].rot) > -0.35) { const inside = to > 0, q = this.world(a[0], a[1], 0, a[0].plan.gate); return p(`gate${inside ? 1 : 0}`, 'door', inside ? 'Выйти через турникет' : 'Пройти через турникет', inside ? 'Выход бесплатно' : `Проезд ${coins(this.fare)}, пересадки бесплатно`, { cmd: 'metro', do: 'gate' }, { x: q[0], z: q[2] }); }
     const h = this.hallOf(); if (!h) return undefined;
     for (const c of this.list || []) {
-      if (!c.side || Math.abs(c.x - me.x) > 9 || Math.abs(c.z - me.z) > 9 || c.call[2] === c.line.stops.length - 1) continue; const q = c.local(me.x, me.z, this._b ||= {}), out = -c.side * q.x; if (out < 1 || out > 3.1) continue; const i = [-4.35, 0, 4.35].findIndex((d) => Math.abs(d - q.z) < 1.6); if (i < 0) continue; const L = c.line.stops;
+      if (!c.side || Math.abs(c.x - me.x) > 10 || Math.abs(c.z - me.z) > 10 || c.call[2] === c.line.stops.length - 1) continue;
+      const q = c.local(me.x, me.z, this._b ||= {}), out = -c.side * q.x;
+      if (out < 0.85 || out > 3.6 || Math.abs(q.z) > 6.2) continue;
+      const i = [-4.35, 0, 4.35].reduce((b, d, k, arr) => (Math.abs(d - q.z) < Math.abs(arr[b] - q.z) ? k : b), 0);
+      const L = c.line.stops;
       return p(`train${c.no}:${i}`, 'door', 'Войти в поезд', `До станции «${L[L.length - 1].name}»`, { cmd: 'board', car: c.no, door: i }, c);
     }
     return undefined;
+  }
+  /** Screen-space hit test for metro pavilions, turnstiles, and trains. */
+  pick(px, py, w, h, cam, v, me, radius = 44) {
+    let best = null, bs = Infinity;
+    const hit = (obj, wx, wy, wz, rad) => {
+      v.set(wx, wy, wz).project(cam);
+      if (v.z > 1) return;
+      const d = Math.hypot((v.x * 0.5 + 0.5) * w - px, (0.5 - v.y * 0.5) * h - py);
+      if (d <= rad && d < bs) { bs = d; best = obj; }
+    };
+    if (!this.below) {
+      const r = Math.max(radius, 56);
+      for (const s of this.stations) {
+        if (Math.abs(s.x - me.x) + Math.abs(s.z - me.z) > 48) continue;
+        const t = { kind: 'metro_down', station: s };
+        hit(t, s.x, s.y + 1.5, s.z, r);
+        const porch = this.world(s, 0, 1.0, 2.2);
+        hit(t, porch[0], porch[1], porch[2], r);
+        const sign = this.world(s, 0, 4.1, 3.0);
+        hit(t, sign[0], sign[1], sign[2], r);
+      }
+      return best;
+    }
+    if (!this.ride) {
+      const rt = Math.max(radius, 52);
+      for (const c of this.list || []) {
+        if (Math.abs(c.x - me.x) > 28 || Math.abs(c.z - me.z) > 28) continue;
+        const t = { kind: 'metro_train', car: c };
+        for (const f of c.frames || []) hit(t, f.x, (f.y0 + f.y1) / 2 + 1.4, f.z, rt);
+      }
+      const a = this.here;
+      if (a && Math.abs(a[3] - a[0].plan.V) < 0.8) {
+        const s = a[0], P = s.plan, g = this.world(s, 0, P.V + 0.9, P.gate);
+        hit({ kind: 'metro_gate', station: s }, g[0], g[1], g[2], Math.max(radius, 48));
+      }
+    }
+    return best;
+  }
+  tap(px, py, w, h, cam, v, me, radius = 44) {
+    const pick = this.pick(px, py, w, h, cam, v, me, radius);
+    if (!pick) return false;
+    if (pick.kind === 'metro_down') {
+      const s = pick.station;
+      if (Math.hypot(s.x - me.x, s.z - me.z) < 16) this.T.say('metro', { do: 'down' });
+      else { const q = this.world(s, 0, 0, 3.5); this.app.walkTo({ x: q[0], y: s.y, z: q[2] }, true, { type: 'metro_down' }); }
+      return true;
+    }
+    if (pick.kind === 'metro_gate') {
+      if (this.gate()) this.T.say('metro', { do: 'gate' });
+      else if (this.here) {
+        const s = this.here[0], P = s.plan, q = this.world(s, clamp(this.here[1], -2.8, 2.8), P.V, P.gate + (this.here[2] < P.gate ? -0.9 : 0.9));
+        this.app.walkTo({ x: q[0], y: q[1], z: q[2] }, true, { type: 'metro_gate' });
+      }
+      return true;
+    }
+    if (pick.kind === 'metro_train') {
+      const c = pick.car;
+      if (!c.side) { this.app.ui.toast('Двери откроются на остановке', 'info'); return true; }
+      if (c.call[2] === c.line.stops.length - 1) { this.app.ui.toast('Конечная станция, поезд дальше не идёт', 'info'); return true; }
+      const doors = [-4.35, 0, 4.35], q = c.local(me.x, me.z, this._b ||= {});
+      const door = doors.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(doors[b] - q.z) ? k : b), 0), out = -c.side * q.x;
+      if (out >= 0.85 && Math.hypot(q.z - doors[door], out - 1.2) < 3.1) this.T.say('board', { car: c.no, door });
+      else { const pos = this.T.aside(c, door, 0.55); this.app.walkTo({ x: pos.x, y: pos.y, z: pos.z }, true, { type: 'board', car: c.no, door }); }
+      return true;
+    }
+    return false;
   }
   msg(m) {
     const { app } = this; if (m.what === 'down') { app.walkTo({ x: m.pos[0], y: m.pos[1], z: m.pos[2] }, false, null); return; } if (m.what !== 'gate') return; app._shift(...m.pos); app.me.rot = m.rot; app.me.vx = app.me.vz = 0; app.walk = null; app._psig = null;
