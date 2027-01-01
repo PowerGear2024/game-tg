@@ -501,7 +501,7 @@ class Actions:
         ev = getattr(self.sim, "events", None)
         me = self.public(pid)
         me.update(money=self.economy.balance(f"p:{pid}"), rep=int(b.rep or 0), items=dict(self.economy.items_of(f"p:{pid}")))
-        return {"type": "welcome", "self": me, "clock": self.clock_msg(), "weather": self.weather_msg(),
+        return {"type": "welcome", "self": me, "wall": round((time.time() - time.monotonic()) * 1000) % 86400000, "clock": self.clock_msg(), "weather": self.weather_msg(),
                 "doors": self.doors.snapshot(), "objects": self.objects.snapshot(), "slots": self.slots.snapshot(),
                 "quests": self.quests_msg(pid) if q else {"active": [], "available": [], "done": 0},
                 "events": self.events_list(ev), "recentChat": self.db.get_recent_chat(40), "online": self.server.online(),
@@ -835,7 +835,7 @@ class Actions:
             if op in ctl.ops:
                 return
             ctl.ops.append(op)
-        if kind not in SELF_SENT and (kind != "move" or d.get("a") in MOVE_ANIMS and d["a"] != "idle") and self.vitals.touch(s.pid) and b.emo == "sleepy" and not b.slot:
+        if kind not in SELF_SENT and (kind != "move" or isinstance(d.get("a"), str) and d["a"] in MOVE_ANIMS and d["a"] != "idle") and self.vitals.touch(s.pid) and b.emo == "sleepy" and not b.slot:
             b.emo = "neutral"                     # real input: awake again
         if self.vitals.ensure(s.pid)["dead"] and kind not in ("respawn", "chat", "dm", "ask", "dev", "family_leave", "family_respond"):
             if kind != "move":
@@ -1517,7 +1517,7 @@ class Actions:
         if at is None:
             return self.toast(s.pid, "Подойдите к своему сундуку или холодильнику", "warn")
         money, item, qty = d.get("money", 0), d.get("item"), d.get("qty", 1)
-        if any(isinstance(v, bool) or not isinstance(v, int) for v in (money or 0, qty)) or item is not None and item not in self.items:
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (money or 0, qty)) or item is not None and (not isinstance(item, str) or item not in self.items):
             return
         r = self.homes.chest(s.pid, d.get("action"), money or 0, item, qty)
         if not r["ok"]:
@@ -1546,7 +1546,7 @@ class Actions:
         if isinstance(o, str) and (o == "auto" or o in b.look["outfits"]):
             self._wear(b, None if o == "auto" else o)
         elif isinstance(o, dict):
-            key = o.get("key") if o.get("key") in OUTFIT_KEYS else self.sim.clock.season
+            key = o.get("key") if isinstance(o.get("key"), str) and o["key"] in OUTFIT_KEYS else self.sim.clock.season
             look = sanitize_look({"outfits": {key: o}}, b.look, s.pid, self.is_mayor(s.pid))
             user = self.db.update_look(s.pid, self.guard_look(s.pid, look))
             if user:
@@ -1786,7 +1786,7 @@ class Actions:
 
     def on_emote(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         e = d.get("emote")
-        if e not in EMOTES or self.busy(ctl):
+        if not isinstance(e, str) or e not in EMOTES or self.busy(ctl):
             return
         anim, sec, emo = EMOTES[e]
         seated = b.slot is not None

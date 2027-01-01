@@ -80,13 +80,22 @@ def num(v: Any, lo: float, hi: float, default: float) -> float:
 
 
 def norm(who: Any) -> str:
-    """'n:anna'->'anna', 5->'p:5', '5'->'p:5'."""
+    """'n:anna'->'anna', 5->'p:5', '5'->'p:5'. One player has one name: 'p:05', 'p: 5' and '٥' are 'p:5' too, otherwise
+    a changed client could open a second account for the same body and pass the daily limits kept under the name."""
     if isinstance(who, int):
         return f"p:{who}"
     w = str(who)
     if w.startswith("n:"):
-        return w[2:]
-    return f"p:{w}" if w.lstrip("-").isdigit() else w
+        w = w[2:]
+    n = w[2:] if w.startswith("p:") else w if w.lstrip("-").isdigit() else None
+    if n is None:
+        return w
+    if n.isascii() and n.isdigit() and n[0] != "0":
+        return f"p:{n}"
+    try:
+        return f"p:{int(n)}"
+    except ValueError:
+        return f"p:{n}"
 
 
 def is_player(who: Any) -> bool:

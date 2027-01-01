@@ -639,7 +639,7 @@ class TownDatabase:
         for r in rows:
             p = self.get_user(int(r["peer"]))
             if p:
-                out.append({"peer": {k: p[k] for k in ("id", "no", "telegramId", "nickname", "level", "avatar", "photoUrl")},
+                out.append({"peer": {k: p[k] for k in ("id", "no", "telegramId", "nickname", "level", "avatar")},
                             "lastTimestamp": float(r["last_ts"]), "unread": int(r["unread"] or 0)})
         return out
 

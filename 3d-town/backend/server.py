@@ -257,6 +257,7 @@ class TownServer:
         self.leaving: Dict[int, float] = {}           # pid -> when the body goes home
         self.per_ip: Dict[str, int] = {}
         self.logins: Dict[str, Bucket] = {}
+        self.complaints = Bucket(0.2, 20)
         self.speed = 1.0
         self._task: Optional[asyncio.Task] = None
         self._save_task: Optional[asyncio.Task] = None
@@ -846,9 +847,14 @@ class TownServer:
                 del self.creating[s.tg]
                 self.come_in(s, first=True)
         except Exception:
-            logger.exception("Action failed: %s", raw[:200])
+            self.complain("Action failed: %r %r", str(d["type"])[:20], str(d.get("cmd", ""))[:20])
         if d["type"] != "move" or len(s.queue) > queued:  # a step is answered at once only when it was refused; what waited already goes with the tick
             self.release_soon(s)
+
+    def complain(self, text: str, *args: Any) -> None:
+        """An exception a client can cause goes to the log without what he wrote, and not more often than the disk can bear."""
+        if self.complaints.take():
+            logger.exception(text, *args)
 
     def park(self, old: Optional[Session]) -> None:
         """The other window is parked, not closed: closing would make both clients reconnect and evict each other forever."""
@@ -962,12 +968,25 @@ class TownServer:
         return {"total": len(self.sessions)}
 
 
+def from_this_computer(request: web.Request) -> bool:
+    """In DEV_MODE everybody is let in, even as the governor: a tunnel or nginx in front of it would open the town to the whole internet."""
+    if any(h in request.headers for h in ("X-Real-IP", "X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "CF-Connecting-IP")):
+        return False
+    try:
+        return (urlsplit("//" + request.host).hostname or "") in auth.LOCAL_HOSTS
+    except ValueError:
+        return False
+
+
 @web.middleware
 async def security_headers(request: web.Request, handler: Any) -> web.StreamResponse:
     try:
+        if DEV_MODE and not from_this_computer(request):
+            raise web.HTTPForbidden(text='{"error":"DEV_MODE works on this computer only"}', content_type="application/json")
         resp = await handler(request)
     except web.HTTPException as e:
         e.headers.setdefault("X-Content-Type-Options", "nosniff")
+        e.headers.setdefault("Referrer-Policy", "no-referrer")
         raise
     except Exception:
         logger.exception("Request failed: %s", request.path[:200])

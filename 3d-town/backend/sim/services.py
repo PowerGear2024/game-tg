@@ -8,9 +8,12 @@ Emits: service_changed(id, level, band) · fined(who, by, amount, reason)
 """
 from __future__ import annotations
 
-from typing import Any
+import math
+from typing import Any, Optional
 
-from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok
+from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok, player_body
+
+FINE_REACH = 12.0                # m
 
 T = TABLE["services"]
 # id: (title, jobs that serve it)
@@ -132,6 +135,14 @@ class Services:
         self.eco.city._log(by, "judge", f"штраф {n}: {'отменён' if cancel else 'оставлен'}")
         return r
 
+    def _in_sight(self, by: Any, to: Any) -> Optional[Result]:
+        """A patrol officer fines whom he sees, not the whole city from a bench. None = all right."""
+        if self.eco.city.is_governor(by):
+            return None
+        a, b = player_body(self.eco.sim, by), player_body(self.eco.sim, to)
+        near = a is not None and b is not None and getattr(b, "online", True) and math.hypot(a.x - b.x, a.z - b.z) <= FINE_REACH and abs(a.y - b.y) <= 3.0
+        return None if near else fail("Подойдите к нарушителю ближе")
+
     def handle(self, pid: Any, d: dict) -> None:
         cmd, n = d.get("cmd"), d.get("id")
         if cmd == "state":
@@ -140,7 +151,8 @@ class Services:
             seen = self.s.rows("fines") if "appeals" in self.eco.city.rights(pid) else [f for f in self.s.rows("fines") if f["who"] == norm(pid)]
             return self.eco.tell(pid, {"type": "svc_fines", "fines": seen[-60:]})
         if cmd == "fine" and isinstance(d.get("to"), (int, str)):
-            r = self.fine(pid, d["to"], d.get("reason"), d.get("amount"), d.get("note") if isinstance(d.get("note"), str) else "")
+            far = self._in_sight(pid, d["to"])              # a refusal is a falsy Result, so «or» would not do
+            r = far if far is not None else self.fine(pid, d["to"], d.get("reason"), d.get("amount"), d.get("note") if isinstance(d.get("note"), str) else "")
         elif cmd == "appeal" and is_int(n, 1):
             r = self.appeal(pid, n, d.get("text") if isinstance(d.get("text"), str) else "")
         elif cmd == "judge" and is_int(n, 1):

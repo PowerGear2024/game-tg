@@ -738,7 +738,7 @@ class Campaign:
             return {"ok": True, "text": self._read_page(st)} if n == LIBRARIAN and st["pages"] else {"ok": False, "text": "Страниц пока нет"}
         task = next((t for t in self._open(st) if t["id"] == bits[1]), None)
         parts = self._parts(task) if task else []
-        i = int(bits[2]) if bits[2].isdigit() else -1
+        i = int(bits[2]) if bits[2].isdecimal() else -1
         if not 0 <= i < len(parts) or ("npc" in parts[i] and n not in _ids(parts[i]["npc"])):
             return {"ok": False, "text": "Это уже сделано"}
         c, body = parts[i], player_of(self.sim, p)

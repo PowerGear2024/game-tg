@@ -13,6 +13,7 @@ car, the server or the caller's change of mind in time is paid back with an oper
 from __future__ import annotations
 
 import math
+import secrets
 import time
 from typing import Any, Optional
 
@@ -432,7 +433,7 @@ class Taxis:
             return self.no(pid, "Туда машина не проедет")
         if r.len < 60:
             return self.no(pid, "Это совсем рядом, быстрее дойти")
-        q = self.quotes[w] = {"id": f"{w[2:]}-{int(time.time() * 1000)}", "t": time.monotonic(), "price": self.price(r.len), "m": round(r.len), "to": t, "goals": there, "at": (b.x, b.z)}
+        q = self.quotes[w] = {"id": f"{w[2:]}-{int(time.time() * 1000)}-{secrets.token_hex(3)}", "t": time.monotonic(), "price": self.price(r.len), "m": round(r.len), "to": t, "goals": there, "at": (b.x, b.z)}
         self.say(pid, "quote", id=q["id"], price=q["price"], start=price_of("taxi"), per100=per_100(), m=q["m"], eta=round(come.len / 7.0) + 5, ride=round(r.len / 7.5), to={"x": t[0], "z": t[1], "name": t[2]})
 
     def order(self, pid: Any, qid: Any) -> None:
@@ -513,7 +514,7 @@ class Taxis:
 
     def cancel(self, pid: Any) -> None:
         o = self.orders.get(norm(pid))
-        if o is None or o.state == "ride":
+        if o is None or o.state not in ("coming", "here"):           # who has been driven to the place has nothing to cancel
             return
         late = o.state == "here"
         self._refund(o, "Вы отменили вызов", price_of("taxi") if late else 0)
@@ -573,8 +574,9 @@ class Taxis:
         self._seat(w, b, c, 0)
         o.state = "ride"
         if not c.go(o.goals, "ride"):
+            self._refund(o, "Машина не смогла проехать")             # first the money: getting out closes the order
             self.out(self.rides[w], "stop")
-            self._refund(o, "Машина не смогла проехать")
+            self._leave(c)
             return ""
         o.m = round(c.route.len)
         self.tell(o)
@@ -882,7 +884,11 @@ class Taxis:
 
     def _after_restart(self) -> None:
         eco = self.sim.economy
+        running = {o.id for o in self.orders.values()}          # called after the start, before the first tick
         for oid, row in list(self.store.t["orders"].items()):
+            if oid in running:
+                continue
+
             def go(row: dict = row, oid: str = oid) -> Result:
                 if not eco.transfer("treasury", row["who"], row["price"], "возврат за такси") and not eco.transfer("world", row["who"], row["price"], "возврат за такси"):
                     return fail("Касса пуста")

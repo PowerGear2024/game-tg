@@ -31,6 +31,8 @@ _BAD = re.compile("|".join((
     "ху[йияеёю]", "пизд", "пезд", "[её]ба[нтлшр]", "[её]б(?:ыр|ну|уч|еш|ет|ись)", "(?:за|вы|у|на|от|про|съ|въ|долбо)[её]б", "^бля", "муд[аио][кл]", "пид[оа]р", "педик", "г[ао]ндон",
     "^сук[аи]$", "^сучк", "шлюх", "залуп", "дроч", "мошонк", "говн", "^жоп", "гитлер", "нацист", "^чмо", "уеб", "выеб", "^ебл",
     "fuck", "shit", "bitch", "cunt", "nigg", "faggot", "asshole", "whore", "hitler", "pizd", "blyad", "xuy", "^huy", "^ebat", "mudak", "pidor", "suka", "penis", "porn")))
+_CYR = re.compile("[а-яё]", re.I)
+_SOUNDS = str.maketrans({"g": "г", "r": "р", "d": "д", "n": "н", "s": "с", "v": "в", "f": "ф", "z": "з", "u": "у", "i": "и", "l": "л", "j": "ж", "6": "б"})
 _LATIN_TO_CYR = str.maketrans({"a": "а", "b": "в", "e": "е", "k": "к", "m": "м", "h": "н", "o": "о", "p": "р", "c": "с", "t": "т", "y": "у", "x": "х", "0": "о", "3": "з", "6": "б", "i": "і"})
 
 
@@ -71,7 +73,8 @@ class Names:
         if len(key) < 2:
             return "Слишком короткий ник"
         bare = re.sub(r"[0-9oi]+$", "", key)
-        if key in self.people or key in self.words or bare in self.words or any(w in key for w in self.office) or any(nick_key(w) in _TITLE_KEYS for w in re.split(r"[\s_-]+", name)):
+        sounds = nick_key(name.lower().translate(_SOUNDS)) if _CYR.search(name) else key      # «Gубернатор»: one Latin letter among Russian ones
+        if key in self.people or key in self.words or bare in self.words or any(w in k for w in self.office for k in (key, sounds)) or any(nick_key(w) in _TITLE_KEYS for w in re.split(r"[\s_-]+", name)):
             return "Этот ник занят городом, выберите другой"
         low = re.sub(r"[\s_-]", "", name.lower())
         for v in (low, low.translate(_LATIN_TO_CYR), re.sub(r"(.)\1+", r"\1", low)):

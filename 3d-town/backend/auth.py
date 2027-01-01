@@ -75,7 +75,10 @@ def verify_telegram_init_data(init_data: str, bot_token: Optional[str] = None) -
     if not init_data or not isinstance(init_data, str) or len(init_data) > 8192:
         raise ValueError("Empty initData")
 
-    parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
+    pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, max_num_fields=40)
+    parsed = dict(pairs)
+    if len(parsed) != len(pairs) or any("\n" in k or "\n" in v for k, v in pairs):       # the signature covers lines «key=value»: nothing may forge a line
+        raise ValueError("Malformed initData")
     received_hash = parsed.pop("hash", None)
     if not received_hash:
         raise ValueError("Missing initData hash")

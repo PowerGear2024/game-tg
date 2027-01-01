@@ -2539,7 +2539,7 @@ class Quests:
             return {"text": "Понимаю. Если передумаешь — я здесь.", "options": []}
         if act == "step":
             q = self.active.get(qid)
-            i = int(p[3]) if len(p) > 3 and p[3].isdigit() else -1
+            i = int(p[3]) if len(p) > 3 and p[3].isdecimal() else -1
             if not q or w not in q["players"] or i not in self.current(q):
                 return {"text": "Хм, о чём это вы?", "options": []}
             s = q["steps"][i]
@@ -2548,7 +2548,7 @@ class Quests:
             return {"text": self._speak(q, i, w, n), "options": []}
         if act == "pick":
             q = self.active.get(qid)
-            i, j = (int(p[3]), int(p[4])) if len(p) > 4 and p[3].isdigit() and p[4].isdigit() else (-1, -1)
+            i, j = (int(p[3]), int(p[4])) if len(p) > 4 and p[3].isdecimal() and p[4].isdecimal() else (-1, -1)
             if not q or w not in q["players"] or i not in self.current(q) or q["steps"][i]["k"] not in ("choice", "quiz") or q["steps"][i]["npc"] != n or j >= len(q["steps"][i]["options"]):
                 return {"text": "Хм, о чём это вы?", "options": []}
             return self._pick(q, i, j, w)
