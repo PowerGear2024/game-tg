@@ -491,7 +491,7 @@ def test_real_town():
     sim.vitals.ensure(7).update(hunger=5.0, thirst=5.0, energy=12.0, hygiene=5.0, warmth=20.0)
     jobs = w.offers(7, 3)
     assert len(jobs) == 3 and any(j["easy"] for j in jobs) and all(j["x"] or j["z"] for j in jobs), jobs
-    assert "поесть" in (c.start("p:7", "clerk") or "") and c._open("street_cleaner", "pub_hall")[0]
+    assert "поешьте" in (c.start("p:7", "clerk") or "") and c._open("street_cleaner", "pub_hall")[0]
     sim.clock.abs_hours += 0
     r = C.Bot(sim, 7, 0.85).shift("street_cleaner")
     assert r.get("net", 0) >= L["foodPerDay"] and r["lunch"] and b.money == r["net"] and sim.vitals.ensure(7)["hunger"] > 25, r

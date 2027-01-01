@@ -561,6 +561,29 @@ class Trams(unittest.TestCase):
                 self.assertEqual((b.x, b.z), (0.0, 11.0))
             self.assertEqual((X.rides, X.orders), ({}, {}))
 
+    def test_52b_led_out_of_the_way(self) -> None:
+        """Whoever a taxi leads aside is out of its whole way, also in a bend, and never in a wall."""
+        X = self.T.taxis
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        c, keep = X.orders[f"p:{ANN}"].car, None
+        left = total = 0
+        at = c.route.len * 0.02
+        while at < c.route.len - 8:
+            c.s = at
+            c.place()
+            b = type("Stander", (), {"r": 0.25, "stop": lambda self: None})()
+            b.x, b.z = c.at(c.s + 3.4)
+            b.y = c.y
+            X.aside(c, b)
+            total += 1
+            left += min(math.dist((b.x, b.z), c.at(c.s + k / 2)) for k in range(24)) < 1.3
+            self.assertTrue(self.sim.physics.can_stand(b.x, b.z, b.y + 0.3))
+            at += 2.0
+        print(f"led aside at {total} places, still in the way at {left}")
+        self.cab(ANN, "cancel")
+        self.assertLessEqual(left, total // 100)
+
     def test_53_red_light(self) -> None:
         X = self.T.taxis
         e, (k, rot) = next((e, L[0]) for e, L in X.net._lights.items() if L[0][0] > 45 and X.net.edges[e].a in X.net.used)

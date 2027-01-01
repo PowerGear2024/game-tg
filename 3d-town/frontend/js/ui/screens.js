@@ -30,7 +30,7 @@ export function rewardRow(r, pay) {
 }
 export function payNote(pay, r) {
   const { M, a, b } = split(r, pay); if (a === M) return null; const cut = a + b < M;
-  const text = a && b ? `Из ${fmt(a + b)} монет ${fmt(a)} дадут сразу, ${fmt(b)} после любой смены.` : b ? `${coinsWord(b)} дадут после любой смены.` : a ? `Сейчас дадут ${coinsWord(a)}.` : 'Монеты за это дадут, если сначала выйти на смену.';
+  const text = a && b ? `Всего ${coinsWord(a + b)}: ${fmt(a)} дадут сразу, ${fmt(b)} после любой смены.` : b ? `${coinsWord(b)} дадут после любой смены.` : a ? `Сейчас дадут ${coinsWord(a)}.` : 'Монеты за это дадут, если сначала выйти на смену.';
   return h('p.later', icon('work'), h('span', cut && a + b ? `${text} Если сначала выйти на смену, дадут все ${fmt(M)}.` : text));
 }
 /** Once at the top: what already waits for him. */
@@ -72,7 +72,7 @@ function rename(ui, w) {
   const mine = R && R.name === val(), bad = w.touched && mine && !R.ok, ok = w.touched && mine && R.ok;
   clear(w.say, !w.touched ? 'От 3 до 16 букв, цифр, можно пробел, «_» и «-». Менять ник можно раз в 30 дней.' : bad ? R.error : ok ? 'Свободен' : val().length < 3 ? 'Нужно хотя бы 3 символа' : 'Смотрим, свободен ли'); w.say.className = `rename__say ${bad ? 'bad' : ok ? 'ok' : ''}`;
   clear(w.sug, bad ? (R.suggest || []).map((s) => h('button', { click: () => { w.inp.value = s; w.ask(); rename(ui, w); } }, s)) : null);
-  const price = R?.price ? `, ${R.price} монет` : ''; if (!w.box) w.box = h('div', h('label.lab', 'Новый ник', h('div', { style: { height: '6px' } }), w.inp), w.say, w.sug);
+  const price = R?.price ? `, ${coinsWord(R.price)}` : ''; if (!w.box) w.box = h('div', h('label.lab', 'Новый ник', h('div', { style: { height: '6px' } }), w.inp), w.say, w.sug);
   if (!w.box.isConnected) w.fill({ title: 'Сменить ник', body: w.box });
   const go = btn(w.sure ? `Точно сменить${price}?` : `Сменить${price}`, () => { if (!w.sure) { w.sure = true; rename(ui, w); return; } ui.renaming = true; w.sure = false; ui.send('rename', { name: val() }); }, { ic: 'check', disabled: !ok }); w.foot.hidden = false; clear(w.foot, h('div.row', go));
 }
@@ -104,7 +104,7 @@ function journal(ui, w, tab) {
   const body = w.tab === 'story' ? (c ? [
     h('div.day', h('div.day__n', c.day), h('div.grow', h('p.muted.small', c.chapterTitle ? `Глава ${c.chapter}. ${c.chapterTitle}` : `День ${c.day} из ${c.total || 60}`), h('h3', c.title))),
     h('div.path', { style: { '--n': Math.min(30, c.total || 60) }, role: 'img', 'aria-label': `Пройдено ${c.day - 1} из ${c.total || 60} дней` }, Array.from({ length: c.total || 60 }, (_, i) => h('i', { cls: i + 1 < c.day || c.finished ? 'on' : i + 1 === c.day ? 'now' : '' }))),
-    c.finished && c.finale ? [h('h3', c.finale.title), finalePages(c.finale).map((t) => h('p.leaf', { style: { margin: '9px 0 0' } }, t)), h('dl.facts', { style: { marginTop: '12px' } }, h('dt', 'Друзей в городе'), h('dd', c.finale.friends ?? 0), h('dt', 'Добрых дел'), h('dd', c.finale.side ?? 0)), rewardRow(c.finale.reward)] : [h('p', c.story), c.canSleep ? h('div.own.sleep', icon('bed'), h('span.grow', 'Главное сделано, можно ложиться спать. Утром начнётся новый день.'), h('button.link', { click: () => ui.goHome() }, icon('pin'), 'Домой')) : null, c.nextAt != null && ui.left(c.nextAt) ? h('div.own.sleep', icon('clock'), h('span.grow', ui.hoursTo(c.nextAt) > 0 ? `Вы выспались. Новый день истории: ${ui.left(c.nextAt)}.` : 'Новый день истории вот-вот начнётся.')) : null, h('div', { style: { margin: '12px 0 14px' } }, taskList(ui, c)), rewardRow(c.reward, c.pay), payNote(c.pay, c.reward)], decisions(c), diary(w, c)]
+    c.finished && c.finale ? [h('h3', c.finale.title), finalePages(c.finale).map((t) => h('p.leaf', { style: { margin: '9px 0 0' } }, t)), h('dl.facts', { style: { marginTop: '12px' } }, h('dt', 'Друзей в городе'), h('dd', c.finale.friends ?? 0), h('dt', 'Добрых дел'), h('dd', c.finale.side ?? 0)), rewardRow(c.finale.reward)] : [h('p', c.story), c.canSleep ? h('div.own.sleep', icon('bed'), h('span.grow', ui.hoursTo(c.nextAt) > 9 ? `Главное сделано, можно ложиться спать. Новый день истории: ${ui.left(c.nextAt)}.` : 'Главное сделано, можно ложиться спать. После сна начнётся новый день.'), h('button.link', { click: () => ui.goHome() }, icon('pin'), 'Домой')) : null, c.nextAt != null && !c.canSleep && ui.left(c.nextAt) ? h('div.own.sleep', icon('clock'), h('span.grow', ui.hoursTo(c.nextAt) > 0 ? `Вы выспались. Новый день истории: ${ui.left(c.nextAt)}.` : 'Новый день истории вот-вот начнётся.')) : null, h('div', { style: { margin: '12px 0 14px' } }, taskList(ui, c)), rewardRow(c.reward, c.pay), payNote(c.pay, c.reward)], decisions(c), diary(w, c)]
     : empty('calendar', 'История ещё не началась', 'Осмотритесь в городе, первый день начнётся сам.'))
     : w.tab === 'active' ? (act.length ? act.map((q) => quest(q)) : empty('scroll', 'Поручений нет', 'Жители со знаком «!» над головой просят о помощи.', av.length ? btn('Кому помочь', () => { w.tab = 'offers'; w.render(w); }) : null))
       : av.length ? av.map((a) => quest({ ...a.quest, giver: a.quest.giver || a.npc }, true)) : empty('smile', 'Все справляются сами', 'Новые просьбы появятся в течение дня.');
@@ -121,7 +121,7 @@ const items = (o) => (Array.isArray(o) ? o.map((x) => [x.id, x.qty ?? x.n ?? 1])
 function bag(ui, w) {
   const L = items(ui.items); if (!L.some(([id]) => id === w.sel)) w.sel = null;
   const it = w.sel && itemInfo(w.sel), eat = it && (it.restores || it.kind === 'food' || it.kind === 'drink');
-  w.fill({ title: 'Сумка', extra: coins(ui.money, 'coins--own'), body: L.length ? h('div.grid', L.map(([id, n]) => cell(id, n, w.sel === id, () => { w.sel = w.sel === id ? null : id; w.render(w); })), Array.from({ length: Math.max(0, 8 - L.length) }, () => h('div.cell.cell--void'))) : empty('bag', 'Сумка пуста', 'Еду и воду продают в магазине на площади. Ягоды и грибы растут в лесу.'),
+  w.fill({ title: 'Сумка', extra: coins(ui.money, 'coins--own'), body: L.length ? h('div.grid', L.map(([id, n]) => cell(id, n, w.sel === id, () => { w.sel = w.sel === id ? null : id; w.render(w); })), Array.from({ length: Math.max(0, 8 - L.length) }, () => h('div.cell.cell--void'))) : empty('bag', 'Сумка пуста', `Еду и воду продают в магазинах и кафе, ближайшие видны на карте.${ui.season === 'winter' ? '' : ' Ягоды и грибы растут в лесу.'}`, btn('Открыть карту', () => ui.open('map'), { ic: 'pin' })),
     foot: it ? h('div.buy', pic(w.sel, 'big'), h('div.grow', h('h4', it.name), eat ? gains(it.restores) : h('p', it.desc || USE_HINT[it.kind] || 'Полезная вещь')), eat ? btn(it.kind === 'drink' ? 'Выпить' : /medic|bandage|vitamin|syrup/.test(w.sel) ? 'Принять' : 'Съесть', () => ui.send('eat', { item: w.sel })) : w.sel === 'umbrella' ? btn('Раскрыть', () => ui.send('umbrella', {})) : null) : null });
 }
 
@@ -139,8 +139,8 @@ function shop(ui, w) {
   const S = ui.shopData; if (!S) return; const it = (S.items || []).find((x) => x.id === w.sel), info = it && itemInfo(it.id), shut = S.open === false;
   const max = it ? clamp(Math.min(it.stock ?? 99, Math.floor(ui.money / Math.max(1, it.price))), 1, 20) : 1; w.n = clamp(w.n || 1, 1, max);
   const broke = it && it.price * w.n > ui.money;
-  w.fill({ title: S.name || 'Магазин', extra: coins(ui.money, 'coins--own'), body: [shut ? h('p.own', { style: { marginBottom: '6px' } }, icon('clock'), 'Сейчас закрыто, приходите днём') : null,
-    (S.items || []).length ? h('div.shelf', S.items.map((x) => { const none = x.stock != null && x.stock < 1; return h('button.good', { cls: `${w.sel === x.id ? 'on' : ''} ${none ? 'none' : ''} ${x.price > ui.money ? 'poor' : ''}`, 'aria-pressed': String(w.sel === x.id), click: () => { w.sel = x.id; w.n = 1; w.render(w); } }, icon(itemPicture(x.id, x.name, itemInfo(x.id).kind), 'big'), h('div.good__board'), h('span.good__name', { cls: /\S{14}/.test(x.name) ? 'long longer' : /\S{12}/.test(x.name) ? 'long' : '' }, x.name), h('span.good__tag', none ? 'Кончилось' : coins(x.price))); })) : empty('basket', 'Полки пусты', 'Товар привезут утром.')],
+  w.fill({ title: S.name || 'Магазин', extra: coins(ui.money, 'coins--own'), body: [shut ? h('p.own', { style: { marginBottom: '6px' } }, icon('clock'), S.hours ? `Сейчас закрыто, работает с ${S.hours[0]}:00 до ${S.hours[1]}:00` : 'Сейчас закрыто, приходите днём') : null,
+    (S.items || []).length ? h('div.shelf', S.items.map((x) => { const none = x.stock != null && x.stock < 1; return h('button.good', { cls: `${w.sel === x.id ? 'on' : ''} ${none ? 'none' : ''} ${x.price > ui.money ? 'poor' : ''}`, 'aria-pressed': String(w.sel === x.id), click: () => { w.sel = x.id; w.n = 1; w.render(w); } }, icon(itemPicture(x.id, x.name, itemInfo(x.id).kind), 'big'), h('div.good__board'), h('span.good__name', { cls: /\S{14}/.test(x.name) ? 'long longer' : /\S{12}/.test(x.name) ? 'long' : '' }, x.name), h('span.good__tag', none ? 'Кончилось' : coins(x.price))); })) : empty('basket', 'Полки пусты', 'Товар скоро привезут.')],
   foot: it ? h('div.buy', h('div.grow', h('h4', it.name), info.restores ? gains(info.restores) : h('p', it.stock != null ? `В наличии: ${it.stock}` : USE_HINT[info.kind] || '')), h('div.step', h('button', { 'aria-label': 'Меньше', click: () => { w.n = Math.max(1, w.n - 1); w.render(w); } }, icon('minus')), h('b', w.n), h('button', { 'aria-label': 'Больше', click: () => { w.n = Math.min(max, w.n + 1); w.render(w); } }, icon('plus'))),
     btn(broke ? 'Не хватает' : `Купить, ${fmt(it.price * w.n)}`, () => ui.send('buy', { shop: S.id, item: it.id, qty: w.n }), { ic: broke ? null : 'coin', disabled: shut || broke || it.stock === 0 })) : null });
 }
@@ -148,8 +148,8 @@ function shop(ui, w) {
 function cook(ui, w) {
   const C = ui.cookData || { recipes: [] }, R = [...(C.recipes || [])].sort((a, b) => (b.can === true) - (a.can === true) || (a.locked === true) - (b.locked === true));
   w.fill({ title: C.id ? 'Что готовим?' : 'Рецепты', body: R.length ? R.map((r) => h('div.li', h('span.pic', icon(itemPicture(r.id, r.name, 'food'))),
-    h('div.grow', h('h4', r.name, r.qty > 1 ? ` × ${r.qty}` : ''), r.locked ? h('p', 'Рецепт пока неизвестен. Подружитесь с поваром') : h('div.ingr', (r.ingredients || []).map((i) => { const have = i.have ?? 0, need = i.need ?? i.qty ?? 1; return h('span', { cls: have < need ? 'no' : '' }, icon(itemPicture(i.id, i.name, 'food')), `${i.name} ${Math.min(have, 99)}/${need}`); }))),
-    C.id ? btn('Готовить', () => { ui.send('cook', { id: C.id, recipe: r.id }); w.close(); }, { cls: 'btn--sm', disabled: !r.can }) : r.can ? h('span.muted', { title: 'Все продукты есть' }, icon('check')) : null)) : empty('pot', 'Рецептов пока нет', 'Повар в кафе научит, если подружиться.') });
+    h('div.grow', h('h4', r.name, r.qty > 1 ? ` × ${r.qty}` : ''), r.locked ? h('p', 'Рецепт пока неизвестен. Им поделятся, когда сделаете пять поручений жителей') : h('div.ingr', (r.ingredients || []).map((i) => { const have = i.have ?? 0, need = i.need ?? i.qty ?? 1; return h('span', { cls: have < need ? 'no' : '' }, icon(itemPicture(i.id, i.name, 'food')), `${i.name} ${Math.min(have, 99)}/${need}`); }))),
+    C.id ? btn('Готовить', () => { ui.send('cook', { id: C.id, recipe: r.id }); w.close(); }, { cls: 'btn--sm', disabled: !r.can }) : r.can ? h('span.muted', { title: 'Все продукты есть' }, icon('check')) : null)) : empty('pot', 'Рецептов пока нет', 'Загляните сюда позже.') });
 }
 
 // ── people and houses ──────────────────────────────────────────────────────

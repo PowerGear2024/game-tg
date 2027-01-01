@@ -35,7 +35,8 @@ export class NeedBanner {
 
   draw(fresh) {
     clearTimeout(this._t);
-    let m = null; for (const x of this.list.values()) if (!m || x.level >= m.level) m = x;
+    const told = this.ui.taskLine()?.open === 'bag'; // the task already says: open the bag
+    let m = null; for (const x of this.list.values()) if (!(told && x.level === 2 && x.hint?.item) && (!m || x.level >= m.level)) m = x;
     if (!m) { clearInterval(this._tick); this._tick = 0; this.top = ''; this.off?.(); this.off = null; this.el?.remove(); this.el = null; return; }
     if (!this.el) { this.el = h('div.need'); this.ui.el.append(this.el); this.off = this.ui.lay.dock(this.el, { want: 420, min: 190, prio: 1, deep: 9 /* without room it takes the place of the clock and the small map for its 8 seconds */ }); this._tick = setInterval(() => this._fold(), 500); }
     if (this.top !== `${m.key}${m.level}`) { this.top = `${m.key}${m.level}`; this._show(); } // something new or worse: at once
@@ -45,7 +46,7 @@ export class NeedBanner {
     const way = near ? '' : t ? t.item ? `${worst ? t.label.replace(' у вас ', ' ') : t.label}.` : `${t.label}, ${far(t.dist)}.` : '';
     el.append(icon(m.key), h('p', h('b', m.text), h('span', say + way)));
     if (t?.item) el.append(btn('Открыть', () => { const w = this.ui.win; this.ui.open('bag'); if (w.name === 'bag') { w.cur.sel = t.item; w.refresh(); } }, { cls: 'btn--sm' }));
-    else if (t) el.append(btn('Путь', () => { this.ui.guide({ x: t.x, y: t.y, z: t.z, label: t.label }); this._rest(m.level); }, { cls: 'btn--sm' }));
+    else if (t) el.append(btn('Путь', () => { this.ui.guide(t); this._rest(m.level); }, { cls: 'btn--sm' }));
     if (m.level === 2) this._t = setTimeout(() => { this.list.delete(m.key); this.draw(); }, CALM_MS);
     if (fresh === m.key) { el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); }
     this.ui.lay.request();

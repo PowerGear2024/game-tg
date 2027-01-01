@@ -34,7 +34,7 @@ class Signs {
     const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#f6c42f'; g.fillRect(0, 0, 256, 64); g.fillStyle = '#1d1b17'; g.font = '800 46px "Nunito",system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('ТАКСИ', 128, 35);
     for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#f4f0e4' : '#1d1b17'; g.fillRect(i * 16, 64 + j * 16, 16, 16); } g.fillStyle = '#f6c42f'; g.fillRect(0, 96, 256, 32);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; const P = [], N = [], U = [], I = [], q = (a, b, d, e, n, u) => { const k = P.length / 3; for (const p of [a, b, d, e]) P.push(...p); for (let i = 0; i < 4; i++) N.push(...n); U.push(u[0], u[1], u[2], u[1], u[2], u[3], u[0], u[3]); I.push(k, k + 1, k + 2, k, k + 2, k + 3); };
-    const w = 0.33, y0 = 1.4, y1 = 1.6, z0 = -0.33, z1 = -0.13, T = [0.02, 0.52, 0.98, 0.98], E = [0.4, 0.05, 0.6, 0.2];
+    const w = 0.33, y0 = 1.58, y1 = 1.78, z0 = -0.33, z1 = -0.13, T = [0.02, 0.52, 0.98, 0.98], E = [0.4, 0.05, 0.6, 0.2];
     q([-w, y0, z1], [w, y0, z1], [w * 0.92, y1, z1 - 0.04], [-w * 0.92, y1, z1 - 0.04], [0, 0, 1], T); q([w, y0, z0], [-w, y0, z0], [-w * 0.92, y1, z0 + 0.04], [w * 0.92, y1, z0 + 0.04], [0, 0, -1], T);
     q([-w * 0.92, y1, z1 - 0.04], [w * 0.92, y1, z1 - 0.04], [w * 0.92, y1, z0 + 0.04], [-w * 0.92, y1, z0 + 0.04], [0, 1, 0], E); q([w, y0, z1], [w, y0, z0], [w * 0.92, y1, z0 + 0.04], [w * 0.92, y1, z1 - 0.04], [1, 0, 0], E); q([-w, y0, z0], [-w, y0, z1], [-w * 0.92, y1, z1 - 0.04], [-w * 0.92, y1, z0 + 0.04], [-1, 0, 0], E);
     for (const s of [1, -1]) { const x = s * 0.852; q([x, 0.58, s * 1.02], [x, 0.58, -s * 1.02], [x, 0.7, -s * 1.02], [x, 0.7, s * 1.02], [s, 0, 0], [0, 0.252, 1, 0.498]); }
@@ -110,8 +110,8 @@ export class Taxi {
   /** Keys or the stick at the wheel. */
   hand(m) { const v = this.press || (m.mag > 0.3 ? (m.y < -0.3 ? 1 : m.y > 0.3 ? -1 : 0) : 0), now = performance.now(); this.lever = v; if (v !== this.sent || (v && now - this.sentT > 1500)) { this.sent = v; this.sentT = now; this.T.say('ctl', { t: v }); } }
 
-  /** Height of the seat: tall people sit deeper, so that nobody's head comes through the roof. */
-  low(car, id) { const D = this.app.mod.characters?.get?.(id)?.actor?.body?.D; return car.y + (D ? clamp(1.03 - D.H + D.hipY, -0.3, FLOOR) : FLOOR); }
+  /** Height of the seat above the floor: tall people sit deeper, so that nobody's head comes through the roof. */
+  low(a) { const D = a.body?.D; return D ? clamp(1.3 - D.H + D.hipY, 0.14, 0.42) : 0.2; }
   /** Does somebody sit at the wheel instead of the driver of the model? */
   wheel(car) { const r = this.T.ride; if (r?.driver && r.car === car) return true; for (const q of this.T.by.values()) if (q.car === car && q.tx > 0.2 && q.tz === 0.06) return true; return false; }
 

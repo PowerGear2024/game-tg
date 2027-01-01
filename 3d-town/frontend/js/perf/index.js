@@ -47,7 +47,7 @@ export class Perf {
   }
   done(who, ms) { const S = this._sl, g = S?.given.get(who); if (g === undefined) return; S.given.delete(who); S.left += g - ms; }
   /** ms of this frame for building: a share of the frame, so that a slow phone gets even frames and a fast one does not wait. */
-  budget() { if (!this.app.ready || this.veil) return 40; const r = this.raw || 16; return this.rest > 0.6 ? Math.min(14, Math.max(6, r * 0.22)) : Math.min(8, Math.max(5, r * 0.25)); }
+  budget() { if (!this.app.ready || this.veil) return 40; const r = this.raw || 16; return this.rest > 0.6 ? Math.min(16, Math.max(8, r * 0.3)) : Math.min(8, Math.max(5, r * 0.25)); }
   /** Decoration may be built: the player stands, or everything around him is there already. */
   calm() {
     if (!this.app.ready || this.rest > 0.6) return true; const a = this.app, f = a.frame; if (this._cf === f) return this._calm; this._cf = f;

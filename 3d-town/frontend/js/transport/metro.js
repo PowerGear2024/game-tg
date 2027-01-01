@@ -98,6 +98,11 @@ export class Metro {
     const list = []; if (this.below) for (const c of this.cars) { if (!c.active) continue; const mine = r && c.line === r.car.line && c.run === r.car.run; if (!mine && !(shown.size && c.line.stops.some((q) => shown.has(q.hall) && Math.abs(q.s - c.s) < 66))) continue; if (Math.hypot(c.x - cam.x, c.z - cam.z) > 95) continue; list.push(c); if (!mine) c.cut = this._cut(c); else if (c !== r.car) { c.cut = null; this.T.cutaway(c); } }
     if (list.length && !this.trains) { const lines = []; for (const w of this.ways) if (!w.way) lines[w.n - 1] = { n: w.n, color: COLORS[w.n], stops: w.stops }; this.trains = new Trams(app.ctx, { cars: { length: 20 } }, lines, 'metro'); this.trains.nearM = 200; this.group.add(this.trains.group); } this.list = list.slice(0, 18); this.trains?.draw(this.list);
   }
+  /** Where the hero and the name over his head are on the screen: down here the camera is lower than in the street, and the HUD lays its boards past him. */
+  figure() {
+    if (!this.below) return null; const { camera: cam, me } = this.app, W = innerWidth, H = innerHeight, v = (this._fv ||= new THREE.Vector3()), at = (y) => (v.set(me.x, me.y + y, me.z).project(cam).z > 1 ? null : [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H]), a = at(1.95), b = at(0); if (!a || !b) return null;
+    const y = Math.max(0, a[1]), h = Math.min(b[1] + 10 - y, H * 0.56), w = Math.max(56, (b[1] - a[1]) * 0.44); return h > 0 ? { x: b[0] - w / 2, y, w, h } : null;
+  }
   _boards(g, s) { const a = this.local(s, this.app.camera.position.x, this.app.camera.position.z)[1], b = this.local(s, this.app.me.x, this.app.me.z)[1]; for (const q of g.boards) { const z = q.userData.z; q.visible = (a > z - 0.3 && a < z + 0.3 ? 0 : (a - z) * (b - z)) > 0 || Math.abs(a - z) > 12; } }
   /** A train between the viewer and the player is opened. */
   _cut(c) { const a = this.app; if (Math.hypot(c.x - a.me.x, c.z - a.me.z) > 16 || !this.T._hides(c)) return null; this.T.cutaway(c); return c.cut; }

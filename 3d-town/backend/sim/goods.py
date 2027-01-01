@@ -20,7 +20,7 @@ import json
 import logging
 from typing import Any, Optional
 
-from .ledger import SHARED, TABLE, Result, Store, fail, is_int, norm, ok
+from .ledger import SHARED, TABLE, Result, Store, fail, is_int, money_text, norm, ok
 
 T = TABLE["goods"]
 NAMES = {k: v["name"] for k, v in json.loads((SHARED / "furnish.json").read_text(encoding="utf8"))["kinds"].items()}      # BUILDER names the furniture
@@ -174,7 +174,7 @@ class Goods:
     def _pay(self, w: str, cost: int, title: str, data: dict, op: Optional[str]) -> Result:
         def go() -> Result:
             if self.eco.balance(w) < cost:
-                return fail(f"Нужно {cost} монет")
+                return fail(f"Нужно {money_text(cost)}")
             if self.eco.city.needs_approval({}, cost):
                 return self.eco.city.request(w, "goods", cost, title, data)
             return self._deal({"who": w, "amount": cost, "data": data}, w)
@@ -201,7 +201,7 @@ class Goods:
             works[d["work"]] = {"tier": d["tier"], "cost": cost}
             self.s.put("reno", d["unit"], {"works": works})
             self.eco.emit("renovated", who=w, unit=d["unit"], work=d["work"], tier=d["tier"])
-            return ok(price=cost, text=f"Готово. Ремонт обошёлся в {cost} монет")
+            return ok(price=cost, text=f"Готово. Ремонт обошёлся в {money_text(cost, 'a')}")
         g, i, _ = self.parse(d["good"])
         if g == "events":
             self.s.put("last", w, {**(self.s.get("last", w) or {}), i: round(self.eco.now())})
@@ -214,7 +214,7 @@ class Goods:
         if g == "fashion":
             self._set_done(w, i)
         self.eco.emit("good_bought", who=w, id=d["good"], n=d["n"], price=cost)
-        return ok(price=cost, text=f"Куплено за {cost} монет")
+        return ok(price=cost, text=f"Куплено за {money_text(cost, 'a')}")
 
     def _set_done(self, w: str, i: str) -> None:
         own, done = self.owned(w), self.s.get("sets", w) or []
@@ -233,7 +233,7 @@ class Goods:
             n = max(1, int(self.base(gid) * T["resale"]))
             self._give(w, gid, -1)
             self.eco.transfer("world", w, n, "комиссионный магазин")
-            return ok(price=n, text=f"Продано за {n} монет")
+            return ok(price=n, text=f"Продано за {money_text(n, 'a')}")
         return self.eco.run(op, "goods", w, go)
 
     # -- «Коплю на…» -----------------------------------------------------------------------------
@@ -288,7 +288,7 @@ class Goods:
         if budget and not self.eco.city.is_governor(w):
             return fail("Это может только губернатор")
         if not is_int(n, T["donateMin"]):
-            return fail(f"Не меньше {T['donateMin']} монет")
+            return fail(f"Не меньше {money_text(T['donateMin'], 'g')}")
 
         def go() -> Result:
             goal = T["projects"][i]["price"]

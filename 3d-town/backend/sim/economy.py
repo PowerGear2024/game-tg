@@ -477,8 +477,9 @@ class Economy(Ledger):
         return max(1, int(round(base * (1.35 - 0.4 * ratio) * k)))
 
     def shop_view(self, shop: str) -> dict:
+        from .objects import hours_of
         s = self.shops[shop]
-        return {"type": "shop", "id": shop, "name": s["name"], "open": self.is_open(shop), "items": [
+        return {"type": "shop", "id": shop, "name": s["name"], "open": self.is_open(shop), "hours": [int(x) for x in hours_of(shop)], "items": [
             {"id": i, "name": self.items[i]["name"], "icon": self.items[i]["icon"], "price": self.price(shop, i),
              "stock": self.stock[shop].get(i, 0)} for i in s["assort"]]}
 
@@ -487,13 +488,19 @@ class Economy(Ledger):
         c = [s for s in self.shops if self.stock[s].get(item, 0) > 0 and (self.is_open(s) if only_open or "event" in self.shops[s] else True)]          # a stall of the fair counts only while it sells
         return min(c, key=lambda s: (self.stock[s][item] < n, self.price(s, item))) if c else None
 
+    def _shut(self, shop: str) -> str:
+        """The refusal says when to come back."""
+        from .objects import hours_of, hours_text
+        h = hours_of(shop)
+        return "Сейчас закрыто" + ("" if h == (0, 24) else f". {hours_text(h)}")
+
     def buy(self, who: Any, shop: str, item: str, qty: int = 1, op: Optional[str] = None) -> Result:
         if not is_int(qty, 1, 99):
             return fail("Неверное количество")
         if shop not in self.shops or item not in self.shops[shop]["assort"]:
             return fail("Здесь такого не продают")
         if not self.is_open(shop):
-            return fail("Сейчас закрыто")
+            return fail(self._shut(shop))
         if self.stock[shop].get(item, 0) < qty:
             return fail("Закончилось, привезут позже")
         w = norm(who)
@@ -539,7 +546,7 @@ class Economy(Ledger):
         if not is_int(qty, 1, 999) or not self.accepts(shop, item):
             return fail("Здесь это не купят")
         if not self.is_open(shop):
-            return fail("Сейчас закрыто")
+            return fail(self._shut(shop))
         if self.count(who, item) < qty:
             return fail("У вас столько нет")
         w, s = norm(who), TABLE["sales"]
@@ -632,7 +639,7 @@ class Economy(Ledger):
         if w in self.shifts:
             return fail("Вы уже на смене")
         if self.worked_today.get(w, 0) >= MAX_SHIFT_MIN:
-            return fail("На сегодня хватит: вы отработали полный день")
+            return fail("На сегодня хватит: вы отработали полный день. Следующая смена завтра")
         h = float(self.sim.clock.hour)
         if st["building"] not in ("pub_clinic", "pub_inn") and not 6 <= h < 22:
             return fail("Смены идут с 6 до 22")
@@ -676,7 +683,7 @@ class Economy(Ledger):
         def go() -> Result:
             left = m if counted else min(m, max(0.0, MAX_SHIFT_MIN - self.worked_today.get(w, 0)))
             if left < 1:
-                return fail("На сегодня хватит: вы отработали полный день")
+                return fail("На сегодня хватит: вы отработали полный день. Следующая смена завтра")
             if not counted:
                 was = self.worked_today.get(w, 0)
                 self.worked_today[w] = was + left

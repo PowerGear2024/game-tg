@@ -19,7 +19,7 @@ import math
 import time
 from typing import Any, Iterable, Optional
 
-from .ledger import Result, Store, fail, norm, ok, player_body, price_of
+from .ledger import Result, Store, fail, money_text, norm, ok, player_body, price_of
 from .metro import Metro
 from .taxi import Taxis
 from .giveway import Guard, meet
@@ -840,7 +840,7 @@ class Transport:
 
         def go() -> Result:
             if n and not eco.transfer(w, "treasury", n, "билет на трамвай"):
-                return fail(f"Билет стоит {n} монет, у вас не хватает")
+                return fail(f"Билет стоит {money_text(n, 'a')}, у вас не хватает")
             self.store.put("tickets", w, {"until": time.time() + TICKET})
             return ok(price=n, gift=not n)
         return eco.run(f"tram:{w}:{int(time.time() * 1000)}", "service", w, go)
@@ -1004,9 +1004,9 @@ class Transport:
         if w in careers.runs or w in eco.shifts:
             return "Сначала закончите другую смену"
         if careers.today(w) >= careers.wages["maxGameMinutesPerDay"]:
-            return "На сегодня хватит: вы отработали полный день"
+            return "На сегодня хватит: вы отработали полный день. Следующая смена завтра"
         if careers.tired(w) <= 0.62:
-            return "Вам нужно поесть, попить и отдохнуть, а потом вести трамвай"
+            return careers.sim.vitals.weary(w[2:], "садитесь за пульт")
         if r.seat is not None:
             c.seats.pop(r.seat, None)
             r.seat = None

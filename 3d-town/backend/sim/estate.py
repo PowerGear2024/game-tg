@@ -21,7 +21,7 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
-from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok
+from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, money_text, norm, ok
 
 P = TABLE["property"]
 WEEK = 7 * DAY
@@ -230,7 +230,7 @@ class Estate:
                 return fail(f"Можно владеть не больше чем {P['maxLivedIn'] + P['maxExtra']} домами и участками")
             price, seller = max(P["floorPrice"], self.price(uid)), r["owner"] if r else None
             if self.eco.balance(w) < price:
-                return fail(f"Нужно {price} монет")
+                return fail(f"Нужно {money_text(price)}")
             if seller and self.eco.free(w) < price:
                 return fail("Стартовые монеты нельзя передать другому игроку")
             return self._ask(w, uid, "buy", price, {"seller": seller, "furniture": bool(r and r["listing"].get("furniture"))})
@@ -277,10 +277,10 @@ class Estate:
             return fail(why)
         lo, hi = self.listing_range(uid)
         if not is_int(price, lo, hi):
-            return fail(f"Цена может быть от {lo} до {hi} монет")
+            return fail(f"Цена может быть от {lo} до {money_text(hi, 'g')}")
         self.s.edit("props", uid, listing={"price": price, "furniture": furniture is True, "t": round(self.eco.now())})
         self._sign(uid)
-        return ok(text=f"Выставлено на продажу за {price} монет")
+        return ok(text=f"Выставлено на продажу за {money_text(price, 'a')}")
 
     def listing_range(self, uid: str) -> tuple[int, int]:
         v = self.value(uid)
@@ -364,7 +364,7 @@ class Estate:
                 self.homes._plate_changed(uid if self.kind(uid) == "flat" else self.units[uid]["building"])       # everybody's door knows that it is no longer free
             self.bus.emit("property_sold", id=uid, building=self.units[uid]["building"], seller=seller, buyer=buyer, price=price)
             if seller and buyer:
-                self.eco.toast(seller, f"Продано: {self.title(uid)}, {price} монет", "success")
+                self.eco.toast(seller, f"Продано: {self.title(uid)}, {money_text(price)}", "success")
         self.eco.city._after(done)
 
     def undo(self, by: Any, n: Any) -> Result:
@@ -561,7 +561,7 @@ class Estate:
             self.s.put("bills", w, {"due": round(row["due"] + WEEK if row["due"] + WEEK > now else now + WEEK), "debt": min(total - pay, 4 * week)})
             return ok()
         if self.eco.run(f"bill:{w}:{row['due']}", "bill", w, go) and total:
-            self.eco.toast(w, f"Счёт за жильё: {pay} монет" + (f", долг {total - pay}" if total > pay else ""), "info" if pay == total else "warn")
+            self.eco.toast(w, f"Счёт за жильё: {money_text(pay)}" + (f", долг {total - pay}" if total > pay else ""), "info" if pay == total else "warn")
 
     # -- messages ---------------------------------------------------------------------------------
     def view(self, uid: str) -> dict:

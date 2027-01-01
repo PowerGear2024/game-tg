@@ -30,12 +30,12 @@ export class Animator {
   update(dt, s) {
     const p = this.p; dt = Math.min(dt, 0.25); this.snow = damp(this.snow, s.snow || 0, 2, dt); this.tired = damp(this.tired, s.tired || (s.emo === 'sleepy' ? 0.7 : 0), 2, dt); this.t += dt; this.tb += dt; this.to += dt;
     const def = ANIMS[s.anim] || ANIMS.idle; if (s.anim !== this.anim) { this.anim = s.anim; this.fid = null; }
-    this.moving = this.v > 0.15 && !def.lie && !def.seat; this.seated = !this.moving && !def.lie && (!!def.seat || (SEATABLE.has(s.anim) && s.seat > 0.25)); this.drop = s.seat > 0.12 ? s.seat : 0.45;
+    const can = !!def.seat || SEATABLE.has(s.anim); this.moving = this.v > 0.15 && !def.lie && !def.seat; this.seated = !this.moving && !def.lie && (!!s.ride || !!def.seat || (can && s.seat > 0.25)); this.drop = s.ride || s.seat > 0.12 ? s.seat : 0.45; // s.ride: aboard of a car nobody gets up, whatever he does
     // phase locked to the distance travelled: the planted foot does not slide
     if (this.moving) this.ph += (this.v * dt * (this.back ? -1 : 1)) / (cycleLength(this.D, Math.max(0.35, this.v)) * this.stepK()); else if (Math.abs(this.turn) > 0.9) this.ph += dt * Math.min(2.2, 0.9 + Math.abs(this.turn) * 0.3);
     this.ph -= Math.floor(this.ph);
     // --- base
-    this.meet = s.meet; let fn, key; if (def.lie) { fn = def.b; key = s.anim; } else if (this.moving) { fn = loco; key = 'loco'; } else if (def.b) { fn = def.b; key = s.anim + (this.seated ? 's' : ''); } else if (this.seated) { fn = sit; key = 'sit'; } else if (Math.abs(this.turn) > 1.1 && s.anim !== 'hug') { fn = loco; key = 'turn'; } else { fn = idle; key = 'idle'; }
+    this.meet = s.meet; let fn, key; if (def.lie) { fn = def.b; key = s.anim; } else if (this.moving) { fn = loco; key = 'loco'; } else if (def.b && (can || !s.ride)) { fn = def.b; key = s.anim + (this.seated ? 's' : ''); } else if (this.seated) { fn = sit; key = 'sit'; } else if (Math.abs(this.turn) > 1.1 && s.anim !== 'hug') { fn = loco; key = 'turn'; } else { fn = idle; key = 'idle'; }
     if (key !== this.baseKey) { const was = this.baseKey; this.snapQ.set(this.lastQ); this.snapT.set(this.lastT); this.snapS.set(this.lastS); this.fade = this.first ? 1 : 0; const slow = def.lie || was === 'sleep' || was === 'wake'; this.fadeT = slow ? 0.55 : key === 'loco' || was === 'loco' || key === 'turn' || was === 'turn' ? 0.2 : fn === sit || was.startsWith('sit') ? 0.35 : 0.28; this.base = fn; this.baseKey = key; this.tb = 0; }
     p.reset(); const loop = key === 'idle' || key === 'sit' || key === 'loco' || key === 'sleep'; this.base(p, loop ? this.t : def.once ? Math.min(this.tb, def.once) : this.tb, this);
     if (this.fade < 1) { this.fade = Math.min(1, this.fade + dt / this.fadeT); const w = smooth(0, 1, this.fade); blendQ(p.q, this.snapQ, p.q, w); for (let i = 0; i < p.t.length; i++) p.t[i] = lerp(this.snapT[i], p.t[i], w); for (let i = 0; i < NB; i++) p.sy[i] = lerp(this.snapS[i], p.sy[i], w); }

@@ -56,7 +56,15 @@ export class Props {
     for (const f of [this._fences(P.W), this._gates(P.W), this._wires(P.W)]) for (;;) { this.part = P; if (f.next().done) break; yield; }
     this.part = P; for (const id of P.bids) if (this.sale.has(id)) this._saleSign(id); P.ready = true; this.last.x = 1e9;
   }
-  addChunk(key, data) { if (this.parts.has(key) || this.jobs.some((j) => j.key === key)) this.removeChunk(key); this.jobs.push({ key, it: this._load(key, data) }); }
+  addChunk(key, data) { if (this.parts.has(key) || this.jobs.some((j) => j.key === key)) this.removeChunk(key); this.jobs.push({ key, rect: data.rect, it: this._load(key, data) }); }
+  /** Metres from the player to a piece (rect) or a group of items. */
+  _away(x0, z0, x1, z1) { const f = this.ctx.focus || this.ctx.camera.position; return Math.hypot(Math.max(x0 - f.x, 0, f.x - x1), Math.max(z0 - f.z, 0, f.z - z1)); }
+  /** What comes next: a piece that is complete is shown before the next one is begun, the nearest first. → metres to it */
+  _pick() {
+    if (this.bake && this.dirty.has(this.bake) && (this.bake.step || this.bake.merge)) return this.bakeD; this.bake = null; let bd = 1e9;
+    for (const c of this.dirty) { if (!c.items.length || !(c.items[0].part.ready || !this.jobs.length)) continue; const d = this._away(c.x0, c.z0, c.x1, c.z1); if (d < bd) { bd = d; this.bake = c; } } this.bakeD = bd; if (this.bake) return bd;
+    const J = this.jobs; if (!J.length) return 1e9; if (!J[0].on) { let k = 0; J.forEach((j, i) => { const d = j.rect ? this._away(...j.rect) : 50; if (d < bd) { bd = d; k = i; } }); J.unshift(...J.splice(k, 1)); J[0].on = true; J[0].d = bd; } return J[0].d;
+  }
   chunkReady(key) { const P = this.parts.get(key); return !!P?.ready && ![...P.cells.values()].some((c) => !c.baked); }
   removeChunk(key) {
     this.jobs = this.jobs.filter((j) => j.key !== key); const P = this.parts.get(key); if (!P) return; const gone = new Set(P.items); for (const it of gone) this._kill(it);
@@ -196,7 +204,7 @@ export class Props {
   _raw(it) { const fl = it.fl; it.fl = false; const pk = this._params(it); it.fl = fl; return this.lib.get(it.kind, pk, 3, { bake: it.bake }); }
   /** Re-merge changed chunks a few ms per frame: first the source models, then the merge itself. */
   _rebake(ms) {
-    const t0 = performance.now(), c = this.dirty.values().next().value; while (c.step < c.items.length) { const it = c.items[c.step++]; if (!it.gone) this._raw(it); if (performance.now() - t0 > ms) return; }
+    const t0 = performance.now(), c = this.bake && this.dirty.has(this.bake) ? this.bake : this.dirty.values().next().value; while (c.step < c.items.length) { const it = c.items[c.step++]; if (!it.gone) this._raw(it); if (performance.now() - t0 > ms) return; }
     c.merge ||= this._merge(c); while (!c.merge.next().done) if (performance.now() - t0 > ms) return;
   }
   *_merge(c) {
@@ -308,7 +316,7 @@ export class Props {
     if (this.dead) return; dt = Math.min(dt, 0.1); this.t += dt; const L = this.lib, cam = this.ctx.camera; if (cam) cam.getWorldPosition(_cam); else if (this.ctx.focus) _cam.copy(this.ctx.focus);
     this.lodT -= dt; if (this.last.distanceToSquared(_cam) > 1 || this.lodT <= 0) { this.last.copy(_cam); this.lodT = 0.5; this._lod(); }
     const A = L.atlas; A.renderer ||= this.ctx.renderer; A.upload();
-    if (this.queue.length || this.making || this.jobs.length || this.dirty.size) { const P = this.ctx.perf, ms = P ? P.slice('props', 3) : 3; if (ms > 0) { const t = performance.now(); if (this.queue.length || this.making) this._build(ms); else if (this.jobs.length) this._work(ms); else this._rebake(ms); P?.done('props', performance.now() - t); } }
+    if (this.queue.length || this.making || this.jobs.length || this.dirty.size) { const P = this.ctx.perf, busy = this.queue.length || this.making, d = busy ? 1e9 : this._pick(), ms = P ? P.slice('props', d < 45 ? 6 : 3) : 3; if (ms > 0) { const t = performance.now(); if (busy) this._build(ms); else if (this.jobs.length && !this.bake) this._work(ms); else this._rebake(ms); P?.done('props', performance.now() - t); } }
     for (const it of this.active) for (const m of it.mv) { if (m.still) continue; this._anim(it, m, this.t, dt); m.W.multiplyMatrices(m.base, m.A); L.dyn.place(m.sid, m.W); if (m.cid >= 0) L.clear.place(m.cid, m.W); }
     this.seaT -= dt; if (this.seaT <= 0) { this.seaT = 0.8; this._seasons(); }
     const TP = this.ctx.perf, tm = this.turn?.length ? (TP ? TP.slice('props season', 3) : 3) : 0; if (tm > 0) { const t0 = performance.now(); do { const it = this.turn[this.turn.length - 1]; if (it.dead) { this.turn.pop(); continue; } const pk = this._params(it), l = [2, 1, 0].find((q) => q >= Math.min(it.lod < 0 ? 2 : it.lod, 2) && !this.lib.has(it.kind, pk, q)); if (l !== undefined && !it.gone) this.lib.get(it.kind, pk, l, { bake: it.bake }); else { this.turn.pop(); this._refresh(it); } } while (this.turn.length && performance.now() - t0 < tm); TP?.done('props season', performance.now() - t0); }
@@ -319,7 +327,7 @@ export class Props {
     const s = this._season(), sn = G.snow.value, turn = this.turn || (this.turn = []), old = s !== this.season; this.season = s; for (const t of this.traces.values()) if (KINDS[t.kind].plants && t.w !== sn > (t.w ? 0.04 : 0.06)) this._traceModel(t);
     for (const it of this.items) { const D = KINDS[it.kind]; let ch = old && D.states?.includes('growth'); if (D.seasonal && (it.p.snow ? sn < 0.12 : sn > 0.3)) { it.p = { ...it.p, snow: !it.p.snow }; ch = true; } const f = this._frost(it), w = this._cold(it, it.win ? f - 0.02 : f); if (w !== it.win) { it.win = w; if (D.plants) ch = true; } if (ch) turn.push(it); }
   }
-  _work(ms) { const t0 = performance.now(); while (this.jobs.length) { if (this.jobs[0].it.next().done) this.jobs.shift(); if (performance.now() - t0 > ms) return; } }
+  _work(ms) { const t0 = performance.now(); while (this.jobs.length) { if (this.jobs[0].it.next().done) { this.jobs.shift(); return; } if (performance.now() - t0 > ms) return; } }
   /** Broken lamps stutter: a few short flashes every several seconds. */
   _flicker() { for (const it of this.items) { if (!it.state.broken || !KINDS[it.kind].lamp || (it.lod > 1 && !it.fl)) continue; const c = (this.t + it.t0) % 7, on = it.lod < 2 && G.lamps.value > 0.3 && c < 1.4 && Math.sin(c * 31) * Math.sin(c * 12.7) > 0.25; if (on !== !!it.fl) { it.fl = on; it.pk = null; this._apply(it, it.lod, true); } } }
   stats() { const r = { items: this.items.length, geoms: this.lib.built, buildMs: Math.round(this.lib.ms), chunks: this.chunks.size, verts: this.lib.stat.usedV + this.lib.dyn.usedV + this.lib.clear.usedV }; for (const [n, b] of [['stat', this.lib.stat], ['dyn', this.lib.dyn], ['clear', this.lib.clear]]) { let t = 0; for (let i = 0; i < b._multiDrawCount; i++) t += b._multiDrawCounts[i] / 3; r[n] = { sub: b._multiDrawCount, tris: t }; } r.gpuMB = +((this.lib.stat.bytes + this.lib.dyn.bytes + this.lib.clear.bytes) / 1048576).toFixed(1); return r; }

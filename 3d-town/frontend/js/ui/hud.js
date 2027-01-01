@@ -112,7 +112,7 @@ export class Hud {
     const dx = T.x - v.x, dz = T.z - v.z, d = Math.hypot(dx, dz), up = T.via ? '' : T.lift > 0 ? 'выше' : T.lift < 0 ? 'ниже' : '' /* another floor: the server knows it */, f = v.heading, fx = Math.sin(f), fz = Math.cos(f);
     const ax = (T.ax ?? T.x) - v.x, az = (T.az ?? T.z) - v.z /* the corner to walk to now */, a = Math.round(Math.atan2(-ax * fz + az * fx, ax * fx + az * fz) * 57.3);
     if (this._a !== a) { this._a = a; this.arrow.style.transform = `rotate(${a}deg)`; }
-    setText(this.tSub, this._sub(t, `${t.note ? t.note + ', ' : ''}${d < 3 && !up ? (T.via ? T.label || 'дверь рядом' : T.who ? 'совсем рядом' : 'вы на месте') : `${T.label && (!t.note || T.near || T.via || T.label.length < 12) ? T.label + ', ' : ''}${d < 3 ? '' : distText(d)}${up ? (d < 3 ? '' : ', ') + up : ''}`}`));
+    setText(this.tSub, this._sub(t, `${t.note ? t.note + ', ' : ''}${d < 3 && !up ? (T.via ? T.label || 'дверь рядом' : T.who ? 'совсем рядом' : 'вы на месте') : `${T.label && T.label !== t.text && (!t.note || T.near || T.via || T.label.length < 12) ? T.label + ', ' : ''}${d < 3 ? '' : distText(d)}${up ? (d < 3 ? '' : ', ') + up : ''}`}`));
   }
 
   setPrompt(p) {

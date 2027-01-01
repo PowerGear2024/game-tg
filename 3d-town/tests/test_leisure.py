@@ -272,6 +272,23 @@ class Leisure(unittest.TestCase):
         self.assertEqual(t.money(1), have - 45)
         self.assertIn("парикмахерская", json.dumps(t.eco.money.p["p:1"], ensure_ascii=False))
 
+    def test_clothes_for_shower_and_toilet(self) -> None:
+        """A bathing costume in the shower, no coat and hat on the toilet, and afterwards (or when he goes away) his own clothes again."""
+        t = Town(people())
+        act, b, ctl, s = t.act, t.sim.players[1], t.act.ctl[1], t.act.server.sessions[1]
+        own = {"top": "coat", "hat": "beanie", "gloves": True, "scarf": "#c9b08c", "shoes": "boots", "glasses": "none", "bag": "none"}
+        b.look = {**b.look, "outfits": {k: own for k in ("spring", "summer", "autumn", "winter")}}
+        act._wear(b, None, silent=True)
+        act.take_slot = lambda *_: True
+        it = lambda name: {"id": f"b_x/{name}", "ref": None, "kind": name.split("_")[0], "rotY": 0.0, "label": "", "slots": [{"pose": "stand"}]}
+        for name, use in (("shower_1", lambda i: act.use_water(s, ctl, b, i, 0)), ("toilet_1", lambda i: act.use_simple(s, ctl, b, i, 0, "toilet"))):
+            for how in ("done", "cancel"):
+                with self.subTest(name=name, how=how):
+                    use(it(name))
+                    self.assertEqual((b.outfit["top"], b.outfit["hat"], b.outfit["shoes"]), ("swim", "none", "none") if "shower" in name else ("sweater", "none", "boots"))
+                    act.cancel(ctl, b) if how == "cancel" else (ctl.act.done(), setattr(ctl, "act", None))
+                    self.assertEqual(b.outfit, own)
+
     def test_haircut_refused(self) -> None:
         t = self.town
         style, have = sorted(RES["hairStyles"])[3], t.money(1)

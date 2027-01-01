@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from database import clean_text
 
-from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok, player_body
+from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, money_text, norm, ok, player_body
 
 FINE_REACH = 12.0                # m
 
@@ -93,7 +93,7 @@ class Services:
         if a == w or not is_player(w) or self.eco._holder(w) is None:
             return fail("Такого игрока нет")
         if not is_int(amount, 1, rule["max"]):
-            return fail(f"{rule['title']}: не больше {rule['max']} монет")
+            return fail(f"{rule['title']}: не больше {money_text(rule['max'], 'g')}")
         now = self.eco.now()
         day = [f for f in self.s.rows("fines") if f["who"] == w and now - f["t"] < DAY]
         if sum(f["amount"] for f in day) + amount > T["finesPerDayMax"]:
@@ -108,12 +108,12 @@ class Services:
             self.s.put("fines", n, {"id": n, "who": w, "by": a, "reason": reason, "title": rule["title"], "amount": amount, "paid": paid, "t": round(now),
                                     "note": str(note)[:120], "status": "paid"})
             self.eco.emit("fined", who=w, by=a, amount=paid, reason=reason)
-            self.eco.toast(w, f"Штраф {paid} монет: {rule['title'].lower()}. Можно обжаловать у губернатора", "warn")
+            self.eco.toast(w, f"Штраф {money_text(paid)}: {rule['title'].lower()}. Можно обжаловать у губернатора", "warn")
             return ok(id=n, amount=paid, text="Штраф выписан")
         r = self.eco.run(None, "fine", w, go)
         if r:
             name = self.eco.name_of
-            self.eco.city._log(a, "fine", f"Штраф №{r['id']}: {name(w)} (ID {w[2:]}), {rule['title'].lower()}, {r['amount']} монет. Выписал: {name(a)} (ID {a[2:]})")
+            self.eco.city._log(a, "fine", f"Штраф №{r['id']}: {name(w)} (ID {w[2:]}), {rule['title'].lower()}, {money_text(r['amount'])}. Выписал: {name(a)} (ID {a[2:]})")
             self.send_fines(w, fresh=True)
         return r
 

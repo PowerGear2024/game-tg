@@ -167,9 +167,9 @@ class Events:
         if oid:
             cand = [(oid, None)]
         elif kind == "lamp":
-            cand = [(p["id"], None) for k in ("lamp_street", "lamp_park", "lamp_city", "lamp_mast") for p in pl.props.get(k, ())]
+            cand = [(p["id"], None) for k in ("lamp_street", "lamp_park", "lamp_city", "lamp_mast") for p in pl.props.get(k, ()) if pl.local(p)]
         elif kind == "fence":
-            cand = [(f, None) for f in pl.fences]
+            cand = [(i, None) for i, f in pl.fences.items() if pl.local(f)]
         cand = [c for c in cand if c[0] not in self.broken]
         self.rng.shuffle(cand)
         for o, _ in cand[:12]:
@@ -282,7 +282,7 @@ class Events:
 
     # -- kinds ------------------------------------------------------------------------------------
     def _make_car_breakdown(self, **_: Any) -> Optional[dict]:
-        cars = [p for k in ("car_sedan", "car_hatch", "car_pickup") for p in self.places.props.get(k, ()) if p["id"] not in self.broken]
+        cars = [p for k in ("car_sedan", "car_hatch", "car_pickup") for p in self.places.props.get(k, ()) if p["id"] not in self.broken and self.places.local(p)]
         self.rng.shuffle(cars)
         for c in cars:
             t = self._beside(c)
@@ -523,7 +523,7 @@ class Events:
     def _make_power_cut(self, **_: Any) -> Optional[dict]:
         st: dict[str, list[str]] = {}
         for b, d in self.places.buildings.items():
-            if b.startswith("house_") and d.get("initial") != "plot" and self.places.street(b):
+            if b.startswith("house_") and d.get("initial") != "plot" and self.places.street(b) and self.places.local(d):
                 st.setdefault(self.places.street(b), []).append(b)
         st = {k: v for k, v in st.items() if len(v) >= 2}
         if not st:                                        # no street names: a cluster of neighbours

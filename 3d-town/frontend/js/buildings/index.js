@@ -62,7 +62,7 @@ export class Buildings {
   addBuildings(key, list) {
     if (Array.isArray(key)) list = key; else { if (this.keys.has(key)) this.removeBuildings(key); this.keys.set(key, list.map((b) => b.id)); } const isBlock = (b) => (b.compact || b).arch === 'block';
     for (const b of list) if (isBlock(b)) this.blocks.add(b); list = list.filter((b) => !isBlock(b)).map((b) => this.ground(b)); this.loadNames(list); const f = this.ctx.focus, self = this;
-    for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) { const u = { b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }; this.job(u, 'make', (function* () { yield 'heavy'; if (self.houses.has(b.id)) return; const pre = yield* self.preHouse(u.b); if (!self.houses.has(b.id)) { self.addHouse(u.b, u.own, pre.b === u.b ? pre : null); self._lod = 0; } })()); }
+    for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) { const u = { b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }; this.job(u, 'make', (function* () { yield; if (self.houses.has(b.id)) return; const pre = yield* self.preHouse(u.b); if (!self.houses.has(b.id)) { self.addHouse(u.b, u.own, pre.b === u.b ? pre : null); self._lod = 0; } })()); }
   }
   removeBuildings(ids) {
     if (!Array.isArray(ids)) { const k = ids; ids = this.keys.get(k) || []; this.keys.delete(k); }
@@ -296,7 +296,7 @@ export class Buildings {
   }
   furnitureShadows(h) { const f = h.focusLevel; if (h.furnShadow === f) return; h.furnShadow = f; for (const s of h.furn) for (const c of s.children) if (c.isMesh) { c.userData.cast ??= c.castShadow; c.castShadow = c.userData.cast && s.userData.level === f; } }
   update(dt) {
-    dt = clamp(dt || 0, 0, 0.1); plantSeason(); this.signs.upload(); if (this.warm && --this.warm.frames < 0) this.unwarm(); this.tick++; if ((this._lod -= dt) <= 0) { this._lod = 0.25; this.updateLod(); } if (this.jobs.length) { const ms = this.ctx.perf ? this.ctx.perf.slice('buildings', this.q.ms, !!this.jobs[0].h.near) : this.q.ms; if (ms > 0) { const t = performance.now(); this.runJobs(Math.min(ms, 3)); this.ctx.perf?.done('buildings', performance.now() - t); } }
+    dt = clamp(dt || 0, 0, 0.1); plantSeason(); this.signs.upload(); if (this.warm && --this.warm.frames < 0) this.unwarm(); this.tick++; if ((this._lod -= dt) <= 0) { this._lod = 0.25; this.updateLod(); } if (this.jobs.length) { const ms = this.ctx.perf ? this.ctx.perf.slice('buildings', this.jobs[0].h.d < 45 ? Math.max(6, this.q.ms) : this.q.ms, !!this.jobs[0].h.near) : this.q.ms; if (ms > 0) { const t = performance.now(); this.runJobs(Math.min(ms, 3)); this.ctx.perf?.done('buildings', performance.now() - t); } }
     const lamps = G.lamps.value, dtNow = dt;
     for (const h of [...this.list]) {
       if (h.hold && !h.next && (h.hold -= dtNow) <= 0) this.unhold(h); if (h.next) { this.stepDraft(h); if (!this.list.includes(h)) continue; } if (h.state === 'plot') continue; if (!h.shell && !busy(h)) { if ((h.i + this.tick) % 16) continue; dt = dtNow * 16; } else dt = dtNow; // distant houses take turns

@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 
 import database
 
-from .ledger import Result, Store, fail, norm, ok, player_body, price_of
+from .ledger import Result, Store, fail, money_text, norm, ok, player_body, price_of
 
 SHOWS = json.loads((Path(__file__).resolve().parents[2] / "shared" / "cinema.json").read_text(encoding="utf8"))
 SLOT, FILMS = int(SHOWS["slot"]), SHOWS["films"]
@@ -157,7 +157,7 @@ class Leisure:
             eco.money.tax(w, tax)
             eco.business.s.edit("biz", uid, day={**b["day"], "rev": b["day"]["rev"] + n})
         elif not eco.transfer(w, "treasury", n, why):
-            return fail(f"Это стоит {n} монет, у вас не хватает")
+            return fail(f"Это стоит {money_text(n, 'a')}, у вас не хватает")
         return ok(price=n)
 
     def may_sit(self, pid: Any, it: dict) -> str:

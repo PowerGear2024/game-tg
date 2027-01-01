@@ -21,6 +21,7 @@ from accounts import nick_key, tidy
 from friends import Friends
 from database import OUTFIT_KEYS, clean_text, sanitize_look
 from .homes import VIEW_HOURS
+from .ledger import money_text
 from .objects import OPENING_HOURS, PREMISE_HOURS
 from world.physics import JUMP_COST, JUMP_G, JUMP_REST, JUMP_V
 
@@ -74,6 +75,9 @@ SIMPLE = {
 GATHER = [(r"wood|дров", "wood", 2, "saw"), (r"mushroom|гриб", "mushroom", 2, "pickup"), (r"herb|трав", "herbs", 2, "pickup"),
           (r"coop|яйц", "egg", 2, "pickup"), (r"apple|яблок", "apple", 3, "pickup"), (r"", "berries", 3, "pickup")]
 GATHER_REGROW_H = 12.0
+BARE = {"hat": "none", "scarf": "none", "bag": "none", "glasses": "none", "apron": "none", "gloves": False}
+SWIM = {**BARE, "top": "swim", "topColor": "#2f6f9e", "topColor2": "#f4efe4", "pattern": "stripes", "bottom": "shorts", "bottomColor": "#2f6f9e", "shoes": "none"}      # nobody washes in his coat
+OUTER = {"coat": "sweater", "jacket": "sweater", "mayor_coat": "mayor_suit"}                       # what stays on when the coat is hung up
 GROW_H = 20.0                  # own garden bed: seeds -> vegetables, watered at least once
 FISH_SEC = (6.0, 13.0)
 
@@ -405,7 +409,7 @@ class Actions:
         if not why and wait > 0:
             why = f"Ник можно менять раз в 30 дней. Осталось: {math.ceil(wait / 86400)} дн."
         if not why and self.economy.balance(s.who) < price:
-            why = f"Смена ника стоит {price} монет"
+            why = f"Смена ника стоит {money_text(price, 'a')}"
         out = {"type": "rename", "name": name, "price": price, "ok": not why}
         if not why and not d.get("check"):
             if not self.db.rename(s.pid, name, key, RENAME_PERIOD):
@@ -1090,6 +1094,8 @@ class Actions:
 
         def done() -> None:
             self._emit_used(s.who, it, what)
+            if what == "toilet":
+                self._dress(b)
             if what == "feed":
                 self.objects.set(it.get("ref") or it["id"], filled=round(self.sim.clock.abs_hours, 2))
             elif what == "laundry":
@@ -1100,7 +1106,9 @@ class Actions:
                 self._mail(s, it)
             if seated and b.slot:
                 self.stand_up(s.pid, ctl, b)
-        self.start(s.pid, ctl, b, what, sit if pose == "sit" else stand, sec, done, prop, loop=long, label=it.get("label") or "")
+        self.start(s.pid, ctl, b, what, sit if pose == "sit" else stand, sec, done, prop, loop=long, label=it.get("label") or "", on_cancel=(lambda: self._dress(b)) if what == "toilet" else None)
+        if what == "toilet":                       # after start(): that ends the action before, which may put clothes back on
+            self._undress(b, what)
 
     def _memorial_text(self) -> str:
         stones = self.vitals.memorial
@@ -1161,6 +1169,7 @@ class Actions:
 
         def stop() -> None:
             if what == "shower":
+                self._dress(b)
                 self.objects.set(it.get("ref") or it["id"], on=False)
 
         def done() -> None:
@@ -1171,6 +1180,8 @@ class Actions:
             if b.slot:
                 self.stand_up(s.pid, ctl, b)
         self.start(s.pid, ctl, b, what, anim, sec, done, "cup" if anim == "drink" else None, label=it.get("label") or "", on_cancel=stop)
+        if what == "shower":
+            self._undress(b, "shower")
 
     def use_wardrobe(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if not self.mine(s.who, it):
@@ -1351,7 +1362,7 @@ class Actions:
 
     def use_fish(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if self.economy.count(s.who, "rod") < 1:
-            return self.toast(s.pid, "Нужна удочка. Её продают в магазине и у фермера")
+            return self.toast(s.pid, "Нужна удочка. Её продаёт лавка фермера")
         rng = self.sim.rng
         if not self.take_slot(s, ctl, b, it, slot):
             return
@@ -1400,10 +1411,10 @@ class Actions:
         def done() -> None:
             if self.economy.transfer(s.who, "treasury", price, "автомат"):
                 self.economy.give(s.who, "lemonade", 1, "автомат")
-                self.toast(s.pid, f"Лимонад · {price} монет", "good")
+                self.toast(s.pid, f"Лимонад · {money_text(price)}", "good")
                 self._emit_used(s.who, it, "buy")
         if self.economy.balance(s.who) < price:
-            return self.toast(s.pid, f"Лимонад стоит {price} монет", "warn")
+            return self.toast(s.pid, f"Лимонад стоит {money_text(price, 'a')}", "warn")
         self.start(s.pid, ctl, b, "vending", "examine", 1.5, done, label="Автомат")
 
     def use_campfire(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
@@ -1478,7 +1489,7 @@ class Actions:
             self.take_slot(s, ctl, b, it, slot)
         else:
             b.rot = it["rotY"]
-        self.toast(s.pid, f"Смена началась: {r['title'].lower()}, {r['wage']} монет в час. Отойдите, чтобы закончить", "good")
+        self.toast(s.pid, f"Смена началась: {r['title'].lower()}, {money_text(r['wage'])} в час. Отойдите, чтобы закончить", "good")
         self._emit_used(s.who, it, "work")
         prop = {"water": "wateringcan", "sweep": "broom", "hammer": "hammer", "repair": "wrench", "carry": "box", "examine": "clipboard"}.get(r["anim"])
         self.start(s.pid, ctl, b, "work", r["anim"], 1.0, None, prop, loop=True, label=r["title"], on_cancel=lambda: self.economy.stop_work(s.pid))
@@ -1519,7 +1530,7 @@ class Actions:
         if not r:
             return self.toast(s.pid, r["error"], "warn")
         name = self.items[item]["name"]
-        self.toast(s.pid, f"{'Куплено' if fn == self.economy.buy else 'Продано'}: {name}{f' × {qty}' if qty > 1 else ''} · {r['price']} монет", "good")
+        self.toast(s.pid, f"{'Куплено' if fn == self.economy.buy else 'Продано'}: {name}{f' × {qty}' if qty > 1 else ''} · {money_text(r['price'])}", "good")
         at = self.economy.branch(b.location[0], b.location[2]) if b.location else None
         s.send(self.economy.branch_view(at) if at and at[0] == shop else self.economy.shop_view(shop))
 
@@ -1580,6 +1591,17 @@ class Actions:
             b.outfit = o
             if not silent:
                 self.bus.push("all", {"type": "outfit", "id": f"p:{b.pid}", "outfit": o})
+
+    def _undress(self, b: Any, what: str) -> None:
+        """For the time of an action: the bathing costume in shower and bath, no coat and hat on the toilet. `_dress` puts everything back."""
+        o = dict(b.outfit or {})
+        o = {**o, **SWIM} if what == "shower" else {**o, **BARE, "glasses": o.get("glasses", "none"), "top": OUTER.get(o.get("top"), o.get("top"))}
+        if o != b.outfit:
+            b.outfit = o
+            self.bus.push("all", {"type": "outfit", "id": f"p:{b.pid}", "outfit": o})
+
+    def _dress(self, b: Any) -> None:
+        self._wear(b, b.outfitKey)
 
     def on_outfit(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         o = d.get("outfit")
@@ -1679,7 +1701,7 @@ class Actions:
         if n is None:
             return self.toast(s.pid, "Подойдите ближе", "warn")
         if n.anim == "sleep":
-            return self.toast(s.pid, f"{n.name} спит. Приходите утром")
+            return self.toast(s.pid, f"{n.name} спит. " + ("Приходите утром" if self.sim.clock.hour >= 20 or self.sim.clock.hour < 7 else "Приходите позже"))
         self._dialog(s, b, n, None)
 
     def on_say(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:

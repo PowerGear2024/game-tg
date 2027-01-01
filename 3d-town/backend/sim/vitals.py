@@ -20,7 +20,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from .aid import Aid
-from .ledger import TABLE, ok, price_of
+from .ledger import TABLE, money_text, ok, price_of
 
 # --------------------------------------------------------------------------- константы
 KEYS = ("hunger", "thirst", "energy", "hygiene", "warmth")
@@ -732,7 +732,7 @@ class Vitals:
             self.send(pid)
             return {"ok": True, "text": "Вы снова здоровы", "price": CLINIC_PRICE}
         if now - st.get("free_clinic", -1e9) < 24:
-            return {"ok": False, "text": f"Лечение стоит {CLINIC_PRICE} монет", "price": CLINIC_PRICE}
+            return {"ok": False, "text": f"Лечение стоит {money_text(CLINIC_PRICE, 'a')}", "price": CLINIC_PRICE}
         st["free_clinic"] = now
         st.update(health=max(st["health"], 50.0), sick=min(st["sick"], 40.0))
         self.send(pid)
@@ -772,6 +772,20 @@ class Vitals:
             m *= 0.85
         return round(m, 3)
 
+    def weary(self, pid: Any, then: str) -> str:
+        """Почему не берут на смену: только то, чего правда не хватает (те же границы, что в reward_mult)."""
+        st = self.ensure(pid)
+        L = [t for k, t in (("thirst", "попейте"), ("hunger", "поешьте"), ("energy", "поспите"), ("warmth", "согрейтесь"), ("hygiene", "примите душ"))
+             if st[k] <= (DIRTY_ON if k == "hygiene" else STATUS_ON)] + (["вылечитесь"] if st["sick"] > 0 else [])
+        return f"Сначала {' и '.join([', '.join(L[:-1]), L[-1]] if len(L) > 1 else L or ['отдохните'])}, потом {then}"
+
+    def _ask(self, pid: str, k: str, warn: str) -> str:
+        """Первое, мягкое предупреждение: совет годится прямо сейчас, в этот час и отсюда."""
+        q = self.aid.nearest(pid, k) if k in ("hunger", "thirst") else None
+        if not q:
+            return warn
+        return f"{'Пора поесть' if k == 'hunger' else 'Хочется пить'}. " + (f"{q['label']}." if "item" in q else f"Ближе всего: {q['label']}, {q['dist']} м.")
+
     def payload(self, pid: Any) -> Dict[str, Any]:
         st = self.ensure(pid)
         out: Dict[str, Any] = {k: round(st[k]) if st[k] <= 0 or st[k] >= 1 else 1 for k in KEYS + ("health",)}
@@ -799,7 +813,7 @@ class Vitals:
                 if k not in NEED_TEXT:
                     toast(self.sim, pid, crit if level == 2 else warn, "danger" if level == 2 else "warn")
                 elif level == 1:
-                    toast(self.sim, pid, warn, "warn")
+                    toast(self.sim, pid, self._ask(pid, k, warn), "warn")
                 else:
                     self._alarm(pid, st, k, level)
             elif level == 4:
