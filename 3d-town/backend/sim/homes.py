@@ -919,6 +919,17 @@ class Homes:
             pset(body, "emo", "neutral")
         return {"pos": [round(v, 3) for v in pos], "rot": round(rot, 3), "buildingId": h["building"], "bed": h["bed"]}
 
+    def wake_at(self, pid: Any, pos: Tuple[float, float, float], rot: float, building: Optional[str]) -> Dict[str, Any]:
+        """Очнуться в другом месте, например в клинике."""
+        p, body = pid_str(pid) or str(pid), player_of(self.sim, pid)
+        self.walkers.pop(p, None)
+        self._release_slot(p)
+        if body is not None:
+            self._move(body, pos, rot, "wake")
+            pset(body, "hidden", False)
+            pset(body, "emo", "neutral")
+        return {"pos": [round(v, 3) for v in pos], "rot": round(rot, 3), "buildingId": building, "bed": None}
+
     def tick(self, dt: float) -> None:
         for p in list(self.walkers):
             self._walk(p, self.walkers[p], dt)

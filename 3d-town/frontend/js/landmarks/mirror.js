@@ -2,7 +2,7 @@
 import { column, mix } from './parts.js';
 import { ngon, dome, ball, planter, flowers, TAU } from './classic.js';
 import { water } from './water.js';
-const W = '#f4f0e6', W2 = '#e6dfd0', Z = -1.0, R = 2.55, A = [[Math.PI / 4 - 0.17, Math.PI / 4 + 0.17], [Math.PI * 0.75 - 0.17, Math.PI * 0.75 + 0.17], [-Math.PI * 0.75 - 0.17, -Math.PI * 0.75 + 0.17], [-Math.PI / 4 - 0.17, -Math.PI / 4 + 0.17]].flat();
+const W = '#fbfaf6', W2 = '#eeebe3', Z = -1.0, R = 2.55, A = [[Math.PI / 4 - 0.17, Math.PI / 4 + 0.17], [Math.PI * 0.75 - 0.17, Math.PI * 0.75 + 0.17], [-Math.PI * 0.75 - 0.17, -Math.PI * 0.75 + 0.17], [-Math.PI / 4 - 0.17, -Math.PI / 4 + 0.17]].flat();
 const RIM = 1.05, YR = 2.35, YB = 0.95, RB = 3.1;   // upper step, its height, basin in front, its radius
 // pond: rectangle with a round front
 const pond = (e) => { const p = [[-5 - e, 1.4], [-5 - e, 5.2]]; for (let i = 1; i < 12; i++) { const a = Math.PI - i / 12 * Math.PI; p.push([Math.cos(a) * (5 + e), 5.2 + Math.sin(a) * (3 + e)]); } p.push([5 + e, 5.2], [5 + e, 1.4]); return p; };
@@ -18,6 +18,9 @@ export function* build(P) {
   // four pairs of columns, ring, arches of plaster between them, dome
   const ct = 5.25; for (const a of A) { const x = Math.sin(a) * R, z = Z + Math.cos(a) * R; k.box(x, z, 0.66, 0.66, 0.5, 1.35, W, { glow: [0.9, 0.9] }); column(k, x, z, 0.205, 1.35, ct, W, { n: 10, glow: [0.95, 0.7] }); } yield;
   k.lathe(0, Z, [[R - 0.36, ct], [R + 0.34, ct], [R + 0.34, ct + 0.3], [R + 0.4, ct + 0.32], [R + 0.4, ct + 0.55], [R + 0.72, ct + 0.62], [R + 0.72, ct + 0.76], [R + 0.3, ct + 0.8]], 32, W, { glow: 0.75 }); k.lathe(0, Z, [[R - 0.36, ct + 0.6], [R - 0.36, ct]], 24, W2, { glow: 0.95 }); for (let i = 0; i < 40; i++) { const a = i / 40 * TAU; f.push(Math.sin(a) * (R + 0.52), 0, Z + Math.cos(a) * (R + 0.52), a); f.box(0, 0, 0.16, 0.24, ct + 0.44, ct + 0.6, W, { bot: true, top: false }); f.pop(); } yield;
+  // arches between the pairs, a moulding along their edge and a plaster head on every keystone
+  { const n = k.q < 1 ? 6 : 10, a0 = 0.53, ys = 4.0, ri = 0.95, yy = (t) => ys + ri * Math.sqrt(Math.max(0, 1 - t * t)); for (let q = 0; q < 4; q++) { const m = q * Math.PI / 2, p = (t, r, y) => [Math.sin(m + t * a0) * r, y, Z + Math.cos(m + t * a0) * r]; for (let i = 0; i < n; i++) { const t = -Math.cos(i / n * Math.PI), u = -Math.cos((i + 1) / n * Math.PI), o = R + 0.17, e = R - 0.17, G2 = { glow: [0.9, 0.75] }; c.quad([p(t, o, yy(t)), p(u, o, yy(u)), p(u, o, ct), p(t, o, ct)], W, G2); c.quad([p(u, e, yy(u)), p(t, e, yy(t)), p(t, e, ct), p(u, e, ct)], W2, { glow: [1, 0.9] }); c.quad([p(t, e, yy(t)), p(u, e, yy(u)), p(u, o, yy(u)), p(t, o, yy(t))], W2, { glow: [1, 1] }); f.bar(p(t, o + 0.02, yy(t) + 0.07), p(u, o + 0.02, yy(u) + 0.07), 0.09, W, G2); }
+    c.push(Math.sin(m) * (R + 0.2), 0, Z + Math.cos(m) * (R + 0.2), m); c.box(0, 0.03, 0.34, 0.2, ys + ri - 0.06, ct, W, { bot: true }); c.pop(); f.push(Math.sin(m) * (R + 0.34), 0, Z + Math.cos(m) * (R + 0.34), m); ball(f, 0, ys + ri + 0.12, 0, 0.13, 8, W, { glow: [1, 1] }); ball(f, 0, ys + ri + 0.02, 0.02, 0.09, 6, W, { glow: [1, 1] }); f.pop(); yield; } }
   // inner vault, seen from below, and the ribbed dome
   { const n = 20, pr = [[0.02, ct + 1.55], [1.1, ct + 1.36], [1.8, ct + 1.0], [R - 0.3, ct + 0.5]]; for (let j = 0; j < 3; j++) for (let i = 0; i < n; i++) { const p = (q, t) => [Math.sin(t / n * TAU) * q[0], q[1], Z + Math.cos(t / n * TAU) * q[0]]; k.quad([p(pr[j], i), p(pr[j], i + 1), p(pr[j + 1], i + 1), p(pr[j + 1], i)], '#e8eef0', { glow: [1, 0.9] }); } }
   const D = [[R + 0.12, ct + 0.78], [R + 0.1, ct + 0.98], [R - 0.12, ct + 1.3], [R - 0.62, ct + 1.62], [R - 1.3, ct + 1.86], [0.42, ct + 1.98], [0.3, ct + 2.02]]; k.lathe(0, Z, D, 32, W2, { glow: 0.35 }); for (const a of [...A, 0, Math.PI / 2, Math.PI, -Math.PI / 2]) for (let i = 0; i < D.length - 2; i++) c.bar([Math.sin(a) * D[i][0], D[i][1] + 0.03, Z + Math.cos(a) * D[i][0]], [Math.sin(a) * D[i + 1][0], D[i + 1][1] + 0.03, Z + Math.cos(a) * D[i + 1][0]], 0.13, W, { glow: [0.4, 0.3] });
@@ -35,5 +38,5 @@ export const extra = water((w) => {
 }, 'mirror-water', { deep: '#2a7884' });
 export const solids = () => [[0, Z, 3.7, 1.8, 0, 0, 1], [0, Z, 1.8, 3.7, 0, 0, 1], [0, Z, 2.7, 2.7, Math.PI / 4, 0, 1], [0, Z, 1.2, 1.2, 0, 0, 2.4], ...A.map((a) => [Math.sin(a) * R, Z + Math.cos(a) * R, 0.33, 0.33, 0, 0, 5.4]), [0, 3.5, 5.45, 2.1, 0, 0, 0.45], [0, 5.6, 4.7, 2.1, 0, 0, 0.45], [0, 5.6, 3, 3.05, 0, 0, 0.45], ...[-1, 1].flatMap((s) => [[s * 6.15, 3.4, 0.35, 1.85, 0, 0, 0.62], [s * 4.9, Z - 0.6, 0.65, 0.65, 0, 0, 0.55]])];
 export const doors = [];
-export const lamps = [{ pos: [0, 4.4, Z + 1], color: '#ffe2b8', intensity: 34, range: 14 }, { pos: [0, 1.4, 5.4], color: '#bfe6ff', intensity: 12, range: 9 }];
+export const lamps = [{ pos: [0, 4.4, Z + 1], color: '#ffe2b8', intensity: 20, range: 14 }, { pos: [0, 1.4, 5.4], color: '#bfe6ff', intensity: 12, range: 9 }];
 export const light = { by: 'none', flood: [1.0, 0.87, 0.66], power: 0.85 };

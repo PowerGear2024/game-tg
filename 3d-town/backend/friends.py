@@ -177,7 +177,7 @@ class Friends:
             return self.a.toast(s.pid, "Приглашение уже отправлено")
         self.invites[(to, s.pid)] = now + INVITE_SEC
         self.tell(to, {"type": "home_invite", "from": self.person(s.pid), "buildingId": home.get("unit") or home["building"],
-                       "address": (self.a.buildings.get(home["building"]) or {}).get("address", ""), "sec": INVITE_SEC})
+                       "address": self.a.homes.address_of(s.pid), "sec": INVITE_SEC})
         self.a.toast(s.pid, "Приглашение отправлено", "good")
 
     def on_reply(self, s: Any, ctl: Any, b: Any, d: dict) -> None:

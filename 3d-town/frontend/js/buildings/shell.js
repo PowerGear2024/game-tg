@@ -76,7 +76,7 @@ export function* buildShell(m, g, P, signs) {
 }
 
 /** Roof volumes: main block, two-storey wings, corner towers, dormers; `low` holds the roofs of one-storey parts. */
-function planRoofs(P, eaveY) {
+export function planRoofs(P, eaveY) {
   const { b, S } = P, st = b.style, lv = b.levels, top = lv[lv.length - 1], main = new Roof(), low = new Roof(), type = st.roof, steep = type === 'gambrel' || type === 'mansard', deg = pitchOf(S.pitch), p = steep ? Math.tan(27 * DEG) : deg, lp = steep ? deg : undefined, feats = b.features || [], multi = lv.length > 1, thick = S.roofMat === 'thatch' ? 0.3 : S.modern ? 0.16 : 0.13;
   const ov = steep ? Math.min(S.overhang, 0.32) : Math.min(S.overhang, 0.62), rectOf = (f) => [f.x - f.w / 2, f.z - f.d / 2, f.x + f.w / 2, f.z + f.d / 2], front = Math.max(b.d / 2, ...top.outline.filter((q) => Math.abs(q[0]) <= b.w / 2 + 0.01).map((q) => (st.jetty ? q[1] : 0))), wings = feats.filter((f) => f.kind === 'wing' || (f.kind === 'tower' && f.base === 'ground')), inMain = (x, z) => Math.abs(x) < b.w / 2 + 0.01 && z > -b.d / 2 - 0.01 && z < front + 0.01;
   const inWing = (x, z) => !inMain(x, z) && wings.some((f) => { const q = rectOf(f); return x > q[0] - 0.05 && x < q[2] + 0.05 && z > q[1] - 0.05 && z < q[3] + 0.05; }), rects = outlineRects(top.outline, inWing), out = { main, low, ov, rects, flat: type === 'flat', lowFlat: [], glass: [] };

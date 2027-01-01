@@ -83,6 +83,12 @@ class Flats(unittest.TestCase):
         self.assertIn(pid, [f["id"] for f in block.flat(no, "furniture")])
         self.assertIn(pid, [i.get("ref") for i in self.sim.slots.items.inside(bid)])
         ph, rec = self.sim.physics, self.B.cur(bid)
+        self.assertEqual(self.sim.slots.items[pid]["y"], rec["levels"][0]["y"])
+        high = next(u for u in self.sim.estate.units if self.B.is_flat(u) and self.sim.estate.units[u]["floor"] == 5)
+        base = self.B._flat(high)
+        f = {**next(f for f in base["furniture"] if self.B.kinds.get(f["kind"], {}).get("act")), "id": high + "/own_1"}
+        self.assertEqual(self.B._act(high, f, [f], None, base["levels"][0]["y"])["y"], base["levels"][0]["y"])
+        self.assertGreater(base["levels"][0]["y"], 9)
         from sim.builder import loc
         x, z = loc(rec["x"], rec["z"], rec["rotY"], at["x"], at["z"])
         self.assertFalse(ph.can_stand(x, z, rec["levels"][0]["y"], 0.25), "the chair is solid")

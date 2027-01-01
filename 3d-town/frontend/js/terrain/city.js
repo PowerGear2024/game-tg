@@ -121,13 +121,13 @@ export class City {
   }
   /** Up to a fifth of the frame time, cut into short slices with room for the browser in between. */
   async _pump(dt) {
-    if (this.rushing || this.pumping) return; this.pumping = true; let left = Math.min(40, dt * 200);
+    if (this.rushing || this.pumping || this.ctx.hold) return; this.pumping = true; let left = Math.min(40, dt * 200);
     try { do { const t = performance.now(); if (!this._work(BUDGET)) break; left -= performance.now() - t; if (left < 1) break; await turn(); } while (this.up && !this.rushing); } finally { this.pumping = false; }
   }
   /** While the ground close to the camera is still coarse (start, fast travel) the build goes on between frames as well. */
   async _rush() {
     if (this.rushing) return; const urgent = () => { if (this.gone) return false; if (this.job) return this._dist(this.job.ix, this.job.iz) < 80; const n = this._next(); return n && n.d < 80; };
-    if (!urgent()) return; this.rushing = true; try { while (urgent()) { this._work(BUDGET); await turn(); } } finally { this.rushing = false; }
+    if (!urgent()) return; this.rushing = true; try { while (urgent() && !this.ctx.hold) { this._work(BUDGET); await turn(); } } finally { this.rushing = false; }
   }
 
   heightAt(x, z) { const k = `${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`, c = this.live.get(k); return c ? c.F.height(x, z) : this.city.reliefAt(x, z) + terrainHeight({ hills: this.parts.get(k)?.data?.hills }, x, z); }

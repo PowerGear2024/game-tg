@@ -775,6 +775,7 @@
   "rent": 25, "utilities": 35, "transport": 15, "foodPerDay": 75, "keepForFood": 30,
   "sidePerDay": 75, "sideFadeDays": 14, "heldMax": 200, "workLastsHours": 24, "shiftMinutes": 60, "basicMinutes": 150, "tradeCoinsPerHour": 80,
   "debtShare": 0.5, "debtMax": 500, "plans": [0.1, 0.2, 0.5], "sideToDebt": 0.5,
+  "hospitalShare": 0.2, "hospitalMax": 300,
   "warnDays": [1, 2, 3], "repeatHours": 12,
   "freeMeals": 3, "canteens": ["pub_inn", "pub_hall"], "mealGives": {"hunger": 45, "thirst": 25, "warmth": 10}, "lunchGives": {"hunger": 40, "thirst": 20}
  },

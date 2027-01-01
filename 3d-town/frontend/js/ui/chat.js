@@ -21,9 +21,10 @@ export class Chat {
       h('div.chat__tabs', { role: 'tablist' }, this.bAll, this.bDm, h('button.chat__min', { click: () => this.toggle(false), 'aria-label': 'Свернуть чат' }, icon('down'))),
       h('div.chat__box', this.log, this.dms, this.emo, this.form));
     ui.hud.el.append(this.el);
-    this.toggle(store.get('chat', ui.fine), true);
+    // a small screen or a finger: folded until the player opens it himself, and then as he left it
+    this.key = ui.fine && !ui.small() ? 'chat' : 'chatSmall'; this.toggle(store.get(this.key, this.key === 'chat'), true);
   }
-  toggle(on, silent) { this.open = on; this.el.classList.toggle('open', on); if (!silent) store.set('chat', on); this.ui.lay?.run(); if (on) { this._seen(); this._end(this.log); } }
+  toggle(on, silent) { this.open = on; this.el.classList.toggle('open', on); if (!silent) store.set(this.key, on); this.ui.lay?.run(); if (on) { this._seen(); this._end(this.log); } }
   _end(el) { el.scrollTop = el.scrollHeight; }
   _seen() { if (this.open && this.tab === 'all') this.unread = 0; this._badges(); }
   _badges() {
@@ -49,7 +50,7 @@ export class Chat {
     if (silent) return;
     if (!me && !(this.open && this.tab === 'all')) this.unread += 1;
     this._badges();
-    if (!this.open) { clear(this.last, m.senderName ? h('b', { style: { '--c': hue(m.senderName) } }, `${m.senderName}:`) : null, ` ${m.text}`); this.last.classList.remove('off'); clearTimeout(this._t); this._t = setTimeout(() => this.last.classList.add('off'), 7000); }
+    if (!this.open) { clear(this.last, h('span', m.senderName ? h('b', { style: { '--c': hue(m.senderName) } }, `${m.senderName}:`) : null, ` ${m.text}`)); this.last.classList.remove('off'); clearTimeout(this._t); this._t = setTimeout(() => this.last.classList.add('off'), 7000); }
   }
   reset(list) { this.log.replaceChildren(); for (const m of list || []) this.add(m, true); this._end(this.log); }
   submit() {
@@ -68,7 +69,7 @@ export class Chat {
     }) : h('p.sys', 'Писем пока нет. Откройте карточку игрока, чтобы написать ему.'));
   }
   async openDm(peer) {
-    this.toggle(true); this.tab = 'dm'; this.peer = peer; this.show('dm'); this.form.hidden = false;
+    this.toggle(true, true); this.tab = 'dm'; this.peer = peer; this.show('dm'); this.form.hidden = false;
     this.thread = h('div'); clear(this.dms, h('div.dm__peer', round('back', 'К списку писем', () => this.list()), nick(peer)), this.thread);
     const list = (await Promise.resolve(this.ui.h.fetchDmHistory?.(peer.telegramId)).catch(() => null)) || [];
     if (this.peer !== peer) return;

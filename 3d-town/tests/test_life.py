@@ -306,30 +306,135 @@ class VitalsTest(unittest.TestCase):
         self.assertEqual(self.st["energy"], 100)
         self.assertTrue(self.sim.kinds("slept")[-1]["offline"])
 
-    def test_death_and_new_life(self) -> None:
+    def test_death_costs_little(self) -> None:
         p, s = self.p, self.sim
-        p.money, p.xp, p.items = 340, 500, {"bread": 2}
         s.campaign.state.clear()
+        p.money, p.xp, p.items = 340, 500, {"bread": 3, "water": 2, "umbrella": 1, "syrup": 1}
         s.homes.wake_at_home(1)
         self.assertTrue(s.homes.chest(1, "put", money=200)["ok"])
         self.assertTrue(s.homes.chest(1, "put", item="bread")["ok"])
         s.relations.change("p:1", "n:maria", 50)
         s.bus.emit("talked", who="p:1", npc="maria")
-        carried = {"money": p.money, "items": dict(p.items)}
+        p.xp, keep = 500, {i: n for i, n in p.items.items() if i != "bread"}
+        self.assertEqual((p.money, p.items["bread"]), (180, 3))         # за первые дела кампании уже капнула награда
         s.vitals.die(1, "thirst")
-        death = next(m for sc, m in s.bus.drain() if m["type"] == "death")
-        self.assertEqual(death["summary"]["lost"], carried)
-        self.assertEqual(death["summary"]["causeText"], "жажда")
-        self.assertEqual(s.vitals.memorial[-1]["name"], "Марина")
-        self.assertTrue(s.objects.get("memorial")["stones"])
-        self.assertFalse(s.vitals.eat(1, "bread")["ok"])
-        p.xp = 500
+        s.vitals.die(1, "thirst")                                       # второй раз за то же не берут
+        death = next(m for sc, m in s.bus.drain() if m["type"] == "death")["summary"]
+        self.assertEqual((death["bill"], death["lost"], death["xp"]), ({"coins": 36, "text": "счёт из больницы"}, {"money": 36, "items": {"bread": 3}}, 50))
+        self.assertEqual((death["causeText"], death["wake"]["place"]), ("жажда", "home"))      # в этом мирке клиника без коек
+        self.assertEqual((p.money, p.xp, p.level, p.items), (144, 450, 5, keep))
+        self.assertFalse(s.vitals.eat(1, "water")["ok"])
         s.vitals.respawn(1)
+        self.assertIsNone(s.vitals.respawn(1))
         st = s.vitals.ensure(1)
-        self.assertEqual((p.money, p.xp, p.items, st["hunger"], st["health"], st["life"]), (0, 350, {}, 80, 80, 2))
-        self.assertAlmostEqual(s.relations.get("p:1", "n:maria")["value"], 40)
+        self.assertEqual(([st[k] for k in V.KEYS], st["health"], st["sick"], st["dead"], p.money), ([60.0] * 5, 60.0, 0.0, False, 144))
+        self.assertAlmostEqual(s.relations.get("p:1", "n:maria")["value"], 50)
         self.assertEqual(s.homes.home_of(1)["chest"], {"money": 200, "items": {"bread": 1}})
         self.assertEqual(s.physics.locate(p.x, p.y, p.z)[0], "house_31")
+        for have, bill in ((0, 0), (4, 0), (1500, 300), (90000, 300)):
+            p.money = have
+            self.assertEqual(s.vitals.die(1, "hunger")["bill"]["coins"], bill)
+            self.assertEqual(p.money, have - bill)
+            s.vitals.respawn(1)
+
+    def test_five_minutes_to_live(self) -> None:
+        """Все нужды на нуле и здоровья почти нет: пять минут игры есть всё равно, и только потом больница."""
+        self.fill(**{k: 0.0 for k in V.KEYS}, health=0.3)
+        walk, t = stroll(self.p), 0
+        while not self.st["dead"] and t < 600:
+            self.sim.advance(1 / 120, walk)
+            t += 1
+        self.assertTrue(300 <= t <= 310, t)
+        self.sim.vitals.respawn(1)
+        self.assertEqual(self.st["zero"], 0.0)
+
+    def test_needs_warn_louder_and_louder(self) -> None:
+        self.p.items.clear()
+        self.p.money = 100
+        self.fill(thirst=31.0)
+        got, toasts = [], 0
+        for _ in range(900):
+            self.sim.advance(1 / 120, stroll(self.p))
+            for _, m in self.sim.bus.drain():
+                got += [m] if m["type"] == "need" else []
+                toasts += m["type"] == "toast" and "пить" in m["text"]
+            if len([m for m in got if m["level"] == 4]) == 3:
+                break
+        self.assertEqual(([m["level"] for m in got], toasts), ([2, 3, 4, 4, 4], 1))
+        self.assertEqual(len({m["text"] for m in got}), 3)
+        self.assertTrue(all(m["hint"] and m["hint"]["dist"] >= 0 for m in got), got)
+        self.assertTrue(got[2]["minutes"] >= got[4]["minutes"] >= 5, got)
+        self.p.items["water"] = 1
+        self.sim.vitals.again(1)                                        # экран открыли заново: крупное предупреждение снова на месте
+        self.sim.advance(2 / 120, stroll(self.p))
+        m = next(m for _, m in self.sim.bus.drain() if m["type"] == "need")
+        self.assertEqual((m["level"], m["hint"]["item"]), (4, "water"))
+        self.sim.vitals.use_object(1, "well")
+        self.sim.advance(2 / 120, stroll(self.p))
+        self.assertEqual([m["level"] for _, m in self.sim.bus.drain() if m["type"] == "need"], [0])
+
+    def test_away_is_safe(self) -> None:
+        """Три минуты без ввода: нужды не ниже 20, здоровье и болезни не трогаются. Ввод будит, шаги чужими руками — нет."""
+        v, w = self.sim.vitals, self.sim.weather
+        w.kind, w.temp, w.wind = "storm", -12.0, 1.0
+        self.fill(hunger=45.0, thirst=0.0, warmth=100.0, health=30.0, risk=0.0, hygiene=3.0)
+        v.touch(1)
+        self.st.update(zero=0.0)
+        self.sim.advance(1.4)
+        self.assertEqual((self.sim.kinds("doze"), self.st["doze"]), ([], False))
+        self.sim.advance(0.2)
+        self.assertEqual((len(self.sim.kinds("doze")), v.payload(1)["doze"]), (1, True))
+        was = {k: self.st[k] for k in ("health", "thirst", "hygiene")}
+        self.sim.advance(5.5)
+        self.assertEqual(self.sim.kinds("away"), [])
+        self.sim.advance(90, lambda: setattr(self.p, "x", self.p.x + 0.1))        # везут в автобусе: это не ввод
+        self.assertEqual(len(self.sim.kinds("away")), 1)
+        self.assertEqual({k: self.st[k] for k in was}, was)
+        self.assertEqual((self.st["hunger"], self.st["warmth"], self.st["dead"], self.st["sick"]), (20.0, 20.0, False, 0.0))
+        self.assertTrue(v.touch(1))
+        self.assertFalse(v.touch(1))
+        self.sim.advance(0.5, lambda: v.touch(1))
+        self.assertLess(self.st["health"], was["health"])
+
+    def test_hands_off_the_screen_nobody_dies(self) -> None:
+        """Отошёл в последнюю минуту: до дрёмы ещё далеко, но здоровье уже не дойдёт до нуля. Вернулся — игра продолжается всерьёз."""
+        v = self.sim.vitals
+        self.fill(**{k: 0.0 for k in V.KEYS}, health=14.0, zero=900.0)
+        v.touch(1)
+        for _ in range(4):                                              # последний ввод, дальше тишина
+            self.sim.advance(40 / 120)
+            self.assertFalse(self.st["dead"])
+        self.sim.advance(2)
+        self.assertEqual((self.st["dead"], self.st["doze"], self.st["health"]), (False, True, 1.0))
+        self.sim.advance(0.5, lambda: v.touch(1))
+        self.assertTrue(self.st["dead"])
+
+    def test_lost_connection_and_login_are_safe(self) -> None:
+        v = self.sim.vitals
+        v.touch(1)
+        self.fill(**{k: 0.0 for k in V.KEYS}, health=0.5, zero=900.0)
+        v.rest(1)                                                       # связь пропала, тело ещё стоит на улице
+        self.sim.advance(1)
+        self.assertEqual(self.st["health"], 0.5)
+        for _ in range(40):                                             # страница сама переподключается, человека нет
+            v.leave(1)
+            v.join(1, 0.0)
+            self.sim.advance(1)
+        self.assertEqual((self.st["health"], self.st["dead"]), (0.5, False))
+
+    def test_time_jump_never_kills(self) -> None:
+        v, walk = self.sim.vitals, stroll(self.p)
+        self.fill(**{k: 0.0 for k in V.KEYS}, health=0.2, zero=900.0)
+        for hours in (1, 24, 24 * 90):
+            self.sim.clock.abs_hours += hours
+            walk()
+            v.tick(1.0)
+        self.assertEqual((self.st["dead"], self.st["health"]), (False, 0.2))
+        self.fill(health=90.0)
+        v.jumping = True
+        self.sim.advance(60, walk)
+        v.jumping = False
+        self.assertEqual((self.st["hunger"], self.st["thirst"], self.st["health"] >= 90), (20.0, 20.0, True))
 
     def test_quit_on_death_screen(self) -> None:
         self.sim.vitals.die(1, "hunger")
@@ -387,7 +492,9 @@ class VitalsTest(unittest.TestCase):
         other = Vitals(self.sim)
         other.load_state(data)
         self.assertTrue(other.state["1"]["dead"])
-        self.assertEqual(len(other.memorial), 1)
+        money = self.p.money
+        other.join(1)                                                   # сервер перезапустили на экране больницы: второй раз не платят
+        self.assertEqual((other.state["1"]["dead"], self.p.money), (False, money))
 
 
 class HomesTest(unittest.TestCase):
@@ -1554,6 +1661,120 @@ class FlatTest(unittest.TestCase):
         self.assertTrue({"b_001/door_entry~e1f0", "b_001/4/door_flat"} <= opened, opened)
         self.assertFalse({k for k in opened if k.startswith("b_001/") and k.endswith("door_flat")} - {"b_001/4/door_flat"})
         self.assertIn(2, floors)
+
+
+@unittest.skipUnless(REAL, "настоящий Sim ещё не готов")
+class AwayTest(unittest.TestCase):
+    """Игрок оставил игру открытой: настоящий мир, настоящая экономика."""
+
+    def setUp(self) -> None:
+        self.sim = real_sim()
+        self.sim.bus.on("away", lambda who="", **_: self.gone.append(who))
+        self.gone: list = []
+
+    def leave(self, pid: int) -> None:
+        """То же, что делает сервер в go_away."""
+        p = self.sim.players[pid]
+        self.sim.vitals.rest(pid)
+        self.sim.economy.stop_work(pid)
+        p.online = False
+        self.sim.vitals.leave(pid)
+        self.sim.homes.go_home_offline(pid)
+
+    def live(self, seconds: int) -> None:
+        s = self.sim
+        for _ in range(seconds):
+            s.clock.tick(1.0)
+            s.weather.tick(1.0)
+            for system in (s.homes, s.vitals, s.economy):
+                system.tick(1.0)
+            while self.gone:
+                self.leave(int(self.gone.pop()[2:]))
+
+    def test_three_hours_idle_in_all_seasons(self) -> None:
+        s = self.sim
+        for n, season in enumerate(("winter", "spring", "summer", "autumn")):
+            for k, start in enumerate((80.0, 25.0, 0.0)):
+                pid = 700 + n * 10 + k
+                s.clock.set_season(season)
+                self.live(2)                                             # недели до нужного сезона прошли без этого игрока
+                p = real_login(s, pid, f"Игрок{pid}")
+                s.economy.grant_start(f"p:{pid}")
+                s.economy.give(f"p:{pid}", "bread", 2)
+                e = s.places.entry[s.homes.home_of(pid)["building"]]
+                p.x, p.y, p.z = e["x"] + e["nx"] * 2, e["y"], e["z"] + e["nz"] * 2            # на улице, на морозе
+                p.outfit = {"top": "tshirt", "bottom": "shorts", "shoes": "sandals"}
+                st = s.vitals.ensure(pid)
+                st.update({key: start for key in V.KEYS}, health=100.0 if start else 2.0)
+                s.vitals.touch(pid)
+                if not start:                                            # уже в беде: отойти — не приговор
+                    s.vitals.rest(pid)
+                had = (s.economy.balance(f"p:{pid}"), dict(p.items))
+                self.live(3 * 3600)
+                who = f"{season}, нужды {start:.0f}"
+                self.assertEqual((st["dead"], p.online, p.anim), (False, False, "sleep"), who)
+                self.assertEqual((s.economy.balance(f"p:{pid}"), dict(p.items)), had, who)
+                s.vitals.join(pid)
+                self.assertGreaterEqual(min(st["hunger"], st["thirst"], st["energy"], st["warmth"], st["health"]), 20, who)
+                p.online = False
+        self.assertEqual(s.economy.audit(), 0)
+
+    def test_nobody_ends_the_session(self) -> None:
+        """Даже если сеанс почему-то не закрылся, через сутки игрок жив."""
+        p = real_login(self.sim, 750, "Ира")
+        self.sim.vitals.touch(750)
+        self.leave = lambda pid: None
+        self.live(24 * 3600 // 4)
+        self.assertFalse(self.sim.vitals.ensure(750)["dead"])
+        self.assertGreaterEqual(self.sim.vitals.ensure(750)["thirst"], 20)
+
+    def test_hospital_in_the_real_town(self) -> None:
+        s, w = self.sim, "p:760"
+        p = real_login(s, 760, "Олег")
+        s.economy.grant_start(w)
+        s.economy.living.s.edit("live", w, **{**s.economy.living.row(w), "debt": 70})
+        for i in ("bread", "apple", "umbrella"):
+            s.economy.give(w, i, 1)
+        chest = s.homes.chest(760, "put", money=100)
+        treasury, was = s.economy.balance("treasury"), dict(p.items)
+        p.x, p.y, p.z = 0.0, 0.0, 0.0
+        d = s.vitals.die(760, "thirst")
+        self.assertEqual((d["bill"]["coins"], s.economy.balance(w), s.economy.balance("treasury") - treasury), (180, 720, 180))
+        self.assertEqual((d["wake"]["place"], set(was) - set(p.items)), ("clinic", {"bread", "apple"}), d)
+        self.assertEqual((s.economy.living.row(w)["debt"], chest["chest"]["money"], s.homes.home_of(760)["chest"]["money"]), (70, 100, 100))
+        self.assertIn("счёт из больницы", json.dumps(s.economy.money.page(w), ensure_ascii=False).lower())
+        s.vitals.respawn(760)
+        self.assertEqual(s.physics.locate(p.x, p.y, p.z)[0], "pub_clinic")
+        self.assertTrue(s.physics.can_stand(p.x, p.z, p.y))
+        self.assertIsNotNone(s.nav.find((p.x, p.y, p.z), s.nav.nearest_free(0.0, 0.0, 0.0, 8.0), set()))          # из клиники можно выйти
+        self.assertEqual(s.economy.audit(), 0)
+
+    def test_hints_lead_somewhere(self) -> None:
+        s = self.sim
+        s.clock.abs_hours += (12 - s.clock.hour) % 24
+        p = real_login(s, 770, "Нина")
+        p.items.clear()
+        s.economy.transfer("p:770", "treasury", s.economy.balance("p:770"), "проверка")
+        aid = s.vitals.aid
+        self.assertIn("дом", aid.nearest(770, "thirst")["label"].lower())                         # проснулась дома: кран на своей кухне
+        self.assertLess(aid.nearest(770, "thirst")["dist"], 15)
+        p.x, p.y, p.z = 0.0, 0.0, 0.0
+        near = {k: aid.nearest(770, k) for k in ("thirst", "hunger", "warmth", "energy")}
+        self.assertTrue(all(h and h["dist"] < 200 for h in near.values()), near)
+        self.assertIn("обед", near["hunger"]["label"])                                            # без монет — бесплатный обед
+        s.economy.grant_start("p:770")
+        self.assertNotIn("обед", aid.nearest(770, "hunger")["label"])
+        s.economy.give("p:770", "bread", 1)
+        self.assertEqual(aid.nearest(770, "hunger")["item"], "bread")
+
+    def test_catching_up_spares_the_living(self) -> None:
+        s = self.sim
+        p = real_login(s, 780, "Глеб")
+        st = s.vitals.ensure(780)
+        s.vitals.touch(780)
+        st.update({k: 0.0 for k in V.KEYS}, health=1.0, zero=900.0)
+        s.advance(60)
+        self.assertEqual((st["dead"], s.vitals.jumping, p.online), (False, False, True))
 
 
 if __name__ == "__main__":

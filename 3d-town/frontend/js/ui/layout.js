@@ -34,9 +34,10 @@ export class Layout {
     const W = root.clientWidth, Hh = root.clientHeight; if (!W || !Hh) return;
     const cs = getComputedStyle(hud), pad = (k) => parseFloat(cs[k]) || 0, m = clamp(Math.min(W, Hh) * 0.026, 8, 16), g = this.g = W < 420 || Hh < 420 ? 7 : 9;
     const B = this.B = { l: pad('paddingLeft') + m, t: pad('paddingTop') + m, r: W - pad('paddingRight') - m, b: Hh - pad('paddingBottom') - m }, w = B.r - B.l, hh = B.b - B.t, touch = !ui.fine, P = this.P = [];
+    const small = ui.small(), fold = small && H.well === true && !H.vitBar.hidden; H.placePill.hidden = !H.place.textContent || (small && !H.placeNew); H.vitBar.classList.toggle('fold', fold);
     const V = (k, v) => { if (this['$' + k] !== v) { this['$' + k] = v; hud.style.setProperty('--' + k, `${v}px`); } };
-    const mini = Math.round(clamp(Math.min(w * 0.25, hh * 0.18), 72, 132)), act = Math.round(clamp(Math.min(w * 0.21, hh * 0.24), 62, 80)), small = Math.round(clamp(act * 0.68, 46, 56));
-    V('mini', mini); V('joy', Math.round(clamp(Math.min(w * 0.33, hh * 0.36), 96, 126))); V('act', act); V('act2', small);
+    const mini = Math.round(clamp(Math.min(w * 0.25, hh * 0.18), 72, 132)), act = Math.round(clamp(Math.min(w * 0.21, hh * 0.24), 62, 80)), act2 = Math.round(clamp(act * 0.68, 46, 56));
+    V('mini', mini); V('joy', Math.round(clamp(Math.min(w * 0.33, hh * 0.36), 96, 126))); V('act', act); V('act2', act2);
     const typing = touch && document.body.classList.contains('typing');
     const set = (el, r) => { const s = el.style, x = `${Math.round(r.x)}px`, y = `${Math.round(r.y)}px`; if (s.left !== x) s.left = x; if (s.top !== y) s.top = y; };
     const size = (el) => ({ w: Math.ceil(el.offsetWidth), h: Math.ceil(el.offsetHeight) });
@@ -71,14 +72,16 @@ export class Layout {
     const row1 = (ww) => (ww <= gapR - gapL ? [[mid(ww), B.t]] : []), low = hh < 540;
     H.placePill.style.maxWidth = H.place.style.fontSize = ''; H.placePill.classList.remove('off');
     const shrink = (full, w) => { if (full > w + 0.5) H.place.style.fontSize = `${Math.max(72, Math.floor((w - 60) / (full - 60) * 100)) / 100}em`; }; /* a long name gets smaller letters before it is cut */ const pl = H.placePill.hidden || H.sky.hidden ? null : size(H.placePill), free = gapR - gapL; if (pl) pl.w++; /* offsetWidth rounds half a pixel away, and the last letters with it */
-    H.sky.dataset.v = ''; H.sky.style.maxWidth = ''; const sk = size(H.sky); let S, pair = false;
-    if (pl && sk.w + g + Math.min(pl.w, 150) <= free) { const pw = Math.min(pl.w, 300, free - sk.w - g), x = clamp((W - sk.w - g - pw) / 2, gapL, gapR - sk.w - g - pw); S = put(H.sky, { x, y: B.t, ...sk }, 'sky'); H.placePill.style.maxWidth = `${pw}px`; shrink(pl.w, pw); put(H.placePill, { x: x + sk.w + g, y: B.t, w: pw, h: size(H.placePill).h }, 'place'); pair = true; }
+    H.sky.dataset.v = ''; H.sky.style.maxWidth = ''; const sk = size(H.sky); let S, U, pair = false;
+    if (pl && !small && sk.w + g + Math.min(pl.w, 150) <= free) { const pw = Math.min(pl.w, 300, free - sk.w - g), x = clamp((W - sk.w - g - pw) / 2, gapL, gapR - sk.w - g - pw); S = put(H.sky, { x, y: B.t, ...sk }, 'sky'); H.placePill.style.maxWidth = `${pw}px`; shrink(pl.w, pw); put(H.placePill, { x: x + sk.w + g, y: B.t, w: pw, h: size(H.placePill).h }, 'place'); pair = true; }
     else {
       const left = (ww, h) => [[B.l, under()], [A.x + A.w + g, A.y + A.h + g], [M.x - g - ww, M.y]];
-      S = low ? place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) : place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: 'day' }], left, { scan: { x: 0, y: 0 } });
+      // a phone, all needs fine: clock and needs share one row
+      if (fold && !low) { H.vitBar.dataset.v = ''; const u = size(H.vitBar); for (const v of ['', 'short', 'brief', 'bare']) { H.sky.dataset.v = v; const s = size(H.sky), y = under(); if (fits({ x: B.l, y, w: s.w + g + u.w, h: Math.max(s.h, u.h) })) { S = put(H.sky, { x: B.l, y, ...s }, 'sky'); U = put(H.vitBar, { x: B.l + s.w + g, y, ...u }, 'vit'); break; } } }
+      if (!S) S = low ? place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) : place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: 'day' }], left, { scan: { x: 0, y: 0 } });
     }
     // 5. how I feel
-    const U = place(H.vitBar, 'vit', [{ v: '' }, { v: 'tight' }, { v: 'two' }], (ww, h) => [[B.l, under()], ...(S && S.y > A.y ? [[S.x + S.w + g, S.y]] : []), [B.l + (J ? J.w + g : 0), B.b - h]], { scan: { x: 0, y: 0 } });
+    U ||= place(H.vitBar, 'vit', [{ v: '' }, { v: 'tight' }, { v: 'two' }], (ww, h) => [[B.l, under()], ...(S && S.y > A.y ? [[S.x + S.w + g, S.y]] : []), [B.l + (J ? J.w + g : 0), B.b - h]], { scan: { x: 0, y: 0 } });
     // the hint above the hand needs its place before anything else is spread around
     const ph = 52, pw = Math.min(210, w * 0.6), ps = touch ? [[B.r - pw, X.y - g - ph], [X.x - g - pw, B.b - ph], [clamp(W / 2 - pw / 2, B.l, B.r - pw), B.b - ph]] : [[clamp(W / 2 - pw / 2, B.l, B.r - pw), B.b - ph - Math.min(60, hh * 0.08)], [B.r - pw, B.b - ph]], hold = ps.map(([x, y]) => ({ x, y, w: pw, h: ph })).find((r) => fits(r));
     if (hold) P.push(Object.assign(hold, { key: 'hold' }));
@@ -87,13 +90,13 @@ export class Layout {
     hud.classList.toggle('notools', H.tools.classList.contains('off'));   // no room: one menu button in the corner, same size as the one it replaces
     // 7. where to go now
     const T = H.track;
-    if (!T.hidden) place(T, 'track', [{ max: Math.min(w >= 760 ? 300 : 256, w) }, { max: 210 }, { max: 172 }, { v: 'dial' }], (ww, h) => [[B.l, under()], ...(U ? [[U.x + U.w + g, U.y]] : []), ...(S ? [[clamp((W - ww) / 2, B.l, B.r - ww), S.y + S.h + g]] : []), ...(J ? [[J.x + J.w + g, B.b - h]] : [])], { scan: { x: 0, y: 0.35 } });
+    if (!T.hidden) place(T, 'track', [{ max: Math.min(w >= 760 ? 300 : 256, w) }, ...(M.x - g - B.l > 212 ? [{ max: Math.min(256, M.x - g - B.l) }] : []), { max: 210 }, { max: 172 }, { v: 'dial' }], (ww, h) => [[B.l, under()], ...(U ? [[U.x + U.w + g, U.y]] : []), ...(S ? [[clamp((W - ww) / 2, B.l, B.r - ww), S.y + S.h + g]] : []), ...(J ? [[J.x + J.w + g, B.b - h]] : [])], { scan: { x: 0, y: 0.35 } });
     this._chat(typing, { B, P, J, X, W, w, hh, fits, put, size, set, g });
     // 8. the hint itself
     if (hold) P.splice(P.indexOf(hold), 1);
     this.put = put; this.fits = fits; this.size = size; this.X = X; this.W = W; this.prompt();
     // 9. where I am, when the first row had no room
-    if (pl && !pair) this.placeAt = () => { const L = this._lane(pl.w, 110, pl.h, 'place', S && S.y === B.t ? S.y + S.h : B.t); if (L && L.y < B.t + hh * 0.3) { H.placePill.style.maxWidth = `${L.w}px`; shrink(pl.w, L.w); put(H.placePill, { ...L, w: Math.min(pl.w, L.w), x: L.x + (L.w - Math.min(pl.w, L.w)) / 2 }, 'place'); } else H.placePill.classList.add('off'); };
+    if (pl && !pair) this.placeAt = () => { const L = this._lane(pl.w, small ? 190 : 110, pl.h, 'place', S && S.y === B.t ? S.y + S.h : B.t); if (L && L.y < B.t + hh * (small ? 0.42 : 0.3)) { H.placePill.style.maxWidth = `${L.w}px`; shrink(pl.w, L.w); put(H.placePill, { ...L, w: Math.min(pl.w, L.w), x: L.x + (L.w - Math.min(pl.w, L.w)) / 2 }, 'place'); } else H.placePill.classList.add('off'); };
     else this.placeAt = null;
     this.placeAt?.();
     this._docks(); this._pop();
@@ -120,10 +123,13 @@ export class Layout {
 
   _chat(typing, { B, P, J, X, w, hh, fits, put, size, g }) {
     const C = this.ui.chatUI, el = C.el, hud = this.ui.hud.el, S = el.style, sheet = (on) => { hud.classList.toggle('sheet', on); };
-    el.classList.remove('off'); S.maxWidth = ''; C.last.classList.remove('tiny'); sheet(false);
+    el.classList.remove('off'); S.maxWidth = ''; C.last.style.width = C.last.style.bottom = ''; C.last.classList.remove('above'); sheet(false);
     if (!C.open) {
       S.width = 'max-content'; S.height = ''; C.last.style.display = 'none'; const b = size(el), spots = J ? [[B.l, J.y - g - b.h], [J.x + J.w + g, B.b - b.h], [B.l, J.y - g - b.h - 40]] : [[B.l, B.b - b.h]];
       let r = spots.map(([x, y]) => ({ x, y, ...b })).find((q) => fits(q)) || this._scan(b.w, b.h, { x: 0, y: 0.7 }, fits); if (!r) { sheet(false); r = { x: B.l, y: B.b - b.h, ...b }; el.classList.add('off'); return; }
+      // the last message stands above the button for a few seconds, its place is kept free; without room there it stands beside
+      const held = P.find((q) => q.key === 'hold');
+      for (const end of [r.y - 6, ...(held && held.y < r.y ? [held.y - g] : [])]) for (let t = Math.min(290, w); t >= 200; t -= 15) { const q = { x: r.x, y: end - 48, w: t, h: 48 }; if (fits(q)) { put(el, { ...r }, 'chat'); C.last.style.display = ''; C.last.style.width = `${t}px`; C.last.classList.add('above'); C.last.style.bottom = `${Math.round(r.y + b.h - end)}px`; P.push({ ...q, el: C.last, key: 'chat' }); return; } }
       let e = 0; for (let t = 290; t >= 160 && !e; t -= 16) if (fits({ x: r.x, y: r.y, w: t, h: Math.max(b.h, 46) })) e = t; // the last line gets whatever is free beside the button
       if (e) { C.last.style.display = ''; S.width = `${e}px`; } put(el, { ...r, w: e || b.w, h: e ? Math.max(b.h, 46) : b.h }, 'chat'); return;
     }

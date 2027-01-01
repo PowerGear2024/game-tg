@@ -14,3 +14,4 @@ high 79.7k (up to 53 m), medium 23.7k, low 8.3k, far 2.4k. Needles: narrow spray
 ## Not done / next
 - Stalls are scenery: no seller's counter to buy from (needs `interact` + goods: ECON, JOBS).
 - Shadows of the tree add about 10k triangles on high and 6k on medium. Real phone not tried. GPU time not measured.
+- CLIENT: in the big city the module loads after the first step when the tree is nearer than 420 m, otherwise 75 s later; before the first step only when the tree is nearer than 130 m.

@@ -23,19 +23,19 @@ const Q = { // near = full facade within (m), mid = simple geometry within, deta
   high: { near: 55, mid: 160, tris: 320000, D: 2, page: 260000, units: 3, door: 9, tile: 256 },
 };
 const COST = { center: [980, 510, 285], center2: [680, 390, 176], stalin: [700, 395, 192], khru: [440, 260, 130], panel: [325, 212, 136] }; // triangles of one section and storey: near D 2, near D 1, mid
-const ROWS = 6, NONE = 1e4, _m = new THREE.Matrix4(), _f = new THREE.Frustum(), _s = new THREE.Sphere(), _c = new THREE.Color(), ATT = [['position', 'pos', 3], ['normal', 'nor', 4], ['aUv', 'uv', 2], ['aCol', 'col', 4], ['aMeta', 'meta', 4]];
+const HOUSES = 160, ROWS = 6, NONE = 1e4, _m = new THREE.Matrix4(), _f = new THREE.Frustum(), _s = new THREE.Sphere(), _c = new THREE.Color(), ATT = [['position', 'pos', 3], ['normal', 'nor', 4], ['aUv', 'uv', 2], ['aCol', 'col', 4], ['aMeta', 'meta', 4]];
 
 /** One buffer for many houses, drawn with a single multi-draw call and culled house by house. Space is given back and used again; three's own BatchedMesh can only append. */
 class Page extends THREE.BatchedMesh {
   constructor(verts, mat) {
-    super(64, verts, verts * 2, mat); this.sortObjects = false; this.frustumCulled = false; this.castShadow = this.receiveShadow = true; this.name = 'blocks'; this.matrixAutoUpdate = false;
+    super(HOUSES, verts, verts * 2, mat); this.sortObjects = false; this.frustumCulled = false; this.castShadow = this.receiveShadow = true; this.name = 'blocks'; this.matrixAutoUpdate = false;
     const m = new Mesher(8); m.quad([0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 1, 1]); this.dummy = this.addGeometry(m.build()); this.ids = []; this.freeV = [[4, verts - 4]]; this.freeI = [[6, verts * 2 - 6]]; this.used = 0;
   }
   take(list, n) { for (let i = 0; i < list.length; i++) if (list[i][1] >= n) { const s = list[i][0]; list[i][0] += n; if (!(list[i][1] -= n)) list.splice(i, 1); return s; } return -1; }
   give(list, s, n) { let i = 0; while (i < list.length && list[i][0] < s) i++; list.splice(i, 0, [s, n]); if (i + 1 < list.length && s + n === list[i + 1][0]) { list[i][1] += list[i + 1][1]; list.splice(i + 1, 1); } if (i && list[i - 1][0] + list[i - 1][1] === s) { list[i - 1][1] += list[i][1]; list.splice(i, 1); } }
   /** Copies a house in; null when there is no room. */
   put(m) {
-    const n = m.n, k = m.ni, v = this.take(this.freeV, n); if (v < 0) return null; const x = this.take(this.freeI, k); if (x < 0) { this.give(this.freeV, v, n); return null; }
+    if (this.used >= HOUSES) return null; const n = m.n, k = m.ni, v = this.take(this.freeV, n); if (v < 0) return null; const x = this.take(this.freeI, k); if (x < 0) { this.give(this.freeV, v, n); return null; }
     for (const [name, a, q] of ATT) { const t = this.geometry.attributes[name]; t.array.set(m[a].subarray(0, n * q), v * q); t.addUpdateRange(v * q, n * q); t.needsUpdate = true; }
     const I = this.geometry.index, src = m.idx; for (let i = 0; i < k; i++) I.array[x + i] = src[i] + v; I.addUpdateRange(x, k); I.needsUpdate = true;
     const box = new THREE.Box3(); let a = 1e9, b = 1e9, c = 1e9, d = -1e9, e = -1e9, f = -1e9; for (let i = 0, p = m.pos; i < n * 3; i += 3) { if (m.meta[i / 3 * 4 + 2] > 191) continue; a = Math.min(a, p[i]); d = Math.max(d, p[i]); b = Math.min(b, p[i + 1]); e = Math.max(e, p[i + 1]); c = Math.min(c, p[i + 2]); f = Math.max(f, p[i + 2]); } box.min.set(a, b, c); box.max.set(d, e, f);

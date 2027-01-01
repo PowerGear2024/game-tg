@@ -22,7 +22,7 @@ export class Hud {
     this.me = h('button.me', { hidden: true, click: () => ui.open('me'), 'aria-label': 'Мой персонаж' }, h('span.me__pic', this.xp, this.face, this.lvl), h('span', h('span.me__name', { cls: 'nm' }), this.cashRow));
     this.name = this.me.querySelector('.nm'); this.name.style.display = 'block';
     // sky
-    this.wIcon = icon('sunny', 'none'); this.clock = h('span'); this.season = h('span.sky__season'); this.day = h('span'); this.daySep = h('span.sky__sep', { hidden: true }); this.dayBox = h('span.sky__day', { hidden: true }, this.day);
+    this.wIcon = icon('sunny', 'none'); this.clock = h('span'); this.season = h('span.sky__season'); this.day = h('span'); this.daySep = h('span.sky__sep', { hidden: true }); this.dayOf = h('span.sky__of'); this.dayBox = h('span.sky__day', { hidden: true }, this.day, this.dayOf);
     this.place = h('span.sky__place'); this.placePill = h('div.pill.pill--place', { hidden: true }, icon('home'), this.place);
     this.sky = h('button.pill.sky', { hidden: true, click: () => ui.open('journal'), 'aria-label': 'Время, погода и день истории' }, this.wIcon, this.season, this.clock, this.daySep, this.dayBox);
     // corner
@@ -80,14 +80,17 @@ export class Hud {
   setClock(c) { if (c.hour == null) return; setText(this.clock, clockText(c)); this.season.hidden = !SEASON[c.season]; setText(this.season, SEASON[c.season] || ''); this.sky.hidden = false; this._sky(c.hour); }
   setWeather(w) { this.w = w?.kind || (typeof w === 'string' ? w : null); this._sky(this.hour); }
   _sky(hour) { this.hour = hour; const night = hour < 6 || hour >= 21; this.wIcon.classList.toggle('none', !this.w); if (this.w) setIcon(this.wIcon, night && this.w === 'sunny' ? 'night' : this.w); }
-  setPlace(n) { this.placePill.hidden = !n; if (n && innerWidth < 600) n = n.replace(/^Площадь /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^Станция метро /, 'м. '); if (this.place.textContent !== (n || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, n || ''); } // free size again → layout.js measures it anew
-  setDay(d, total) { this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? `День ${d}${total ? `/${total}` : ''}` : ''); }
+  /** On a phone the name stays for a few seconds after every change; layout.js hides the pill then. */
+  setPlace(n) { this.placePill.hidden = !n; if (n) { this.placeNew = true; clearTimeout(this._pt2); this._pt2 = setTimeout(() => { this.placeNew = false; this.ui.lay?.request(); }, 5000); } if (n && innerWidth < 600) n = n.replace(/^Площадь /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^Станция метро /, 'м. '); if (this.place.textContent !== (n || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, n || ''); } // free size again → layout.js measures it anew
+  setDay(d, total) { this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? `День ${d}` : ''); setText(this.dayOf, d && total ? `/${total}` : ''); }
   setOnline(n) { this.online.hidden = n == null; setText(this.online, n ?? ''); }
 
   setVitals(v) {
     this.vals = { ...this.vals, ...v };
-    for (const [k] of VITALS) { const n = this.vals[k], q = this.vit[k]; q.el.hidden = n == null; if (n == null) continue; this.vitBar.hidden = false; q.r.set(n / 100); q.el.classList.toggle('crit', n <= 12); q.el.classList.toggle('low', n > 12 && n <= 30); }
+    for (const [k] of VITALS) { const n = this.vals[k], q = this.vit[k]; q.el.hidden = n == null; if (n == null) continue; this.vitBar.hidden = false; q.r.set(n / 100); const s = (Math.ceil(n / 5) / 20).toFixed(2); if (q.s !== s) { q.s = s; q.el.style.setProperty('--n', s); } q.el.classList.toggle('crit', n <= 12); q.el.classList.toggle('low', n > 12 && n <= 30); }
     this.weak = this.vals.energy != null && this.vals.energy <= 0; this.jump.classList.toggle('weak', this.weak && !this.sitting);
+    // all is well: a phone shows the needs as one narrow row. Two limits, so that it does not flicker at the border
+    const low = Math.min(...VITALS.map(([k]) => this.vals[k] ?? 100)), well = low >= (this.well ? 40 : 46) && this.vals.canRun !== false; if (well !== this.well) { this.well = well; this.ui.lay?.request(); }
     if (this.card) this._card();
   }
   toggleVit(on = !this.card) { if (!on) { if (this.card) { this.card.remove(); this.card = null; this.ui.lay?.request(); } return; } if (this.card) return; this.card = h('div.vitcard.scroll'); this._card(); this.el.append(this.card); this.ui.lay?.run(); }

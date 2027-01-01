@@ -196,7 +196,7 @@ async def city(http, db):
         check(d["location"][0] == home["buildingId"] and d["location"][2].startswith(home["unit"] + "/"), "stands in the own flat", d["location"])
         await b.tp(home["unit"] + "/door_flat")
         door = home["unit"] + "/door_flat"
-        r = await b.ask(lambda m: m["type"] in ("toast", "door"), type="door", id=door)
+        r = await b.ask(lambda m: m["type"] == "toast" or m["type"] == "door" and m["id"] == door, type="door", id=door)
         check(r and r["type"] == "toast", "a stranger cannot open the flat", r)
         await a.tp(door)
         r = await a.ask(lambda m: m["type"] == "door" and m["id"] == door, type="door", id=door)

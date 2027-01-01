@@ -40,7 +40,18 @@ Look: `python dev/serve.py 8410`, then `/dev/preview-landmarks.html?h=18&s=winte
 - Not checked: a real phone, rain, summer inside the game (`setSeason` left my pictures in winter; summer seen in the preview only), riding the cable car (the ride follows `transit.cable`, not the cabins).
 - Known: landmarks beyond the view ring are not drawn at all, so the spire and the wheel are not seen from afar.
 
+## Third part (1 January 2027): every remaining place of CITY.md §7 has its own model (30 new, 56 in all, and the 3 factory sheds)
+- City: `synagogue`, `derzhbank`, `gorny` + `gorny2` (file `gorny_pair.js`), `salamandra` (court and passage open), `drama`, `concert`, `zoo` (arch open), `scientists`, `chimera`, `slovo`, `law`, `khpi`, `university_old` (residence; two gate arches open), `post`, `railadm`, `dk_zal`, `mosque`, `circus`, `market` (walk through the nave), `levada_st`, `hh_church`.
+- Far places: `metalist` (both end gates lead to the pitch), `dynamo`, `tv`, `bot_gh`, `spring` (pool with water), `kids_st`, `foma` (covers, containers, gate; the 90 stalls stay props), `workshops` and `shed_k1..3` (file `hall.js`, one builder for any size; `shed.js` takes its walls from the generator).
+- Shared additions in `house.js`: `rect, hip, archFace` (wall with one big arch, horseshoe or pointed), `quoins, archRow, corbels, gothic` (pointed window), `teeth`. `MAXL` in `material.js` is 64 light slots now (62 in use when everything is loaded).
+- Generator: `world.py make_landmarks` puts the stalls of a `market` landmark also when the module has its own walls. Nothing else in the plan changed.
+- Corrections (sources: fb.ru article on the museum, telegraf.com.ua on the Palace of Labour, objectiv.tv on the Intercession cathedral, uk.wikipedia on the fountain): `history` rebuilt (golden brick, glass hall on concrete trees towards the square, old front at the back), `pratsi` figures with shield and anchor, `pokrov` gilded domes, `mirror` pure white with arches and plaster heads on the keystones.
+- World regenerated twice, the second time at 04:50 (only `history` changed); townspeople.py and farhouses.py were run after it.
+- Slices: `index.js` begins a step only within the first 1.6 ms; `pratsi` and `history` cut finer.
+
 ## Next
-Synagogue, derzhbank, gorny, salamandra, drama, scientists, chimera, slovo, then mosque, circus, Metalist, zoo, the rest of CITY.md §7.
+Tests after the second regeneration, walks through the passages in the game, pictures in the evening and at 390x844.
 
 Note from CLIENT (1 January 2027): `square.js`, paving mesh of Freedom Square raised from 0.02 to 0.038: near the camera the city ground (1.4 cm higher) showed through and a straight seam ran across the picture.
+
+Note from CLIENT (1 January 2027): `landmarks/far.js` (new) + `setFar(rows)` in `index.js`: tall landmarks (20 m and more) and the three sheds stand on the horizon, at most 800 triangles each, one mesh with your material; each hides when its real model is loaded. A new landmark needs nothing extra.

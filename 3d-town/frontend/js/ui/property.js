@@ -113,7 +113,7 @@ function lot(ui, w) {
   const P = ui.prop, id = P.lot, own = (P.mine || []).find((x) => x.id === id), d = own || P.cards.get(id); if (!P.mine && !w.asked) { w.asked = true; P.list(); }
   if (!d) return void w.fill({ title: 'Жильё', body: empty('home', 'Достаём бумаги', 'Секунду.') });
   const b = ui.building(d.building), forSale = !own && (d.status === 'free' || d.status === 'listed'), lack = d.price - (ui.money || 0), again = () => w.render(w, w.arg), K = KIND[d.kind] || KIND.house;
-  const cond = d.kind !== 'plot' && d.condition != null, tile = (v, k) => (v ? h('div', h('b', v), h('span', k)) : null), pin = b || ui.houseOf(d.building), left = (ui.money || 0) - d.price;
+  const cond = d.kind !== 'plot' && d.condition != null, tile = (v, k) => (v ? h('div', h('b', v), h('span', k)) : null), pin = b || ui.houseOf(d.building) || ui.bigMap.plots.find((p) => p.id === d.building || p.id === id), left = (ui.money || 0) - d.price;
   const place = pin ? h('button.btn.btn--quiet.btn--ic', { 'aria-label': 'Показать на карте', click: () => ui.locate({ x: pin.x, z: pin.z, label: d.address || K[0] }) }, icon('pin'), forSale ? null : h('span', 'Показать на карте')) : null;
   let extra = null, foot = null;
   if (w.sure === 'buy') extra = sure(`Купить за ${money(d.price)}?`, 'Монеты отложим, а покупку подтвердит губернатор. Если он откажет, вернём всё до монеты.', 'Купить', () => { ui.send('estate', { cmd: 'buy', id, op: w.op }); ui.send('city', { cmd: 'my' }); ui.send('estate', { cmd: 'card', id }); w.sure = null; again(); }, () => { w.sure = null; again(); });
@@ -129,7 +129,7 @@ function lot(ui, w) {
     h('div.fact3', tile(d.m2 ? `${fmt(d.m2)} м²` : null, 'площадь'), tile(d.rooms || null, plural(d.rooms, 'комната', 'комнаты', 'комнат')), d.kind === 'house' ? tile(d.floors || null, plural(d.floors, 'этаж', 'этажа', 'этажей')) : null),
     cond ? h('div.cond-row', h('span', 'Состояние'), h('b', d.condition > 75 ? 'отличное' : d.condition > 45 ? 'крепкое' : 'нужен ремонт'), bar(d.condition / 100, d.condition > 45 ? '#5c9430' : '#d8483c', 'cond')) : null,
     own ? null : h('dl.facts', h('dt', 'Продаёт'), h('dd', d.sellerName || 'Город'), forSale && d.furniture ? [h('dt', 'Мебель'), h('dd', 'остаётся в доме')] : null),
-    forSale ? [lack > 0 ? h('div.row', P.wishBtn(`estate:${id}`, d.address || title(d), d.price)) : null, h('p.note', icon(d.kind === 'plot' ? 'hammer' : 'door'), d.kind === 'plot' ? 'На своём участке можно построить дом: заявку подают на доске объявлений.' : 'С 8 до 22 часов можно зайти и всё осмотреть. Пользоваться вещами можно после покупки.')] : null] });
+    forSale ? [lack > 0 ? h('div.row', P.wishBtn(`estate:${id}`, d.address || title(d), d.price)) : null, h('p.note', icon(d.kind === 'plot' ? 'hammer' : 'door'), d.kind === 'plot' ? 'На своём участке можно построить дом: заявку подают у таблички на участке или на доске объявлений.' : 'С 8 до 22 часов можно зайти и всё осмотреть. Пользоваться вещами можно после покупки.')] : null] });
 }
 function manage(ui, w, P, x, again) {
   const rate = P.dealTax || 0, net = (n) => n - Math.floor(n * rate), early = x.resaleAt && x.resaleAt * 1000 > Date.now(), held = x.status === 'held'; let extra = null, foot = null;

@@ -15,7 +15,7 @@ export function* build(P) {
   const X = 2.4, T = 1.1; for (const [z, rot, e] of [[T / 2, 0, 1], [-T / 2, Math.PI, 0]]) front(P, 0, z, rot, () => { archFace(k, -X, X, 0, 0, 5.3, 0, 1.75, 2.65, C, { s: 'blocks', t: e ? T : 0.01, seg: 12, glow: [1, 0.7], inGlow: [1, 1], vous: [W, B], band: 0.42, out: 0.12 }); text(c, 0, 4.85, 0.03, 'ЗООПАРК', 0.72, '#2f6b4a', { depth: 0.12, t: 0.18, gap: 0.24, glow: [1, 1] }); band(c, 0, 2 * X + 0.3, 0.2, 5.72, 5.95, W, { glow: [0.7, 0.7] }); });
   for (const s of [-1, 1]) k.wall(s * X, s * T / 2, s * X, -s * T / 2, 3.6, 5.3, C, { s: 'blocks' }); k.box(0, 0, 2 * X, T, 5.3, 5.8, C, { top: false, glow: [0.7, 0.6] }); const n = k._n(10); for (let i = 0; i < n; i++) { const p = (j) => { const a = Math.PI - j / n * Math.PI; return [Math.cos(a) * X, 5.9 + Math.sin(a) * 0.95]; }, A = p(i), D = p(i + 1); for (const e of [1, -1]) { const q = [[A[0], 5.9, e * T / 2], [D[0], 5.9, e * T / 2], [...D, e * T / 2], [...A, e * T / 2]]; k.quad(e > 0 ? q : q.slice().reverse(), C, { glow: [0.6, 0.5] }); } k.quad([[...A, T / 2 + 0.15], [...D, T / 2 + 0.15], [...D, -T / 2 - 0.15], [...A, -T / 2 - 0.15]], W); } yield;
   paw(c, 0, 6.3, T / 2 + 0.02, 0.26);
-  giraffe(k.q < 1 ? k : k, f, -3.5, -2.9, 0.5, 6.1); giraffe(c, f, 3.2, -2.6, -0.5, 4.9);
+  giraffe(k, f, -3.5, -2.9, 0.5, 7.6); giraffe(c, f, 3.4, -2.6, -0.5, 6.3);
   for (const s of [-1, 1]) { lantern(P, s * 2.15, 2.5, T / 2, 1.1); c.box(s * 1.72, 0, 0.06, 1.0, 0, 2.3, '#3a4a40', { s: 'metal', top: false }); }
 }
 /** Track of an animal in relief. */

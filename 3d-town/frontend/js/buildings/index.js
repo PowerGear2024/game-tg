@@ -8,6 +8,7 @@
  *   doors, lights, owners and building states set for a house that is not loaded are remembered. Far houses of one 128 m cell are drawn as one mesh.
  *   Records may be compact (`arch`) or come from expand.js. Apartment blocks (`arch:'block'`) live in blocks.js; before the first compact record: setParts({templates, arch})
  *   setFar(list) all blocks of the city as one instanced mesh · setStorey(id, rec) accepted for blocks, the storey really comes from setFocus
+ *   setFarHouses(rows) all ordinary houses of the city for the distance (farhouses.js) · setFarHome({b, design, x, z}) what an owner has designed, loaded or not
  *   setRecord(b, what) an own home has changed (js/builder): 'furniture' new sets replace the old ones storey by storey, 'finish' only the rooms'
  *    surfaces, 'shape' another house; each is built in time slices next to the old one
  *   flush() finishes all pending work synchronously (loading screen, previews) · stats()
@@ -25,6 +26,7 @@ import { tiles } from './roof.js';
 import { Signs } from './signs.js';
 import { Blocks } from './blocks.js';
 import { expand } from './expand.js';
+import { FarHouses } from './farhouses.js';
 
 const NONE = 1e4, GONE = -100, CELL = 128, SLOTS = 26;
 const Q = { // metres from camera or focus; solid = beyond it a light proxy casts the shadow; cell = beyond it houses are merged by map cell; ms = no new build step starts after this much of a frame; `inner` = real rooms behind the windows of houses nobody is in
@@ -40,7 +42,7 @@ export class Buildings {
     this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'buildings'; this.q = Q[ctx.quality] || Q.medium; this.quality = ctx.quality || 'medium';
     const how = [this.q.tex, Math.min(8, ctx.renderer?.capabilities.getMaxAnisotropy() || 4)]; this.tex = take('buildings/textures.js', 'buildTextures', how); if (!this.tex) { const it = buildTextures(...how); let s = it.next(); while (!s.done) s = it.next(); this.tex = s.value; }
     this.signs = new Signs(this.quality === 'low', ctx.renderer); this.tex.sign = this.signs.texture; this.signs.inUse = (id) => { const h = this.houses.get(id); return !!h && (!!h.shell || h.q_shell); };
-    this.houses = new Map(); this.list = []; this.doors = new Map(); this.rooms = new Map(); this.jobs = []; this.focus = null; this.cam = new THREE.Vector3(); this.furniture = null; this.pending = []; this._lod = 0; this.mem = { door: new Map(), light: new Map(), state: new Map() }; this.cells = new Map(); this.tick = 0; this.count = 0; this.keys = new Map(); this.blocks = new Blocks(this);
+    this.houses = new Map(); this.list = []; this.doors = new Map(); this.rooms = new Map(); this.jobs = []; this.focus = null; this.cam = new THREE.Vector3(); this.furniture = null; this.pending = []; this._lod = 0; this.mem = { door: new Map(), light: new Map(), state: new Map() }; this.cells = new Map(); this.tick = 0; this.count = 0; this.keys = new Map(); this.blocks = new Blocks(this); this.distant = new FarHouses(this);
     this.loadNames(ctx.world.buildings || []); for (const b of ctx.world.buildings || []) this.addHouse(b); this.warmUp(); this.ready = this.loadFurniture();
   }
   async loadFurniture() {
@@ -50,21 +52,23 @@ export class Buildings {
   loadNames(list) { const o = {}; for (const b of list) if (b.access !== 'public' && this.signs.names?.[b.id] === undefined) o[b.id] = b.playerHome ? 'Свободен' : b.name; this.signs.setNames(o); }
   setOwners(map) { const o = {}; for (const id in map) { const n = Array.isArray(map[id]) ? map[id].join(', ') : map[id], h = this.houses.get(id); o[id] = n ? `Дом: ${n}` : h?.b.playerHome ? 'Свободен' : h?.b.name; } this.signs.setNames(o); }
 
-  addHouse(b) {
+  addHouse(b, own = false) {
     const h = this.makeHouse(b); this.houses.set(b.id, h); this.list.push(h); this.bind(h); if (this.list.length < 110) this.job({ b, d: 900 }, 'plate', (function* (S) { if (!this.houses.has(b.id)) return; S.reserve(b); }).call(this, this.signs)); this.joinCell(h);
-    if (b.initial && b.initial !== 'built') { h.state = b.initial; h.prog = h.goal = b.progress || 0; this.enterState(h); } const q = this.mem.state.get(b.id); if (q) this.setBuildingState(b.id, q.state, q.p, q.style); return h;
+    if (b.initial && b.initial !== 'built') { h.state = b.initial; h.prog = h.goal = b.progress || 0; this.enterState(h); } const q = this.mem.state.get(b.id); if (q) this.setBuildingState(b.id, q.state, q.p, q.style); if (!own && this.distant.designed(b.id)) { h.hold = 4; h.g.visible = false; } else this.distant.near(b.id, true); return h;
   }
+  /** A house whose owner has changed it waits unseen until setRecord() has brought the design; the distant one stays in its place meanwhile. */
+  unhold(h) { h.hold = 0; h.g.visible = true; this.distant.near(h.b.id, true); this._lod = 0; }
   /** Stream houses in: one is prepared per step, the far view first, details when somebody comes near. */
   addBuildings(key, list) {
     if (Array.isArray(key)) list = key; else { if (this.keys.has(key)) this.removeBuildings(key); this.keys.set(key, list.map((b) => b.id)); } const isBlock = (b) => (b.compact || b).arch === 'block';
     for (const b of list) if (isBlock(b)) this.blocks.add(b); list = list.filter((b) => !isBlock(b)).map((b) => this.ground(b)); this.loadNames(list); const f = this.ctx.focus, self = this;
-    for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) { const u = { b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }; this.job(u, 'make', (function* () { yield 'heavy'; if (!self.houses.has(b.id)) { self.addHouse(u.b); self._lod = 0; } })()); }
+    for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) { const u = { b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }; this.job(u, 'make', (function* () { yield 'heavy'; if (!self.houses.has(b.id)) { self.addHouse(u.b, u.own); self._lod = 0; } })()); }
   }
   removeBuildings(ids) {
     if (!Array.isArray(ids)) { const k = ids; ids = this.keys.get(k) || []; this.keys.delete(k); }
     for (const id of ids) {
       if (this.blocks.has(id)) { this.blocks.remove(id); continue; }
-      this.jobs = this.jobs.filter((j) => !(j.kind === 'make' && j.h.b.id === id)); const h = this.houses.get(id); if (!h) continue; if (h.next) { this.retire(h.next); h.next = null; } this.leaveCell(h); this.retire(h); this.houses.delete(id); this.list.splice(this.list.indexOf(h), 1);
+      this.jobs = this.jobs.filter((j) => !(j.kind === 'make' && j.h.b.id === id)); const h = this.houses.get(id); if (!h) continue; if (h.next) { this.retire(h.next); h.next = null; } this.leaveCell(h); this.retire(h); this.houses.delete(id); this.distant.near(id, false); this.list.splice(this.list.indexOf(h), 1);
       for (const r of h.plan.roomList) this.rooms.delete(r.id); for (const d of h.plan.doors.values()) this.doors.delete(d.id); this.signs.release(h.b); if (this.focus?.buildingId === id) this.focus = null;
     }
   }
@@ -74,6 +78,8 @@ export class Buildings {
     this.job(h, 'warm', (function* () { for (let i = 0; i < 600 && !self.furniture; i++) yield 'heavy'; const seen = new Set(), F = self.furniture; if (!F?.templateSliced) return; for (const t of Object.values(parts.templates)) for (const f of t.furniture || []) { if (seen.has(f.kind)) continue; seen.add(f.kind); yield* F.templateSliced(...F._tplArgs(f, 0)); yield; } })());
   }
   setFar(list) { this.blocks.setFar(list); }
+  setFarHouses(rows) { this.distant.setRows(rows); }
+  setFarHome(m) { this.distant.setHome(m); }
   setStorey(id, rec) { void id; if (rec?.parts && !this.parts) this.setParts(rec.parts); }
   /** A house on a hill is built at height 0 and its group is lifted by rec.y. */
   ground(b) {
@@ -138,7 +144,7 @@ export class Buildings {
   // ---- homes changed by their owners ----
   setRecord(b, what) {
     const id = (b.compact || b).id; if (this.blocks.has(id)) return this.blocks.setRecord(b); // flats: blocks.js
-    const h = this.houses.get(id); b = this.ground(b); if (!h) { const j = this.jobs.find((q) => q.kind === 'make' && q.h.b.id === id); if (j) j.h.b = b; return !!j; } // still waiting to be made
+    if (what === 'shape') this.distant.setRecord(b); const h = this.houses.get(id); b = this.ground(b); if (!h) { const j = this.jobs.find((q) => q.kind === 'make' && q.h.b.id === id); if (j) { j.h.b = b; j.h.own = true; } return !!j; } // still waiting to be made
     if (what === 'shape') { const q = this.mem.state.get(b.id); if (q) q.style = {}; this.draft(h, b, true); return true; }
     for (const q of [h, h.next]) if (q) {
       const was = q.b; q.b = { ...q.b, furniture: b.furniture, lights: b.lights, levels: b.levels };
@@ -196,12 +202,12 @@ export class Buildings {
     this.updateCells(); this.jobs.sort((a, b) => a.h.d - b.h.d || 0);
   }
   lodOf(h, q, wantInner, near) {
-    if (h.cell && (h.state !== 'built' || h.next)) { h.inCell = false; h.cell.st.cut[h.slot] = GONE; }
+    if (h.cell && (h.state !== 'built' || h.next || h.hold)) { h.inCell = false; h.cell.st.cut[h.slot] = GONE; }
     if (h.state === 'plot') { if (h.shell || h.inner || h.tilesMesh || h.q_shell) { this.dropInner(h); this.drop(h, 'tiles'); this.drop(h, 'shell'); } h.g.visible = false; return; } h.g.visible = !h.draft;
     if (h.d < q.shell && !h.shell && !h.q_shell) this.job(h, 'shell', this.shellJob(h)); if (h.d > q.shell * 1.7 && h.shell && !h.inner) { this.drop(h, 'shell'); if (h.glassGeo) { h.glassGeo.dispose(); h.glassGeo = null; } }
     if (q.tiles && h.shell && h.d < q.tiles && !h.hasTiles && !h.q_tiles) this.job(h, 'tiles', this.tileJob(h)); if (h.hasTiles && h.d > q.tiles * 1.4) this.drop(h, 'tiles');
     if (wantInner && h.shell && !h.inner && !h.q_inner) this.job(h, 'inner', this.innerJob(h)); if (h.inner && !wantInner && !h.draft && (h.di > q.inner * 1.5 + 1 || (h.di > 2 && !near?.includes(h)))) this.dropInner(h);
-    const full = !!h.shell && h.d < q.shell * 1.12, solid = full && (h.inner || h.d < q.solid || busy(h)); if (h.shell) { h.shell.visible = full; h.shell.castShadow = solid; } if (h.cell && h.state === 'built' && !h.next) { h.inCell = !full && !!h.cell.mesh && !h.cell.dirty && h.d > q.cell * (h.inCell ? 0.92 : 1); h.cell.st.cut[h.slot] = h.inCell ? NONE : GONE; } h.far.visible = !solid && !h.inCell; h.far.material = full ? shadowOnly : busy(h) ? this.cutMat(h) : h.matOut; h.far.customDepthMaterial = busy(h) ? this.depth(h) : undefined; h.far.receiveShadow = !full; if (h.tilesMesh) h.tilesMesh.visible = full;
+    const full = !!h.shell && h.d < q.shell * 1.12, solid = full && (h.inner || h.d < q.solid || busy(h)); if (h.shell) { h.shell.visible = full; h.shell.castShadow = solid; } if (h.cell && h.state === 'built' && !h.next && !h.hold) { h.inCell = !full && !!h.cell.mesh && !h.cell.dirty && h.d > q.cell * (h.inCell ? 0.92 : 1); h.cell.st.cut[h.slot] = h.inCell ? NONE : GONE; } h.far.visible = !solid && !h.inCell; h.far.material = full ? shadowOnly : busy(h) ? this.cutMat(h) : h.matOut; h.far.customDepthMaterial = busy(h) ? this.depth(h) : undefined; h.far.receiveShadow = !full; if (h.tilesMesh) h.tilesMesh.visible = full;
     if (h.near && h.inner && !h.q_furn && h.furn.length < h.b.levels.length) this.queueFurniture(h);
     if (busy(h) && h.d < q.shell * 1.6 && !h.frame) { const m = new Mesher(5000); m.seed = 3; buildFrame(m, h.plan); h.frame = this.mesh(h, m.build(), this.cutMat(h), 'frame', true); if (h.frame) h.frame.customDepthMaterial = this.depth(h); }
   }
@@ -214,7 +220,7 @@ export class Buildings {
   // ---- building sites, repainting -------------------------------------------------------------------------------------
   /** progress01 = how much of the current work is done: construction 0 → bare ground, 1 → finished; demolition 0 → intact, 1 → gone. */
   setBuildingState(id, state, progress01 = 0, styleOverride) {
-    const p = clamp(+progress01 || 0, 0, 1), h = this.houses.get(id); this.mem.state.set(id, { state, p, style: { ...this.mem.state.get(id)?.style, ...styleOverride } }); if (!h) return; const goal = state === 'demolition' ? 1 - p : state === 'plot' ? 0 : state === 'built' ? 1 : p;
+    const p = clamp(+progress01 || 0, 0, 1), h = this.houses.get(id); this.mem.state.set(id, { state, p, style: { ...this.mem.state.get(id)?.style, ...styleOverride } }); this.distant.want(id); if (!h) return; const goal = state === 'demolition' ? 1 - p : state === 'plot' ? 0 : state === 'built' ? 1 : p;
     if (styleOverride && Object.keys(styleOverride).length) this.repaint(h, styleOverride);
     for (const q of [h, h.next]) if (q) { const was = q.state; q.goal = goal; if (was !== state) { q.state = state; if (!busy({ state: was }) || !busy(q)) q.prog = goal; this.enterState(q); } }
     this._lod = 0;
@@ -247,7 +253,7 @@ export class Buildings {
   stepDraft(h) { // called while h.next exists
     const n = h.next; n.d = h.d; n.di = h.di; n.near = h.near; this.lodOf(n, this.q, !!h.inner); if (this.jobs.some((j) => j.h === n) || (h.shell && !n.shell) || (h.inner && !n.inner) || (h.hasTiles && !n.hasTiles && this.q.tiles && h.d < this.q.tiles)) return;
     n.draft = false; h.next = null; if (h.cell) { n.cell = h.cell; n.slot = h.slot; n.cell.slots[n.slot] = n; n.cell.dirty = true; h.cell = null; } n.g.visible = h.g.visible; this.bind(n); if (n.fresh) { for (const q of h.plan.roomList) if (this.rooms.get(q.id)?.h === h) this.rooms.delete(q.id); for (const q of h.plan.doors.values()) if (this.doors.get(q.id)?.h === h) this.doors.delete(q.id); this.dropFurniture(h); } n.focusLevel = h.focusLevel; n.live = !h.live; this.setLive(n, h.live); n.open = h.open; n.st.uOpen.value = h.open; for (let i = 0; i < n.plan.groups.list.length; i++) n.plan.groups.list[i].lower = h.plan.groups.list[i]?.lower;
-    for (const f of h.furn) { h.g.remove(f); n.g.add(f); this.bindWallItems(n, f, f.userData.level); n.furn.push(f); } h.furn.length = 0; this.list[this.list.indexOf(h)] = n; this.houses.set(n.b.id, n); if (busy(n)) this.applySite(n); else this.applyCut(n, true); this.retire(h); this._lod = 0; if (!n.furn.length && n.inner) this.queueFurniture(n);
+    for (const f of h.furn) { h.g.remove(f); n.g.add(f); this.bindWallItems(n, f, f.userData.level); n.furn.push(f); } h.furn.length = 0; this.list[this.list.indexOf(h)] = n; this.houses.set(n.b.id, n); if (busy(n)) this.applySite(n); else this.applyCut(n, true); if (h.hold) this.unhold(n); this.retire(h); this._lod = 0; if (!n.furn.length && n.inner) this.queueFurniture(n);
   }
   retire(h) { this.jobs = this.jobs.filter((j) => j.h !== h); this.dropInner(h); this.drop(h, 'tiles'); this.drop(h, 'shell'); h.glassGeo?.dispose(); h.frame?.geometry.dispose(); h.far.geometry.dispose(); for (const l of h.outLights || []) l?.remove?.(); for (const l of h.smoke || []) l?.remove?.(); this.smokePoints = (this.smokePoints || []).filter((s) => s.h !== h); h.state = 'plot'; for (const k of ['matOut', 'matCut', 'matIn', 'matGlass', 'matDepth']) h[k]?.dispose(); h.g.removeFromParent(); }
 
@@ -290,11 +296,11 @@ export class Buildings {
     dt = clamp(dt || 0, 0, 0.1); plantSeason(); this.signs.upload(); if (this.warm && --this.warm.frames < 0) this.unwarm(); this.tick++; if ((this._lod -= dt) <= 0) { this._lod = 0.25; this.updateLod(); } if (this.jobs.length) { const ms = this.ctx.perf ? this.ctx.perf.slice('buildings', this.q.ms, !!this.jobs[0].h.near) : this.q.ms; if (ms > 0) this.runJobs(Math.min(ms, 3)); }
     const lamps = G.lamps.value, dtNow = dt;
     for (const h of [...this.list]) {
-      if (h.next) { this.stepDraft(h); if (!this.list.includes(h)) continue; } if (h.state === 'plot') continue; if (!h.shell && !busy(h)) { if ((h.i + this.tick) % 16) continue; dt = dtNow * 16; } else dt = dtNow; // distant houses take turns
+      if (h.hold && !h.next && (h.hold -= dtNow) <= 0) this.unhold(h); if (h.next) { this.stepDraft(h); if (!this.list.includes(h)) continue; } if (h.state === 'plot') continue; if (!h.shell && !busy(h)) { if ((h.i + this.tick) % 16) continue; dt = dtNow * 16; } else dt = dtNow; // distant houses take turns
       if (busy(h)) { if (h.prog !== h.goal) h.prog = Math.abs(h.goal - h.prog) < dt * 0.05 ? h.goal : h.prog + (h.goal - h.prog) * Math.min(1, dt * 1.6); if (h.prog !== h.siteP) this.applySite(h); h.open = 1; h.st.uOpen.value = h.inner ? 1 : 0; continue; }
       this.live1(h, this.focus?.buildingId === h.b.id && h.inner ? Math.min(this.focus.level, h.b.levels.length - 1) : -1, dt, lamps);
     }
-    this.blocks.update(dtNow); this.blocks.late();
+    this.blocks.update(dtNow); this.blocks.late(); this.distant.update(dtNow);
     this.furniture?.update?.(dt);
   }
   /** Cutaway, open panes, doors and lights of one house; f = storey in view or -1. */
@@ -306,5 +312,5 @@ export class Buildings {
     let attic = 0; for (const r of h.plan.roomList) { const q = this.rooms.get(r.id), on = q.set !== undefined ? q.set : lamps > 0.5 && (r.hash ??= rng(r.id)()) < 0.62, v = q.on + ((on ? 1 : 0) - q.on) * Math.min(1, dt * 7); if (Math.abs(v - q.on) > 1e-4 || q.on !== h.st.rooms[r.i * 4 + 3]) { q.on = Math.abs(v - (on ? 1 : 0)) < 0.004 ? (on ? 1 : 0) : v; h.st.rooms[r.i * 4 + 3] = q.on; for (const d of r.doors) h.st.doors[d.i * 4 + 3] = q.on; } if (r.level) attic = Math.max(attic, q.on); } h.st.rooms[27 * 4 + 3] = attic * 0.8; if (h.cell) { let k = 0; for (const r of h.plan.roomList) k += h.st.rooms[r.i * 4 + 3]; h.cell.st.rooms[h.slot * 4 + 3] = k / Math.max(1, h.plan.roomList.length); }
   }
   stats() { const o = { draws: 0, tris: 0, shells: 0, tiles: 0, inner: 0, jobs: this.jobs.length }; for (const h of this.list) { if (h.shell) o.shells++; if (h.tilesMesh) o.tiles++; if (h.inner) o.inner++; h.g.traverse((m) => { if (m.isMesh && m.visible && m.geometry.index) { o.draws++; o.tris += m.geometry.index.count / 3; } }); } if (this.blocks.mat) o.blocks = this.blocks.stats(); return o; }
-  dispose() { this.blocks.dispose(); this.unwarm(); for (const m of this.warmMats || []) if (m !== shadowOnly) m.dispose(); for (const c of this.cells.values()) if (c.mesh) { c.mesh.geometry.dispose(); c.mat.dispose(); } for (const h of this.list) { if (h.next) this.retire(h.next); this.retire(h); } this.tex.albedo.dispose(); this.tex.normal.dispose(); this.signs.dispose(); this.group.removeFromParent(); }
+  dispose() { this.blocks.dispose(); this.distant.dispose(); this.unwarm(); for (const m of this.warmMats || []) if (m !== shadowOnly) m.dispose(); for (const c of this.cells.values()) if (c.mesh) { c.mesh.geometry.dispose(); c.mat.dispose(); } for (const h of this.list) { if (h.next) this.retire(h.next); this.retire(h); } this.tex.albedo.dispose(); this.tex.normal.dispose(); this.signs.dispose(); this.group.removeFromParent(); }
 }

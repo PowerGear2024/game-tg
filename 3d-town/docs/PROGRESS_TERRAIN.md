@@ -25,3 +25,4 @@
 ## Notes from CLIENT (1 January 2027; city only, the old quarter draws as before)
 - `groundmat.js`: pavers instead of old cobbles, visible granite kerbs, wheel tracks and ploughed edge in the snow. `citychunk.js`: granite treads for supports with the tag `steps_*`, the slope lies 0.25 m lower under them. `city.js`: `heightAt` fixed, `W.steps`.
 - Answers to the list above: 4 is done by NAV; 6 partly (evening snow, phone size and the real app were looked at).
+- Loading (CLIENT): `waves.js` and the ripples of `water.js` are painted on the second thread (`perf/bake.js`); `city.js` builds the old quarter's water only within 340 m and waits while `ctx.hold` is set (between the shader warm-up and the first picture).

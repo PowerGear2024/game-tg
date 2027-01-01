@@ -3,9 +3,12 @@
 Как подключается:
   sim.vitals = Vitals(sim); каждый тик sim.vitals.tick(dt)
   join(pid) при входе, leave(pid) при выходе, respawn(pid) по команде клиента.
+  touch(pid) — живой ввод игрока (шаг, клик, чат); rest(pid) — связь пропала, персонаж дремлет.
+Кто отошёл, тот не умирает: DOZE_SECONDS без ввода — дрёма (нужды не ниже OFFLINE_FLOOR, здоровье не падает, событие doze(who)),
+AWAY_SECONDS — событие away(who), сервер завершает сеанс и персонаж спит дома. Скачок часов и догон после перезапуска щадят так же.
   eat(pid, item) / drink(pid, item=None, source=None) / use_object(pid, kind) возвращают {ok, text}.
 Предмет из инвентаря здесь не списывается: это делает вызывающий код (actions/economy).
-События: slept(who, bed, hours), ate(who, item), drank(who, item, source), died(who, summary).
+События: doze(who), away(who), slept(who, bed, hours), ate(who, item), drank(who, item, source), died(who, summary).
 """
 
 from __future__ import annotations
@@ -16,7 +19,8 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-from .ledger import TABLE, price_of
+from .aid import Aid
+from .ledger import TABLE, ok, price_of
 
 # --------------------------------------------------------------------------- константы
 KEYS = ("hunger", "thirst", "energy", "hygiene", "warmth")
@@ -69,6 +73,8 @@ REGEN_MIN = 40.0
 REGEN_SLEEP = 2.0
 
 WARN, CRIT = 30.0, 12.0
+NEED_LEVELS = ((0.0, 4), (10.0, 3), (20.0, 2))      # ступени предупреждения `need`; 30 — обычная подсказка
+NEED_REPEAT = 60.0         # секунд между повторами, пока нужда на нуле
 STATUS_ON = 30.0
 DIRTY_ON = 20.0
 
@@ -88,18 +94,25 @@ CLOTHES_WARMTH = 16.0      # градусов за единицу `warm` оде�
 
 OFFLINE_DRAIN = 0.1
 OFFLINE_FLOOR = 20.0
-AFK_SECONDS = 600.0        # десять реальных минут без движения — персонаж задремал, расход вчетверо меньше
-AFK_DRAIN = 0.25
+DOZE_SECONDS = float(os.environ.get("DOZE_SECONDS", "180"))      # реальные секунды без ввода: персонаж задремал
+QUIET_SECONDS = 45.0                                              # столько без ввода — и здоровье уже не дойдёт до нуля
+AWAY_SECONDS = float(os.environ.get("AWAY_SECONDS", "900"))      # сеанс окончен, персонаж спит дома
+DOZE_DRAIN = 0.25
 
 NEW_LIFE_VALUE = 80.0
-DEATH_XP_KEEP = 0.70
-DEATH_RELATION_KEEP = 0.80
-MEMORIAL_MAX = 24
+# Цена гибели (не «всё»): счёт из больницы с монет при себе, еда из сумки, немного опыта.
+LAST_MINUTES = 300.0       # секунд активной игры от первой нужды на нуле: раньше здоровье до конца не дойдёт
+BILL_SHARE = float(TABLE.get("living", {}).get("hospitalShare", 0.2))
+BILL_MAX = int(TABLE.get("living", {}).get("hospitalMax", 300))
+BILL_WHY = "счёт из больницы"
+WAKE_VALUE = 60.0          # все нужды после больницы, суп уже посчитан
+DEATH_XP_KEEP = 0.90
 
 SEND_EVERY = 5.0
 STEP_SECONDS = 1.0
 TURNS = 5
-MAX_STEP_HOURS = 1.0       # скачок часов (dev-команда времени) не должен убивать
+MAX_STEP_HOURS = 1.0       # больше часа за один шаг не считаем
+JUMP_RATIO = 3.0           # часы ушли вперёд во столько раз дальше обычного — это скачок времени, он не вредит
 
 # Еда и питьё, если у предмета в items.json нет явных чисел.
 FALLBACK_FOOD = {
@@ -120,6 +133,12 @@ OBJECT_EFFECT = {
 }
 DRINK_KINDS = {"drink", "well", "sink", "kitchen_sink"}
 
+NEED_TEXT = {
+    "thirst": ("Вы давно не пили", "Вас мучает жажда", "Воды! Без неё вы скоро упадёте"),
+    "hunger": ("Вы давно не ели", "Вы очень голодны", "Вы падаете от голода"),
+    "energy": ("Вы клюёте носом", "Силы на исходе, ложитесь спать", "Вы валитесь с ног, срочно в кровать"),
+    "warmth": ("Вы озябли", "Вы сильно замёрзли", "Вы коченеете, срочно в тепло"),
+}
 STATUS_TEXT = {"hunger": "голоден", "thirst": "жажда", "energy": "устал", "warmth": "замёрз"}
 WARN_TEXT = {
     "hunger": ("Пора поесть: кафе, пекарня или своя кухня.", "Вы очень голодны. Срочно поешьте, иначе здоровье начнёт падать!"),
@@ -271,7 +290,10 @@ class Vitals:
         self.sim = sim
         self.items = load_items()
         self.state: Dict[str, Dict[str, Any]] = {}
-        self.memorial: List[Dict[str, Any]] = []
+        self.memorial: List[Dict[str, Any]] = []     # камни прежних лет; новых нет: теперь больница успевает
+        self.aid = Aid(sim)
+        self.time_scale = 1.0                        # во сколько раз сервер ускоряет время (только для отладки)
+        self.jumping = False                         # идёт догон или скачок часов (ставит Sim.advance)
         self._turns = self._new_turns(abs_hours(sim))
         self._fires = self._collect_fires()
         b = sim.bus
@@ -290,7 +312,7 @@ class Vitals:
         st.update(health=100.0, warmth=100.0, soak=0.0, risk=0.0, sick=0.0, dead=False, online=False, summary=None,
                   born=now, bornReal=time.time(), life=1, last=now, sleep_h=0.0, slept_sent=False,
                   stats={"meals": 0, "drinks": 0, "nights": 0, "quests": 0, "deliveries": 0, "repairs": 0, "gathered": 0, "km": 0.0},
-                  met=[], warned={})
+                  met=[], warned={}, zero=0.0, idle=0.0, doze=False, gone=False, hands=False)
         return st
 
     def ensure(self, pid: Any) -> Dict[str, Any]:
@@ -304,12 +326,46 @@ class Vitals:
         st, now = self.ensure(pid), abs_hours(self.sim)
         if not st["online"]:
             if st["dead"]:                      # закрыл игру на экране смерти
-                self.respawn(pid)
+                self.respawn(pid, home=True)
                 away_hours = 0.0
+                toast(self.sim, pid, "Вас вылечили в больнице, вы отоспались дома. Вещи и дом на месте.", "info")
             away = max(0.0, now - st["last"]) if away_hours is None else max(0.0, away_hours)
             self._offline(pid, st, away)
-        st.update(online=True, last=now, still=0.0, pos=None, sent=None, sent_at=0.0, status=None)
+            st["zero"] = 0.0                    # вернулся к пустым нуждам: последние минуты считаются заново
+            self.again(pid)
+        st = self.ensure(pid)
+        st.update(online=True, last=now, pos=None, sent=None, sent_at=0.0, status=None, idle=0.0, doze=True, gone=False, hands=False)     # до первого ввода в безопасности
         return self.payload(pid)
+
+    def again(self, pid: Any) -> None:
+        """Экран открыт заново: крупные предупреждения показать ещё раз."""
+        st = self.ensure(pid)
+        st["warned"] = {k: min(1, v) if k in NEED_TEXT else v for k, v in st["warned"].items()}
+
+    def touch(self, pid: Any) -> bool:
+        """Живой ввод. True — игрок как раз очнулся от дрёмы."""
+        st = self.ensure(pid)
+        woke = st["doze"]
+        st.update(idle=0.0, doze=False, gone=False, hands=True)
+        if woke:
+            self.send(pid)
+        return woke
+
+    def rest(self, pid: Any) -> None:
+        """Связь пропала: до возвращения или до сна дома персонаж в безопасности."""
+        st = self.ensure(pid)
+        st.update(idle=max(st["idle"], DOZE_SECONDS), doze=True, hands=True)
+
+    def _idle(self, pid: str, st: Dict[str, Any], sec: float) -> None:
+        was = st["idle"]
+        st["idle"] = was + sec / max(1e-3, self.time_scale)
+        if st["idle"] >= DOZE_SECONDS and not st["doze"]:
+            st["doze"] = True
+            self.sim.bus.emit("doze", who=who_of(pid))
+            self.send(pid)
+        if st["idle"] >= AWAY_SECONDS and not st["gone"]:
+            st["gone"] = True
+            self.sim.bus.emit("away", who=who_of(pid))
 
     def leave(self, pid: Any) -> None:
         st = self.ensure(pid)
@@ -340,11 +396,14 @@ class Vitals:
     # ---- тик
     def tick(self, dt: float) -> None:
         now, due = abs_hours(self.sim), {}
+        clock = getattr(self.sim, "clock", None)
+        usual = float(pget(clock, "speed", 1.0) or 1.0) / float(pget(clock, "hour_seconds", 120.0) or 120.0)       # игровых часов за секунду
         for k, t in enumerate(self._turns):
             t[0] += dt
             t[1] += dt
             if t[0] >= STEP_SECONDS:
-                due[k] = (t[1], min(MAX_STEP_HOURS, max(0.0, now - t[2])))
+                h = max(0.0, now - t[2])
+                due[k] = (t[1], min(MAX_STEP_HOURS, h), self.jumping or h > t[1] * usual * JUMP_RATIO + 0.02)
                 t[0], t[1], t[2] = t[0] % STEP_SECONDS, 0.0, now
         if not due:
             return
@@ -352,19 +411,23 @@ class Vitals:
             turn = (int(pid) if pid.isdigit() else len(pid)) % TURNS
             if turn not in due:
                 continue
-            sec, hours = due[turn]
+            sec, hours, jump = due[turn]
             if not st["online"] or st["dead"]:
                 continue
             p = player_of(self.sim, pid)
             if p is None:
                 continue
-            left = hours
+            if not jump:
+                self._idle(pid, st, sec)
+                if not st["online"]:                # сеанс только что закончился
+                    continue
+            left, safe = hours, jump or st["doze"]
             while left > 1e-9 and not st["dead"]:
                 h = min(0.1, left)
-                self._step(pid, st, p, h, sec * h / hours)
+                self._step(pid, st, p, h, sec * h / hours, safe)
                 left -= h
             st["last"] = now
-            if not st["dead"]:
+            if not st["dead"] and not safe:
                 self._notify(pid, st, sec)
 
     def activity(self, pid: Any, p: Any = None) -> str:
@@ -378,7 +441,8 @@ class Vitals:
             return "work"
         return "rest" if anim in REST_ANIMS else "idle"
 
-    def _step(self, pid: str, st: Dict[str, Any], p: Any, h: float, sec: float) -> None:
+    def _step(self, pid: str, st: Dict[str, Any], p: Any, h: float, sec: float, safe: bool = False) -> None:
+        """safe — игрок отошёл или часы прыгнули: нужды не ниже OFFLINE_FLOOR, здоровье не падает, болезнь не начинается."""
         act, inside = self.activity(pid, p), self._indoors(p)
         mult = ACTIVITY[act]
         w = getattr(self.sim, "weather", None)
@@ -390,8 +454,10 @@ class Vitals:
         st["pos"] = pos
         if old and moved < 40:
             st["stats"]["km"] += moved / 1000
-        st["still"] = 0.0 if (moved > 0.02 or act in ("run", "walk", "work")) else st.get("still", 0.0) + sec
-        slow = AFK_DRAIN if st["still"] > AFK_SECONDS else 1.0
+        if not st["hands"] and old and (moved > 0.02 or act in ("run", "walk", "work")):      # мир без сервера (проверки, боты): движение — тоже ввод
+            st.update(idle=0.0, doze=False, gone=False)
+        slow = DOZE_DRAIN if st["doze"] else 1.0
+        low = {k: min(st[k], OFFLINE_FLOOR) if safe else 0.0 for k in KEYS}
 
         for k, rate in DRAIN.items():
             m = mult[k] * slow
@@ -401,15 +467,16 @@ class Vitals:
                 m *= 1.4
             if k == "hygiene" and not inside and pget(w, "kind") in ("rain", "storm"):
                 m *= 1.5
-            st[k] = max(0.0, st[k] - rate * m * h)
+            st[k] = max(low[k], st[k] - rate * m * h)
 
         self._warmth(st, p, w, temp, inside, act, h * slow)
+        st["warmth"] = max(low["warmth"], st["warmth"])
         if act == "sleep":
             self._sleep(pid, st, p, h)
         else:
             st["sleep_h"], st["slept_sent"] = 0.0, False
-        self._illness(pid, st, act, inside, h * slow)
-        self._health(pid, st, act, h * slow)
+        self._illness(pid, st, act, inside, h * slow, safe)
+        self._health(pid, st, act, h * slow, sec, safe)
 
     def _sleep(self, pid: str, st: Dict[str, Any], p: Any, h: float) -> None:
         st["energy"] = min(100.0, st["energy"] + SLEEP_ENERGY * h * self._bed_quality(pid))
@@ -447,7 +514,7 @@ class Vitals:
         else:
             st["warmth"] = max(0.0, st["warmth"] - min(COLD_RATE_MAX, (COMFORT_FEEL - feel) * COLD_RATE) * h)
 
-    def _illness(self, pid: str, st: Dict[str, Any], act: str, inside: bool, h: float) -> None:
+    def _illness(self, pid: str, st: Dict[str, Any], act: str, inside: bool, h: float, safe: bool) -> None:
         risk = 0.0
         if st["warmth"] < CRIT:
             risk += CHILL_RISK
@@ -455,6 +522,8 @@ class Vitals:
             risk += SOAK_RISK
         if st["hygiene"] < 8:
             risk += DIRTY_RISK
+        if safe:
+            risk = 0.0
         st["risk"] = min(1.0, st["risk"] + risk * h) if risk else max(0.0, st["risk"] - RISK_FADE * h)
         if st["sick"] <= 0 and st["risk"] >= 1.0:
             st["sick"], st["risk"] = SICK_START, 0.0
@@ -464,17 +533,24 @@ class Vitals:
             if st["sick"] == 0:
                 toast(self.sim, pid, "Болезнь отступила. Вы снова здоровы!", "good")
 
-    def _health(self, pid: str, st: Dict[str, Any], act: str, h: float) -> None:
+    def _health(self, pid: str, st: Dict[str, Any], act: str, h: float, sec: float, safe: bool) -> None:
         loss = {k: r for k, r in HEALTH_LOSS.items() if st[k] <= 0}
+        if safe and (loss or st["sick"] > 0):
+            return
         if loss:
-            st["health"] -= sum(loss.values()) * h
+            st["zero"] += sec
+            left = st["health"] - sum(loss.values()) * h
+            last = st["zero"] >= LAST_MINUTES and st["idle"] < QUIET_SECONDS
+            st["health"] = left if last else max(left, min(1.0, st["health"]))     # пять минут на спасение есть всегда, а без рук на экране никто не гибнет
             st["cause"] = max(loss, key=loss.get)
         elif st["sick"] > 0:
             if st["health"] > SICK_HEALTH_FLOOR:
                 st["health"] = max(SICK_HEALTH_FLOOR, st["health"] - SICK_HEALTH_LOSS * h)
         elif all(st[k] >= REGEN_MIN for k in HEALTH_LOSS):
             st["health"] = min(100.0, st["health"] + HEALTH_REGEN * (REGEN_SLEEP if act == "sleep" else 1.0) * h)
-        if st["health"] <= 0:
+        if not loss:
+            st["zero"] = 0.0
+        elif st["health"] <= 0:
             st["health"] = 0.0
             self.die(pid, st.get("cause", "hunger"))
 
@@ -588,7 +664,7 @@ class Vitals:
         """Съесть или выпить предмет. Списать его из инвентаря должен вызывающий при ok."""
         st, eff = self.ensure(pid), self.effect_of(item)
         if st["dead"]:
-            return {"ok": False, "text": "Сначала начните новую жизнь"}
+            return {"ok": False, "text": "Сначала придите в себя"}
         medicine = bool((self.items.get(item) or {}).get("medicine"))
         if not eff and not medicine:
             return {"ok": False, "text": "Это нельзя съесть"}
@@ -680,7 +756,7 @@ class Vitals:
         st = self.ensure(pid)
         out: Dict[str, Any] = {k: round(st[k]) if st[k] <= 0 or st[k] >= 1 else 1 for k in KEYS + ("health",)}
         out.update(type="vitals", status=self.statuses(pid), speed=self.speed_mult(pid), canRun=self.can_run(pid),
-                   reward=max(TIRED_MIN, self.reward_mult(pid)), dead=st["dead"])
+                   reward=max(TIRED_MIN, self.reward_mult(pid)), dead=st["dead"], doze=st["doze"])
         return out
 
     def send(self, pid: Any) -> None:
@@ -693,12 +769,27 @@ class Vitals:
 
     def _notify(self, pid: str, st: Dict[str, Any], sec: float) -> None:
         for k, (warn, crit) in WARN_TEXT.items():
-            level = 2 if st[k] <= CRIT else 1 if st[k] <= WARN else 0
             prev = st["warned"].get(k, 0)
+            if k in NEED_TEXT:
+                level = next((n for top, n in NEED_LEVELS if st[k] <= top), 1 if st[k] <= WARN else 0)
+                edge = {1: WARN, 4: 0.0, 3: 10.0}.get(prev, 20.0)
+            else:
+                level, edge = 2 if st[k] <= CRIT else 1 if st[k] <= WARN else 0, WARN if prev < 2 else CRIT
             if level > prev:
-                toast(self.sim, pid, crit if level == 2 else warn, "danger" if level == 2 else "warn")
-            if level > prev or (level < prev and st[k] > (WARN if level == 0 else CRIT) + 4):
+                if k not in NEED_TEXT:
+                    toast(self.sim, pid, crit if level == 2 else warn, "danger" if level == 2 else "warn")
+                elif level == 1:
+                    toast(self.sim, pid, warn, "warn")
+                else:
+                    self._alarm(pid, st, k, level)
+            elif level == 4:
+                st["rung"] = st.get("rung", 0.0) + sec
+                if st["rung"] >= NEED_REPEAT and k == self._worst(st):
+                    self._alarm(pid, st, k, 4)
+            if level > prev or (level < prev and st[k] > edge + 4):
                 st["warned"][k] = level          # запас в 4 единицы, чтобы подсказка не мигала
+                if k in NEED_TEXT and level < prev and prev > 1:
+                    self._alarm(pid, st, k, level) if level > 1 else push(self.sim, pid, {"type": "need", "key": k, "level": 0})
         wet = st["soak"] > 0.5
         if wet and not st["warned"].get("soak"):
             toast(self.sim, pid, "Вы промокли. Раскройте зонт, наденьте дождевик или переждите под крышей.", "warn")
@@ -713,7 +804,27 @@ class Vitals:
             if self.payload(pid) != sent:
                 self.send(pid)
 
-    # ---- смерть и новая жизнь
+    @staticmethod
+    def _worst(st: Dict[str, Any]) -> str:
+        return min(NEED_TEXT, key=lambda k: (st[k], -HEALTH_LOSS[k]))
+
+    def minutes_left(self, pid: Any) -> Optional[int]:
+        """Сколько минут игры осталось до больницы, если ничего не делать; None — всё в порядке."""
+        st = self.ensure(pid)
+        loss = sum(r for k, r in HEALTH_LOSS.items() if st[k] <= 0)
+        if not loss:
+            return None
+        hour = float(pget(getattr(self.sim, "clock", None), "hour_seconds", 120.0) or 120.0)
+        return max(1, math.ceil(max(st["health"] / loss * hour, LAST_MINUTES - st["zero"]) / 60))
+
+    def _alarm(self, pid: str, st: Dict[str, Any], k: str, level: int) -> None:
+        st["rung"] = 0.0
+        msg = {"type": "need", "key": k, "level": level, "value": round(st[k]), "text": NEED_TEXT[k][level - 2], "hint": self.aid.nearest(pid, k)}
+        if level == 4:
+            msg["minutes"] = self.minutes_left(pid)
+        push(self.sim, pid, msg)
+
+    # ---- гибель и больница
     def _count(self, d: Dict[str, Any], stat: str) -> None:
         st = self.state.get(pid_str(d.get("who")) or "")
         if st:
@@ -735,7 +846,6 @@ class Vitals:
             return st["summary"]
         s = st["stats"]
         days = max(1, int((now - st["born"]) // 24) + 1)
-        items = pget(p, "items") or {}
         campaign = getattr(self.sim, "campaign", None)
         story_day = campaign.day_of(pid) if campaign else 0
         summary = {
@@ -746,19 +856,46 @@ class Vitals:
                 {"label": "Выполнено дел", "value": s["quests"] + s["deliveries"] + s["repairs"]},
                 {"label": "Ночей дома", "value": s["nights"]}, {"label": "Пройдено, км", "value": round(s["km"], 1)},
             ],
-            "lost": {"money": balance(self.sim, pid), "items": dict(items) if isinstance(items, dict) else list(items)},
+            **self._pay_hospital(pid, p),
             "epitaph": self._epitaph(st),
         }
+        bed = self.aid.clinic(p) if p is not None else None
+        summary["wake"] = {"place": "clinic", "name": bed["name"]} if bed else {"place": "home", "name": "ваш дом"}
         st.update(dead=True, health=0.0, summary=summary)
         if p is not None:
             pset(p, "anim", "sleep")
             pset(p, "emo", "sad")
-        self.memorial.append({k: summary[k] for k in ("name", "days", "causeText", "epitaph", "bornReal", "diedReal")})
-        del self.memorial[:-MEMORIAL_MAX]
-        self._publish_memorial()
         self.sim.bus.emit("died", who=who_of(pid), cause=cause, summary=summary)
         push(self.sim, pid, {"type": "death", "summary": summary})
         return summary
+
+    def _pay_hospital(self, pid: Any, p: Any) -> Dict[str, Any]:
+        """Цена гибели списывается сразу и одной операцией: закрыть игру на этом экране или умереть дважды ничего не меняет."""
+        eco, who, things = getattr(self.sim, "economy", None), who_of(pid), pget(p, "items")
+        food = {i: n for i, n in things.items() if n > 0 and (self.items.get(i) or {}).get("kind") == "food"} if isinstance(things, dict) else {}
+        bill = min(BILL_MAX, int(balance(self.sim, pid) * BILL_SHARE))
+        done = True
+        if eco is not None and hasattr(eco, "run"):
+            def go() -> Any:
+                for i, n in food.items():
+                    eco.take(who, i, n)
+                return ok() if not bill or eco.transfer(who, "treasury", bill, BILL_WHY) else None
+            done = bool(eco.run(None, "hospital", who, go))
+        elif bill:
+            done = add_money(self.sim, pid, -bill, BILL_WHY)
+        if eco is None and done:
+            for i in food:
+                del things[i]
+        if not done:
+            bill, food = 0, {}
+        xp = int(pget(p, "xp", 0) or 0)
+        keep = int(xp * DEATH_XP_KEEP)
+        if p is not None:
+            pset(p, "xp", keep)
+            pset(p, "level", 1 + keep // 100)
+            if pget(p, "carry") in food:
+                pset(p, "carry", None)
+        return {"bill": {"coins": bill, "text": BILL_WHY}, "lost": {"money": bill, "items": food}, "xp": xp - keep}
 
     @staticmethod
     def _epitaph(st: Dict[str, Any]) -> str:
@@ -778,46 +915,25 @@ class Vitals:
             except Exception:
                 pass
 
-    def respawn(self, pid: Any) -> Optional[Dict[str, Any]]:
-        """Новая жизнь: деньги и вещи с собой потеряны, сундук цел, −30 % опыта, −20 % отношений."""
-        st, p, who = self.ensure(pid), player_of(self.sim, pid), who_of(pid)
+    def respawn(self, pid: Any, home: bool = False) -> Optional[Dict[str, Any]]:
+        """Очнуться: в ближайшей клинике (home=True или клиники рядом нет — дома), все нужды WAKE_VALUE. Цена уже уплачена в die()."""
+        st, p = self.ensure(pid), player_of(self.sim, pid)
         if not st["dead"]:
             return None
-        add_money(self.sim, pid, -balance(self.sim, pid), "потеряно при гибели")
-        if p is not None:
-            items = pget(p, "items")
-            if isinstance(items, (dict, list)):
-                items.clear()
-            pset(p, "carry", None)
-            xp = int((pget(p, "xp", 0) or 0) * DEATH_XP_KEEP)
-            pset(p, "xp", xp)
-            pset(p, "level", 1 + xp // 100)
-            pset(p, "emo", "neutral")
-        rel = getattr(self.sim, "relations", None)
-        if rel is not None:
-            for npc in self._npc_ids():
-                try:
-                    v = float(pget(rel.get(who, npc), "value", 0) or 0)
-                    if v:
-                        rel.change(who, npc, -v * (1 - DEATH_RELATION_KEEP), "new_life")
-                except Exception:
-                    continue
-        fresh = self._new(abs_hours(self.sim))
-        fresh.update(life=st["life"] + 1, online=st["online"], health=NEW_LIFE_VALUE, warmth=NEW_LIFE_VALUE)
-        self.state[pid_str(pid) or str(pid)] = fresh
+        st.update({k: WAKE_VALUE for k in KEYS}, health=WAKE_VALUE, soak=0.0, risk=0.0, sick=0.0, dead=False, summary=None, zero=0.0, cause=None,
+                  idle=0.0, doze=False, gone=False, sleep_h=0.0, slept_sent=False, warned={}, life=st["life"] + 1, last=abs_hours(self.sim))
         homes = getattr(self.sim, "homes", None)
-        where = homes.wake_at_home(pid) if homes else None
+        bed = None if home or p is None else self.aid.clinic(p)
+        if bed is not None:
+            where = homes.wake_at(pid, bed["pos"], bed["rot"], bed["building"]) if homes else None
+        else:
+            where = homes.wake_at_home(pid) if homes else None
         self.send(pid)
         return where or {}
 
-    def _npc_ids(self) -> List[str]:
-        npcs = getattr(self.sim, "npcs", None) or {}
-        ids = list(npcs.keys()) if isinstance(npcs, dict) else [pget(n, "id") for n in npcs]
-        return [i if str(i).startswith("n:") else str(i) for i in ids]
-
     # ---- сохранение
     def to_state(self) -> Dict[str, Any]:
-        skip = {"sent", "sent_at", "status", "pos", "still"}
+        skip = {"sent", "sent_at", "status", "pos", "idle", "doze", "gone", "hands", "rung"}
         return {"players": {p: {k: v for k, v in s.items() if k not in skip} for p, s in self.state.items()}, "memorial": self.memorial}
 
     def load_state(self, data: Optional[Dict[str, Any]]) -> None:

@@ -20,6 +20,8 @@ const MOD = {
   shevchenko: () => import('./shevchenko.js'), mirror: () => import('./mirror.js'), opera: () => import('./opera.js'), shev_theatre: () => import('./shev_theatre.js'), blagovest: () => import('./blagovest.js'), uspen: () => import('./uspen.js'), pokrov: () => import('./pokrov.js'), station: () => import('./station.js'),
   shpil: () => import('./shpil.js'), pratsi: () => import('./pratsi.js'), horsovet: () => import('./horsovet.js'), fountain_k: () => import('./nike.js'), puppet: () => import('./puppet.js'), history: () => import('./history.js'),
   synagogue: () => import('./synagogue.js'), derzhbank: () => import('./derzhbank.js'), gorny: () => import('./gorny.js'), gorny2: () => import('./gorny2.js'), salamandra: () => import('./salamandra.js'), drama: () => import('./drama.js'), post: () => import('./post.js'), railadm: () => import('./railadm.js'), concert: () => import('./concert.js'), zoo: () => import('./zoo.js'), university_old: () => import('./university_old.js'), scientists: () => import('./scientists.js'), chimera: () => import('./chimera.js'), slovo: () => import('./slovo.js'), law: () => import('./law.js'), khpi: () => import('./khpi.js'), mosque: () => import('./mosque.js'), circus: () => import('./circus.js'), market: () => import('./market.js'), dk_zal: () => import('./dk_zal.js'), levada_st: () => import('./levada_st.js'), hh_church: () => import('./hh_church.js'),
+  metalist: () => import('./metalist.js'), dynamo: () => import('./dynamo.js'), tv: () => import('./tv.js'), bot_gh: () => import('./bot_gh.js'), spring: () => import('./spring.js'), kids_st: () => import('./kids_st.js'), foma: () => import('./foma.js'), workshops: () => import('./workshops.js'),
+  shed_k1: () => import('./shed.js'), shed_k2: () => import('./shed.js'), shed_k3: () => import('./shed.js'),
   colonnade: () => import('./colonnade.js'), wheel: () => import('./wheel.js'), cable_p: () => import('./cable_p.js'), cable_pp: () => import('./cable_pp.js'), park_fountain: () => import('./park_fountain.js'),
 };
 export const known = (id) => id.replace(/^lm_/, '') in MOD;
@@ -30,10 +32,10 @@ const LITBY = { // share of lit windows by hour
   home: (h) => (h < 5 ? 0.05 : h < 9 ? 0.45 : h < 17 ? 0.15 : h < 23 ? 0.65 : 0.2), stage: (h) => (h > 16 || h < 1 ? 0.85 : 0.35), church: (h) => (h > 6 && h < 21 ? 0.7 : 0.15), none: () => 0,
 };
 
-/** Runs a building generator in slices taken from the common time budget of the frame (ctx.perf.slice), at most 3 ms at a time. */
+/** Runs a building generator in slices taken from the common time budget of the frame (ctx.perf.slice), a step is begun within the first 1.6 ms only, so that a slice stays below 4 ms. */
 async function sliced(gen, perf, alive, stat) {
   stat.ms = stat.longest = stat.slices = 0; for (;;) {
-    const ms = perf?.app?.ready ? perf.slice('landmarks', 2.5) : 2.5; if (ms <= 0) { await new Promise((r) => setTimeout(r, 6)); if (!alive()) return undefined; continue; }
+    const ms = Math.min(1.6, perf?.app?.ready ? perf.slice('landmarks', 2.5) : 2.5); if (ms <= 0) { await new Promise((r) => setTimeout(r, 6)); if (!alive()) return undefined; continue; }
     const t0 = performance.now(); let st; do st = gen.next(); while (!st.done && performance.now() - t0 < ms); const d = performance.now() - t0; stat.ms += d; stat.slices++; if (d > stat.longest) stat.longest = d; if (st.done) return st.value;
     if (perf?.app?.ready) await new Promise((r) => setTimeout(r, 4)); else await turn(); if (!alive()) { gen.return?.(); return undefined; }
   }
@@ -64,13 +66,15 @@ export class Landmarks {
     if (!it.mesh) return; const p = this._v.copy(cam).applyMatrix4(it.inv), d = it.box.distanceToPoint(p), D = DIST[this.quality] || DIST.high, e = it.mesh.geometry.userData.ends, k = d < D[1] * (it.k === 2 ? 1.08 : 1) ? 2 : d < D[0] * (it.k >= 1 ? 1.08 : 1) ? 1 : 0;
     if (it.k !== k) { it.k = k; it.mesh.geometry.setDrawRange(0, e[k]); } it.mesh.castShadow = d < D[2]; it.extra?.update?.(this._dt || 0, d, cam);
   }
-  setClock(c) { if (!c) return; const h = c.hour ?? c.h; if (h !== undefined && Math.abs(h - this.hour) > 0.05) { this.hour = h; for (const it of this.items.values()) this._light(it); } }
+  setClock(c) { if (!c) return; const h = c.hour ?? c.h; if (h !== undefined && Math.abs(h - this.hour) > 0.05) { this.hour = h; for (const it of this.items.values()) this._light(it); for (const it of this.far?.items || []) this._light(it); } }
+  /** Once, after the first step: the tall ones of the whole city on the horizon (far.js). */
+  async setFar(rows) { if (this.far || !rows?.length) return; const { FarMarks } = await import('./far.js'); this.far = new FarMarks(this, rows, MOD); await this.far.build((gen) => sliced(gen, this.ctx.perf, () => Boolean(this.far), {})); }
   setSeason() {} setWeather() {}
   /** true / false = switched by the server, null = follows the season */
   setHoliday(on) { this.holiday = on; }
   setQuality(q) { this.quality = q; for (const it of this.items.values()) { it.k = -1; it.extra?.setQuality?.(q); } }
   update(dt, camPos) {
-    this._dt = dt; HOLI.value.set(this.holiday === null ? THREE.MathUtils.smoothstep(G.winter.value, 0.5, 0.9) : this.holiday ? 1 : 0, Math.max(G.winter.value, G.snow.value * 4)); const c = camPos || this.ctx.camera.position; for (const it of this.items.values()) this._lod(it, c);
+    this._dt = dt; HOLI.value.set(this.holiday === null ? THREE.MathUtils.smoothstep(G.winter.value, 0.5, 0.9) : this.holiday ? 1 : 0, Math.max(G.winter.value, G.snow.value * 4)); const c = camPos || this.ctx.camera.position; for (const it of this.items.values()) this._lod(it, c); this.far?.update();
   }
   _world(rec, x, z) { const c = Math.cos(rec.rotY || 0), s = Math.sin(rec.rotY || 0); return [rec.x + x * c + z * s, rec.z - x * s + z * c]; }
   _rec(id) { return this.items.get(id)?.rec || (this.ctx.world?.landmarks || []).find((r) => r.id === id); }
@@ -79,5 +83,5 @@ export class Landmarks {
   doors(id) { const it = this.items.get(id), r = it?.rec; if (!it?.mod?.doors) return []; return it.mod.doors.map((d) => { const [X, Z] = this._world(r, d.x, d.z); return { ...d, id: `${id}/${d.id}`, x: +X.toFixed(2), y: +(d.y + (r.y || 0)).toFixed(2), z: +Z.toFixed(2), rotY: +(d.rotY + (r.rotY || 0)).toFixed(4) }; }); }
   /** Stairs and terraces to walk on: world `supports` records. */
   supports(id) { const it = this.items.get(id), r = it?.rec; if (!it?.mod?.supports) return []; return it.mod.supports(r).map((s, i) => { const [X, Z] = this._world(r, s.x, s.z), y = r.y || 0; return { id: `${id}/s${i}`, x: +X.toFixed(2), z: +Z.toFixed(2), hw: s.hw, hd: s.hd, rotY: +((r.rotY || 0) + (s.rot || 0)).toFixed(4), kind: s.kind, y: +(s.y + y).toFixed(2), ...(s.y1 !== undefined ? { y1: +(s.y1 + y).toFixed(2) } : {}), tag: id }; }); }
-  dispose() { for (const id of [...this.items.keys()]) this._remove(id); this.chunks.clear(); this.material.dispose(); freeTextures(); this.group.parent?.remove(this.group); }
+  dispose() { this.far?.dispose(); this.far = null; for (const id of [...this.items.keys()]) this._remove(id); this.chunks.clear(); this.material.dispose(); freeTextures(); this.group.parent?.remove(this.group); }
 }

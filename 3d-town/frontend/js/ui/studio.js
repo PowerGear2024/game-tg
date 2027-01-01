@@ -8,7 +8,9 @@ const FRAMES = {
   body: { y: 0.5, s: 1.18, yaw: 0.35 }, top: { y: 0.34, s: 0.52, yaw: 0.35 }, legs: { y: 0.2, s: 0.52, yaw: 0.4 }, feet: { y: 0.08, s: 0.3, yaw: 0.75 }, bag: { y: 0.36, s: 0.66, yaw: 2.45 },
   head: { y: 0.8, s: 0.6, yaw: 0.1 }, close: { y: 0.73, s: 0.38, yaw: 0.35 }, eyes: { y: 0.77, s: 0.33, yaw: 0 }, hair: { y: 0.82, s: 0.62, yaw: 0.5 }, face: { y: 0.8, s: 0.78, yaw: 0.25 }, portrait: { y: 0.8, s: 0.66, yaw: 0.22 }, bust: { y: 0.72, s: 0.74, yaw: 0.3 },
 };
-let builderP = null, builderFn = null;
+let builderP = null, builderFn = null, calm = null;
+/** While the game loads, faces stay drawings: a second renderer and two more bodies cost seconds on a phone. p = promise of the first step. */
+export const waitFor = (p) => { calm = p; };
 export const setBuilder = (fn) => { if (fn) builderFn = fn; };
 export const getBuilder = () => (builderFn ? Promise.resolve(builderFn) : (builderP ||= import('../characters/index.js').then((m) => m.buildPreview || null).catch(() => null)));
 
@@ -25,7 +27,7 @@ function setup(r) { r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingEx
 class Stills {
   constructor() { this.q = []; this.size = 0; this.busy = false; }
   async _boot() {
-    const build = await getBuilder();
+    await calm; const build = await getBuilder();
     if (!build) return false;
     this.r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: 'low-power' });
     setup(this.r); this.r.setPixelRatio(1);
@@ -33,7 +35,8 @@ class Stills {
     this.cam = new THREE.PerspectiveCamera(20, 1, 0.1, 30);
     const l = normalizeLook({});
     this.p = build(l, outfitOf(l));
-    this.scene.add(this.p.object);
+    this.scene.add(this.p.object); this.r.debug.checkShaderErrors = false; // asking for errors makes the browser wait for the graphics card
+    try { await this.r.compileAsync(this.scene, this.cam); } catch { /* the first picture compiles */ }
     return true;
   }
   ready() { return (this.bootP ||= this._boot().catch((e) => { console.warn('ui: 3D portraits off', e); return false; })); }

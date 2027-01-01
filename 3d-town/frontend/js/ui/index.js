@@ -14,7 +14,8 @@ import { Windows } from './windows.js';
 import { SCREENS, WIDE } from './screens.js';
 import { TownMap } from './map.js';
 import { CityMap } from './citymap.js';
-import { showDialog, closeDialog, showDay, showKnock, showEvent, showDeath } from './talk.js';
+import { showDialog, closeDialog, showDay, showKnock, showEvent } from './talk.js';
+import { NeedBanner, showAway, showDeath } from './away.js';
 import { eye } from './labels.js';
 import { setBuilder } from './studio.js';
 import { Wardrobe } from './wardrobe.js';
@@ -112,6 +113,8 @@ export class UI {
   setMoney(n) { this.money = Number(n) || 0; this.hud.setMoney(this.money); for (const n of ['shop', 'bizshop', 'premise']) this.win.refresh(n); this.prop._soft(); const p = this.win.cur?.extra?.querySelector('.coins--own b'); if (p) setText(p, fmt(this.money)); }
   setPrompt(p) { this.hud.setPrompt(p); }
   setSitting(b) { this.hud.setSitting(b); }
+  /** A phone in the hand, also lying on its side. */
+  small() { const w = this.el.clientWidth || innerWidth, h = this.el.clientHeight || innerHeight; return w < 600 || h < 480; }
   setPlace(n) { this.hud.setPlace(n); }
   setOnline(n) { const v = Number(n?.total ?? n); this.online = v > 0 ? v : null; this.hud.setOnline(this.online); this.win.refresh('online'); }
   setCameraMode(m) { this.cam = m; this.hud.cam.classList.toggle('on', m !== 'follow'); }
@@ -177,6 +180,11 @@ export class UI {
   familyInvite(i) { const r = (accept) => this.send('family_respond', { familyId: i.familyId, accept }); showKnock(this, { title: `Семья «${i.familyName}»`, text: `${i.fromName} зовёт вас жить вместе`, look: this.lookOf(`p:${i.fromId}`), ic: 'family', sec: 60, yes: 'Вступить', no: 'Не сейчас', onYes: () => r(true), onNo: () => r(false) }); }
   invite(i) { const r = (accept) => this.send('invite_reply', { from: i.from, accept }); showKnock(this, { title: `${i.name} стучится к вам`, text: 'Впустить в дом на два часа?', look: this.lookOf(i.from), sec: 25, yes: 'Впустить', no: 'Не сейчас', onYes: () => r(true), onNo: () => r(false) }); }
   death(d) { showDeath(this, d); this.syncOpen(); }
+  /** S→C need: food, water, strength or warmth is running out */
+  need(m) { (this.need_ ||= new NeedBanner(this)).show(m); }
+  /** S→C away: the session of an absent player is over; back() connects again */
+  away(text, back) { showAway(this, text, back); }
+  back() { if (!this.away_) return; this.away_.remove(); this.away_ = null; this.syncOpen(); this.win.flush(); }
 
   // ── map and character ──
   /** S→C biz_map: shops and public places; plots: the answer of home_build `plots` */
@@ -196,9 +204,9 @@ export class UI {
   // ── windows ──
   open(name, arg) { if (name === 'map') return this.bigMap.open(arg); if (name === 'day') return this.camp && showDay(this); const s = SCREENS[name]; if (s) this.win.open(name, (w, a) => s(this, w, a), arg, { wide: WIDE.has(name) }); }
   locate(t) { this.win.close(); this.h.onLocate?.(t); }
-  busy() { return Boolean(this.first.active || this.win.cur || this.talk || this.studio || this.death_ || document.getElementById('boot-splash')?.classList.contains('gone') === false); }
+  busy() { return Boolean(this.first.active || this.win.cur || this.talk || this.studio || this.death_ || this.away_ || document.getElementById('boot-splash')?.classList.contains('gone') === false); }
   isOpen() { return this.busy(); }
   /** Escape / Telegram back: closes the topmost thing, returns whether there was one. */
-  escape() { if (this.studio?.first || this.first.active) return false; if (this.studio) { this.studio.close(); return true; } if (this.win.close()) return true; if (this.closeDialog()) return true; if (this.hud.emoBox) { this.hud.toggleEmotes(false); return true; } return false; }
-  syncOpen() { const n = this.first?.active || this.studio?.first ? 'create' : this.death_ ? 'death' : this.studio ? 'studio' : this.win.name || (this.talk ? 'talk' : ''); if (n) this.el.dataset.open = n; else delete this.el.dataset.open; this.h.setBack?.(n && n !== 'death' && n !== 'create' ? () => this.escape() : null); }
+  escape() { if (this.studio?.first || this.first.active || this.away_) return false; if (this.studio) { this.studio.close(); return true; } if (this.win.close()) return true; if (this.closeDialog()) return true; if (this.hud.emoBox) { this.hud.toggleEmotes(false); return true; } return false; }
+  syncOpen() { const n = this.away_ ? 'away' : this.first?.active || this.studio?.first ? 'create' : this.death_ ? 'death' : this.studio ? 'studio' : this.win.name || (this.talk ? 'talk' : ''); if (n) this.el.dataset.open = n; else delete this.el.dataset.open; this.h.setBack?.(n && n !== 'death' && n !== 'away' && n !== 'create' ? () => this.escape() : null); }
 }

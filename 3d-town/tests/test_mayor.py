@@ -174,6 +174,34 @@ class Town(unittest.TestCase):
         self.assertEqual(self.m.title_of(BOSS), "Мэр")
         self.assertEqual(self.said(BOSS, "mayor")[-1]["title"], "Мэр")
 
+    def test_deputy(self) -> None:
+        """Заместитель решает только свои виды заявок; дома, стройки, доска и налоги остаются губернатору."""
+        self.join(521, "Павел")
+        city, est = self.sim.city, self.sim.estate
+        city.handle(BOSS, {"type": "city", "cmd": "deputy", "who": "p:521", "rights": ["shop"]})
+        self.assertEqual(city.rights(521), ["shop"])
+        self.addCleanup(lambda: city.handle(BOSS, {"type": "city", "cmd": "undeputy", "who": "p:521"}))
+        self.join(522, "Ольга")
+        plot = self.free_plot()
+        self.sim.economy.reward("p:522", money=est.price(plot), why="работа на стройке")
+        self.assertTrue(est.buy(522, plot))
+        self.addCleanup(self.drop_property, "p:522")
+        app = next(a for a in city.s.rows("apps") if a["who"] == "p:522" and a["status"] == "wait")
+        city.handle(521, {"type": "city", "cmd": "approve", "id": app["id"]})
+        self.assertEqual(city.s.get("apps", app["id"])["status"], "wait", "участок подтверждает только губернатор")
+        taxes = json.dumps(city.s.t["tax"], sort_keys=True), json.dumps(city.s.t["next"], sort_keys=True)
+        for d in ({"cmd": "tax", "tax": "income", "rate": 0}, {"cmd": "deputy", "who": "p:521", "rights": ["shop", "property"]}, {"cmd": "grant", "to": "p:521", "amount": 500, "reason": "себе"}):
+            city.handle(521, {"type": "city", **d})
+        self.assertEqual(taxes, (json.dumps(city.s.t["tax"], sort_keys=True), json.dumps(city.s.t["next"], sort_keys=True)))
+        self.assertEqual(city.rights(521), ["shop"])
+        state, board = self.m.state_of(plot), self.m.board
+        for d in ({"cmd": "approve", "id": 1}, {"cmd": "build", "buildingId": plot}, {"cmd": "demolish", "buildingId": "house_01"}, {"cmd": "announce", "title": "Я", "text": "зам"}):
+            self.sim.bus.outbox.clear()
+            self.cmd(521, **d)
+            self.assertEqual(self.said(521, "toast")[0]["text"], "Это может только губернатор", d)
+        self.assertEqual((state, board), (self.m.state_of(plot), self.m.board))
+        city.handle(BOSS, {"type": "city", "cmd": "reject", "id": app["id"]})
+
     def test_exclusive_items(self) -> None:
         look = {"hair": {"style": "short"}, "outfits": {"winter": {"top": "mayor_coat", "bottom": "mayor_trousers", "shoes": "mayor_shoes", "hat": "mayor_fedora", "glasses": "mayor_shades",
                                                                        "chain": "MAYOR_chain", "extras": ["mayor_watch", "ring"], "topColor": "#111111"}, "mayor_robe": {"top": "tshirt"}}}

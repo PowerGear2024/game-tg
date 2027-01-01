@@ -1,12 +1,13 @@
 /** One shared material for every character: vertex colours + texture array of fabric/hair/skin patterns, per-vertex roughness and kind. */
 import * as THREE from 'three';
 import { G } from '../lib/shared.js';
+import { take } from '../perf/bake.js';
 
 /** Texture layers. R = mix colour→colour2, G = shade (0.5 neutral), B = height for micro bump. */
 export const LAYER = Object.fromEntries(['plain', 'fabric', 'knit', 'denim', 'stripes', 'check', 'dots', 'logo', 'strands', 'zip', 'rib', 'skin', 'freckles', 'straw', 'leather', 'fluff', 'stitch', 'curls', 'plaidfine', 'print'].map((n, i) => [n, i]));
 const S = 128;
 
-function layers() {
+export function layers() {
   const n = Object.keys(LAYER).length, data = new Uint8Array(S * S * 4 * n);
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
   const g = cv.getContext('2d', { willReadFrequently: true });
@@ -50,7 +51,7 @@ function layers() {
 let shared = null;
 export function characterMaterial() {
   if (shared) return shared;
-  const tex = { value: layers() };
+  const tex = { value: take('characters/material.js', 'layers') || layers() };
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTex = tex; sh.uniforms.uNight = G.night;

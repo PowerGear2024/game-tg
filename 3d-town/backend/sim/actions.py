@@ -115,9 +115,11 @@ class Bucket:
 
 LIMITS = {"move": (18.0, 30.0), "chat": (0.8, 3.0), "dm": (1.2, 4.0), "emote": (0.7, 3.0), "update_avatar": (0.5, 3.0),
           "knock": (0.4, 2.0), "light": (3.0, 6.0), "door": (3.0, 6.0), "family_invite": (0.3, 3.0), "family_create": (0.1, 2.0),
-          "rename": (0.2, 3.0), "jump": (1 / (2 * JUMP_V / JUMP_G + JUMP_REST) * 1.15, 2.0), "job": (6.0, 15.0), "ask": (4.0, 12.0), "dev": (100.0, 300.0)}
+          "rename": (0.2, 3.0), "active": (0.5, 5.0), "jump": (1 / (2 * JUMP_V / JUMP_G + JUMP_REST) * 1.15, 2.0), "job": (6.0, 15.0), "ask": (4.0, 12.0), "dev": (100.0, 300.0)}
 LIMITS.update(Friends.LIMITS)
 DEFAULT_LIMIT = (5.0, 12.0)
+# A client also sends these by itself (a page asks for fresh numbers, a door opens in front of the player); `active` tells of the click behind them
+SELF_SENT = {"ask", "door", "living", "crew", "city", "estate", "biz", "bank", "money", "friends", "online_list"}
 
 
 class Act:
@@ -174,6 +176,7 @@ class Actions:
         self._auto_t = 0.0
         self._weather_t = 0.0
         self.bus.on("died", self._on_died)
+        self.bus.on("doze", self._on_doze)
         self.bus.on("worked", self._on_worked)
         self.homes_at: Dict[int, Optional[str]] = {}
         self._texts: Dict[str, Tuple[float, bool, str]] = {}
@@ -184,7 +187,7 @@ class Actions:
             "move": self.on_move, "use": self.on_use, "stand": self.on_stand, "door": self.on_door, "knock": self.on_knock,
             "light": self.on_light, "talk": self.on_talk, "say": self.on_say, "buy": self.on_buy, "sell": self.on_sell,
             "quest": self.on_quest, "ask": self.on_ask, "give": self.on_give, "drop": self.on_drop, "pickup": self.on_pickup,
-            "eat": self.on_eat, "chest": self.on_chest, "respawn": self.on_respawn, "invite_reply": self.on_invite_reply,
+            "eat": self.on_eat, "chest": self.on_chest, "respawn": self.on_respawn, "active": lambda *_: None, "invite_reply": self.on_invite_reply,
             "outfit": self.on_outfit, "cook": self.on_cook, "work": self.on_work, "umbrella": self.on_umbrella,
             "chat": self.on_chat, "dm": self.on_dm, "emote": self.on_emote, "update_avatar": self.on_update_avatar,
             "family_create": self.on_family_create, "family_invite": self.on_family_invite, "family_respond": self.on_family_respond,
@@ -561,6 +564,7 @@ class Actions:
         st = self.vitals.ensure(s.pid)
         if st["dead"] and st["summary"]:
             s.send({"type": "death", "summary": st["summary"]})
+        self.vitals.again(s.pid)
         if s.user.get("family"):
             s.send({"type": "family_update", "family": s.user["family"]})
         self.friends.welcome(s)
@@ -643,6 +647,24 @@ class Actions:
             self.cancel(ctl, b)
             self.economy.stop_work(pid)
             b.anim = self.rest_anim(b)
+            self.vitals.rest(pid)
+
+    def _on_doze(self, ev: dict) -> None:
+        """Three minutes without input: sits down when a free seat is at hand, otherwise just stands; where to go is the player's business."""
+        pid = self.number(ev.get("who"))
+        s, ctl, b = self.server.sessions.get(pid), self.ctl.get(pid), self.body(pid)
+        if s is None or ctl is None or b is None or b.anim not in MOVE_ANIMS:
+            return
+        b.emo = "sleepy"
+        if b.slot or b.carry or ctl.act is not None:
+            return
+        here = self.zone(self._loc(b))
+        near = self.slots.items.inside(here) if here else self.slots.items.of("bench")
+        seats = [(self._dist(b, it["x"], it["z"]), it["id"], it) for it in near
+                 if abs(it["x"] - b.x) < 4 and abs(it["z"] - b.z) < 4 and classify(it) == "sit" and self.slots.free(it["id"])]
+        for _, iid, it in sorted(seats, key=lambda t: t[:2]):
+            if self._reach(b, it, None) and self.homes.may_use(s.who, it)[0]:
+                return self.on_use(s, ctl, b, {"id": iid})
 
     def leave(self, pid: int) -> None:
         """Grace period is over: the body goes home to sleep (§8)."""
@@ -753,6 +775,7 @@ class Actions:
     # ------------------------------------------------------------------ tick
     def tick(self, dt: float) -> None:
         now = time.monotonic()
+        self.vitals.time_scale = self.server.speed
         for pid, ctl in list(self.ctl.items()):
             b = self.body(pid)
             if b is None:
@@ -812,9 +835,11 @@ class Actions:
             if op in ctl.ops:
                 return
             ctl.ops.append(op)
+        if kind not in SELF_SENT and (kind != "move" or d.get("a") in MOVE_ANIMS and d["a"] != "idle") and self.vitals.touch(s.pid) and b.emo == "sleepy" and not b.slot:
+            b.emo = "neutral"                     # real input: awake again
         if self.vitals.ensure(s.pid)["dead"] and kind not in ("respawn", "chat", "dm", "ask", "dev", "family_leave", "family_respond"):
             if kind != "move":
-                self.toast(s.pid, "Сначала начните новую жизнь", "warn")
+                self.toast(s.pid, "Сначала придите в себя", "warn")
             return
         fn(s, ctl, b, d)
 
@@ -1888,6 +1913,9 @@ class Actions:
             for k in ("hunger", "thirst", "energy", "hygiene", "warmth", "health"):
                 if isinstance(d.get(k), (int, float)):
                     st[k] = max(0.0, min(100.0, float(d[k])))
+            for k in ("zero", "idle"):                 # seconds with a need at 0, seconds without input
+                if isinstance(d.get(k), (int, float)):
+                    st[k] = max(0.0, float(d[k]))
             self.vitals.send(s.pid)
         elif cmd == "quest":
             qid = sim.quests.force(str(d.get("id")), s.pid)

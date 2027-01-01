@@ -250,8 +250,9 @@ class Builder:
         pieces += [{k: v for k, v in p.items() if k not in ("own", "good")} for p in placed.values()]
         out["furniture"] = pieces
         surf = {c["id"].split("#")[0]: c.get("surf") for c in base["colliders"] if "#" in c["id"]} if moved else {}
+        fy = {lv["level"]: lv["y"] for lv in base["levels"]}     # a hill and the storeys of a block: never a fixed height
         for f in pieces:
-            for i, (q, c) in enumerate(self.solids(f)):
+            for i, (q, c) in enumerate(self.solids(f, fy.get(f["level"], 0.2))):
                 out["colliders"].append({"id": f"{f['id']}#c{i}", **c, "tag": f["kind"], "surf": surf.get(f["id"]) or self.kinds[f["kind"]].get("surf", "wood"), "mass": 0})
             lk = self.kinds[f["kind"]].get("light")
             if lk:
@@ -274,7 +275,7 @@ class Builder:
                 continue
             if f["id"] in has and f["id"] not in gone:
                 out["goneI"].append(f["id"])
-            out["interact"].append(self._act(bid, f, now, ap.get(f["id"])))
+            out["interact"].append(self._act(bid, f, now, ap.get(f["id"]), fy.get(f["level"], 0.2)))
         return out
 
     @staticmethod
@@ -296,8 +297,8 @@ class Builder:
             return [[x, 0.06, 0.42, 0, "sit"] for x in (-0.3, 0.3)]
         return s
 
-    def _act(self, bid: str, f: dict, all_: list[dict], ap: Optional[list]) -> dict:
-        a, y = self.kinds[f["kind"]]["act"], 0.2 if f["level"] == 0 else 3.2
+    def _act(self, bid: str, f: dict, all_: list[dict], ap: Optional[list], y: float) -> dict:
+        a = self.kinds[f["kind"]]["act"]
         ss = self.slots(f, all_)
         ap = ap or [list(loc(f["x"], f["z"], f["rotY"], *p)) for p in self.kinds[f["kind"]]["ap"][:1]]
         x, z = ap[0]
@@ -312,10 +313,10 @@ class Builder:
             out["slots"].append({"x": r3(x), "y": y, "z": r3(z), "rotY": face, "pose": "stand"})
         return out
 
-    def solids(self, f: dict) -> list[tuple[Obb, dict]]:
+    def solids(self, f: dict, fy: float) -> list[tuple[Obb, dict]]:
         """Collision boxes of a piece, 2 cm smaller than the piece like those of the generator."""
         k = self.kinds.get(f["kind"], {})
-        floor = f["y"] < (0.2 if f["level"] == 0 else 3.2) + 0.05
+        floor = f["y"] < fy + 0.05
         if k.get("on") in ("wall", "ceiling", "rug") or k.get("on") == "top" and not floor:
             return []
         y0, y1 = round(f["y"], 3), round(f["y"] + f["h"], 3)
@@ -593,7 +594,7 @@ class Builder:
             kq = self.kinds.get(q["kind"], {})
             if kq.get("on") == "rug" or q["kind"] in ("pet_bowl", "toys"):
                 continue
-            qs = [s for s, _ in self.solids(q)] or [Obb(q["x"], q["z"], q["w"] / 2, q["d"] / 2, q["rotY"], q["y"], q["y"] + q["h"])]
+            qs = [s for s, _ in self.solids(q, fy)] or [Obb(q["x"], q["z"], q["w"] / 2, q["d"] / 2, q["rotY"], q["y"], q["y"] + q["h"])]
             slack = 0.03
             if f["kind"] in SEATS and q["kind"] in TABLES or q["kind"] in SEATS and f["kind"] in TABLES:
                 slack = 0.2

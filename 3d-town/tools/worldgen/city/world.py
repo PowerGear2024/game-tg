@@ -741,7 +741,7 @@ class World:
                 for q in own.get('supports', ()):                                          # stairs and terraces in front of the doors
                     w['supports'].append(dict(q, ref=q['tag'], **{k: R2(q[k] + y) for k in ('y', 'y1') if k in q}))
                     c.mark('door', c.obb(q['x'], q['z'], q['hw'] + .5, q['hd'] + .7, q['rotY']))
-            elif l.get('market'):
+            if l.get('market'):                                   # open rows: stalls are props, whoever draws the rest
                 c.L['bld'][c.obb(l['x'], l['z'], l['w'] / 2, l['d'] / 2, l['rotY'])[0]] &= ~c.obb(l['x'], l['z'], l['w'] / 2, l['d'] / 2, l['rotY'])[1]
                 w['plazas'].append(dict(id='sq_' + l['id'], name=l['name'], surface='slab', shape='poly', poly=[[R2(a), R2(b)] for a, b in rect_poly(l['x'], l['z'], l['w'] / 2, l['d'] / 2, l['rotY'])]))
                 for row in range(-1, 2):
@@ -749,6 +749,8 @@ class World:
                         for f in (0, PI):
                             self.prop('market_stall', *l2w(l['x'], l['z'], l['rotY'], q * 4.0, row * 12 + (1.0 if f == 0 else -1.0)), l['rotY'] + f, no=('solid', 'bld', 'road', 'water'), m=0)
                 rec['state'] = 'open'
+            elif own:
+                pass
             elif l['id'] == 'colonnade':
                 for q in range(-6, 7):
                     if abs(q) > 0:

@@ -283,6 +283,8 @@ class TownServer:
         self._pass = 0
         self._build_world()
         self.actions = Actions(self)
+        self._away: List[Any] = []                    # left the game open and went off: their sessions end after this tick
+        self.sim.bus.on("away", lambda who="", **_: self._away.append(who))
 
     def is_mayor_tg(self, tg: Any) -> bool:
         """The verified Telegram account decides, never a town number or a word from the client."""
@@ -937,6 +939,24 @@ class TownServer:
                 self.release_soon()
                 asyncio.get_running_loop().call_later(0.5, lambda w=s.ws: asyncio.ensure_future(w.close(code=1008)))
 
+    def go_away(self, who: Any) -> None:
+        """Nobody has touched the game for a quarter of an hour: the session ends kindly, the person goes home to sleep.
+        The client does not reconnect by itself after `away`, only when somebody clicks."""
+        pid = self.actions.number(who)
+        s = self.sessions.pop(pid, None)
+        if s is None:
+            return
+        self.actions.disconnected(pid)
+        self.actions.leave(pid)
+        self.passive.append(s)
+        for w in [p for p in self.passive if p.pid == pid]:
+            w.active = False
+            w.send({"type": "away", "text": "Вы отошли. Персонаж спит дома. Нажмите, чтобы вернуться"})
+            asyncio.get_running_loop().call_later(1.0, lambda ws=w.ws: asyncio.ensure_future(ws.close(code=4000)))
+        self.release_soon(pid)
+        self.broadcast({"type": "online_count", "online": self.online()})
+        logger.info("Player is away: %s (ID %s)", s.user["nickname"], pid)
+
     def deactivate(self, s: Session) -> None:
         if s in self.passive:
             self.passive.remove(s)
@@ -967,6 +987,8 @@ class TownServer:
         logger.info("Player disconnected: %s (ID %s)", s.user["nickname"], s.pid)
 
     def _leave_due(self) -> None:
+        while self._away:
+            self.go_away(self._away.pop())
         now = time.monotonic()
         for pid in [p for p, t in self.leaving.items() if t <= now]:
             del self.leaving[pid]

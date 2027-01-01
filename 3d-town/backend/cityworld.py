@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
-from world import areas, arch
+from world import areas, arch, lots
 
 
 class Block(arch.House):
@@ -68,4 +68,5 @@ def load(folder: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         full.append(b)
     world["buildings"] = full
     town = {**world, "buildings": [Block(b) if b.get("arch") == "block" else b for b in full]}
+    lots.add(town)                # building plots as houses still to be built
     return world, town

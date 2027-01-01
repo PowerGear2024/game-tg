@@ -7,6 +7,21 @@ const shade = (hex, k) => { if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex |
 const footprint = (b) => { const o = b.levels?.[0]?.outline; if (o?.length > 2) return o; const w = (b.w || 9) / 2, d = (b.d || 8) / 2; return [[-w, -d], [w, -d], [w, d], [-w, d]]; };
 const rot = (g, b) => { const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0); g.transform(c, -s, s, c, b.x, b.z); }; // local (x,z) → world, same as toWorld()
 
+// ── squares and landmarks of the big city ──
+const FLOOR = { cobble: '#e6d3ad', slab: '#e2dac9', asphalt: '#b9b5ae', gravel: '#e0cda4', dirt: '#d3b283' };
+const SHAPE = { lm_park_fountain: 'fountain', lm_mirror: 'fountain', lm_fountain_k: 'fountain', lm_spring: 'fountain', lm_shevchenko: 'statue', lm_wheel: 'wheel', lm_metalist: 'pitch', lm_dynamo: 'pitch', lm_circus: 'round', lm_tv: 'mast', lm_blagovest: 'dome', lm_uspen: 'dome', lm_pokrov: 'dome', lm_hh_church: 'dome', lm_mosque: 'dome', lm_synagogue: 'dome' };
+const disc = (g, r, fill, line, w = 0.5, x = 0, z = 0) => { g.beginPath(); g.arc(x, z, r, 0, 7); if (fill) { g.fillStyle = fill; g.fill(); } if (line) { g.strokeStyle = line; g.lineWidth = w; g.stroke(); } };
+/** A landmark seen from above, around its own centre; true = drawn, false = an ordinary roof does. */
+const MARK = {
+  fountain(g, W, D) { const r = Math.max(3.4, Math.min(W, D) / 2); disc(g, r, '#d9d2c3', '#8e8677'); disc(g, r * 0.8, COL.water, COL.waterE); disc(g, r * 0.5, null, '#d8eefa', 0.5); disc(g, r * 0.2, '#fff'); },
+  statue(g, W, D) { const r = Math.min(W, D) / 2; disc(g, r, '#cfc8ba', '#857d70'); disc(g, r * 0.68, '#b7ae9e', '#857d70'); star(g, 0, 0, r * 0.6); g.fillStyle = '#6d5a3c'; g.fill(); },
+  wheel(g, W, D) { const r = Math.max(W, D) / 2; disc(g, r, 'rgba(255,255,255,.55)', '#c8402f', 1.3); g.beginPath(); for (let i = 0; i < 6; i++) { const a = i * Math.PI / 6, x = Math.cos(a) * r, z = Math.sin(a) * r; g.moveTo(-x, -z); g.lineTo(x, z); } g.strokeStyle = '#7f8792'; g.lineWidth = 0.5; g.stroke(); for (let i = 0; i < 12; i++) disc(g, 1.3, i % 2 ? '#ffc53d' : '#3f8fd0', null, 0, Math.cos(i * Math.PI / 6) * r, Math.sin(i * Math.PI / 6) * r); },
+  pitch(g, W, D) { const e = (k) => { g.beginPath(); g.ellipse(0, 0, W / 2 * k, D / 2 * k, 0, 0, 7); }, a = W * 0.27, b = D * 0.27; e(1); g.fillStyle = '#d9c08a'; g.fill(); g.strokeStyle = '#7c6238'; g.lineWidth = 0.7; g.stroke(); e(0.78); g.fillStyle = '#c0664a'; g.fill(); g.fillStyle = '#6fae4d'; g.fillRect(-a, -b, a * 2, b * 2); g.strokeStyle = '#fff'; g.lineWidth = 0.6; g.strokeRect(-a, -b, a * 2, b * 2); g.beginPath(); if (W > D) { g.moveTo(0, -b); g.lineTo(0, b); } else { g.moveTo(-a, 0); g.lineTo(a, 0); } g.stroke(); disc(g, Math.min(a, b) * 0.3, null, '#fff', 0.6); },
+  round(g, W, D) { const r = Math.min(W, D) / 2; disc(g, r, '#d8a35c', '#6f4a1c', 0.7); g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.moveTo(0, 0); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.strokeStyle = '#9c6a2c'; g.lineWidth = 0.5; g.stroke(); disc(g, r * 0.25, '#f3dcae', '#9c6a2c'); },
+  mast(g, W) { const r = W / 2; g.beginPath(); g.moveTo(-r, -r); g.lineTo(r, r); g.moveTo(r, -r); g.lineTo(-r, r); g.rect(-r, -r, r * 2, r * 2); g.strokeStyle = '#c8402f'; g.lineWidth = 1; g.stroke(); disc(g, r * 0.35, '#fff', '#c8402f', 0.8); },
+};
+const dome = (g, W, D) => { const r = Math.min(W, D) * 0.27; disc(g, r, '#ffcf52', '#7a5412', 0.6); disc(g, r * 0.35, '#fff3c4'); };
+
 class Painter {
   constructor(world) {
     this.w = world; const E = world.edge?.length ? world.edge : [[-60, -60], [60, -60], [60, 60], [-60, 60]], xs = E.map((p) => p[0]), zs = E.map((p) => p[1]);
@@ -33,15 +48,37 @@ class Painter {
     const pl = (w.plazas || []).map((p) => { if (!p._mp) { p._mp = new Path2D(); if (p.shape === 'circle' || !p.poly) p._mp.arc(p.x, p.z, p.r || 8, 0, 7); else poly(p._mp, p.poly); } return p._mp; });
     g.strokeStyle = COL.roadEdge; g.lineWidth = 1.2; for (const p of pl) g.stroke(p);
     for (const [r, p] of R) { if (r.sidewalk) { g.strokeStyle = COL.slab; g.lineWidth = r.width + 2 * r.sidewalk; g.stroke(p); } g.strokeStyle = r.surface === 'asphalt' ? COL.asphalt : r.surface === 'dirt' || r.surface === 'gravel' ? COL.dirt : COL.road; g.lineWidth = r.width; g.stroke(p); }
-    g.fillStyle = COL.road; for (const p of pl) g.fill(p);
+    (w.plazas || []).forEach((q, i) => { g.fillStyle = (w.parts && FLOOR[q.surface]) || COL.road; g.fill(pl[i]); });
     g.fillStyle = '#9ccc6c'; g.strokeStyle = COL.roadEdge; g.lineWidth = 0.5; for (const f of w.forbid || []) if (f.poly && String(f.id).startsWith('lm_')) { const p = f._mp ||= poly(new Path2D(), f.poly); g.fill(p); g.stroke(p); } // lawns of a landmark
     for (const b of [...(w.bridges || []), ...(w.piers || [])]) { g.save(); rot(g, b); g.fillStyle = COL.wood; g.strokeStyle = COL.woodE; g.lineWidth = 0.5; g.fillRect(-b.width / 2, -b.length / 2, b.width, b.length); g.beginPath(); for (let z = -b.length / 2 + 1.2; z < b.length / 2; z += 1.2) { g.moveTo(-b.width / 2, z); g.lineTo(b.width / 2, z); } g.globalAlpha = 0.5; g.stroke(); g.globalAlpha = 1; g.strokeRect(-b.width / 2, -b.length / 2, b.width, b.length); g.restore(); }
     g.fillStyle = '#d97fa0'; for (const b of w.beds || []) { g.beginPath(); g.arc(b.x, b.z, Math.max(0.7, (b.r || Math.min(b.w || 1, b.d || 1) / 2)), 0, 7); g.fill(); }
     g.strokeStyle = 'rgba(107,65,32,.55)'; g.lineWidth = 0.35; g.stroke(this.fence);
   }
+  /** Joints of the paving on big squares, only on the sharp little map. */
+  paving(g, [x, z, r]) {
+    for (const q of this.w.plazas || []) {
+      if (!q._mp || !q.poly || !/cobble|slab/.test(q.surface)) continue; const b = q._box ||= [Math.min(...q.poly.map((p) => p[0])), Math.min(...q.poly.map((p) => p[1])), Math.max(...q.poly.map((p) => p[0])), Math.max(...q.poly.map((p) => p[1]))];
+      const a = [Math.max(b[0], x - r), Math.max(b[1], z - r), Math.min(b[2], x + r), Math.min(b[3], z + r)]; if (a[0] >= a[2] || a[1] >= a[3] || (b[2] - b[0]) * (b[3] - b[1]) < 300) continue;
+      const S = 5; g.save(); g.clip(q._mp); g.beginPath(); for (let i = Math.ceil(a[0] / S) * S; i < a[2]; i += S) { g.moveTo(i, a[1]); g.lineTo(i, a[3]); } for (let i = Math.ceil(a[1] / S) * S; i < a[3]; i += S) { g.moveTo(a[0], i); g.lineTo(a[2], i); } g.strokeStyle = 'rgba(150,118,72,.3)'; g.lineWidth = 0.35; g.stroke(); g.restore();
+    }
+  }
+  /** The New Year tree and the fair, as long as the holiday lasts. */
+  feast(g) {
+    const f = this.w.feast?.(); if (!f) return;
+    for (const q of f.plan?.props || []) { if (!/stall|kiosk|booth/.test(q.kind || '')) continue; g.save(); rot(g, { x: q.x, z: q.z, rotY: q.rotY }); g.fillStyle = '#c8402f'; g.fillRect(-1.7, -1.3, 3.4, 2.6); g.fillStyle = '#fff3dc'; g.fillRect(-0.85, -1.3, 0.85, 2.6); g.fillRect(0.85, -1.3, 0.85, 2.6); g.strokeStyle = '#6b2a1c'; g.lineWidth = 0.35; g.strokeRect(-1.7, -1.3, 3.4, 2.6); g.restore(); }
+    const R = 3.2 * (f.tree.scale || 1); g.save(); g.translate(f.tree.x, f.tree.z); disc(g, R * 1.25, 'rgba(255,214,120,.55)');
+    for (const [k, col] of [[1, '#2f6b46'], [0.72, '#3b8457'], [0.42, '#4f9d6a']]) { g.beginPath(); for (let i = 0; i < 20; i++) { const a = i * Math.PI / 10, q = R * k * (i % 2 ? 0.74 : 1); g.lineTo(Math.cos(a) * q, Math.sin(a) * q); } g.closePath(); g.fillStyle = col; g.fill(); }
+    for (let i = 0; i < 9; i++) disc(g, 0.42, ['#ff5a4a', '#ffd24a', '#5ab4ff'][i % 3], null, 0, Math.cos(i * 2.4) * R * (0.35 + i * 0.06), Math.sin(i * 2.4) * R * (0.35 + i * 0.06)); star(g, 0, 0, R * 0.36); g.fillStyle = '#ffd24a'; g.fill(); g.strokeStyle = '#8a5a10'; g.lineWidth = 0.3; g.stroke(); g.restore();
+  }
   /** Trees, beds and fences of the loaded pieces of the big city (world.parts). */
   green(g) {
-    for (const p of this.w.parts?.() || []) {
+    const P = this.w.parts?.() || [], box = (b, w, d, col, line) => { g.save(); rot(g, b); g.fillStyle = col; g.fillRect(-w / 2, -d / 2, w, d); if (line) { g.strokeStyle = line; g.lineWidth = 0.4; g.strokeRect(-w / 2, -d / 2, w, d); } g.restore(); };
+    for (const p of P) {
+      for (const y of p.yards || []) box(y, y.w, y.d, '#ead9b0', 'rgba(150,118,72,.6)');
+      for (const q of p.crossings || []) { g.save(); rot(g, q); g.fillStyle = 'rgba(255,255,255,.85)'; const W = q.width || 3, L = q.length || 6; for (let z = -L / 2 + 0.3; z < L / 2; z += 1.3) g.fillRect(-W / 2, z, W, 0.65); g.restore(); }
+      for (const q of p.props || []) if (/^(kiosk|market_stall)/.test(q.kind || '')) box(q, 3, 2.4, q.params?.color || '#3f8fd0', 'rgba(40,30,20,.6)');
+    }
+    for (const p of P) {
       g.fillStyle = '#d97fa0'; for (const b of p.beds || []) { g.beginPath(); g.arc(b.x, b.z, Math.max(0.7, b.r || Math.min(b.w || 1, b.d || 1) / 2), 0, 7); g.fill(); }
       g.strokeStyle = 'rgba(70,95,45,.6)'; g.lineWidth = 0.5; g.beginPath(); for (const f of p.fences || []) { g.moveTo(f.ax, f.az); g.lineTo(f.bx, f.bz); } g.stroke();
       for (const t of p.trees || []) { const r = 1.7 * (t.scale || 1), pine = /pine|spruce/.test(t.species); g.fillStyle = pine ? COL.pine : COL.tree; g.beginPath(); g.arc(t.x, t.z, r, 0, 7); g.fill(); if (!pine) { g.fillStyle = COL.tree2; g.globalAlpha = 0.75; g.beginPath(); g.arc(t.x - r * 0.25, t.z - r * 0.3, r * 0.55, 0, 7); g.fill(); g.globalAlpha = 1; } }
@@ -51,11 +88,12 @@ class Painter {
   roofs(g, homeId, cut = null) {
     for (const b of this.w.buildings || []) {
       if (cut) { const far = cut[2] + 2 + Math.hypot(b.w || 9, b.d || 8) / 2; if (Math.abs(b.x - cut[0]) > far || Math.abs(b.z - cut[1]) > far) continue; }
-      const own = b.id === homeId, col = own ? '#ffc53d' : b.style?.roofColor || '#c9472f', o = footprint(b), W = b.w || 9, D = b.d || 8, alongX = (b.style?.roofRidge || (W >= D ? 'x' : 'z')) === 'x';
+      const own = b.id === homeId, lm = b.kind === 'landmark' && this.w.parts, sh = lm && SHAPE[b.id]; if (MARK[sh]) { g.save(); rot(g, b); MARK[sh](g, b.w || 9, b.d || 8); g.restore(); continue; }
+      const col = own ? '#ffc53d' : lm ? '#d8a35c' : b.style?.roofColor || '#c9472f', o = footprint(b), W = b.w || 9, D = b.d || 8, alongX = (b.style?.roofRidge || (W >= D ? 'x' : 'z')) === 'x';
       g.save(); rot(g, b); const p = poly(new Path2D(), o);
       g.save(); g.translate(0.5, 0.8); g.fillStyle = 'rgba(40,30,20,.28)'; g.fill(p); g.restore();
       g.fillStyle = shade(col, 0.82); g.fill(p); g.save(); g.clip(p); g.fillStyle = shade(col, 1.12); if (alongX) g.fillRect(-W, -D, W * 2, D); else g.fillRect(-W, -D, W, D * 2); g.restore();
-      g.strokeStyle = shade(col, 0.45); g.lineWidth = own ? 0.9 : 0.5; g.stroke(p); g.beginPath(); if (alongX) { g.moveTo(-W / 2, 0); g.lineTo(W / 2, 0); } else { g.moveTo(0, -D / 2); g.lineTo(0, D / 2); } g.lineWidth = 0.45; g.stroke(); g.restore();
+      g.strokeStyle = shade(col, 0.45); g.lineWidth = own ? 0.9 : 0.5; g.stroke(p); g.beginPath(); if (alongX) { g.moveTo(-W / 2, 0); g.lineTo(W / 2, 0); } else { g.moveTo(0, -D / 2); g.lineTo(0, D / 2); } g.lineWidth = 0.45; g.stroke(); if (sh === 'dome') dome(g, W, D); g.restore();
     }
     g.fillStyle = COL.tree; g.fill(this.trees.a); g.fillStyle = COL.pine; g.fill(this.trees.p); g.fillStyle = COL.tree2; g.globalAlpha = 0.75; g.fill(this.trees.b); g.globalAlpha = 1;
   }
@@ -85,7 +123,7 @@ export class TownMap {
   _around(v) {
     let c = this.near; if (c && c.P === this.P && c.home === this.ui.homeId && Math.hypot(v.x - c.x - 75, v.z - c.z - 75) < 35 && (c.n === this.P.w.version?.() || performance.now() - c.t < 4000)) return c;
     if (!c) { c = this.near = document.createElement('canvas'); c.width = c.height = 480; }
-    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); this.P.roofs(g, c.home, [v.x, v.z, 76]); this.P.green(g); return c;
+    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); const cut = [v.x, v.z, 76]; if (this.P.w.parts) this.P.paving(g, cut); this.P.roofs(g, c.home, cut); this.P.green(g); this.P.feast(g); return c;
   }
   drawMini(force) {
     if (!this.P) return; const v = this.ui.view(), el = this.mini; if (!v) return;

@@ -8,8 +8,6 @@ import { ITEMS, GLYPHS, PICTURES } from './icons.js';
 import { KIND, distText } from './data.js';
 import { MK, COL, angle } from './map.js';
 
-/** The server answers home_build `plots` (BUILDER); without it every opening would bring a warning. */
-const PLOTS_LIVE = false;
 const TILE = 512, LEVELS = [2.4, 4.8, 9.6, 19.2, 38.4], KEEP = 56, FONT = '"Trebuchet MS","Segoe UI",Roboto,sans-serif';
 /** id, name on the chip, icon, colour, kinds of places that belong to it */
 const CATS = [
@@ -34,7 +32,7 @@ function sign(name, color, size, redraw) {
 }
 
 export class CityMap {
-  constructor(ui) { this.ui = ui; this.tiles = new Map(); this.places = []; this.plots = []; this.only = null; this.flag = null; this.wide = new Map(); }
+  constructor(ui) { this.ui = ui; this.tiles = new Map(); this.places = []; this.plots = []; this.only = null; this.flag = null; this.wide = new Map(); this.sel = null; this.rails = null; }
 
   // ── what the city has ──
   bizMap(m) { this.places = (m.places || []).map(([id, kind, name, x, z, owner]) => ({ id, kind, name: name || PLACE[kind] || 'Заведение', x, z, owner, cat: OF[kind] || 'city' })); this.fromServer = true; this._index = null; this._chips(); this.draw(); }
@@ -52,6 +50,19 @@ export class CityMap {
     this.grid = new Map(); for (const b of w.buildings || []) { const k = `${b.x >> 6}:${b.z >> 6}`, L = this.grid.get(k); if (L) L.push(b); else this.grid.set(k, [b]); }
     return P;
   }
+  /** Trams of TRANSPORT (app.transport): rails, stops and the cars of this moment. Without them the lines of the world are drawn. */
+  _trams() {
+    const T = this.ui.h.transport?.(); if (!T?.lines?.length) return null; if (this.rails?.src === T.lines) return T;
+    const stops = [], near = (L, p) => L.find((q) => q.name === p.name && Math.hypot(q.x - p.x, q.z - p.z) < 90);
+    const lines = T.lines.map((l) => { const p = new Path2D(), n = l.x.length; for (let i = 0; i < n; i += 4) i ? p.lineTo(l.x[i], l.z[i]) : p.moveTo(l.x[0], l.z[0]); p.lineTo(l.x[n - 1], l.z[n - 1]); for (const s of l.stops) { const q = near(stops, s); if (q) { if (!q.ids.includes(s.id)) q.ids.push(s.id); } else stops.push({ name: s.name, x: s.x, z: s.z, ids: [s.id], cat: 'ride', tram: true }); } return { p, color: l.color, n: l.n, at: [0.2, 0.5, 0.8].map((k) => { const i = Math.floor(k * (n - 1)); return [l.x[i], l.z[i]]; }) }; });
+    this.rails = { src: T.lines, lines, stops }; this.ride = [...this.ride.filter((p) => p.metro || (!p.tram && !near(stops, p))), ...stops]; return T;
+  }
+  /** The next tram of every line at this stop, in plain words. */
+  _next(p) {
+    const T = this._trams(); if (!T || !p.ids) return null; const best = new Map();
+    for (const id of p.ids) for (const a of T.arrivals(id, 8) || []) { const k = `${a.line}|${a.to}`; if (!best.has(k) || best.get(k).sec > a.sec) best.set(k, a); }
+    return [...best.values()].sort((a, b) => a.sec - b.sec).slice(0, 3).map((a) => h('div.map__ride', h('b', { style: { '--c': a.color } }, String(a.line).replace(/^\D+/, '') || a.line), h('span', a.to), h('i', a.sec < 40 ? 'сейчас' : `${Math.round(a.sec / 60) || 1} мин`)));
+  }
   _at(x, z, r = 0) { let best = null, bd = 1e9; for (let i = (x >> 6) - 1; i <= (x >> 6) + 1; i++) for (let j = (z >> 6) - 1; j <= (z >> 6) + 1; j++) for (const b of this.grid.get(`${i}:${j}`) || []) { const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0), dx = x - b.x, dz = z - b.z, lx = Math.abs(dx * c - dz * s) - (b.w || 9) / 2, lz = Math.abs(dx * s + dz * c) - (b.d || 8) / 2, d = Math.max(lx, lz, 0); if (d <= r && d < bd) { bd = d; best = b; } } return best; }
   _address(x, z) { return this._at(x, z, 14)?.address || ''; }
 
@@ -62,13 +73,13 @@ export class CityMap {
     const w = ui.win.open('map', (win) => { win.fill({ title: 'Карта города', extra: h('button.round.map__s', { 'aria-label': 'Найти место или адрес', click: () => this._search() }, icon('search')), flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
     w.el.classList.add('mapwin'); w.frozen = true; this.ro = { disconnect() {} };
     if (!P) { clear(wrap, h('div.empty', icon('map'), h('h3', 'Карта ещё рисуется'), h('p', 'Откройте её через пару секунд.'))); return; }
-    if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (PLOTS_LIVE && Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
+    if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
     this.v = null; this.goal = null; this.spin = null; this.only = null; this._chips();
     this.ro = new ResizeObserver(() => {
       const r = wrap.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1), b = P.box; if (!r.width) return; this.W = r.width; this.H = r.height; this.D = d; cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); this.min = Math.min(r.width / (b.x1 - b.x0 + 12), r.height / (b.z1 - b.z0 + 12)) * 0.96;
       if (!this.v) { const p = focus || ui.view(); this.v = { x: p?.x ?? (b.x0 + b.x1) / 2, z: p?.z ?? (b.z0 + b.z1) / 2, s: Math.max(this.min, focus ? 3.4 : 1.5) }; } this._paint();
     });
-    this.ro.observe(wrap); this.timer = setInterval(() => { if (!document.hidden) this.draw(); }, 500); this._input(cv); if (focus) this.say(focus);
+    this.ro.observe(wrap); let n = 0; this.timer = setInterval(() => { if (document.hidden) return; n++; if (n % 5 === 0 || (this.only === 'ride' && this.rails)) this.draw(); if (n % 20 === 0 && this.sel?.ids && this.tip.firstChild) { const box = this.tip.querySelector('.map__rides'); if (box) clear(box, this._next(this.sel)); } }, 100); this._input(cv); if (focus) this.say(focus);
   }
   /** Open at a place with its card: {x, z, title, text} */
   show(p) { this.open(p); }
@@ -123,7 +134,7 @@ export class CityMap {
   }
   /** Everything that stands on the map: who comes first gets the room, the others become dots or wait for a closer look. */
   _over(g, X, Y, s, W, H) {
-    const ui = this.ui, hits = this.hits = [], used = [], only = this.only, redraw = () => this.draw();
+    const ui = this.ui, hits = this.hits = [], used = [], only = this.only, redraw = () => this.draw(), T0 = this._trams(), rails = T0 ? this.rails.lines : null;
     const room = (x0, y0, x1, y1) => { if (x1 < 0 || y1 < 0 || x0 > W || y0 > H) return false; for (const u of used) if (x0 < u[2] && x1 > u[0] && y0 < u[3] && y1 > u[1]) return false; used.push([x0, y0, x1, y1]); return true; };
     const wide = (t, f) => { const key = f + t; let w = this.wide.get(key); if (w == null) { g.font = f; w = g.measureText(t).width; if (this.wide.size > 3000) this.wide.clear(); this.wide.set(key, w); } return w; };
     const word = (t, px, py, size = 12.5, { ink = COL.ink, a = 0, weight = 700, halo = 'rgba(255,250,236,.92)', force = false } = {}) => {
@@ -138,9 +149,14 @@ export class CityMap {
       const c = sign(ic, C[3], size, redraw); if (c) g.drawImage(c, px - r, py - r, size, size); else { g.beginPath(); g.arc(px, py, r - 2, 0, 7); g.fillStyle = C[3]; g.fill(); } hits.push([px, py, Math.max(17, r + 4), p]); if (label && s >= label) under(p.name, px, py + r + 9, 12);
     };
     const on = (c) => !only || only === c, me = ui.view(), hb = ui.houseOf(ui.homeId), T = ui.targets(), job = ui.jobsUI?.spot?.();
-    if (only === 'ride') { g.save(); g.setTransform(this.D * s, 0, 0, this.D * s, this.D * (W / 2 - this.v.x * s), this.D * (H / 2 - this.v.z * s)); g.lineJoin = g.lineCap = 'round'; for (const [p, c] of this.lines) { g.strokeStyle = '#fff6e2'; g.lineWidth = 6 / s; g.stroke(p); g.strokeStyle = c; g.lineWidth = 3.2 / s; g.stroke(p); } g.restore(); }
+    if (only === 'ride') { g.save(); g.setTransform(this.D * s, 0, 0, this.D * s, this.D * (W / 2 - this.v.x * s), this.D * (H / 2 - this.v.z * s)); g.lineJoin = g.lineCap = 'round'; for (const [p, c] of rails ? rails.map((l) => [l.p, l.color]) : this.lines) { g.strokeStyle = '#fff6e2'; g.lineWidth = 6 / s; g.stroke(p); g.strokeStyle = c; g.lineWidth = 3.2 / s; g.stroke(p); } g.restore(); }
+    if (only === 'ride' && T0) {
+      if (s > 0.5) for (const l of rails) for (const [lx, lz] of l.at) { const px = X(lx), py = Y(lz); if (!room(px - 12, py - 10, px + 12, py + 10)) continue; g.beginPath(); g.roundRect(px - 11, py - 9, 22, 18, 6); g.fillStyle = l.color; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 2; g.stroke(); word(l.n, px, py, 12, { ink: '#fff', halo: 'rgba(0,0,0,0)', force: true }); }
+      for (const c of T0.cars) { const px = X(c.x), py = Y(c.z); if (!(px > -9 && py > -9 && px < W + 9 && py < H + 9)) continue; g.beginPath(); g.arc(px, py, 6, 0, 7); g.fillStyle = '#ffc53d'; g.fill(); g.strokeStyle = c.line?.color || rails[c.li]?.color || '#3a2112'; g.lineWidth = 3; g.stroke(); }
+    }
     // the player's own things keep their room, whatever else is there
     const keep = (q, up, r) => { const px = X(q.x), py = Y(q.z); used.push([px - r, py - up, px + r, py + r * 0.6]); }; for (const q of T) keep(q, 30, 11); if (hb) keep(hb, 13, 13); if (me) keep(me, 12, 11); if (this.flag) keep(this.flag, 34, 10); if (job) keep(job, 14, 14);
+    if (this.sel && !this.flag && this.tip.firstChild) { const px = X(this.sel.x), py = Y(this.sel.z); g.beginPath(); g.arc(px, py, 19, 0, 7); g.fillStyle = 'rgba(255,197,61,.35)'; g.fill(); g.strokeStyle = '#3a2112'; g.lineWidth = 2.5; g.stroke(); }
     if (me && this.flag) { g.setLineDash([7, 7]); g.lineWidth = 3; g.strokeStyle = 'rgba(31,111,196,.75)'; g.beginPath(); g.moveTo(X(me.x), Y(me.z)); g.lineTo(X(this.flag.x), Y(this.flag.z)); g.stroke(); g.setLineDash([]); }
     if (only === 'work') for (const j of ui.life.jobs || []) pin({ ...j, name: j.title, cat: 'work', job: j }, 'briefcase', 30, { label: 0.5, dot: true });
     if (only === 'plots') for (const p of this.plots) if (/free|sale|mine/.test(p.status)) pin(p, p.status === 'mine' ? 'star' : 'home', s < 0.8 ? 16 : 24, { dot: true });
@@ -174,7 +190,7 @@ export class CityMap {
     if (p.job) return { title: p.job.title, text: `${p.job.placeName}, около ${fmt(p.job.shiftPay)} за смену` };
     if (p.cat === 'plots') return { title: PLOT[p.status] || 'Участок', text: p.address || this._plotName(p.id), more: /free|sale|mine/.test(p.status) ? ['Посмотреть', () => ui.prop.open(p.id)] : null };
     if (p.owner != null) return { title: p.name, text: [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z), p.owner === 1 ? 'дело игрока' : ''].filter(Boolean).join(', '), more: p.owner === 2 ? ['Открыть дело', () => ui.open('premise', p.id)] : p.owner === 1 ? ['Товары', () => { ui.biz_.S = null; ui.open('bizshop', p.id); }] : null };
-    if (p.metro || p.cat === 'ride') return { title: p.name, text: p.metro ? 'Метро' : 'Остановка' };
+    if (p.metro || p.cat === 'ride') return { title: p.name, text: p.metro ? 'Метро' : p.tram ? 'Остановка трамвая' : 'Остановка' };
     if (p.name) return { title: p.name, text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? ['Подробнее', ask('house', p.house)] : null };
     if (at) { const b = ui.houseOf(at.id) || at, o = (b.owners || []).map((k) => k.name || k).filter((k) => typeof k === 'string').join(', '), known = ui.list.some((q) => q.id === at.id); return { title: at.kind === 'landmark' ? at.name : b.address || b.name, text: at.kind === 'landmark' ? '' : o ? `Живёт: ${o}` : /^b_/.test(at.id) ? 'Многоквартирный дом' : 'Дом', more: known ? ['Подробнее', ask('house', at.id)] : null }; }
     let st = null, bd = 26; for (const r of this.streets) { const d = Math.hypot(r.x - p.x, r.z - p.z); if (d < bd + 40 && d < (st ? st[0] : 70)) st = [d, r.name]; } return { title: 'Метка на карте', text: st ? st[1] : '' };
@@ -182,10 +198,10 @@ export class CityMap {
   _plotName(id) { return (this.P.w.plots || []).find((q) => q.building === id)?.address || ''; }
   /** Puts the flag and the way marker of the game on the place. */
   say(p, { mark = true } = {}) {
-    if (!this.P) return;
-    const ui = this.ui, v = ui.view(), c = this.card(p), d = v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '', go = { x: p.x, z: p.z, label: c.title === 'Метка на карте' ? 'Метка' : c.title };
+    if (!this.P) return; this.sel = p;
+    const ui = this.ui, v = ui.view(), c = this.card(p), rides = this._next(p), d = v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '', go = { x: p.x, z: p.z, label: c.title === 'Метка на карте' ? 'Метка' : c.title };
     const set = () => { this.flag = { x: p.x, z: p.z }; ui.h.onLocate?.(go); }; if (mark) set();
-    clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))), h('button.x', { 'aria-label': mark ? 'Убрать метку' : 'Закрыть', click: () => (mark ? this.clear() : clear(this.tip)) }, icon('close')),
+    clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))), h('button.x', { 'aria-label': mark ? 'Убрать метку' : 'Закрыть', click: () => (mark ? this.clear() : clear(this.tip)) }, icon('close')), rides?.length ? h('div.map__rides', rides) : null,
       h('div.map__do', c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null, btn('Идти', () => { set(); ui.win.close(); }, { cls: 'btn--sm', ic: 'pin' })))); this._clearOf(p); this.draw();
   }
   /** The card must not lie on the place it speaks of. */
@@ -206,7 +222,7 @@ export class CityMap {
     if (!this.v) return;
     this.only = id; this._chips(); this.bar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); if (id === 'work' && !again) this.ui.life.ask(true); if (!this.flag) clear(this.tip); if (!id) return this.draw();
     const v = this.ui.view(), L = id === 'plots' ? this.plots.filter((p) => p.status === 'free') : id === 'free' ? this.places.filter((p) => p.owner === 2).map((p) => ({ ...p, cat: 'free' })) : id === 'sight' ? this.sights : id === 'ride' ? this.ride : id === 'work' ? (this.ui.life.jobs || []).map((j) => ({ ...j, name: j.title, job: j })) : this.places.filter((p) => p.cat === id); let best = null, bd = 1e9; if (v) for (const p of L) { const d = Math.hypot(p.x - v.x, p.z - v.z); if (d < bd) { bd = d; best = p; } }
-    if (best) { this.say(best, { mark: false }); if (Math.abs(best.x - this.v.x) * this.v.s > this.W / 2 - 30 || Math.abs(best.z - this.v.z) * this.v.s > this.H / 2 - 90) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; } this.draw();
+    if (best) { this.say(best, { mark: false }); const dx = (best.x - this.v.x) * this.v.s, dz = (best.z - this.v.z) * this.v.s; if (Math.abs(dx) > this.W / 2 - 30 || dz < 40 - this.H / 2 || dz > this.H / 2 - 150) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; if (this.goal) this.goal.z += 50 / this.goal.s; } this.draw();
   }
 
   // ── finding a place or an address ──

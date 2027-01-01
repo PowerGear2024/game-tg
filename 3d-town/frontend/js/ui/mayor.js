@@ -140,7 +140,7 @@ export class MayorPanel {
   }
 
   // ── application form ──
-  _form({ kind = 'build', id } = {}) { this.f = { kind, id: id || null, style: {}, cash: false, design: null }; if (this.ui.win.name === 'permit') this._again(); else this._win('permit', 'form', false); if (!this.rules) this.ui.send('apply', { kind: 'list' }); }
+  _form({ kind = 'build', id } = {}) { this.f = { kind, id: id || null, at: id || null, style: {}, cash: false, design: null }; if (this.ui.win.name === 'permit') this._again(); else this._win('permit', 'form', false); if (!this.rules) this.ui.send('apply', { kind: 'list' }); }
   _palette(style, again) {
     return h('div.pal', Object.entries(this.rules?.palette || {}).map(([k, L]) => [h('span', PART[k] || k, h('em', style[k] ? `: ${L.find((q) => q.c === style[k])?.n.toLowerCase() || ''}` : ': как сейчас')),
       h('div.sws', { role: 'radiogroup', 'aria-label': PART[k] }, L.map((q) => h('button.swt', { role: 'radio', 'aria-checked': String(style[k] === q.c), 'aria-label': q.n, title: q.n, cls: style[k] === q.c ? 'on' : '', style: { '--c': q.c }, click: () => { if (style[k] === q.c) delete style[k]; else style[k] = q.c; again(); } }, h('i'))))]));
@@ -149,7 +149,7 @@ export class MayorPanel {
   _permit(w) {
     const ui = this.ui, f = this.f, R = this.rules, again = () => w.render(w, w.arg), lot = (p) => this.lots[p.id] || { own: false, sale: false }, plots = [...this.states.values()].filter((s) => s.state === 'plot' && this.lots[s.id]), mine = ui.homeId && (this.states.get(ui.homeId)?.state || 'built') === 'built' ? ui.homeId : null;
     if (!R) return void w.fill({ title: 'Заявка в мэрию', body: empty('scroll', 'Достаём бланк', 'Секунду.') });
-    if (f.kind !== 'build') f.id = mine; else { plots.sort((p, q) => lot(q).own - lot(p).own || (lot(p).price || 0) - (lot(q).price || 0)); if (!plots.some((p) => p.id === f.id)) f.id = plots.find((p) => lot(p).own)?.id || null; }
+    if (f.kind !== 'build') f.id = mine; else { const rank = (p) => (p.id === f.at ? 0 : lot(p).own ? 1 : 2); /* the plot at whose sign he stands comes first and stays there */ plots.sort((p, q) => rank(p) - rank(q) || (lot(p).price || 0) - (lot(q).price || 0)); if (!plots.some((p) => p.id === f.id)) f.id = plots.find((p) => lot(p).own)?.id || null; }
     const near = () => f.id && (f.kind === 'build' ? ui.h.homes?.()?.house(f.id) : ui.building(f.id)), b = near(), far = f.kind === 'build' && f.id && !b && lot({ id: f.id }); clearTimeout(this._farT); if (far) this._farT = setTimeout(() => { if (w.el?.isConnected !== false && near()) again(); }, 1200); const c = R.costs[f.kind], have = (i) => Math.min(c.items[i], ui.items[i] || 0), lack = Object.keys(c.items).filter((i) => have(i) < c.items[i]);
     const extra = Math.ceil(lack.reduce((s, i) => s + R.prices[i] * (c.items[i] - have(i)), 0) * R.markup), total = c.money + (f.cash ? extra : 0);
     const L = f.kind === 'build' && f.id ? lot({ id: f.id }) : null, buy = L && !L.own;

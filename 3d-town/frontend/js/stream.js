@@ -42,7 +42,7 @@ export class CityStream {
     // Modules made for one world find empty lists here; the pieces fill the ones that are asked live.
     for (const k of LISTS) index[k] = []; this.archO = {}; mend(index);
     this.templates = this._json('templates.json').then((t) => { this.tpl = t; });
-    this.blanks = new Blanks(app.scene, (index.far || []).filter((r) => String(r[9]).startsWith('lm_')));
+    this.blanks = new Blanks(app.scene, (index.far || []).filter((r) => /^(lm|shed)_/.test(r[9])));
   }
   async _json(name) { for (let i = 0; ; i++) { try { const r = await fetch(`/world/${name}${this.v}`); if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`); return await r.json(); } catch (e) { if (i > 5) throw e; await sleep(400 * 2 ** i); } } }
 
@@ -112,9 +112,9 @@ export class CityStream {
   /** What the painted map needs: all houses and landmarks of the city, loaded or not. */
   map() {
     const W = this.index, poi = new Map(W.pois.map((p) => [p.id, p.name])), at = new Map((W.blocks || []).map((b) => [b.id, b.address])), hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-    const buildings = (W.far || []).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = id.startsWith('lm_'), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
+    const buildings = (W.far || []).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
     const near = (c) => c.view === 2 && c.part && this.dist(c, this.app.me.x, this.app.me.z) < 80;
-    return { ...W, buildings, trees: [], fences: [], beds: [], hills: [], parts: () => [...this.live].filter(near).map((c) => c.part), version: () => { let n = 0; for (const c of this.live) if (near(c)) n = (n * 31 + c.ix * 997 + c.iz) | 0; return n; } };
+    return { ...W, buildings, trees: [], fences: [], beds: [], hills: [], parts: () => [...this.live].filter(near).map((c) => c.part), feast: () => { const h = this.app.holiday; return h?.active && h.tree ? { tree: h.tree, plan: this.app.mod.holiday?.main?.plan } : null; }, version: () => { let n = this.app.holiday?.active ? (this.app.mod.holiday?.main?.plan ? 2 : 1) : 0; for (const c of this.live) if (near(c)) n = (n * 31 + c.ix * 997 + c.iz) | 0; return n; } };
   }
 
   // ---- in and out

@@ -265,13 +265,13 @@ export class TownApp {
       if (this.stream) this.stream.t = 0; // now it is known where the player stands
       await this._loadRest(); // behind the splash: a second of building right after it looked like a freeze
       if (this.creating) { await this._warm(); await welcome; } // the whole town gets ready while the newcomer dresses
-      this._mark('visuals'); await this._warm(); this._mark('warm');
+      this._mark('visuals'); this.ctx.hold = true; await this._warm(); this._mark('warm'); // hold: the ground farther away waits for the first picture
       this._safe('env', (m) => m.snapWeather?.()); // the first picture already has today's snow
       this._startLoop();
       await breathe(); await breathe();
       ui.setSplash(100, 'Добро пожаловать!');
       ui.hideSplash();
-      this.ready = true;
+      this.ready = true; this.ctx.hold = false; setTimeout(() => this._calm?.(), 2500);
       this._playArrival();
       this._later();
     } catch (e) {
@@ -286,6 +286,7 @@ export class TownApp {
   async _loadUI() {
     let UI = this.o.UI, Labels = null;
     if (UI === undefined) { try { UI = (await import('./ui/index.js')).UI; } catch (e) { console.error('[core] ui не загрузился:', e); } }
+    if (UI) try { (await import('./ui/studio.js')).waitFor?.(new Promise((r) => { this._calm = r; })); } catch { /* faces at once */ }
     try { Labels = this.o.Labels === undefined ? (await import('./ui/labels.js')).Labels : this.o.Labels; } catch (e) { console.error('[core] labels не загрузился:', e); }
     const h = {
       send: (type, payload) => this._uiSend(type, payload),
@@ -349,7 +350,7 @@ export class TownApp {
     try { const nav = await import('./physics.js'); Physics = nav.Physics; if (nav.Jump) this.hop = new nav.Jump(); } catch (e) { console.error('[core] physics.js не загрузился, столкновений не будет:', e); }
     try { this.physics = new Physics(world); } catch (e) { console.error('[core] physics:', e); this.physics = new FallbackPhysics(world); }
     { const q = this.quality.level, low = q === 'low', an = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4); // the large textures are painted by a second thread meanwhile
-      if (!this.o.modules) for (const w of [['nature/atlas.js', 'foliageAtlas', [low ? 1024 : 2048]], ...(this.city ? [['nature/library.js', 'shapes', [], true]] : []), ['buildings/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['furniture/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['terrain/waves.js', 'waveTexture'], ['props/detail.js', 'detail']]) want(...w); }
+      if (!this.o.modules) for (const w of [['nature/atlas.js', 'foliageAtlas', [low ? 1024 : 2048]], ...(this.city ? [['nature/library.js', 'shapes', [], true]] : []), ['buildings/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['furniture/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['characters/material.js', 'layers'], ['terrain/waves.js', 'waveTexture'], ['props/detail.js', 'detail']]) want(...w); }
     this.ctx = { THREE, scene: this.scene, camera: this.camera, renderer: this.renderer, world, catalog: this.catalog, physics: this.physics, quality: this.quality.level, env: null, focus: this.rig.focus, jobs: this.perf.jobs, perf: this.perf };
     this.inter = new Interactions({
       world, physics: this.physics, residents: this.residents, home: () => this.home, isGuest: (b) => this._guest?.has(b),
@@ -433,10 +434,10 @@ export class TownApp {
       try {
         const C = given || (await import(path))[cls];
         if (!C) throw new Error(`нет экспорта ${cls}`);
-        inst = new C(ctx);
+        inst = new C(ctx); if (this.stream && name === 'terrain') this.mod.terrain = inst; // takes pieces of the city before its own materials are ready
         if (inst.ready?.then) await Promise.race([inst.ready, sleep(8000)]);
       } catch (e) {
-        inst = null;
+        inst = null; if (this.mod[name] && name === 'terrain') delete this.mod.terrain;
         if (optional && /import|fetch|module script/i.test(e.message)) console.info(`[core] ${name}: пока нет`); else { console.error(`[core] модуль ${name} не работает:`, e); this.broken[name] = 1; }
       }
     }
@@ -451,13 +452,17 @@ export class TownApp {
     Object.defineProperty(this.ctx, 'haste', { get: () => (this.ready || this.creating ? 0 : 24), configurable: true }); // behind the splash long slices, nobody sees them
     this.ctx.env = await step(28, 'Зажигаем солнце…', 'env', './env/index.js', 'Environment', FallbackEnv);
     this._applyClock(); this._applyWeather();
-    const land = step(38, 'Насыпаем холмы и пускаем реку…', 'terrain', './terrain/index.js', 'Terrain', FallbackTerrain); if (!this.city) await land; // in the city it mostly waits for the graphics card: the others go on meanwhile
+    const land = this._land = step(38, 'Насыпаем холмы и пускаем реку…', 'terrain', './terrain/index.js', 'Terrain', FallbackTerrain); if (!this.city) await land; // in the city it mostly waits for the graphics card: the others go on meanwhile
     if (this.city) await step(46, 'Возводим Госпром…', 'landmarks', './landmarks/index.js', 'Landmarks', null);
     await settled('buildings/'); await step(52, 'Строим дома…', 'buildings', './buildings/index.js', 'Buildings', FallbackBuildings);
-    await step(68, 'Будим жителей…', 'characters', './characters/index.js', 'Characters', FallbackBodies);
+    await settled('characters/'); await step(68, 'Будим жителей…', 'characters', './characters/index.js', 'Characters', FallbackBodies);
     this._readdBodies('characters');
     await settled('nature/'); await step(78, 'Сажаем деревья…', 'nature', './nature/index.js', 'Nature', null);
-    await land;
+  }
+  /** Tells the server that somebody is at the screen; pings, moves and the rest do not say who made them. */
+  _active() {
+    const now = performance.now(); if (this.away || !this.welcomed || now - (this._activeAt ?? -1e9) < (this.vitals?.doze ? 1000 : 30000)) return;
+    if (this.net.connected) { this._activeAt = now; this.net.send('active'); }
   }
   /** While somebody is typing his name, the next heavy piece of the town waits for a pause. */
   async _typing() {
@@ -472,7 +477,7 @@ export class TownApp {
       await this.stream.templates; this.stream.introduce();
       this.me.y = Math.max(this.me.y, terrainHeight(this.world, this.me.x, this.me.z));
       if (!(await this._surround(12000, this.ctx.quality === 'low' ? 36 : 60))) console.warn('[core] окрестности не успели загрузиться', this.stream.stats());
-      if (this._nearFeast()) await this._loadFeast(4000);
+      await this._land; if (this._nearFeast()) await this._loadFeast(4000);
       this._replayState(); this.restLoaded = true; this.quality.hold = 6; this.quality.tune(); return; // the others come in the running game: _later()
     }
     await breathe(); await this._typing(); await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies, false, ctx); this._readdBodies('creatures');
@@ -490,15 +495,21 @@ export class TownApp {
     if (this.mod.holiday) return; await this._load('holiday', './holiday/index.js', 'Holiday', null, true, await this._oldQuarter());
     this._safe('holiday', (m) => m.mount?.({ props: this.mod.props, physics: this.physics, inter: this.inter })); if (ms) try { this._applyHoliday(); await this.mod.holiday?.settle?.(ms); } catch (e) { this._complain('holiday', e); }
   }
-  /** City: what the first steps do not need arrives one by one while the player already walks. */
+  /** City: what the first steps do not need arrives one by one while the player already walks; what belongs to a place comes when he gets near it, and in any case after a while. */
   async _later() {
-    if (!this.stream) return;
-    try {
-      await sleep(1500); const ctx = await this._oldQuarter(); await sleep(300);
-      await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies, false, ctx); this._readdBodies('creatures'); await sleep(700);
-      await this._loadFeast(0); await sleep(700);
-      await this._load('board', './board/index.js', 'Board', null, true, ctx); this._replayState();
-    } catch (e) { this._complain('later', e); }
+    if (!this.stream) return; const t0 = performance.now(), Q = this.world.quarter || [], far = (x, z) => Math.hypot(x - this.me.x, z - this.me.z), old = () => Math.min(far(0, 0), ...Q.map(([x, z]) => far(x, z)));
+    const pets = () => { for (const e of this.ents.values()) if (e.kind === 'pet') return true; return false; }, tree = () => (this.holiday?.active && this.holiday.tree ? far(this.holiday.tree.x, this.holiday.tree.z) : 1e9);
+    const jobs = [
+      [() => true, () => this.mod.landmarks?.setFar?.((this.world.far || []).filter((r) => /^(lm|shed)_/.test(r[9])))],
+      [(t) => t > 40 || old() < 330 || pets(), async () => { await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies, false, await this._oldQuarter()); this._readdBodies('creatures'); this._wireModules(); }],
+      [(t) => t > 75 || old() < 330 || tree() < 420, async () => { await this._loadFeast(0); this._applyHoliday(); this._wireModules(); }],
+      [(t) => t > 110 || old() < 330, async () => { await this._load('board', './board/index.js', 'Board', null, true, await this._oldQuarter()); this._applyBoard(); for (const s of this.bstates.values()) this._safe('board', (m) => m.setBuildingState?.(s)); }],
+    ];
+    await sleep(3000);
+    while (jobs.length) {
+      const t = (performance.now() - t0) / 1000, i = jobs.findIndex(([when]) => when(t)); if (i < 0) { await sleep(700); continue; }
+      const [[, run]] = jobs.splice(i, 1); try { await run(); } catch (e) { this._complain('later', e); } await sleep(900);
+    }
     rest(); this._mark('later');
   }
   /** Behind the splash or the veil: everything near the player gets built without regard for the frame time. */
@@ -701,6 +712,10 @@ export class TownApp {
     on('vitals', (m) => { this.vitals = m; ui.setVitals(m); if (m.health > 0) this.dead = false; });
     on('home', (m) => { this.home = m; this._applyHome(); });
     on('campaign', (m) => { if (this.campaign && m.day > this.campaign.day) this.audio.play('success'); this.campaign = m; ui.campaign(m); this._retarget(); });
+    on('need', (m) => { ui.need(m); if (m.level > 2) this.tg.haptic('warning'); });
+    // Nobody was here for a quarter of an hour: the server has put the person to bed. Only a tap connects again.
+    on('away', (m) => { this.net.disconnect(); this.net.queue = []; this.away = true; this.walk = null; ui.setConnected(true); ui.away(m.text, () => { this.away = false; this.net.connect(); }); });
+    for (const t of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(t, () => this._active(), { capture: true, passive: true });
     on('death', (m) => { this.dead = true; this.me.anim = 'sleep'; this.walk = null; this.audio.play('death'); this.tg.haptic('error'); ui.death(m); });
     on('invite', (m) => { ui.invite(m); this.audio.play('knock'); this.tg.haptic('warning'); });
     on('toast', (m) => { if (!m.text) return; ui.toast(m.text, m.kind); if (m.kind === 'error' || m.kind === 'warn') this.audio.play('error'); else if (m.kind === 'success') { this.audio.play('success'); this.tg.haptic('success'); } });
@@ -740,6 +755,7 @@ export class TownApp {
   _welcome(m) {
     const s = m.self || {};
     if (this.creating) this._setCreating(false);
+    this.ui.back?.();
     this.self = { ...this.self, ...s };
     this.selfId = pid(s.id ?? s.telegramId ?? this.self.telegramId);
     for (const id of [...this.ents.keys()]) this.removeEntity(id);
@@ -898,6 +914,7 @@ export class TownApp {
     })]).catch(() => {}));
   }
   _setCreating(on) {
+    if (on) this._calm?.();
     this.creating = on; this.walk = null;
     if (this.controls) { this.controls.release(); this.controls.enabled = !on; }
     this.controls?.setJoystick(0, 0);
@@ -1448,7 +1465,7 @@ export class TownApp {
     if (sig !== this._psig) { this._psig = sig; this.ui.setPrompt(r ? { icon: r.icon, label: r.label, hint: r.hint, blocked: !r.allowed } : null); }
     // People inside other houses keep their names to themselves.
     const pl = this.rig.place;
-    for (const e of this.ents.values()) { let u = false, up = false; if (e.flags & 2 && !e.local) { const L = this.physics.locate(e.x, e.y + 0.05, e.z); u = Boolean(L[0]) && (!pl || L[0] !== pl.buildingId || L[1] > pl.level); up = Boolean(pl) && L[0] === pl.buildingId && L[1] > pl.level; } e.unseen = u; e.state.hide = up; }
+    for (const e of this.ents.values()) { let u = false, up = false; if (e.flags & 2 && !e.local) { const L = this.physics.locate(e.x, e.y + 0.05, e.z); u = Boolean(L[0]) && (!pl || L[0] !== pl.buildingId || L[1] !== pl.level); up = Boolean(pl) && L[0] === pl.buildingId && L[1] > pl.level; } e.unseen = u; e.state.hide = up; }
     this.surface = this._surface();
     const place = this._place();
     if (place !== this._pname) { this._pname = place; this.ui.setPlace(place); }

@@ -103,6 +103,7 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.1
 
 .sky__sep { width: 1px; height: 16px; background: rgba(255, 255, 255, .28); }
 .sky__day { color: #ffe3a0; }
+.sky[data-v="brief"] :is(.sky__season, .sky__of), .sky[data-v="bare"] :is(.sky__season, .sky__of, .ic) { display: none; } .sky[data-v="bare"] { gap: 7px; padding: 0 11px; } .sky[data-v="brief"] { gap: 6px; padding: 0 10px; }
 .sky[data-v="short"] .sky__season, .sky[data-v="day"] :is(.sky__season, .sky__sep, .ic) { display: none; } .sky[data-v="day"] { gap: 6px; padding: 0 11px; }
 .sky__place { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
@@ -122,6 +123,7 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.1
 .vit__i.low { background: rgba(255, 170, 60, .2); }
 .vit__i.crit { --c: #ff5a50; background: rgba(255, 60, 50, .28); animation: crit 1.1s ease-in-out infinite; }
 @keyframes crit { 50% { transform: scale(1.17); background: rgba(255, 60, 50, .55); } }
+.vit.fold { gap: 0; padding: 0 9px; } .vit.fold .vit__i { width: 14.5px; height: 30px; align-content: center; gap: 4px; } .vit.fold .ring { display: none; } .vit.fold .ic { width: 13px; height: 13px; } .vit.fold .vit__i::after { content: ""; width: 11px; height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--c) calc(var(--n, 1) * 100%), rgba(255, 255, 255, .22) 0); }
 .vit[data-v="tight"] { gap: 0; padding: 0 5px; } .vit[data-v="tight"] .vit__i { width: 29px; height: 29px; } .vit[data-v="two"] { display: grid; grid-template-columns: repeat(3, 30px); padding: 5px; gap: 2px; border-radius: 18px; } .vit[data-v="two"] .vit__i { width: 30px; height: 30px; }
 .hud > .vitcard { width: 292px; } .vitcard { background: var(--night-2); border-radius: 18px; padding: 13px 15px 14px; z-index: 6; animation: drop .18s var(--out); transform-origin: 40px 0; box-shadow: inset 0 0 0 1px var(--night-line), 0 10px 30px rgba(0, 0, 0, .35); }
 .vitcard__r { display: grid; grid-template-columns: 22px 78px 1fr 30px; align-items: center; gap: 8px; min-height: 27px; color: var(--c); font-size: 13.5px; font-weight: 600; }
@@ -171,7 +173,8 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.1
 .chat { pointer-events: none !important; } .chat.open { display: flex; flex-direction: column; z-index: 3; }
 .chat__open { display: flex; align-items: center; gap: 0; max-width: 100%; }
 .chat__open .round { flex: none; }
-.chat__last { background: var(--night); border-radius: 12px; margin-left: 7px; padding: 6px 11px; font-size: 13px; line-height: 1.3; font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; text-align: left; transition: opacity .4s; }
+.chat__last { background: var(--night); color: #fff; border-radius: 12px; margin-left: 7px; padding: 6px 11px; font-size: 13px; line-height: 1.3; font-weight: 500; text-align: left; transition: opacity .4s; } .chat__last > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.chat__last.above { position: absolute; left: 0; margin: 0; } .chat__last.veil { visibility: hidden; }
 .chat__last.off { opacity: 0; pointer-events: none !important; }
 .chat__box { display: none; flex-direction: column; border-radius: 6px 16px 16px 16px; flex: 1; min-height: 0; background: rgba(20, 27, 38, .84); }
 .chat__tabs { display: none; gap: 4px; }
@@ -529,3 +532,16 @@ div.sum > .muted + .btn.wide { margin-top: 10px; }
 /* a part of the reward waits for a shift */
 .win__body > .own.sleep { margin-bottom: 12px; } .later { display: flex; align-items: flex-start; gap: 7px; margin: 7px 0 0; font-size: 13.5px; line-height: 1.35; color: var(--ink-2); } .later .ic { width: 18px; height: 18px; flex: none; } .quest__b > p.later { margin: -4px 0 10px; }
 @container ui (max-height: 350px) and (min-width: 520px) { .cal__num { font-size: 46px; } .cal__top { gap: 2px; } .cal__foot { gap: 7px; padding-bottom: 9px; } .cal__foot .later { margin: 0; } }
+
+/* away.js: needs that run out, the hospital, «Вы отошли» */
+.need { position: absolute; z-index: 30; pointer-events: auto; display: flex; align-items: center; gap: 9px; max-width: 100%; padding: 7px 8px 7px 11px; border-radius: 13px; background: var(--plaster-hi); color: var(--ink); box-shadow: inset 0 0 0 2px #c9761a, 0 6px 18px rgba(0, 0, 0, .3); } .need.new { animation: toast .24s var(--pop); }
+.need > .ic { flex: none; width: 26px; height: 26px; color: #c9761a; } .need p { flex: 1; min-width: 0; font-size: 14px; line-height: 1.28; overflow-wrap: anywhere; } .need b { display: block; font-size: 15px; } .need p span { color: var(--ink-2); } .need .btn { flex: none; }
+.need[data-level="3"] { background: #ffe1d6; box-shadow: inset 0 0 0 2px var(--danger), 0 6px 18px rgba(0, 0, 0, .3); } .need[data-level="3"] > .ic { color: var(--danger); }
+.need[data-level="4"] { background: #a92b2b; color: #fff; box-shadow: inset 0 0 0 2px #ffd9a0, 0 8px 24px rgba(0, 0, 0, .45); } .need[data-level="4"] > .ic, .need[data-level="4"] p span { color: #fff; } .need[data-level="4"] b { font-size: 16px; } .need[data-level="4"] > .ic { width: 30px; height: 30px; }
+#ui[data-open] .need { visibility: hidden; }
+.stone--aid .stone__in { background: var(--plaster-hi); color: var(--ink); border-radius: 24px; box-shadow: inset 0 0 0 5px var(--timber), 0 9px 0 var(--timber-d), 0 30px 50px rgba(0, 0, 0, .5); padding: 28px 26px 20px; } .stone--aid .stone__in > .ic { width: 46px; height: 46px; color: var(--danger); }
+.stone--aid h2 { font-size: 27px; text-shadow: none; } .stone--aid .stone__ep { font-weight: 500; } .stone--aid dl { border-color: var(--line); } .stone--aid dl div { border-color: var(--line); gap: 12px; } .stone--aid dt::first-letter { text-transform: uppercase; } .stone--aid dd { text-align: right; }
+.away { cursor: pointer; } .away .away__in { align-items: center; text-align: center; gap: 12px; color: #fff3d0; max-width: 380px; } .away__in > .ic { width: 58px; height: 58px; color: var(--lantern); } .away__in h2 { font-size: 30px; } .away__in p { text-wrap: balance; font-size: 16.5px; line-height: 1.45; color: #cbd6e2; } .away__in .btn { margin-top: 10px; min-width: 220px; }
+@container ui (max-height: 480px) { .stone--aid .stone__in { box-shadow: inset 0 0 0 5px var(--timber), 0 7px 0 var(--timber-d); } .away .away__in { gap: 6px; } .away__in > .ic { width: 40px; height: 40px; } .away__in h2 { font-size: 24px; } }
+/* next trams at a stop on the city map */
+.map__rides { display: grid; gap: 5px; margin: 8px 0 2px; } .map__ride { display: grid; grid-template-columns: 30px 1fr auto; gap: 9px; align-items: center; font-size: 14px; } .map__ride b { background: var(--c, var(--timber)); color: #fff; border-radius: 7px; text-align: center; line-height: 22px; } .map__ride span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .map__ride i { font-style: normal; font-weight: 700; }

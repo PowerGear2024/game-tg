@@ -806,7 +806,14 @@ class Sim:
         p.locate()
 
     def advance(self, hours: float, fine: float = 0.6) -> None:
-        """Lives through `hours` quickly: history in half-hour steps by the timetable, the last `fine` hours for real."""
+        """Lives through `hours` quickly: history in half-hour steps by the timetable, the last `fine` hours for real. It harms no player."""
+        v = self.vitals
+        if v is not None and not getattr(v, "jumping", True):
+            v.jumping = True
+            try:
+                return self.advance(hours, fine)
+            finally:
+                v.jumping = False
         hours = max(0.0, float(hours))
         coarse = max(0.0, hours - fine)
         t_end = self.clock.abs_hours + coarse
