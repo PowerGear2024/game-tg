@@ -21,6 +21,24 @@ P = TABLE["property"]
 WEEK = 7 * DAY
 
 
+KHARKIV_BRAND_UNITS: dict[str, str] = {
+    "b_455/2": "Кав’ярня TIMI",
+    "b_049/1": "Імбирний пряник",
+    "b_091/1": "Департамент кави",
+    "b_215/1": "Coffee co (Центральний ринок)",
+    "b_459/1": "CoffeeDoor Brewbar",
+    "b_094/5": "Авантюрист Coffee Spot",
+    "b_079/5": "ТРЦ «Нікольський» • Сільпо",
+    "b_079/1": "ТРЦ «Нікольський» • Дім і меблі",
+    "b_079/9": "ТРЦ «Нікольський» • Пекарня",
+    "b_043/1": "РОСТ Центральний (Клочківська)",
+    "b_105/38": "Ринок Героїв праці • Продукти",
+    "b_140/16": "OPTI маркет (Ярослава Мудрого)",
+    "b_465/1": "Таврія В (Аерокосмічний)",
+    "b_180/2": "Сумський ринок • Випічка",
+}
+
+
 class Business:
     MSG = "biz"
 
@@ -35,7 +53,8 @@ class Business:
             for p in b.get("premises", ()):
                 kind, n = T["uses"].get(p["use"], p["use"]), str(p["id"]).rsplit("/", 1)[-1]
                 if kind in T["premises"]:
-                    self.register({"id": p["id"], "kind": kind, "short": p["name"], "name": f"{p['name']}, {b.get('address', '')}".rstrip(", "), "at": f"{b['id']}/cash_desk_1~{n}",
+                    short = KHARKIV_BRAND_UNITS.get(p["id"], p["name"])
+                    self.register({"id": p["id"], "kind": kind, "short": short, "name": f"{short}, {b.get('address', '')}".rstrip(", "), "at": f"{b['id']}/cash_desk_1~{n}",
                                    "area": P["districtTypes"].get(types.get(b.get("district"))), "address": b.get("address", ""), "building": b["id"], "door": f"door_shop~{n}"})
         eco.city.sellers["business"] = (self._deal, self._release)
         self._acc = 0.0
