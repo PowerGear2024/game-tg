@@ -52,7 +52,7 @@ export class Props {
     const P = { key, items: [], cells: new Map(), fences: [], bids: [], masts: [], W: W.hills ? W : { ...W, hills: this.world.hills } }; this.parts.set(key, P); this.part = P;
     for (const b of W.buildings || []) { P.bids.push(b.id); this.places.set(b.id, { b, part: P }); if (!this.presence.has(b.id)) this.presence.set(b.id, b.initial !== 'plot'); }
     for (const g of W.gates || []) if (g.houseId) { const q = this.places.get(g.houseId); if (q) q.gate = g; }
-    for (const d of W.props || []) { this.part = P; this._prop(d); yield; }
+    for (const d of W.props || []) { this.part = P; const o = this._prop(d); if (!o) continue; yield* this._model(o); this.part = P; this._item(o); yield; }
     for (const f of [this._fences(P.W), this._gates(P.W), this._wires(P.W)]) for (;;) { this.part = P; if (f.next().done) break; yield; }
     this.part = P; for (const id of P.bids) if (this.sale.has(id)) this._saleSign(id); P.ready = true; this.last.x = 1e9;
   }
@@ -98,9 +98,11 @@ export class Props {
     const P = it.part, k = `${P.key}:${Math.floor(it.x / CH)},${Math.floor(it.z / CH)}`; let c = P.cells.get(k); if (!c) { c = { key: k, items: [], x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9, far: null, baked: false, step: 0, sid: -1, cid: -1, gsid: -1, gcid: -1 }; P.cells.set(k, c); this.chunks.set(k, c); }
     c.items.push(it); it.ch = c; c.x0 = Math.min(c.x0, it.x); c.x1 = Math.max(c.x1, it.x); c.z0 = Math.min(c.z0, it.z); c.z1 = Math.max(c.z1, it.z); this._touch(it);
   }
-  _touch(it) { if (it.ch) { it.ch.step = 0; this.dirty.add(it.ch); } }
+  _touch(it) { if (it.ch) { it.ch.step = 0; it.ch.merge = null; this.dirty.add(it.ch); } }
 
   // ---- creation
+  /** The far model of an item that is about to be made, step by step: _item() itself cannot wait. */
+  *_model(o) { const t = { state: this.kept.get(o.id) || {}, t0: (hash(o.id) % 1000) / 100, ...o }; t.win = this._cold(t, this._frost(t)); const pk = this._params(t); if (!this.lib.has(o.kind, pk, 2)) yield* this.lib.steps(o.kind, pk, 2, { bake: !!KINDS[o.kind].bake }); }
   _prop(d) {
     if (d.kind === 'sale_sign' && d.params?.b) { this.pegs.set(d.params.b, d); if (this.places.has(d.params.b)) return; } // drawn by _saleSign while the lot is for sale
     if (this.tracks.length && (d.kind === 'lamp_street' || d.kind === 'wire_pole')) { const s = Math.sin(d.rotY || 0), c = Math.cos(d.rotY || 0), n = this._track(d.x, d.z, 9, s, c); if (n) { const w = n.w; d = { ...d, kind: d.kind === 'wire_pole' ? d.kind : 'lamp_mast', params: { ...d.params, wire: Math.round(w * 10) / 10, ...(n.t.trolley ? { trolley: true } : {}) } }; this.part.masts.push([n.x, n.z]); } }
@@ -110,7 +112,7 @@ export class Props {
       const p = { v }; for (const k in pr) if (!SKIP.has(k)) p[k] = pr[k]; if (D.vehicle) p.parked = true; if (D.seasonal) p.snow = G.snow.value > 0.3;
       const m = new THREE.Matrix4().makeRotationY(d.rotY || 0).setPosition(d.x, y, d.z); if (s !== 1) m.scale(_v.set(s, s, s));
       const c = this.ctx.catalog?.props?.[d.kind];
-      return this._item({ id: d.id, kind: d.kind, p, m, x: d.x, y, z: d.z, rotY: d.rotY || 0, color, dim: c ? Math.max(c.w, c.h, c.d) * s : 1.5, bid: pr.b || d.b || d.houseId || pr.houseId });
+      return ({ id: d.id, kind: d.kind, p, m, x: d.x, y, z: d.z, rotY: d.rotY || 0, color, dim: c ? Math.max(c.w, c.h, c.d) * s : 1.5, bid: pr.b || d.b || d.houseId || pr.houseId });
     }
     console.warn('props: unknown kind', d.kind);
   }
@@ -154,10 +156,10 @@ export class Props {
   }
   /** Build queued models, nearest first, within a time budget. */
   _build(ms) {
-    const t0 = performance.now(), Q = this.queue; while (Q.length) {
+    const t0 = performance.now(), Q = this.queue; while (Q.length || this.making) {
+      if (this.making) { const { it, gen } = this.making; if (gen.next().done) { this.making = null; if (!it.dead && it.want < 3) this._apply(it, it.want, true); } if (performance.now() - t0 > ms) return; continue; } // _apply may queue it again for the finest model
       let b = 0, d = 1e18; for (let i = 0; i < Q.length; i++) { const e = (Q[i].x - _cam.x) ** 2 + (Q[i].z - _cam.z) ** 2; if (e < d) { d = e; b = i; } } const it = Q[b]; Q[b] = Q[Q.length - 1]; Q.pop(); it.queued = false;
-      if (it.want < 2) { const h1 = this.lib.has(it.kind, it.pk || (it.pk = this._params(it)), 1); this._geo(it, h1 && it.want === 0 ? 0 : 1); this._apply(it, it.want, true); } // may queue itself again for the finest model
-      if (performance.now() - t0 > ms) return;
+      if (it.want < 2) { const pk = it.pk || (it.pk = this._params(it)); this.making = { it, gen: this.lib.steps(it.kind, pk, it.want === 0 && this.lib.has(it.kind, pk, 1) ? 0 : 1, { bake: it.bake }) }; }
     }
   }
 
@@ -195,16 +197,20 @@ export class Props {
   /** Re-merge changed chunks a few ms per frame: first the source models, then the merge itself. */
   _rebake(ms) {
     const t0 = performance.now(), c = this.dirty.values().next().value; while (c.step < c.items.length) { const it = c.items[c.step++]; if (!it.gone) this._raw(it); if (performance.now() - t0 > ms) return; }
+    c.merge ||= this._merge(c); while (!c.merge.next().done) if (performance.now() - t0 > ms) return;
+  }
+  *_merge(c) {
+    const made = []; for (const [part, b, id] of PARTS(this.lib)) made.push([b, id, yield* this._bakeChunk(c.items, part)]); c.merge = null;
     this.dirty.delete(c); if (!c.baked) { c.baked = true; this.last.x = 1e9; }
-    for (const [part, b, id] of PARTS(this.lib)) { const g = this._bakeChunk(c.items, part); if (c[id] >= 0) { b.replace(c['g' + id], g); b.place(c[id], I4); } else if (g) { c['g' + id] = b.geom(g); c[id] = b.add(c['g' + id], I4); b.vis[c[id]] = 0; b.shadow[c[id]] = 0; this.last.x = 1e9; } }
+    for (const [b, id, g] of made) { if (c[id] >= 0) { b.replace(c['g' + id], g); b.place(c[id], I4); } else if (g) { c['g' + id] = b.geom(g); c[id] = b.add(c['g' + id], I4); b.vis[c[id]] = 0; b.shadow[c[id]] = 0; this.last.x = 1e9; } }
     if (!this.dirty.size) this._dropRaw();
   }
-  _bakeChunk(items, part) {
+  *_bakeChunk(items, part) {
     const src = []; let V = 0, N = 0; const put = (g, m, color) => { if (!g) return; src.push([g, m, color]); V += g.attributes.position.count; N += g.index.count; };
     for (const it of items) { if (it.gone) continue; const e = this._raw(it); put(e.raw[part], it.m, it.color); for (const m of e.movers) if ((m.range || 0) <= 100 && !m.own) put(m[part], new THREE.Matrix4().multiplyMatrices(it.m, m.pivot), it.color); }
-    if (!V) return null; const P = new Float32Array(V * 3), O = new Float32Array(V * 3), U = new Float32Array(V * 2), C = new Float32Array(V * 3), M = new Uint8Array(V * 4), F = new Uint8Array(V * 4), X = new Uint32Array(N); let v = 0, n = 0; const nm = new THREE.Matrix3();
+    if (!V) return null; let load = 0; const P = new Float32Array(V * 3), O = new Float32Array(V * 3), U = new Float32Array(V * 2), C = new Float32Array(V * 3), M = new Uint8Array(V * 4), F = new Uint8Array(V * 4), X = new Uint32Array(N); let v = 0, n = 0; const nm = new THREE.Matrix3();
     for (const [g, m, color] of src) {
-      const a = g.attributes, c = a.position.count, p = a.position.array, o = a.normal.array, cl = a.color.array, f = a.aFx.array; nm.getNormalMatrix(m); if (color) _c.set(color);
+      if (load > 600) { load = 0; yield; if (color) _c.set(color); } load += g.attributes.position.count; const a = g.attributes, c = a.position.count, p = a.position.array, o = a.normal.array, cl = a.color.array, f = a.aFx.array; nm.getNormalMatrix(m); if (color) _c.set(color);
       for (let i = 0; i < c; i++) { _v.fromArray(p, i * 3).applyMatrix4(m).toArray(P, (v + i) * 3); _n.fromArray(o, i * 3).applyMatrix3(nm).normalize().toArray(O, (v + i) * 3); const q = (v + i) * 3, w = i * 3, t = color && f[i * 4] > 127; C[q] = cl[w] * (t ? _c.r : 1); C[q + 1] = cl[w + 1] * (t ? _c.g : 1); C[q + 2] = cl[w + 2] * (t ? _c.b : 1); }
       U.set(a.uv.array, v * 2); M.set(a.aMat.array, v * 4); F.set(f, v * 4); const x = g.index.array; for (let i = 0; i < x.length; i++) X[n + i] = x[i] + v; v += c; n += x.length;
     }
@@ -302,10 +308,10 @@ export class Props {
     if (this.dead) return; dt = Math.min(dt, 0.1); this.t += dt; const L = this.lib, cam = this.ctx.camera; if (cam) cam.getWorldPosition(_cam); else if (this.ctx.focus) _cam.copy(this.ctx.focus);
     this.lodT -= dt; if (this.last.distanceToSquared(_cam) > 1 || this.lodT <= 0) { this.last.copy(_cam); this.lodT = 0.5; this._lod(); }
     const A = L.atlas; A.renderer ||= this.ctx.renderer; A.upload();
-    if (this.queue.length) this._build(3); else if (this.jobs.length) this._work(3); else if (this.dirty.size) this._rebake(3);
+    if (this.queue.length || this.making || this.jobs.length || this.dirty.size) { const P = this.ctx.perf, ms = P ? P.slice('props', 3) : 3; if (ms > 0) { const t = performance.now(); if (this.queue.length || this.making) this._build(ms); else if (this.jobs.length) this._work(ms); else this._rebake(ms); P?.done('props', performance.now() - t); } }
     for (const it of this.active) for (const m of it.mv) { if (m.still) continue; this._anim(it, m, this.t, dt); m.W.multiplyMatrices(m.base, m.A); L.dyn.place(m.sid, m.W); if (m.cid >= 0) L.clear.place(m.cid, m.W); }
     this.seaT -= dt; if (this.seaT <= 0) { this.seaT = 0.8; this._seasons(); }
-    if (this.turn?.length) { const t0 = performance.now(); do { const it = this.turn[this.turn.length - 1]; if (it.dead) { this.turn.pop(); continue; } const pk = this._params(it), l = [2, 1, 0].find((q) => q >= Math.min(it.lod < 0 ? 2 : it.lod, 2) && !this.lib.has(it.kind, pk, q)); if (l !== undefined && !it.gone) this.lib.get(it.kind, pk, l, { bake: it.bake }); else { this.turn.pop(); this._refresh(it); } } while (this.turn.length && performance.now() - t0 < 3); }
+    const TP = this.ctx.perf, tm = this.turn?.length ? (TP ? TP.slice('props season', 3) : 3) : 0; if (tm > 0) { const t0 = performance.now(); do { const it = this.turn[this.turn.length - 1]; if (it.dead) { this.turn.pop(); continue; } const pk = this._params(it), l = [2, 1, 0].find((q) => q >= Math.min(it.lod < 0 ? 2 : it.lod, 2) && !this.lib.has(it.kind, pk, q)); if (l !== undefined && !it.gone) this.lib.get(it.kind, pk, l, { bake: it.bake }); else { this.turn.pop(); this._refresh(it); } } while (this.turn.length && performance.now() - t0 < tm); TP?.done('props season', performance.now() - t0); }
     this._flicker(); this.vehicles?.update(dt); this.fx.update();
   }
   /** Season and snow changes are queued and carried out a few ms per frame. */

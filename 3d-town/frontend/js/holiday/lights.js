@@ -6,10 +6,14 @@ import { HU } from './foliage.js';
 const quad = () => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]); return g; };
 
 /** list of {p:[x,y,z], r, c:Color, u:0..1 along the string, s: strand 0 colour R · 1 colour G · 2 colour B · 3 warm white · 4 always on (star)} */
+export function bulbData(list) {
+  const n = list.length, P = new Float32Array(n * 4), C = new Float32Array(n * 4), T = new Float32Array(n * 2);
+  list.forEach((b, i) => { P.set([...b.p, b.r], i * 4); C.set([b.c.r, b.c.g, b.c.b, (i * 0.61803) % 1], i * 4); T.set([b.u, b.s], i * 2); }); return { n, P, C, T };
+}
+/** list as above, or the finished numbers of bulbData() */
 export class Bulbs {
   constructor(list) {
-    const n = list.length, g = quad(), P = new Float32Array(n * 4), C = new Float32Array(n * 4), T = new Float32Array(n * 2); this.count = n;
-    list.forEach((b, i) => { P.set([...b.p, b.r], i * 4); C.set([b.c.r, b.c.g, b.c.b, (i * 0.61803) % 1], i * 4); T.set([b.u, b.s], i * 2); });
+    const { n, P, C, T } = Array.isArray(list) ? bulbData(list) : list, g = quad(); this.count = n;
     g.setAttribute('iP', new THREE.InstancedBufferAttribute(P, 4)); g.setAttribute('iC', new THREE.InstancedBufferAttribute(C, 4)); g.setAttribute('iT', new THREE.InstancedBufferAttribute(T, 2)); g.instanceCount = n;
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
       uniforms: { gTime: G.time, gNight: G.night, uRes: { value: 800 }, uFogD: { value: 0.004 }, uHide: (this.hide = { value: 0 }), ...HU },
@@ -45,10 +49,13 @@ export class Bulbs {
 }
 
 /** list of {p, r, c:Color, k: 0 mirror glass · 1 satin · 2 glitter · 3 painted bands · 4 bead, g:[r,g,b] garland light, a:0..1 occlusion, cap:bool} */
+export function ballData(list) {
+  const n = list.length, P = new Float32Array(n * 4), C = new Float32Array(n * 4), L = new Float32Array(n * 4);
+  list.forEach((b, i) => { P.set([...b.p, b.r], i * 4); C.set([b.c.r, b.c.g, b.c.b, b.k + (b.cap === false ? 0 : 0.5)], i * 4); L.set([...(b.g || [0, 0, 0]), b.a ?? 1], i * 4); }); return { n, P, C, L };
+}
 export class Balls {
   constructor(list) {
-    const n = list.length, g = quad(), P = new Float32Array(n * 4), C = new Float32Array(n * 4), L = new Float32Array(n * 4); this.count = n;
-    list.forEach((b, i) => { P.set([...b.p, b.r], i * 4); C.set([b.c.r, b.c.g, b.c.b, b.k + (b.cap === false ? 0 : 0.5)], i * 4); L.set([...(b.g || [0, 0, 0]), b.a ?? 1], i * 4); });
+    const { n, P, C, L } = Array.isArray(list) ? ballData(list) : list, g = quad(); this.count = n;
     g.setAttribute('iP', new THREE.InstancedBufferAttribute(P, 4)); g.setAttribute('iC', new THREE.InstancedBufferAttribute(C, 4)); g.setAttribute('iL', new THREE.InstancedBufferAttribute(L, 4)); g.instanceCount = n;
     const m = this.material = new THREE.MeshStandardMaterial({ color: '#fff', roughness: 0.1, metalness: 1, alphaTest: 0.5 });
     m.onBeforeCompile = (sh) => {

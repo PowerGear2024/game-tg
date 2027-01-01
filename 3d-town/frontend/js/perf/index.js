@@ -7,7 +7,7 @@ const LOST = 'town3d_lost';
 
 export class Perf {
   constructor(app) {
-    this.app = app; this.jobs = new Jobs(); this.quality = new QualityManager(app); this.gate = null; this.memT = 0; this.warned = 0;
+    this.app = app; this.jobs = new Jobs(); this.quality = new QualityManager(app); this.gate = null; this.memT = 0; this.warned = 0; this.raw = 16; this.rest = 9;
   }
   /** Renderer exists: no needless canvas reallocations, no waiting for shaders, recovery after a lost context. */
   attach(renderer, scene, camera, canvas) {
@@ -30,16 +30,28 @@ export class Perf {
   _reload() { if (this._gone) return; if (document.hidden) { document.addEventListener('visibilitychange', () => this._reload(), { once: true }); return; } this._gone = true; clearTimeout(this._t); location.reload(); }
 
   /**
-   * One time budget for all modules that build things a little every frame, instead of one each (they added up to 12 ms).
-   * const ms = this.ctx.perf ? this.ctx.perf.slice('creatures', 3) : 3; if (ms > 0) work(ms);   Call it only when there is work.
-   * urgent: the player is waiting for it (his own house or body). Somebody who got nothing three frames running gets a part first.
+   * One time budget for everything that is built a little every frame (docs/PERF.md, "Плавная ходьба").
+   *   const P = this.ctx.perf, ms = P ? P.slice('creatures', 3) : 3; if (ms > 0) { const t = performance.now(); work(ms); P?.done('creatures', performance.now() - t); }
+   * Call it only when there is work. done() tells what it really took: a step that was too long is paid back by the next frames, whoever wants them.
+   * While the player moves the budget is a small part of the frame, while he stands a larger one. Who has waited longer than the others goes first.
+   * urgent: the player is waiting for it (the ground ahead, his own house or body).
    */
   slice(who, want = 3, urgent = false) {
-    const f = this.app.frame, S = (this._sl ||= { f: -1, left: 0, got: new Map() });
-    if (S.f !== f) { S.f = f; S.left = this.app.ready ? 4 : 40; }
-    const last = S.got.get(who) ?? f - 3, starved = f - last >= 3, ms = urgent ? Math.max(4, Math.min(want, 8)) : Math.min(want, S.left > 0.5 ? S.left : starved ? 1 : 0);
-    if (ms > 0) { S.left -= ms; S.got.set(who, f); }
+    const f = this.app.frame, S = (this._sl ||= { f: -1, left: 0, given: new Map(), wait: new Map(), seen: new Map() }), W = S.wait;
+    if (S.f !== f) { const b = this.budget(); S.f = f; S.left = Math.min(b, Math.max(S.left, b * -5) + b); }
+    S.seen.set(who, f); let ms = 0; const mine = W.get(who) ?? f;
+    if (urgent) ms = Math.max(3, Math.min(want, 8, S.left));
+    else if (S.left > 0.4) { ms = Math.min(want, S.left); for (const [k, g] of W) if (k !== who && g < mine - 3 && S.seen.get(k) >= f - 1) { ms = 0; break; } }
+    if (ms > 0) { S.left -= ms; S.given.set(who, ms); W.delete(who); } else if (!W.has(who)) W.set(who, f);
     return ms;
+  }
+  done(who, ms) { const S = this._sl, g = S?.given.get(who); if (g === undefined) return; S.given.delete(who); S.left += g - ms; }
+  /** ms of this frame for building: a share of the frame, so that a slow phone gets even frames and a fast one does not wait. */
+  budget() { if (!this.app.ready || this.veil) return 40; const r = this.raw || 16; return this.rest > 0.6 ? Math.min(14, Math.max(6, r * 0.22)) : Math.min(8, Math.max(5, r * 0.25)); }
+  /** Decoration may be built: the player stands, or everything around him is there already. */
+  calm() {
+    if (!this.app.ready || this.rest > 0.6) return true; const a = this.app, f = a.frame; if (this._cf === f) return this._calm; this._cf = f;
+    return (this._calm = !a.stream?.job && !a.mod.terrain?.city?.job && !a.mod.buildings?.jobs?.length);
   }
 
   /**
@@ -70,13 +82,13 @@ export class Perf {
   }
   /** Before drawing. used = ms of this frame already spent. */
   frame(used) {
-    if (this.jobs.size) this.jobs.run(used > 12 ? 1 : used > 7 ? 2 : 4);
+    if (this.jobs.size) { const top = this.calm() ? 9 : 1, p = this.jobs.first(); if (p <= top) { const ms = this.slice('jobs', 4, p === 0); if (ms > 0) { const t = performance.now(); this.jobs.run(ms, top); this.done('jobs', performance.now() - t); } } }
     this.gate?.update(this.target());
   }
   /** After drawing. */
   after(raw, cpu) {
     const app = this.app; if (!app.ready || document.hidden) return;
-    this.quality.update(raw, cpu);
+    this.quality.update(raw, cpu); this.raw = (this.raw || raw * 1000) * 0.95 + Math.min(raw, 0.2) * 50; this.rest = app.me?.moving || app.transport?.ride ? 0 : (this.rest || 0) + raw;
     if ((this.memT += raw) > 5) { this.memT = 0; this._memory(); }
   }
   _memory() {

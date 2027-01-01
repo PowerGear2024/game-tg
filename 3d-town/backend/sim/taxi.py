@@ -214,7 +214,8 @@ class Taxi:
                                 free, hit = d, b
             if free < 90:
                 break
-        self.free, self.hit = free, hit
+        d, b = self.t.tr.guard.ahead(self.x, self.z, self.y, self.rot, FRONT, self.v, 0.84 + 0.2, reach + 4.0)
+        self.free, self.hit = (d, b) if d < free else (free, hit)
 
     def _red(self) -> float:
         """Metres to a red light."""
@@ -276,6 +277,8 @@ class Taxi:
             self._slide(self._kerb_ahead(), dt)
         elif self.free > 12 or self.side > 0:
             self._slide(0.0, dt)
+        if self.v > 0.2:
+            self.v = min(self.v, self.t.tr.guard.before(self.x, self.y, self.z, self.rot, FRONT, 0.86, self.v, dt) / dt)
         self.s = min(r.len, self.s + self.v * dt)
         self.place()
         if self.left < (0.35 if d is None else 2.6) and self.v < 0.5 or self.left < 5 and self.free < 1.6 and self.v < 0.3:      # there, or as near as people let it
@@ -310,6 +313,10 @@ class Taxi:
                 self.sim.honk(self)
                 if hasattr(b, "pid"):
                     self.sim.economy.toast(b.pid, "Вы стоите на дороге. Пропустите такси", "warn")
+        tram = getattr(b, "of", None)
+        if tram is not None and self.blocked > 8 and tram.v < 0.05 and not tram.open_side():
+            self.past = (tram, now + 12.0)                 # it waits for another tram, and that one for this car: drive out of the ring
+            return
         o = getattr(b, "car", None)
         if o is not None and self.blocked > 6 and (o.no > self.no or o.blocked < 1):
             if o.v < 0.1:
@@ -317,7 +324,7 @@ class Taxi:
             return
         if b is not None and o is None and not getattr(b, "tram", False) and self.blocked > 12 and (hasattr(b, "pid") or hasattr(b, "stop")):
             self.t.aside(self, b)
-            self.blocked = 0.0
+            self.blocked = 9.0 if hasattr(b, "pid") else 0.0     # his own figure walks; three seconds later it is done here
 
 
 class Taxis:
@@ -714,6 +721,8 @@ class Taxis:
                 x, z = c.x + ux * lz + uz * m * sd, c.z + uz * lz - ux * m * sd
                 g = ph.ground(x, z, b.y + 0.3)
                 if g is not None and ph.can_stand(x, z, b.y + 0.3) and not self.tr.on_rails(x, z):
+                    if hasattr(b, "pid") and self.tr.ask(b, (x, g, z)):
+                        return
                     b.x, b.y, b.z = x, g, z
                     if hasattr(b, "pid"):
                         self.tr._correct(b)

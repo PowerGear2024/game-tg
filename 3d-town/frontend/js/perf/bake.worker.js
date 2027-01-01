@@ -6,7 +6,7 @@ self.document = { createElement: () => new OffscreenCanvas(1, 1) };
 /** A module and everything it imports as blob addresses. */
 function load(url, lib) {
   const key = lib + url; if (!blobs.has(key)) blobs.set(key, (async () => {
-    const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); let s = await r.text(); const from = /(^\s*(?:import|export)\b[^'"\n;]*?(?:from\s*)?)(['"])([^'"]+)\2/gm;
+    const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); let s = await r.text(); const from = /(^\s*(?:import\s*|(?:import|export)\b[^'"\n;]*?\bfrom\s*))(['"])([^'"]+)\2/gm;
     const want = [...new Set([...s.matchAll(from)].map((m) => m[3]))], map = new Map(await Promise.all(want.map(async (w) => [w, w.startsWith('.') ? await load(new URL(w, url).href, lib) : lib])));
     return URL.createObjectURL(new Blob([s.replace(from, (_, a, q, w) => a + q + map.get(w) + q)], { type: 'text/javascript' }));
   })());
@@ -23,7 +23,7 @@ const pack = (o) => {
 self.onmessage = async ({ data: m }) => {
   if (!m.id) return; await ready;
   try {
-    const f = (await import(await load(m.url, m.maths ? whole : three)))[m.fn]; let r = f(...m.args); if (r && typeof r.next === 'function') { let s = r.next(); while (!s.done) s = r.next(); r = s.value; }
+    const M = await import(await load(m.url, m.maths ? whole : three)); if (!m.fn) { self.postMessage({ id: m.id, out: true }); return; } const f = M[m.fn]; let r = f(...m.args); if (r && typeof r.next === 'function') { let s = r.next(); while (!s.done) s = r.next(); r = s.value; }
     move.length = 0; const out = pack(r); self.postMessage({ id: m.id, out }, move);
   } catch (e) { self.postMessage({ id: m.id, error: m.fn + ': ' + String(e?.stack || e).slice(0, 300) }); }
 };

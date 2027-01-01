@@ -5,17 +5,28 @@
  */
 import * as THREE from 'three';
 import { G, rng, clamp } from '../lib/shared.js';
-import { BOT, TOP, crownR, skeleton, foliageSteps, foliageMaterial, foliageDepth, atlasSteps, HU } from './foliage.js';
+import { BOT, TOP, crownR, skeleton, foliageSteps, foliageMaterial, foliageDepth, needleData, setNeedles, HU } from './foliage.js';
 import { Kit, toyMaterial, TOYS, present, starGeo } from './toys.js';
-import { Balls, Bulbs } from './lights.js';
+import { Balls, Bulbs, ballData, bulbData } from './lights.js';
+import { once } from '../perf/bake.js';
 
 const WARM = new THREE.Color('#ffb04a'), BC = [new THREE.Color('#ff2a18'), new THREE.Color('#19e04a'), new THREE.Color('#2a6bff')], AMBER = new THREE.Color('#ffa01e');
 const GLASS = ['#c00f1e', '#c00f1e', '#c00f1e', '#e2a02a', '#e2a02a', '#e2a02a', '#cfd6e0', '#1d5fc2', '#0f7a3c', '#7a2a9a', '#d8588a', '#1f9aa8'].map((c) => new THREE.Color(c));
 
 const order = (l) => l.map((b, i) => [(i * 0.6180339) % 1, b]).sort((a, b) => a[0] - b[0]).map((q) => q[1]); // any prefix is an even thinning
+const flat = (g) => { if (!g.boundingSphere) g.computeBoundingSphere(); const s = g.boundingSphere; return { at: Object.entries(g.attributes).map(([k, a]) => [k, a.array, a.itemSize, a.normalized]), index: g.index.array, ball: [s.center.x, s.center.y, s.center.z, s.radius], userData: g.userData }; };
+const solid = (d) => { const g = new THREE.BufferGeometry(); for (const [k, a, n, norm] of d.at) g.setAttribute(k, new THREE.BufferAttribute(a, n, norm)); g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(...d.ball.slice(0, 3)), d.ball[3]); g.userData = d.userData; return g; };
+/** Everything of the tree that is only numbers; runs in the second thread (perf/bake.js). */
+export function* treeData() { return yield* new TreeModel().data(); }
 export class TreeModel {
   constructor() { this.ready = false; }
-  * build() {
+  /** atOnce: nobody can wait for a second thread (previews without a queue). */
+  * build(atOnce = false) {
+    let d = null; if (!atOnce) { let r; once('holiday/tree.js', 'treeData').then((v) => { r = v || null; }, () => { r = null; }); while (r === undefined) yield 'wait'; d = r; }
+    d ||= yield* this.data(); yield; setNeedles(d.needles); this.mat = foliageMaterial(); this.depth = foliageDepth(); yield; for (const k of ['far', 'lite', 'near', 'full', 'toys']) this[k] = solid(d[k]); Object.assign(this, d.n); yield;
+    this.toyMat = toyMaterial(0.6); this.balls = new Balls(d.balls); yield; this.bulbM = new Bulbs(d.bulbs); this.bulbs = { length: d.bulbs.n }; this.ready = true; return this;
+  }
+  * data() {
     const R = rng('newyear-2027'), V3 = THREE.Vector3; this.bulbs = [];
     const sk = this.sk = skeleton();
     const tips = sk.map((b) => ({ b, t: b.at(0.97), m: b.at(0.8) }));
@@ -44,7 +55,7 @@ export class TreeModel {
     const g4 = [0, 0, 0, 0], glowRGB = (x, y, z) => { glow(x, y, z, g4); const w = g4[3] * g4[3]; return [g4[0] * g4[0] + w, g4[1] * g4[1] + w * 0.6, g4[2] * g4[2] + w * 0.24]; };
 
     // --- needles
-    yield; yield* atlasSteps(); yield; this.mat = foliageMaterial(); this.depth = foliageDepth();
+    yield; const needles = yield* needleData(); yield;
     this.far = yield* foliageSteps(skeleton('spruce-far', 0.28), { dens: 0.1, size: 3.0, shell: 2.0, glow, seed: 'horizon' }); this.lite = yield* foliageSteps(skeleton('spruce', 0.42), { dens: 0.25, size: 2.15, shell: 1.0, glow, seed: 'lite' });
     this.near = yield* foliageSteps(skeleton('spruce', 0.62), { dens: 0.47, size: 1.5, shell: 0.95, glow, seed: 'far' }); this.full = yield* foliageSteps(sk, { glow, dens: 1.05 });
 
@@ -65,7 +76,7 @@ export class TreeModel {
     const balls = [], names = ['cane', 'bell', 'heart', 'man', 'bow', 'star', 'icicle', 'soldier', 'flake', 'bow', 'cane', 'house', 'icicle', 'drum', 'bow', 'bird', 'cone', 'bell', 'star']; let ti = 0;
     const p = new V3(), M = new THREE.Matrix4();
     let step = 0; for (const q of spots) {
-      if (++step % 40 === 0) yield;
+      if (++step % 10 === 0) yield;
       q.b.at(q.s, p); const h = q.b.h, out = [q.b.ca, q.b.sa], big = 1 - 0.55 * h; const min = 0.33 * big + 0.04; if (p.y > TOP - 0.45 || used.some((u) => u.distanceToSquared(p) < min * min)) continue; used.push(p.clone()); const ox = q.s < 0.9 ? 0.2 : 0.13 * (1 - 0.6 * h); p.x += out[0] * ox; p.z += out[1] * ox;
       const toy = used.length % 5 < 1 && h < 0.86; const gl = glowRGB(p.x, p.y - 0.12, p.z);
       if (!toy) {
@@ -86,7 +97,8 @@ export class TreeModel {
     kit.snow = 0; kit.glow = [0, 0, 0]; for (const w of wires) kit.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(w, false, 'catmullrom', 0.2), w.length, 0.004, 3), '#0c2415', { r: 0.9 });
     // the full ground and star replace the simple ones: they are drawn after them, so the full level starts behind the simple part
     this.nFull0 = this.nLite; star(false); yield; this.lay(kit, false, R); this.kinds.n = ti; yield;
-    this.toyMat = toyMaterial(0.6); this.toys = yield* kit.steps(); yield; this.balls = new Balls(balls); this.bulbM = new Bulbs(this.bulbs); this.ready = true; return this;
+    const toys = yield* kit.steps(); yield; const { nStar, nLite, nNear, nFull0, nBig, nBalls, kinds } = this;
+    return { needles, far: flat(this.far), lite: flat(this.lite), near: flat(this.near), full: flat(this.full), toys: flat(toys), balls: ballData(balls), bulbs: bulbData(this.bulbs), n: { nStar, nLite, nNear, nFull0, nBig, nBalls, kinds } };
   }
   /** Trunk, mound, presents and fence. lite: ~2k triangles. */
   lay(kit, lite, R = rng('presents')) {

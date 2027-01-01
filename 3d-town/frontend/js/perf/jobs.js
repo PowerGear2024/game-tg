@@ -4,6 +4,7 @@
  *   const h = ctx.jobs.add(function* () { …part…; yield; …part… }, { prio: 1, name: 'house_07', owner: 'buildings' });
  *   h.done                    // Promise; resolves with the generator's return value, or undefined after h.cancel()
  *   ctx.jobs.over()           // inside a long loop: "is my time used up?" → yield then
+ *   yield 'wait'               // waits for something (another thread, another job): not asked again in this frame
  * prio: 0 needed right now (the player is walking in), 1 nearby, 2 far or decorative. A part should take < 2 ms; parts > 8 ms are reported by stats().
  */
 export class Jobs {
@@ -18,20 +19,22 @@ export class Jobs {
   }
   over() { return performance.now() >= this.end; }
   get size() { return this.list.length; }
+  /** The most urgent order that waits, 99 = none. */
+  first() { let p = 99; for (const q of this.list) if (!q.dead && q.prio < p) p = q.prio; return p; }
   /** ms: time that may be used now. Runs at least one part, so work always moves on. */
-  run(ms = this.budget) {
+  run(ms = this.budget, top = 9) {
     if (!this.list.length) { this.spent = 0; return; }
-    const t0 = performance.now(); this.end = t0 + ms;
+    const t0 = performance.now(); this.end = t0 + ms; let naps = 0;
     do {
-      let j = null; for (const q of this.list) if (!q.dead && (!j || q.prio < j.prio || (q.prio === j.prio && q.seq < j.seq))) j = q;
-      if (!j) { this.list.length = 0; break; }
+      let j = null; for (const q of this.list) if (!q.dead && !q.nap && q.prio <= top && (!j || q.prio < j.prio || (q.prio === j.prio && q.seq < j.seq))) j = q;
+      if (!j) { this.list = this.list.filter((q) => !q.dead); break; }
       const t = performance.now(); let r;
       try { r = j.it.next(); } catch (e) { console.error(`[perf] работа ${j.owner} ${j.name}:`, e); r = { done: true, value: undefined }; }
       const d = performance.now() - t; if (d > 8) { const k = `${j.owner} ${j.name.replace(/\d+/g, 'N')}`; if (this.slow.size < 200 || this.slow.has(k)) this.slow.set(k, Math.max(d, this.slow.get(k) || 0)); }
-      if (r.done) { j.dead = true; j.ok(r.value); }
+      if (r.done) { j.dead = true; j.ok(r.value); } else if (r.value === 'wait') { j.nap = true; naps++; }
       if (j.dead) this.list.splice(this.list.indexOf(j), 1);
     } while (this.list.length && performance.now() < this.end);
-    this.spent = performance.now() - t0;
+    if (naps) for (const q of this.list) q.nap = false; this.spent = performance.now() - t0;
   }
   /** Run everything at once (loading screen, tests). */
   async flush(slice = 30) { while (this.list.length) { this.run(slice); await new Promise((r) => setTimeout(r, 0)); } }

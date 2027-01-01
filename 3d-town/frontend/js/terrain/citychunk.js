@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clamp, toWorld } from '../lib/shared.js';
 import { Fields, RANGE, SHORE_RANGE } from './fields.js';
 import { sidewalks, nearLine, WALK_Y, CURB_Y } from './ground.js';
-import { Bag, bankStones } from './rocks.js';
+import { Bag, bagGeometry, ball, bankStones, setBall } from './rocks.js';
 import { buildBridges, deckY } from './bridges.js';
 import { CityData, TILE_M } from './citydata.js';
 
@@ -177,8 +177,41 @@ export function roadBridge(out, b, hi) {
   }
 }
 
-/** Generator: everything of one chunk except materials. Returns {base, detail, rock, wood, glow, lamps, F}. */
-export function* buildChunk(ix, iz, W, maps, layer, quality, pool, disc, squares) {
+/**
+ * Generator: everything of one chunk except materials. Returns {base, detail, rock, wood, glow, lamps, F}.
+ * ask(args) → promise: the numbers come from the second thread (chunkJob there); without it, or when it fails, they are worked out here, step by step. Both ways give the same.
+ */
+export function* buildChunk(ix, iz, W, maps, layer, quality, pool, disc, squares, ask = null) {
+  let d = null; if (ask) { let r; ask([ix, iz, slim(W, ix, iz), layer, quality, disc && { x: disc.x, z: disc.z, r: disc.r }, squares.map((s) => ({ x: s.x, z: s.z, r: s.r, a: s.a }))]).then((v) => { r = v || null; }, () => { r = null; }); yield () => r !== undefined; d = r; }
+  if (d) { for (let k = 0; k < 2; k++) maps.tex[k].image.data.set(d.mask[k]); yield; } else d = yield* chunkData(ix, iz, W, layer, quality, pool, disc, squares, [maps.tex[0].image.data, maps.tex[1].image.data]);
+  yield* maps.bake(d.map, layer);
+  const geo = (p) => {
+    if (!p) return null; const G = new THREE.BufferGeometry(), A = (k, a, n, norm) => G.setAttribute(k, new THREE.BufferAttribute(a, n, norm)); A('position', p.pos, 3); A('normal', p.nr, 4, true); A('aKS', p.ks, 2); A('aCh', p.ch, 4);
+    G.setIndex(new THREE.BufferAttribute(p.idx, 1)); let s = 0; for (const [k, c] of p.groups) { if (c) G.addGroup(s, c, k); s += c; } return setBall(G, p.ball);
+  };
+  const F = Object.assign(Object.create(Fields.prototype), d.F, { world: W }); return { F, lamps: d.lamps, base: geo(d.base), detail: geo(d.detail), rock: bagGeometry(d.rock), wood: bagGeometry(d.wood), glow: bagGeometry(d.glow) };
+}
+/** A record without what others have hung on it (the map keeps its drawn outlines there). */
+const plain = (o) => { const q = {}; for (const k in o) { const v = o[k]; if (v === null || typeof v !== 'object' ? typeof v !== 'function' : Array.isArray(v)) q[k] = v; } return q; };
+/** The world of a chunk as plain data: no functions, of the buildings only the ground plan, of the relief only the nodes around it. */
+export function slim(W, ix, iz) {
+  const { reliefAt, ...w } = W, R = W.nodes, m = 48, r = R.r, lim = (v, n) => Math.max(0, Math.min(n - 1, v)), i0 = lim(Math.floor((ix * N - m - r.x0) / r.step), r.nx), i1 = lim(Math.ceil((ix * N + N + m - r.x0) / r.step), r.nx), j0 = lim(Math.floor((iz * N - m - r.z0) / r.step), r.nz), j1 = lim(Math.ceil((iz * N + N + m - r.z0) / r.step), r.nz), n = i1 - i0 + 1, h = new Float32Array(n * (j1 - j0 + 1));
+  for (let j = j0; j <= j1; j++) h.set(R.h.subarray(j * r.nx + i0, j * r.nx + i1 + 1), (j - j0) * n);
+  for (const k of ['roads', 'plazas', 'zones', 'forbid', 'bridges', 'piers', 'parkings', 'crossings', 'hills', 'tracks', 'steps']) if (w[k]) w[k] = w[k].map(plain); w.water = { ...w.water, bodies: w.water.bodies.map(plain) };
+  return { ...w, pieces: w.pieces.map(plain), buildings: W.buildings.map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, rotY: b.rotY || 0 })), nodes: { r: { x0: r.x0, z0: r.z0, step: r.step, nx: r.nx, nz: r.nz }, h, i0, j0, n, m: j1 - j0 + 1 } };
+}
+const kept = {};
+/** Runs in the second thread (perf/bake.js, thread()). */
+export function* chunkJob(ix, iz, W, layer, quality, disc, squares) {
+  const { r, h, i0, j0, n, m } = W.nodes; // the same sums as CityData.reliefAt, only the list of nodes is a cutting
+  W.reliefAt = (x, z) => {
+    const u = (x - r.x0) / r.step, v = (z - r.z0) / r.step; if (u < 0 || v < 0 || u > r.nx - 1 || v > r.nz - 1) return 0; const i = Math.min(u | 0, r.nx - 2), j = Math.min(v | 0, r.nz - 2), fx = u - i, fz = v - j, a = i - i0, b = j - j0, k = b * n + a; if (a < 0 || b < 0 || a > n - 2 || b > m - 2) throw new Error(`relief outside of the cutting at ${x}, ${z}`);
+    return (h[k] * (1 - fx) + h[k + 1] * fx) * (1 - fz) + (h[k + n] * (1 - fx) + h[k + n + 1] * fx) * fz;
+  };
+  return yield* chunkData(ix, iz, W, layer, quality, kept, disc, squares, null);
+}
+/** Only arrays and numbers. into = the two mask pictures to write to, or null for new ones. */
+export function* chunkData(ix, iz, W, layer, quality, pool, disc, squares, into) {
   const ox = ix * N, oz = iz * N, grid = chunkGrid(quality), F = new Fields(W, quality, { ...grid, x0: ox - MARGIN, z0: oz - MARGIN, pool, box: { x0: ox, z0: oz, sx: N, sz: N } });
   yield* F.steps();
   const inside = (x, z, e = 0) => x >= ox - e && z >= oz - e && x < ox + N + e && z < oz + N + e;
@@ -211,17 +244,15 @@ export function* buildChunk(ix, iz, W, maps, layer, quality, pool, disc, squares
 
   // masks → texture layer
   const bank = pool.bank?.length === F._n ? pool.bank : (pool.bank = new Float32Array(F._n)); for (let j = 0, k = 0; j < F.h; j++) { if (j % 30 === 0) yield; for (let i = 0; i < F.w; i++, k++) bank[k] = F.shore[k] < 3 ? F.coarse(F.built, F.x0 + i * F.step, F.z0 + j * F.step) * 2 - 1 : -1; }
-  yield* fillMask(F, maps.tex[0].image.data, [[F.asphalt, RANGE], [F.cobble, RANGE], [F.slab, RANGE], [F.gravel, RANGE]], F.shore);
-  yield* fillMask(F, maps.tex[1].image.data, [[F.dirt, RANGE], [F.build, RANGE], [F.shore, SHORE_RANGE], [bank, 1]], null);
-  yield* maps.bake(F, layer);
+  const mask = into || [new Uint8Array(F._n * 4), new Uint8Array(F._n * 4)]; yield* fillMask(F, mask[0], [[F.asphalt, RANGE], [F.cobble, RANGE], [F.slab, RANGE], [F.gravel, RANGE]], F.shore);
+  yield* fillMask(F, mask[1], [[F.dirt, RANGE], [F.build, RANGE], [F.shore, SHORE_RANGE], [bank, 1]], null);
 
   const geo = (o, idx, groups) => {
-    if (!idx.length) return null; const G = new THREE.BufferGeometry(), n = o.kind.length, ks = new Float32Array(n * 2), ch = new Int16Array(n * 4), nr = new Int8Array(n * 4);
+    if (!idx.length) return null; const n = o.kind.length, ks = new Float32Array(n * 2), ch = new Int16Array(n * 4), nr = new Int8Array(n * 4);
     for (let i = 0; i < n; i++) { ks[i * 2] = o.kind[i]; ks[i * 2 + 1] = o.s[i]; ch[i * 4] = ox; ch[i * 4 + 1] = oz; ch[i * 4 + 2] = layer; for (let k = 0; k < 3; k++) nr[i * 4 + k] = Math.round(clamp(o.nrm[i * 3 + k], -1, 1) * 127); }
-    G.setAttribute('position', new THREE.Float32BufferAttribute(o.pos, 3)); G.setAttribute('normal', new THREE.BufferAttribute(nr, 4, true)); G.setAttribute('aKS', new THREE.BufferAttribute(ks, 2)); G.setAttribute('aCh', new THREE.BufferAttribute(ch, 4));
-    G.setIndex(new THREE.BufferAttribute(n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1)); let s = 0; for (const [k, c] of groups) { if (c) G.addGroup(s, c, k); s += c; } G.computeBoundingSphere(); return G;
+    const pos = new Float32Array(o.pos); return { pos, nr, ks, ch, idx: n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), groups, ball: ball(pos) };
   };
-  yield; const res = { F, lamps, base: geo(base, [].concat(...base.parts), base.parts.map((p, i) => [i, p.length])) }; yield; res.detail = geo(out, out.idx, [[3, out.idx.length]]); yield;
-  res.rock = yield* rock.build(); res.wood = yield* wood.build(); res.glow = yield* glow.build();
-  F.shrink(); return res;
+  yield; const res = { lamps, mask, map: { x0: F.x0, z0: F.z0, step: F.step, sx: F.sx, sz: F.sz, zoneTex: F.zoneTex }, base: geo(base, [].concat(...base.parts), base.parts.map((p, i) => [i, p.length])) }; yield; res.detail = geo(out, out.idx, [[3, out.idx.length]]); yield;
+  res.rock = yield* rock.data(); res.wood = yield* wood.data(); res.glow = yield* glow.data();
+  F.shrink(); const { x0, z0, step, w, h, sx, sz, cw, ch, cs, shore, built, beach } = F; res.F = { x0, z0, step, w, h, sx, sz, cw, ch, cs, shore, built, beach }; return res;
 }

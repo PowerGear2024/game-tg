@@ -18,14 +18,14 @@ export class Metro {
   constructor(T, net, Car) {
     this.T = T; this.app = T.app; this.net = net; this.fare = net.fare; this.below = false; this.k = 0; this.cars = []; this.views = new Map(); this.halls = new Map(); this.said = '';
     this.app.rig.roof = (p, f) => this._roof(p, f); this.stations = net.stations.map((s, i) => ({ ...s, i, c: Math.cos(s.rot), s: Math.sin(s.rot), plan: net.plans[s.plan] })); this.ways = net.ways.map((d) => new Way(d, net));
-    for (const w of this.ways) for (let j = 0; j < w.count; j++) for (let i = 0; i < net.cars; i++) { const c = new Car(net.no + this.cars.length, w); Object.assign(c, { metro: true, got: true, phase: w.phase + j * net.headway, off: ((net.cars - 1) / 2 - i) * net.pitch, nth: i, run: j, row: (w.n - 1) * 2 + w.way, dir: 0 }); c.move = Metro.move; this.cars.push(c); }
+    for (const w of this.ways) for (let j = 0; j < w.count; j++) for (let i = 0; i < net.cars; i++) { const c = new Car(net.no + this.cars.length, w); Object.assign(c, { M: this, metro: true, got: true, phase: w.phase + j * net.headway, off: ((net.cars - 1) / 2 - i) * net.pitch, nth: i, run: j, row: (w.n - 1) * 2 + w.way, dir: 0 }); c.move = Metro.move; this.cars.push(c); }
     for (const s of this.stations) this.app.physics.addArea(this._part(s));
     this.group = new THREE.Group(); this.group.name = 'metro'; this.group.visible = false; this.app.scene.add(this.group); this.mats = materials();
   }
   /** A car, this way and run, at a moment of the server's clock. */
   static move(now, dt) {
     const w = this.line, tau = now / 1000 + this.phase, s = w.sAt(tau) + this.off, [c, here] = w.callAt(tau), t = w.wrap(tau); this.active = t < w.end; this.show = tau; this.call = c;
-    const v = Math.abs(s - this.s) / Math.max(dt, 1e-3); this.v = v > 40 ? 0 : this.v + (v - this.v) * (1 - Math.exp(-8 * dt)); this.s = s; this.side = here && t >= c[0] + 0.5 && t <= c[1] - 1.3 ? -1 : 0; this.lead = this.nth === 0 ? 1 : 0; this.open[0] = this._slide(this.open[0], this.side < 0, dt); this.pose();
+    const v = Math.abs(s - this.s) / Math.max(dt, 1e-3); this.v = v > 40 ? 0 : this.v + (v - this.v) * (1 - Math.exp(-8 * dt)); this.s = s; this.last = here && c[2] === w.stops.length - 1; this.side = here && t >= c[0] + 0.5 && t <= (this.last && !this.M.full(this) ? c[0] + 7 : c[1] - 1.3) ? -1 : 0; this.lead = this.nth === 0 ? 1 : 0; this.open[0] = this._slide(this.open[0], this.side < 0, dt); this.pose();
   }
   world(s, x, y, z) { return [s.x + x * s.c + z * s.s, s.y + y, s.z - x * s.s + z * s.c]; }
   local(s, x, z) { const dx = x - s.x, dz = z - s.z; return [dx * s.c - dz * s.s, dx * s.s + dz * s.c]; }
@@ -121,6 +121,12 @@ export class Metro {
   _keepers() { const a = this.app, out = new Set([this.group, a.camera]); const c = a.mod.characters?.group; if (c) out.add(c); return out; }
 
   // ---- words
+  /** Somebody is still aboard: at the last station the doors stay open for him. */
+  full(c) { const own = (q) => q && q.metro && q.line === c.line && q.run === c.run; if (own(this.T.ride?.car)) return true; for (const q of this.T.by.values()) if (own(q.car)) return true; return false; }
+  /** Platform edge of a way at this hall: 'слева' | 'справа' for who comes from the stairs. */
+  edge(w, hall) { return w.sign[w.stops.findIndex((s) => s.hall === hall)] > 0 ? 'слева' : 'справа'; }
+  /** At a last station only one track is for getting on: [way that leaves, way that only arrives] */
+  terminus(hall) { const L = this.ways.filter((w) => w.stops.some((s) => s.hall === hall)), end = L.find((w) => w.stops[w.stops.length - 1].hall === hall); return end ? [L.find((w) => w !== end), end] : null; }
   hallOf(me) { const a = this.here; if (!a || Math.abs(a[3] - a[0].plan.P) > 1.5) return null; const h = a[0].halls.find((i) => Math.abs(a[1] - this.net.halls[i].hx) < HALF_P); return h === undefined ? null : this.net.halls[h]; }
   place() {
     const r = this.ride; if (r) { const c = r.car; return `Метро · ${c.side ? 'станция' : 'следующая'}: ${c.line.stops[c.call[2]].name}`; }
@@ -131,6 +137,12 @@ export class Metro {
     if (!this.below) { const s = this.stations.find((q) => Math.abs(q.x - me.x) < 12 && Math.abs(q.z - me.z) < 12 && Math.abs(me.y - q.y) < 1); if (!s) return undefined; const [x, z] = this.local(s, me.x, me.z); if (Math.abs(x) > 2.4 || z < 0.5 || z > 6.5 || z < 3 && Math.cos(me.rot - s.rot) > 0) return undefined; return p(`down${s.i}`, 'metro', 'Спуститься в метро', `Проезд ${coins(this.fare)}`, { cmd: 'metro', do: 'down' }, { x: s.x, z: s.z }); }
     const a = this.gate(), to = a && a[2] < a[0].plan.gate ? 1 : -1; if (a && to * Math.cos(me.rot - a[0].rot) > 0.2) { const inside = to > 0, q = this.world(a[0], a[1], 0, a[0].plan.gate); return p(`gate${inside ? 1 : 0}`, 'door', inside ? 'Выйти через турникет' : 'Пройти через турникет', inside ? 'Выход бесплатно' : `Проезд ${coins(this.fare)}, пересадки бесплатно`, { cmd: 'metro', do: 'gate' }, { x: q[0], z: q[2] }); }
     const h = this.hallOf(); if (!h) return undefined;
+    const hall = this.net.halls.indexOf(h), T = this.terminus(hall); if (T && T[0]) {
+      const dx = this.here[1] - h.hx, arr = this.edge(T[1], hall); if (Math.abs(dx) > 2.3 && (dx < 0 ? 'слева' : 'справа') === arr) {
+        const go = this.edge(T[0], hall), q = this.arrivals(h.id, 1)[0], sec = q ? Math.ceil(q.sec / 10) * 10 : 0, when = !q ? '' : sec < 5 ? ', поезд уже стоит' : sec < 60 ? `, поезд через ${sec} с` : `, поезд через ${Math.round(sec / 60)} мин`, stands = (this.list || []).some((c) => c.last && Math.abs(c.x - me.x) < 20 && Math.abs(c.z - me.z) < 20), why = `Посадка на другой стороне платформы, ${go} от входа`;
+        return { ...p(`end${hall}`, 'metro', stands ? `Дальше не идёт, посадка ${go}` : `Посадка ${go} от входа`, `${go === 'слева' ? 'Слева' : 'Справа'} от входа${when}`, {}), allowed: false, why };
+      }
+    }
     for (const c of this.list || []) {
       if (!c.side || Math.abs(c.x - me.x) > 9 || Math.abs(c.z - me.z) > 9 || c.call[2] === c.line.stops.length - 1) continue; const q = c.local(me.x, me.z, this._b ||= {}), out = -c.side * q.x; if (out < 1 || out > 3.1) continue; const i = [-4.35, 0, 4.35].findIndex((d) => Math.abs(d - q.z) < 1.6); if (i < 0) continue; const L = c.line.stops;
       return p(`train${c.no}:${i}`, 'door', 'Войти в поезд', `До станции «${L[L.length - 1].name}»`, { cmd: 'board', car: c.no, door: i }, c);
@@ -143,7 +155,7 @@ export class Metro {
   }
   nearStop() { const h = this.hallOf(); return h ? { id: h.id, name: h.name } : null; }
   arrivals(id, max) {
-    const out = [], now = this.app.net.serverNow() / 1000; for (const w of this.ways) { const i = w.stops.findIndex((s) => s.id === id); if (i < 0 || i === w.stops.length - 1) continue; const [arr, dep] = w.calls[i]; for (let j = 0; j < w.count; j++) { let s = arr - w.wrap(now + w.phase + j * this.net.headway); if (s < 0 && s > arr - dep + 1.3) s = 0; else if (s < 0) s += w.period; out.push({ n: w.n, color: w.color, to: w.stops[w.stops.length - 1].name, sec: s }); } }
+    const out = [], now = this.app.net.serverNow() / 1000; for (const w of this.ways) { const i = w.stops.findIndex((s) => s.id === id); if (i < 0 || i === w.stops.length - 1) continue; const [arr, dep] = w.calls[i]; for (let j = 0; j < w.count; j++) { let s = arr - w.wrap(now + w.phase + j * this.net.headway); if (s < 0 && s > arr - dep + 1.3) s = 0; else if (s < 0) s += w.period; out.push({ n: w.n, color: w.color, to: `${w.stops[w.stops.length - 1].name}, путь ${this.edge(w, w.stops[i].hall)}`, sec: s }); } }
     return out.sort((a, b) => a.sec - b.sec).slice(0, max);
   }
 }

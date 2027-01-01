@@ -49,7 +49,7 @@ export const itemInfo = (id) => catalog?.items?.[id] || { id, name: id, kind: ''
 export const recipes = () => catalog?.recipes || [];
 /** «Мэр» or «Губернатор» for the one mayor, null for everybody else. */
 export const mayorTitle = (p) => (p?.mayor ? (p.title === 'Мэр' ? 'Мэр' : 'Губернатор') : null);
-export const loadResidents = () => (residentsP ||= fetch('/shared/residents.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+export const loadResidents = () => (residentsP ||= (globalThis.townPeople || fetch('/shared/residents.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)).then((d) => {
   const list = Array.isArray(d) ? d : d?.residents || Object.values(d || {});
   residents = new Map(); for (const r of list) if (r?.id != null) { residents.set(String(r.id), r); residents.set('n:' + r.id, r); }
   return residents;

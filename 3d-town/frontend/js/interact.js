@@ -316,7 +316,11 @@ export class Interactions {
     const [, icon, label, sound] = style(o.act), st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
     r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = 'Задание'; return r; }
-    if (label === 'Купить' && o.building && (/^pub_(inn|post)/.test(o.building) || premiseOf(o.id, this.buildings.get(o.building))?.use === 'salon')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
+    if (label === 'Купить' && /^pub_inn/.test(o.building || '')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
+    else if (label === 'Купить' && /^pub_post/.test(o.building || '')) { r.icon = 'mail'; r.label = 'Письма'; r.hint = 'Написать другому игроку'; }
+    else if (r.label === 'Заказать ремонт') r.label = 'Купить инструменты'; // that is what a workshop sells
+    const trade = o.building && premiseOf(o.id, this.buildings.get(o.building))?.use; if (label === 'Купить' && trade === 'salon') r.icon = 'it-scissors'; else if (label === 'Купить' && trade === 'cinema') r.icon = 'it-ticket'; // ui/leisure.js
+    if (o.kind === 'tv' && o.tags.includes('cinema')) { r.icon = 'it-ticket'; r.label = 'Афиша'; r.hint = 'Что и когда показывают'; return r; }
     if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || o.label || 'Участок'; r.hint = own?.hint || o.hint || 'Участок под дом'; return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
     if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления мэру'; r.hint = 'Стройка, снос, покраска'; return r; }
@@ -340,7 +344,8 @@ export class Interactions {
     }
     if (o.slots.length) {
       const i = this._nearSlot(o, p.x, p.z);
-      if (i < 0) { r.allowed = false; r.why = 'Здесь уже занято'; r.hint = 'Занято'; }
+      if (i < 0 && label === 'Купить') r.payload.slot = 0; // who works at a till does not shut it
+      else if (i < 0) { r.allowed = false; r.why = 'Здесь уже занято'; r.hint = 'Занято'; }
       else if (o.slots.length > 1) r.payload.slot = i;
     }
     return r;

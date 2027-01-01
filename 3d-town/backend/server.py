@@ -220,12 +220,13 @@ class StaticFiles:
 
 
 def content_policy(html: str) -> str:
-    """Scripts only from here, Telegram and the three.js CDN; the inline ones of the page itself are allowed by hash."""
+    """Scripts only from here and Telegram (three.js lies in frontend/vendor; the CDN is for the preview pages of dev/); the inline ones of the page itself are allowed by hash."""
     hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(m.replace("\r\n", "\n").encode()).digest()).decode()
                       for m in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S))
-    return ("default-src 'self'; script-src 'self' https://telegram.org https://cdn.jsdelivr.net 'wasm-unsafe-eval' " + hashes +
+    cdn = " https://cdn.jsdelivr.net" if DEV_MODE else ""
+    return ("default-src 'self'; script-src 'self' https://telegram.org" + cdn + " 'wasm-unsafe-eval' " + hashes +
             "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://t.me https://*.t.me https://*.telegram.org https://*.telesco.pe; font-src 'self' data:; "
-            "media-src 'self' blob: data:; connect-src 'self' ws: wss: blob: data: https://cdn.jsdelivr.net; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
+            "media-src 'self' blob: data:; connect-src 'self' ws: wss: blob: data:" + cdn + "; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
             "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
 
@@ -1079,6 +1080,7 @@ def create_app() -> web.Application:
     # `no-cache` = revalidate by ETag: modules have no hashed names, a stale one would break the client after an update
     r.add_get("/world/{path:.+}", town.world_files.handle)
     files("/js/", os.path.join(FRONTEND_DIR, "js"))
+    files("/vendor/", os.path.join(FRONTEND_DIR, "vendor"), "public, max-age=31536000, immutable")     # the version is in the name of the folder
     files("/shared/", SHARED_DIR)
     files("/assets/", ASSETS_DIR, "public, max-age=3600")
     if DEV_MODE:

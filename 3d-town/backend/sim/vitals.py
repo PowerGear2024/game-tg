@@ -92,6 +92,9 @@ TIRED_MIN = float(TABLE["wages"]["tiredMin"])
 CURE = {"syrup": 100.0, "herbal_tea": 50.0, "vitamins": 30.0}   # сколько болезни снимает средство (из 100)
 CLOTHES_WARMTH = 16.0      # градусов за единицу `warm` одежды из items.json; лучшая вещь в каждом слоте считается надетой
 
+# Настроение (fun): растёт в кино (leisure.py), само понемногу проходит. Низкое ничему не вредит, хорошее бережёт силы.
+FUN_START, FUN_DRAIN, FUN_GOOD, FUN_ENERGY = 50.0, 1.5, 60.0, 0.85
+
 OFFLINE_DRAIN = 0.1
 OFFLINE_FLOOR = 20.0
 DOZE_SECONDS = float(os.environ.get("DOZE_SECONDS", "180"))      # реальные секунды без ввода: персонаж задремал
@@ -314,7 +317,7 @@ class Vitals:
     # ---- жизненный цикл
     def _new(self, now: float) -> Dict[str, Any]:
         st: Dict[str, Any] = {k: NEW_LIFE_VALUE for k in KEYS}
-        st.update(health=100.0, warmth=100.0, soak=0.0, risk=0.0, sick=0.0, dead=False, online=False, summary=None,
+        st.update(health=100.0, warmth=100.0, soak=0.0, risk=0.0, sick=0.0, fun=FUN_START, dead=False, online=False, summary=None,
                   born=now, bornReal=time.time(), life=1, last=now, sleep_h=0.0, slept_sent=False,
                   stats={"meals": 0, "drinks": 0, "nights": 0, "quests": 0, "deliveries": 0, "repairs": 0, "gathered": 0, "km": 0.0},
                   met=[], warned={}, zero=0.0, idle=0.0, doze=False, gone=False, hands=False)
@@ -470,10 +473,13 @@ class Vitals:
                 m *= HOT_THIRST
             if k == "energy" and st["sick"] > 0:
                 m *= 1.4
+            if k == "energy" and st["fun"] >= FUN_GOOD:
+                m *= FUN_ENERGY
             if k == "hygiene" and not inside and pget(w, "kind") in ("rain", "storm"):
                 m *= 1.5
             st[k] = max(low[k], st[k] - rate * m * h)
 
+        st["fun"] = max(0.0, st["fun"] - FUN_DRAIN * slow * h)
         self._warmth(st, p, w, temp, inside, act, h * slow)
         st["warmth"] = max(low["warmth"], st["warmth"])
         if act == "sleep":
@@ -668,6 +674,12 @@ class Vitals:
                 st[k] = min(100.0, max(0.0, st[k] + v))
         self.send(pid)
 
+    def cheer(self, pid: Any, n: float) -> None:
+        """Настроение поднялось; на экран уходит вместе с обычными показателями."""
+        st = self.ensure(pid)
+        if not st["dead"]:
+            st["fun"] = min(100.0, st["fun"] + max(0.0, n))
+
     def eat(self, pid: Any, item: str) -> Dict[str, Any]:
         """Съесть или выпить предмет. Списать его из инвентаря должен вызывающий при ok."""
         st, eff = self.ensure(pid), self.effect_of(item)
@@ -764,7 +776,7 @@ class Vitals:
         st = self.ensure(pid)
         out: Dict[str, Any] = {k: round(st[k]) if st[k] <= 0 or st[k] >= 1 else 1 for k in KEYS + ("health",)}
         out.update(type="vitals", status=self.statuses(pid), speed=self.speed_mult(pid), canRun=self.can_run(pid),
-                   reward=max(TIRED_MIN, self.reward_mult(pid)), dead=st["dead"], doze=st["doze"])
+                   reward=max(TIRED_MIN, self.reward_mult(pid)), fun=round(st["fun"]), dead=st["dead"], doze=st["doze"])
         return out
 
     def send(self, pid: Any) -> None:

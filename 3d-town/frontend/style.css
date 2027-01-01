@@ -564,3 +564,5 @@ div.sum > .muted + .btn.wide { margin-top: 10px; }
 #ui[data-open] .knock--calm { visibility: hidden; pointer-events: none; } #ui[data-open] .knock--calm .knock__time i { animation-play-state: paused; }
 .good__name.longer { font-size: 11.5px; letter-spacing: -.35px; } @media (max-width: 345px) { .good__name.longer { font-size: 10.5px; } .win--card .card-top h2 { font-size: 18px; padding-right: 30px; } }
 @media (max-width: 400px) { .win--card .card-top h2.long { font-size: 18px; } } @media (max-width: 345px) { .win--card .card-top h2.long { font-size: 15px; } }
+/* cinema (ui/leisure.js) */
+.win--cinema .pick2:disabled { opacity: 1; cursor: default; } .win--cinema .pick2 small { display: block; } .win--cinema .pick2 small b { color: var(--ink); } .fun__foot .btn:last-child { flex: 1.6; }

@@ -177,6 +177,7 @@ class Economy(Ledger):
         from .estate import Estate
         from .fair import Fair
         from .goods import Goods
+        from .leisure import Leisure
         from .living import Living
         from .money import Money
         from .services import Services
@@ -191,7 +192,8 @@ class Economy(Ledger):
         self.money = Money(self)
         self.living = self.sim.living = Living(self)
         self.fair = Fair(self)
-        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank, self.money, self.work, self.living)
+        self.leisure = Leisure(self)
+        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank, self.money, self.work, self.living, self.leisure)
 
     # -- accounts ----------------------------------------------------------
     def _holder(self, who: str) -> Any:

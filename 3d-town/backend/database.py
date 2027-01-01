@@ -34,7 +34,7 @@ SCHEMA_VERSION = 4
 # within the time since the last save (half a minute); shifts, fares, bills and days of a business carry their moment in the id. So 30 days
 # is far beyond any replay. Ids that guard something given once for ever (start:, quest:camp:, holiday:, chest_init:) or a numbered row
 # (bank_close:, judge:, undo:) are not in the list and stay. A new kind of id stays too until it is added here.
-SHORT_OPS = ("trade", "things", "gift", "bank", "biz", "home", "goods", "estate", "shift", "drive", "cab", "tram", "taxi", "taxi-back", "live", "bill", "bizday", "bots")
+SHORT_OPS = ("trade", "things", "gift", "bank", "biz", "home", "goods", "estate", "shift", "drive", "cab", "tram", "taxi", "taxi-back", "live", "bill", "bizday", "bots", "fun")
 TIDY = {"chat_messages": ("created_at", 30, "1"), "direct_messages": ("created_at", 90, "is_read = 1"),
         "done_ops": ("at", 30, "substr(op, 1, instr(op, ':') - 1) IN (%s)" % ", ".join(f"'{k}'" for k in SHORT_OPS))}
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")

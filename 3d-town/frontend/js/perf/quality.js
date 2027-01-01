@@ -4,6 +4,7 @@
  */
 const QKEY = 'town3d_quality', SEEN = 'town3d_perf', BOOT = 'town3d_boot';
 const LEVELS = ['low', 'medium', 'high'];
+const PHONE = 0.75; // pixel ratio of the picture on phones in «auto»; names, buttons and texts are not part of it and stay sharp
 const ECO = [ // extra savings inside a level: k = distance of detailed people, shadow = redraw the shadow map every n-th frame more
   { k: 1, shadow: 0 }, { k: 0.75, shadow: 1 }, { k: 0.55, shadow: 2 },
 ];
@@ -32,18 +33,20 @@ export class QualityManager {
     try { const gl = document.createElement('canvas').getContext('webgl2'), x = gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* unknown GPU */ }
     this.gpu = gpu;
     if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu)) return 'low';
-    // Phones start low unless the chip is known to be strong; the ladder climbs later if there is time to spare.
-    if (this.mobile) return (/Adreno \(TM\) [78]\d\d|Mali-G7[189]|Mali-G[67]1[05]|Immortalis|Xclipse/.test(gpu) && mem >= 6) || (/Apple/.test(gpu) && cores >= 6) ? 'medium' : 'low';
+    // Phones always play on the low level: medium takes three times the texture memory and nearly double the time of a frame. Who wants more chooses it in the settings.
+    if (this.mobile) return 'low';
     if (/Intel.*(HD|UHD|Iris)|Radeon\(TM\) (Vega|Graphics)|Microsoft Basic/i.test(gpu) || cores <= 4 || mem < 4) return 'medium';
     return 'high';
   }
   _remembered() {
-    try { const m = JSON.parse(store.get(SEEN) || 'null'); if (m && m.gpu === this.gpu && LEVELS.includes(m.level)) { this.level = m.level; this.eco = Math.min(ECO.length - 1, m.eco | 0); this.dpr = Math.min(this.cap(), Math.max(this.floor(), +m.dpr || 1)); } } catch { /* broken entry */ }
+    try { const m = JSON.parse(store.get(SEEN) || 'null'); if (m && m.gpu === this.gpu && LEVELS.includes(m.level)) { this.level = this.mobile ? 'low' : m.level; this.eco = Math.min(ECO.length - 1, m.eco | 0); this.dpr = Math.min(this.cap(), Math.max(this.floor(), +m.dpr || 1)); } } catch { /* broken entry */ }
   }
   _remember() { if (this.setting === 'auto' && this.app.ready) store.set(SEEN, JSON.stringify({ gpu: this.gpu, level: this.level, eco: this.eco, dpr: +this.dpr.toFixed(2) })); }
 
-  cap() { return Math.min(window.devicePixelRatio || 1, { low: 1.1, medium: 1.5, high: 2 }[this.level]); }
-  floor() { return { low: 0.6, medium: 0.75, high: 0.85 }[this.level] * Math.min(1.25, window.devicePixelRatio || 1); }
+  /** A phone that chooses by itself. */
+  get phone() { return this.mobile && this.setting === 'auto'; }
+  cap() { return this.phone ? Math.min(window.devicePixelRatio || 1, PHONE) : Math.min(window.devicePixelRatio || 1, { low: 1.1, medium: 1.5, high: 2 }[this.level]); }
+  floor() { return this.phone ? this.cap() : { low: 0.6, medium: 0.75, high: 0.85 }[this.level] * Math.min(1.25, window.devicePixelRatio || 1); }
   set(setting) {
     this.setting = LEVELS.includes(setting) ? setting : 'auto'; store.set(QKEY, this.setting);
     this.dead = this.slow = this.calm = 0; this.wait = 8; this.eco = 0; this.lastUp = null;
@@ -91,7 +94,7 @@ export class QualityManager {
     const at = performance.now(), dpr = this.dpr, eco = this.eco, level = this.level; let what = '';
     if (dpr < this.cap() - 0.02) { this._px(dpr * 1.12); what = `пиксели ${this.dpr.toFixed(2)}`; this.lastUp = { at, what, undo: () => this._px(dpr) }; }
     else if (eco > 0) { this.eco--; this.tune(); this.hold = 2; what = `экономия ${this.eco}`; this.lastUp = { at, what, undo: () => { this.eco = eco; this.tune(); this.hold = 2; } }; }
-    else if (this.setting === 'auto' && level !== 'high' && (level !== this._best || this.mobile) && this.wait < 200) { const l = LEVELS[LEVELS.indexOf(level) + 1]; if (this.mobile && l === 'high') return; this.wait = Math.max(this.wait, 40); this.apply(l); this.hold = 6; what = `уровень ${l}`; this.lastUp = { at: at + 15000, what, undo: () => this.apply(level) }; }
+    else if (this.setting === 'auto' && level !== 'high' && level !== this._best && !this.mobile && this.wait < 200) { const l = LEVELS[LEVELS.indexOf(level) + 1]; this.wait = Math.max(this.wait, 40); this.apply(l); this.hold = 6; what = `уровень ${l}`; this.lastUp = { at: at + 15000, what, undo: () => this.apply(level) }; }
     if (what) this._note(what);
   }
   /** Memory is short: shrink for the rest of this visit. */

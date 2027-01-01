@@ -27,8 +27,9 @@ import { Goods, GOODS_SCREENS } from './goods.js';
 import { Living, LIVING_SCREENS } from './living.js';
 import { Biz, BIZ_SCREENS } from './biz.js';
 import { Fines, FINES_SCREENS } from './fines.js';
+import { Leisure, LEISURE_SCREENS } from './leisure.js';
 
-Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS, BIZ_SCREENS, FINES_SCREENS); for (const n of ['goods', 'estate', 'biz']) WIDE.add(n);
+Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS, BIZ_SCREENS, FINES_SCREENS, LEISURE_SCREENS); for (const n of ['goods', 'estate', 'biz']) WIDE.add(n);
 
 export class UI {
   constructor(handlers = {}) {
@@ -36,7 +37,7 @@ export class UI {
     this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
     this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
     this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = null; this.items = {}; this.online = null; this.season = null; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
-    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this); this.biz_ = new Biz(this); this.fines = new Fines(this);
+    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this); this.biz_ = new Biz(this); this.fines = new Fines(this); this.leis = new Leisure(this);
     this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.bigMap = new CityMap(this); this.lay = new Layout(this); this.first = new Creation(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this.plate = document.getElementById('boot-splash')?.cloneNode(true); // for «Выйти»: the same picture without loading
@@ -90,6 +91,7 @@ export class UI {
   living(m) { this.life.living(m); }
   biz(m) { this.biz_.msg(m); }
   bizShop(m) { this.biz_.shop(m); }
+  fun(m) { this.leis.message(m); }
   svc(m) { if (m.patrol) this.fines.patrol(m.patrol); } // the levels of the city services have no screen yet
   svcFines(m) { this.fines.msg(m); }
   crew(m) { if (m.what === 'offers') this.life.offers(m); else if (this.self.mayor) this._office('crew', m); }

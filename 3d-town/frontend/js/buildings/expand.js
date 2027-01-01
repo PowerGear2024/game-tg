@@ -63,19 +63,24 @@ const noRoom2 = (w) => { const { room2, ...q } = w; void room2; return q; }; // 
 const shellPart = (p, colliders) => ({ rooms: p.rooms, walls: p.walls.filter((w) => w.ext).map(noRoom2), holes: EMPTY, doors: colliders ? p.doors.filter((d) => d.kind === 'entry') : EMPTY, furniture: EMPTY, lights: EMPTY, interact: EMPTY, supports: EMPTY, stairs: EMPTY, colliders: colliders ? p.colliders.filter((c) => c.tag === 'wall_ext') : EMPTY });
 const corePart = (p) => ({ ...p, rooms: EMPTY, walls: EMPTY, furniture: EMPTY, lights: EMPTY, interact: EMPTY, doors: EMPTY });
 
-function copyArch(b, arch) {
+/** Piece by piece: one house is up to 100 KB of records. */
+function* copyArch(b, arch) {
   const by = b.y || 0, A = arch?.get ? arch.get(b.arch) : arch?.[b.arch]; if (!A) throw new Error(`expand: arch ${b.arch} is not loaded`);
-  const src = JSON.parse(JSON.stringify(A).replaceAll(`"${b.arch}/`, `"${b.id}/`)), lift = (e, ...ks) => { for (const k of ks) if (k in e) e[k] = R(e[k] + by); };
+  const src = {}; let load = 0; for (const k of Object.keys(A)) { const t = JSON.stringify(A[k]); if (t === undefined) continue; if ((load += t.length) > 24000) { load = t.length; yield; } src[k] = JSON.parse(t.replaceAll(`"${b.arch}/`, `"${b.id}/`)); } yield;
+  const lift = (e, ...ks) => { for (const k of ks) if (k in e) e[k] = R(e[k] + by); };
   for (const l of src.levels) lift(l, 'y');
-  for (const k of LISTS) if (k !== 'stairs') for (const e of src[k] || []) { lift(e, 'y', 'y0', 'y1'); for (const s of e.slots || []) lift(s, 'y'); if (e.b) e.b = b.id; }
+  let n = 0; for (const k of LISTS) if (k !== 'stairs') for (const e of src[k] || []) { if (++n % 400 === 0) yield; lift(e, 'y', 'y0', 'y1'); for (const s of e.slots || []) lift(s, 'y'); if (e.b) e.b = b.id; }
   for (const s of src.stairs || []) for (const p of [...s.parts, ...s.rails]) lift(p, 'y', 'y1', 'ay', 'by');
   for (const f of src.features || []) lift(f, 'y', 'y0', 'y1', 'roofY');
   const style = { ...src.style, ...b.style }; for (const k in b) if (k !== 'style' && k !== 'arch') src[k] = b[k]; src.style = style; return src;
 }
 
+/** The same as expand() for complete houses, in short steps. */
+export function* expandSteps(b, parts, opts = {}) { if (!('arch' in b) || b.arch === 'block') return expand(b, parts, opts); return tag(yield* copyArch(b, parts?.arch), b, parts); }
+const tag = (o, b, parts) => { for (const [k, value] of [['compact', b.compact || b], ['parts', parts]]) Object.defineProperty(o, k, { value, enumerable: false, configurable: true, writable: true }); return o; };
 export function expand(b, parts, opts = {}) {
-  if (!('arch' in b)) return b; const { templates: tpl, arch } = parts || {}, tagged = (o) => { for (const [k, value] of [['compact', b.compact || b], ['parts', parts]]) Object.defineProperty(o, k, { value, enumerable: false, configurable: true, writable: true }); return o; };
-  if (b.arch !== 'block') return tagged(copyArch(b, arch));
+  if (!('arch' in b)) return b; const { templates: tpl, arch } = parts || {}, tagged = (o) => tag(o, b, parts);
+  if (b.arch !== 'block') { const it = copyArch(b, arch); let s = it.next(); while (!s.done) s = it.next(); return tagged(s.value); }
   if (!tpl) throw new Error('expand: templates are not loaded');
   const src = b.compact || b, by = src.y || 0, W = src.w, n = src.floors, T = TYPES[src.type], py = opts.full !== undefined, full = opts.full ?? 0, st = opts.storey ?? -1, only = opts.entrance ?? -1, id = src.id;
   const out = { ...src }; for (const k of LISTS) out[k] = []; out.levels = []; out.features = src.features || [];

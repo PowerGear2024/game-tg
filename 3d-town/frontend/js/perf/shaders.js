@@ -6,6 +6,7 @@ import { MeshDepthMaterial, RGBADepthPacking, WebGLRenderTarget } from 'three';
 
 const NEW = 1, WAIT = 2, READY = 3;
 
+const CHECK = /[?&]glcheck/.test(globalThis.location?.search || '');
 export class ShaderGate {
   constructor(renderer, scene, camera) {
     this.r = renderer; this.scene = scene; this.camera = camera;
@@ -65,7 +66,7 @@ export class ShaderGate {
       j.s = READY; j.obj = null;
       if (!j.prog || this.known.has(j.prog)) { j.prog = null; return false; }
       this.known.add(j.prog); j.prog.usedTimes++; this.built++; budget--; // kept for ever: the next house or coat of the same kind needs it again
-      const p = j.prog?.program;
+      const p = CHECK && j.prog?.program; // asking for LINK_STATUS makes the browser wait for the compiler: only with ?glcheck
       if (p && !gl.isContextLost() && !gl.getProgramParameter(p, gl.LINK_STATUS)) console.error('[perf] шейдер не собрался:', j.mat.type, j.mat.name || j.mat.customProgramCacheKey().slice(0, 80), gl.getProgramInfoLog(p));
       j.prog = null; return false;
     });

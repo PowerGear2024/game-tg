@@ -44,7 +44,7 @@ export class CityMap {
   constructor(ui) { this.ui = ui; this.tiles = new Map(); this.places = []; this.plots = []; this.only = null; this.flag = null; this.wide = new Map(); this.sel = null; this.rails = null; }
 
   // ── what the city has ──
-  bizMap(m) { this.places = (m.places || []).map(([id, kind, name, x, z, owner]) => ({ id, kind, name: name || PLACE[kind] || 'Заведение', x, z, owner, cat: OF[kind] || 'city' })); this.svc = (m.services || []).map(([kind, name, x, z]) => ({ svc: kind, name: kind === 'canteen' ? 'Бесплатная столовая' : name, text: kind === 'canteen' ? name : '', x, z, cat: kind })); this.fromServer = true; this._index = null; this._chips(); this.draw(); if (this.find && !this.find.hidden) this._again?.(); }
+  bizMap(m) { this.places = (m.places || []).filter((p) => p[1] !== 'inn').map(([id, kind, name, x, z, owner]) => ({ id, kind, name: name || PLACE[kind] || 'Заведение', x, z, owner, cat: OF[kind] || 'city' })); this.svc = (m.services || []).map(([kind, name, x, z]) => ({ svc: kind, name: kind === 'canteen' ? 'Бесплатная столовая' : name, text: kind === 'canteen' ? name : '', x, z, cat: kind })); this.fromServer = true; this._index = null; this._chips(); this.draw(); if (this.find && !this.find.hidden) this._again?.(); }
   _svc(kind) { return (this.svc || []).filter((p) => p.cat === kind); }
   plotList(list) { this.plots = (list || []).map(([id, x, z, status]) => ({ id, x, z, status, cat: 'plots' })); this._index = null; this._chips(); this.draw(); }
   /** Things that never move, sorted out once per world. */

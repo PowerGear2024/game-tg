@@ -100,6 +100,9 @@ class Vehicle:
             lx, lz = self.lane.at(self.s + f)
             if math.hypot(o.x - lx, o.z - lz) < self.w / 2 + getattr(o, "r", 0.25) + 0.35:
                 free = min(free, f - self.d / 2 - getattr(o, "r", 0.25) - 1.2)
+        t = getattr(sim, "transport", None)
+        if t is not None:                                  # who is on his way into the lane
+            free = min(free, t.guard.ahead(self.x, self.z, self.y, self.rot, self.d / 2, self.v, self.w / 2 + 0.2, reach + 4.0)[0] - 1.2)
         return free
 
     def tick(self, dt: float) -> None:
@@ -139,6 +142,9 @@ class Vehicle:
             self.blocked = 0.0
             self.sim.honk(self)
         step = self.v * dt
+        t = getattr(self.sim, "transport", None)
+        if t is not None and self.v > 0.2:
+            step = min(step, t.guard.before(self.x, self.y, self.z, self.rot, self.d / 2, self.w / 2, self.v, dt))
         if self.next:
             step = min(step, (self.next["s"] - self.s) % self.lane.len)
         self.s = (self.s + step) % self.lane.len

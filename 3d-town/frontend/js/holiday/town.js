@@ -27,7 +27,7 @@ class Fir {
   * steps() {
     const N = this.c.length, pos = new Float32Array(N * 18), nor = new Int8Array(N * 24), uv = new Float32Array(N * 12), fx = new Uint8Array(N * 24), gl = new Uint8Array(N * 24), ix = new Uint32Array(N * 12), nm = V(0, 0, 0), c = V(0, 0, 0);
     let k = -1; for (const [p, d, s, len, w, cell, ao, snow, glow] of this.c) {
-      if (++k % 500 === 499) yield;
+      if (++k % 120 === 119) yield;
       const [u0, v0] = CELL[cell]; nm.crossVectors(s, d).normalize(); if (nm.y < 0) nm.negate(); nm.multiplyScalar(0.55).addScaledVector(d, 0.6); nm.y += 0.35; nm.normalize();
       for (let r = 0; r < 3; r++) for (let e = 0; e < 2; e++) { const i = k * 6 + r * 2 + e, t = r / 2; c.copy(p).addScaledVector(d, len * t).addScaledVector(s, (e - 0.5) * w); c.y -= 0.12 * len * t * t; c.toArray(pos, i * 3); nor.set([nm.x * 127, nm.y * 127, nm.z * 127, 0], i * 4); uv.set([u0 + 0.004 + e * 0.492, v0 + 0.004 + t * 0.492], i * 2); fx.set([ao * (0.55 + 0.45 * t) * 255, snow * 255, 0, (k * 97) % 255], i * 4); gl.set([0, 0, 0, glow * (0.6 + 0.4 * t) * 255], i * 4); }
       const o = k * 6; ix.set([o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4], k * 12);
@@ -53,19 +53,20 @@ export function* dressTown(world, kit, bulbs, tree, plan = null) {
 
   // --- the ring of lamps and the canopy from the tree
   const T = V(tree.x, tree.y, tree.z), lamps = plan ? [] : props.filter((p) => p.kind === 'lamp_street' && Math.hypot(p.x - T.x, p.z - T.z) < 17).map((p) => ({ p, a: Math.atan2(p.z - T.z, p.x - T.x), t: V(p.x, Y(p.x, p.z) + 2.76, p.z) })).sort((a, b) => a.a - b.a);
-  lamps.forEach((l, i) => {
+  for (let i = 0; i < lamps.length; i++) {
+    yield; const l = lamps[i];
     const o = V(Math.cos(l.a), 0, Math.sin(l.a)); string(V(T.x, T.y + 8.5, T.z).addScaledVector(o, 0.8), l.t, 1.35, 0.36, 0.024, false);
     const n = lamps[(i + 1) % lamps.length]; if (lamps.length > 2) string(l.t, n.t, Math.min(0.62, 0.05 * l.t.distanceTo(n.t)), 0.42, 0.036, true);
     const y0 = l.t.y - 2.76, turns = 3.5, pts = Array.from({ length: 22 }, (_, k) => { const t = k / 21, a = t * turns * 6.283; return V(l.t.x + Math.cos(a) * 0.065, y0 + 0.62 + t * 1.75, l.t.z + Math.sin(a) * 0.065); }); fir.rope(pts, 0.085, R, { dens: 17 });
     for (let k = 1; k < 12; k++) { const t = k / 12, a = t * turns * 6.283 + 0.4; bulb(V(l.t.x + Math.cos(a) * 0.13, y0 + 0.62 + t * 1.75, l.t.z + Math.sin(a) * 0.13), 0.017, WARM, 3, t); }
     kit.push(new THREE.Matrix4().makeRotationY(Math.atan2(-o.x, -o.z)).setPosition(l.t.x - o.x * 0.07, y0 + 2.42, l.t.z - o.z * 0.07)); bow(kit, 0.36, '#b3121f'); kit.pop();
-  });
+  }
 
   // --- Freedom Square: candy poles in a ring, warm strings from the crown to them, coloured ones between them
   const candy = (x, y, z, h, r) => { const c = new THREE.CylinderGeometry(r, r, h, 10, 1), u = c.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 0.4, u.getY(i) * h * 2.4); kit.add(c, '#c4101c', { r: 0.25, p: 1, at: [x, y + h / 2, z] }); kit.add(new THREE.SphereGeometry(r * 1.8, 10, 7), '#e0a840', { r: 0.2, m: 1, at: [x, y + h + r, z] }); kit.add(new THREE.CylinderGeometry(r * 2.3, r * 2.8, 0.18, 10), '#1d5a34', { r: 0.6, at: [x, y + 0.09, z] }); };
   if (plan) {
     const H = 4.4, P = plan.poles.map(([x, z]) => V(x, T.y + H, z)); for (let i = 0; i < P.length; i++) {
-      const p = P[i], o = V(p.x - T.x, 0, p.z - T.z).normalize(), n = P[(i + 1) % P.length]; candy(p.x, T.y, p.z, H, 0.1); string(V(T.x, T.y + 12.6, T.z).addScaledVector(o, 1.5), p, 1.6, 0.42, 0.036, false); string(p, n, 0.9, 0.5, 0.055, true);
+      yield; const p = P[i], o = V(p.x - T.x, 0, p.z - T.z).normalize(), n = P[(i + 1) % P.length]; candy(p.x, T.y, p.z, H, 0.1); string(V(T.x, T.y + 12.6, T.z).addScaledVector(o, 1.5), p, 1.6, 0.42, 0.036, false); string(p, n, 0.9, 0.5, 0.055, true);
       kit.push(new THREE.Matrix4().makeRotationY(Math.atan2(-o.x, -o.z)).setPosition(p.x - o.x * 0.12, p.y - 0.35, p.z - o.z * 0.12)); bow(kit, 0.55, '#b3121f'); kit.pop();
       const pts = Array.from({ length: 16 }, (_, k) => { const t = k / 15, a = t * 15.7; return V(p.x + Math.cos(a) * 0.11, T.y + 1.0 + t * 2.6, p.z + Math.sin(a) * 0.11); }); fir.rope(pts, 0.11, R, { dens: 13 }); for (let k = 0; k < 14; k++) { const t = k / 14, a = t * 15.7 + 0.4; bulb(V(p.x + Math.cos(a) * 0.2, T.y + 1.0 + t * 2.6, p.z + Math.sin(a) * 0.2), 0.024, WARM, 3, t); }
     }
@@ -95,10 +96,10 @@ export function* dressTown(world, kit, bulbs, tree, plan = null) {
   for (const b of plan ? [] : places) {
     yield;    group = houses.length + 1; const cs = Math.cos(b.rotY || 0), sn = Math.sin(b.rotY || 0), by = Y(b.x, b.z), W = (x, y, z) => V(b.x + x * cs + z * sn, by + y, b.z - x * sn + z * cs), k0 = idxOf(); fir.begin(group);
     try {
-      const P = makePlan(b); buildShell(null, null, P, null).next(); const E = P.roofs.main.edges(P.roofs.main.faces()).eave;
+      const P = makePlan(b); yield; buildShell(null, null, P, null).next(); const E = P.roofs.main.edges(P.roofs.main.faces()).eave;
       for (const e of E) { const a = V(...e.a), c = V(...e.b), L = a.distanceTo(c); if (!e.level || L < 1.2) continue; const n = Math.round(L / 0.3); for (let i = 0; i <= n; i++) { const p = V(0, 0, 0).lerpVectors(a, c, i / n), drops = [1, 3, 2, 1, 2][i % 5]; for (let q = 0; q < drops; q++) bulb(W(p.x + e.out[0] * 0.05, p.y - 0.07 - q * 0.13, p.z + e.out[1] * 0.05), 0.019, WARM, 3, i / n); } }
     } catch (err) { console.warn('holiday eaves', b.id, err.message); }
-    const door = (b.doors || []).find((d) => d.kind === 'entry'); if (door) {
+    yield; const door = (b.doors || []).find((d) => d.kind === 'entry'); if (door) {
       const lv = b.levels[0], wall = lv.walls.find((w) => w.ext && Math.abs(w.az - w.bz) < 0.01 && Math.abs(w.az - door.z) < 0.2 && Math.min(w.ax, w.bx) <= door.x && Math.max(w.ax, w.bx) >= door.x), busy = []; if (wall) { const d = Math.sign(wall.bx - wall.ax); for (const o of wall.openings || []) { const cx = wall.ax + d * o.t; busy.push([cx - o.w / 2, cx + o.w / 2]); } } busy.push([door.x - door.w / 2, door.x + door.w / 2]);
       let best = null; for (const s of [1, -1]) for (let q = 0.5; q < 2.4; q += 0.1) { const x = door.x + s * (door.w / 2 + q); if (busy.some(([l, r]) => x > l - 0.44 && x < r + 0.44)) continue; if (!best || q < best[1]) best = [x, q]; break; }
       const wx = best ? best[0] : door.x, wy = door.y + (best ? 1.68 : door.h + 0.55), wz = door.z + 0.24, c = [], n = 14; for (let i = 0; i < n; i++) { const a = i / n * 6.283; c.push(W(wx + Math.cos(a) * 0.3, wy + Math.sin(a) * 0.3, wz)); }
@@ -109,7 +110,7 @@ export function* dressTown(world, kit, bulbs, tree, plan = null) {
   } group = 0;
 
   // --- firs in the stone planters
-  yield; for (const p of plan ? [] : props) if (p.kind === 'planter' && Math.hypot(p.x - T.x, p.z - T.z) < 70) { const y = Y(p.x, p.z) + (p.y || 0) + 0.6, h = 1.75; fir.tree(p.x, y, p.z, h, R); for (let i = 0; i < 26; i++) { const t = (i + 0.5) / 26, a = t * 19, r = 0.40 * h * Math.pow(1 - t, 0.85) + 0.03, q = V(p.x + Math.cos(a) * r, y + 0.03 + t * h * 0.9, p.z + Math.sin(a) * r); bulb(q, 0.018, WARM, 3, t); if (i % 3 === 0 && t < 0.85) kit.add(new THREE.OctahedronGeometry(0.045 - 0.015 * t, 1), i % 2 ? '#c00f1e' : '#e0a840', { r: 0.12, m: 0.85, at: [p.x + Math.cos(a + 1.4) * r * 1.02, q.y - 0.05, p.z + Math.sin(a + 1.4) * r * 1.02] }); } kit.add(starGeo(0.1, 0.045, 0.03), '#ffc23c', { e: 0.45, r: 0.3, m: 0.5, at: [p.x, y + h * 1.03, p.z] }); }
+  yield; for (const p of plan ? [] : props) if (p.kind === 'planter' && Math.hypot(p.x - T.x, p.z - T.z) < 70) { yield; const y = Y(p.x, p.z) + (p.y || 0) + 0.6, h = 1.75; fir.tree(p.x, y, p.z, h, R); for (let i = 0; i < 26; i++) { const t = (i + 0.5) / 26, a = t * 19, r = 0.40 * h * Math.pow(1 - t, 0.85) + 0.03, q = V(p.x + Math.cos(a) * r, y + 0.03 + t * h * 0.9, p.z + Math.sin(a) * r); bulb(q, 0.018, WARM, 3, t); if (i % 3 === 0 && t < 0.85) kit.add(new THREE.OctahedronGeometry(0.045 - 0.015 * t, 1), i % 2 ? '#c00f1e' : '#e0a840', { r: 0.12, m: 0.85, at: [p.x + Math.cos(a + 1.4) * r * 1.02, q.y - 0.05, p.z + Math.sin(a + 1.4) * r * 1.02] }); } kit.add(starGeo(0.1, 0.045, 0.03), '#ffc23c', { e: 0.45, r: 0.3, m: 0.5, at: [p.x, y + h * 1.03, p.z] }); }
 
   // --- snowmen in the round flower beds
   const man = (x, z, s, hat, scarf, rot = null) => {
@@ -122,8 +123,8 @@ export function* dressTown(world, kit, bulbs, tree, plan = null) {
     else { kit.add(new THREE.SphereGeometry(0.215, 14, 8, 0, 6.29, 0, 1.5), '#b3121f', { r: 0.95, at: [0, 1.42, -0.015], rot: [-0.12, 0, 0], sc: [1, 1.05, 1] }); kit.add(new THREE.TorusGeometry(0.212, 0.036, 6, 20).rotateX(Math.PI / 2), '#f3ead8', { r: 0.98, at: [0, 1.43, -0.01], rot: [-0.12, 0, 0] }); kit.add(new THREE.IcosahedronGeometry(0.062, 1), '#f3ead8', { r: 0.98, at: [0, 1.67, -0.045] }); }
     kit.pop();
   };
-  yield; if (plan) for (const m of plan.snowmen) man(m.x, m.z, m.s, m.hat, m.scarf, m.rotY); else {
-  man(-6.85, 9.55, 1, 0, '#b3121f'); man(6.95, 9.4, 1.04, 2, '#1f7a3e'); man(8.35, 9.75, 0.66, 1, '#1f4f9c'); }
+  yield; if (plan) for (const m of plan.snowmen) { man(m.x, m.z, m.s, m.hat, m.scarf, m.rotY); yield; } else {
+  man(-6.85, 9.55, 1, 0, '#b3121f'); yield; man(6.95, 9.4, 1.04, 2, '#1f7a3e'); man(8.35, 9.75, 0.66, 1, '#1f4f9c'); }
   kit.snow = 0; kit.glow = [0, 0, 0]; return { fir, houses, kitRanges, boards };
 }
 
@@ -131,7 +132,7 @@ const PLUR = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 &&
 /** Boards of the arches: canvas with two rows, gold letters glow in the dark. */
 export class Banner {
   constructor(boards, low, twin = null) {
-    if (twin) { this.tex = twin.tex; this.twin = true; } else { this.k = low ? 0.5 : 1; const c = this.cv = document.createElement('canvas'); c.width = 1792 * this.k; c.height = 512 * this.k; this.x = c.getContext('2d'); this.t = ['', '']; const t = this.tex = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = low ? 2 : 8; } const t = this.tex;
+    if (twin) { this.tex = twin.tex; this.twin = true; } else { this.k = low ? 0.5 : 1; const c = this.cv = document.createElement('canvas'); c.width = 1792 * this.k; c.height = 512 * this.k; this.x = c.getContext('2d', { willReadFrequently: true }); this.t = ['', '']; const t = this.tex = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = low ? 2 : 8; } const t = this.tex;
     const P = [], N = [], U = [], I = [], v = V(0, 0, 0); this.pos = V(0, 0, 0); for (const b of boards) for (const f of [1, -1]) { const o = P.length / 3, r = b.side > 0 ? 0.5 : 0, n = V(0, 0, f).transformDirection(b.M); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { v.set(sx * b.W / 2 * f, b.y + sy * b.H / 2, f * 0.045).applyMatrix4(b.M); P.push(v.x, v.y, v.z); N.push(n.x, n.y, n.z); U.push((sx + 1) / 2, r + (sy + 1) / 4); } I.push(o, o + 1, o + 2, o, o + 2, o + 3); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I);
     const m = weatherize(new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 }), { snow: 0, wet: 0.3, extraKey: 'holiday-banner', extra: (sh) => { Object.assign(sh.uniforms, HU); sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uOn;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ float l = smoothstep(0.25, 0.75, diffuseColor.g); totalEmissiveRadiance += diffuseColor.rgb * (l * 1.35 + 0.10) * uOn; }'); } });

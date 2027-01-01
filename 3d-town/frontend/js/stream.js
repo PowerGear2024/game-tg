@@ -5,7 +5,7 @@
  * One generator at a time, a few ms per frame; nearest first, the piece under the player before everything else.
  */
 import { addPlots } from './builder/lots.js';
-import { expand, unitAt } from './buildings/expand.js';
+import { expand, expandSteps, unitAt } from './buildings/expand.js';
 import { Blanks } from './blanks.js';
 
 export const TILE = 64;
@@ -68,7 +68,7 @@ export class CityStream {
     if (c.part) return;
     const { raw } = c, list = [];
     for (const b of raw.buildings || []) {
-      let h = this.house.get(b.id); if (!h) { h = expand(b, { templates: this.tpl, arch: this.arch }); this.house.set(b.id, h); this.brief(h); yield; } list.push(h);
+      let h = this.house.get(b.id); if (!h) { h = yield* expandSteps(b, { templates: this.tpl, arch: this.arch }); this.house.set(b.id, h); this.brief(h); yield; } list.push(h);
     }
     // A landmark reaches far beyond the piece of its centre, so its walls come with the view ring.
     const lm = new Set((raw.landmarks || []).map((l) => l.id)), big = (o) => lm.has(o.ref) || lm.has(o.b);
@@ -184,7 +184,7 @@ export class CityStream {
     const { app } = this, me = app.me;
     if ((this.t -= dt) <= 0) { this.t = 0.2; this.plan(); }
     if (!this.job && !(this.job = this.next())) return;
-    const ms = app.perf.slice('stream', 3, !this.ground(me.x, me.z)); if (ms > 0) this.work(ms);
+    const ms = app.perf.slice('stream', 3, !this.ground(me.x, me.z) || this.want.some((c) => c.wantS && c.solid !== 2 && c.ds < 16)); if (ms > 0) { const t = performance.now(); this.work(ms); app.perf.done('stream', performance.now() - t); }
   }
   work(ms) {
     const t0 = performance.now(); let t = t0;
@@ -206,8 +206,8 @@ export class CityStream {
   }
   /** Behind the splash or a veil: work without regard for the frame time until the surroundings stand. */
   async settle(ms = 8000, far = 40, step = null) {
-    const end = performance.now() + ms, { me } = this.app;
-    while (performance.now() < end) { this.plan(); this.work(25); step?.(); if (this.ready(me.x, me.z, far)) return true; await sleep(this.job ? 0 : 20); }
+    const end = performance.now() + ms, { me, perf } = this.app, n = (perf.veil = (perf.veil || 0) + 1); // the last one to start ends it
+    try { while (performance.now() < end) { this.plan(); this.work(25); step?.(); if (this.ready(me.x, me.z, far)) return true; await sleep(this.job ? 0 : 20); } } finally { if (perf.veil === n) perf.veil = 0; }
     return false;
   }
 

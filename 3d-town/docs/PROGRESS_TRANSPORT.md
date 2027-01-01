@@ -150,3 +150,30 @@ Hooks in files of others
 - `physics.js`: `physics.skip(collider)`; `interact.js`: points of kind `metro` are left to transport; `props/kinds/city.js`: `metro_entrance` is an open pavilion.
 
 Trap: `app._psig = ''` does not clear a prompt (the empty prompt has the same mark); use `null`.
+
+## Running player and moving tram (after commit a87f829; installed, not committed)
+Reported by the user: a tram does not stop for a running player, and there is a glitch. Reproduced in the real client on a87f829 (390x844, 150 ms each way, send stutters
+of 400 ms): 9 of 17 runs with the tram drawn inside the body (up to 1.34 m), 15 corrections (thrown back), lowest speed of the tram 6-7 m/s.
+Causes: (1) `_look` saw only who already was within 1.6 m of the track's middle, at his present place; (2) at less than 0.25 m `_shove` teleported the player, and the
+messages under way then led to a chain of corrections; (3) the server checked the player's steps against its own hulls, which are some metres away from the drawn ones;
+(4) the drawn tram went on with the old speed until the next message, and a player who stood still had no collision at all.
+Now:
+- `backend/sim/giveway.py` (new), used by tram, taxi and bus/van: `meet` = will he be in the lane when the vehicle is there; `Guard.lead` = step sideways out of the lane,
+  6.5 m/s, for who is closer than 0.35 s; `Car.room` / `before` = the vehicle does not drive into a body meanwhile. Gap to a person about 2 m, bell from 4 m + 2.2 s on,
+  7 m/s while somebody runs right beside the rails.
+- `frontend/js/transport/guard.js` (new): the same for the own player without the delay of the network; `Car.move(now, dt, lim)` brakes (9 m/s²) and starts smoothly.
+- Who stands on the rails for long: message `aside` {pos}, his own client walks him off; only if nothing comes of it after 2.5 s (sleeping tab) the old `_shove`.
+- `_shove`: takes the height of the street (in the middle of a step off a kerb no place was good enough, trams waited over 100 s) and never puts anybody on the other track.
+- Hooks in files of others: `actions.py` `bodies_near` (hulls of vehicles are left to the client), `on_move` (+`b.pushed` to the budget of steps).
+Stuck taxi (test_54, test_64): a taxi and a tram waited for each other for ever, because the tram waited for another tram. `taxi.py` `_clear`: after 8 s the taxi drives out of the ring.
+Tests: `tests/test_running.py` (240 random crossings with trams, 60 with taxi and bus; fails on a87f829: 21 overlaps and 83 throws in 320 runs). `test_55` leaves out the first
+2 s: the test itself sets the cars down at full speed, sometimes a metre before a red light (60 of 60 red crossings were within 0.6 s of that).
+Trap: a measuring script that delays messages must keep their order, otherwise it makes corrections by itself.
+Left: a player may still be corrected by about half a metre if a resident stands in his way at another place on the server (seen 2 times in 17 runs with the bad connection).
+
+## Metro terminus (release check 2; installed, not committed)
+Only one track of a last station is for getting on. `frontend/js/transport/metro.js`: `terminus(hall)`, `edge(way, hall)` ('слева' / 'справа' for who comes from the stairs).
+On the arrival track the prompt says «Дальше не идёт, посадка слева» with the time of the next train; doors shut 7 s after the arrival, later if somebody is still aboard (`full`).
+The list of trains names the track («Вокзальная, путь слева»); the board in the hall says «Поезд дальше не идёт, посадки нет» for that side.
+
+State: running player, stuck taxi and terminus are done. Nothing is half-finished. Not done in the metro: a board with the next train in the 3D hall, richer sound.

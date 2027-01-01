@@ -9,8 +9,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three": "/vendor/three-0.170.0/three.module.min.js",
+        "three/addons/": "/vendor/three-0.170.0/addons/"
       }
     }
   </script>
@@ -31,7 +31,7 @@ var LQ={"wp":"data:image/webp;base64,UklGRloCAABXRUJQVlA4IE4CAABQDQCdASowAEgAPwF
 addEventListener('error',function(v){var t=v.target;if(t&&t.tagName=='SCRIPT'&&/\/js\//.test(t.src))e.dataset.fail=1},true)})(document)</script>
   <!-- /splash -->
   <!-- preload: tools/preload.py -->
-  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" crossorigin />
+  <link rel="modulepreload" href="/vendor/three-0.170.0/three.module.min.js" crossorigin />
   <link rel="modulepreload" href="/js/ui/splash.js" />
   <link rel="modulepreload" href="/js/app.js" />
   <link rel="modulepreload" href="/js/ui/index.js" />
@@ -79,6 +79,7 @@ addEventListener('error',function(v){var t=v.target;if(t&&t.tagName=='SCRIPT'&&/
   <link rel="modulepreload" href="/js/ui/living.js" />
   <link rel="modulepreload" href="/js/ui/biz.js" />
   <link rel="modulepreload" href="/js/ui/fines.js" />
+  <link rel="modulepreload" href="/js/ui/leisure.js" />
   <link rel="modulepreload" href="/js/env/patch.js" />
   <link rel="modulepreload" href="/js/env/timeline.js" />
   <link rel="modulepreload" href="/js/env/sky.js" />
@@ -142,6 +143,7 @@ addEventListener('error',function(v){var t=v.target;if(t&&t.tagName=='SCRIPT'&&/
   <link rel="modulepreload" href="/js/transport/sound.js" />
   <link rel="modulepreload" href="/js/transport/taxi.js" />
   <link rel="modulepreload" href="/js/transport/metro.js" />
+  <link rel="modulepreload" href="/js/transport/guard.js" />
   <link rel="modulepreload" href="/js/ui/goods-art.js" />
   <link rel="modulepreload" href="/js/terrain/groundmat.js" />
   <link rel="modulepreload" href="/js/terrain/waves.js" />

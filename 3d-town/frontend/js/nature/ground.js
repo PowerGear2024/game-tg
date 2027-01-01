@@ -160,7 +160,7 @@ export class GroundCover {
   return litter;
   }
   /** Big city: leaves under the trees of one piece; the cells of its square are grown again. */
-  addPiece(key, trees, box) { (this.pieces ||= new Map()).set(key, { trees: trees.filter((t) => t.species !== 'pine' && t.species !== 'spruce'), box }); this._pieces(box); const p = this.pieces.get(key); p.litter = this._litterOf(p.trees); }
+  addPiece(key, trees, box) { (this.pieces ||= new Map()).set(key, { trees: trees.filter((t) => t.species !== 'pine' && t.species !== 'spruce'), box }); this._pieces(box); }
   dropPiece(key) { const p = this.pieces?.get(key); if (p) { this.pieces.delete(key); this._pieces(p.box); } }
   _pieces(box) { this.trees = [...this.pieces.values()].flatMap((p) => p.trees); for (const [k, c] of this.cells) { const [i, j] = c.ij; if (i * CELL > box[0] - 5 && i * CELL < box[2] + 1 && j * CELL > box[1] - 5 && j * CELL < box[3] + 1) this.cells.delete(k); } this.dirty = true; }
   _cell(ci, cj) {
@@ -177,8 +177,8 @@ export class GroundCover {
       else { keep = 0.8; t = p < 0.4 ? T.grass : p < 0.62 ? T.herb : p < 0.8 ? T.tall : T.mfDaisy + Math.min(3, Math.floor(r() * 4)); h = [0.26, 0.4, 0.4, 0.4, 0.36, 0.34, 0, 0.24][t] * r.range(0.8, 1.2); w = t === T.herb ? 0.36 : t >= 2 && t <= 5 ? 0.36 : 0.5; }
       if (rn > keep) continue; a.push(x, y, z, r() * 6.283); b.push(h, w, t, r());
     }
-    const n = a.length / 4, la = [], lb = [], L = this.pieces ? [...this.pieces.values()].flatMap((p) => p.litter?.get(key) || []) : this.litter.get(key); if (L) for (let i = 0; i < L.length; i += 7) { if (r() > 0.4 + this.q.dens * 0.6) continue; const x = L[i], z = L[i + 1]; if (!this._land(x, z)) continue; la.push(x, terrainHeight(W, x, z) + (M.at(x, z) ? 0.03 : 0.045), z, L[i + 2]); lb.push(L[i + 3], L[i + 4], L[i + 5], L[i + 6]); }
-    c = { ij: [ci, cj], n, a: new Float32Array(a), b: new Float32Array(b), ln: la.length / 4, la: new Float32Array(la), lb: new Float32Array(lb) }; this.cells.set(key, c); return c;
+    const n = a.length / 4, la = [], lb = [], lit = this.litterOn, L = !lit ? null : this.pieces ? [...this.pieces.values()].flatMap((p) => (p.litter ||= this._litterOf(p.trees)).get(key) || []) : this.litter.get(key); if (L) for (let i = 0; i < L.length; i += 7) { if (r() > 0.4 + this.q.dens * 0.6) continue; const x = L[i], z = L[i + 1]; if (!this._land(x, z)) continue; la.push(x, terrainHeight(W, x, z) + (M.at(x, z) ? 0.03 : 0.045), z, L[i + 2]); lb.push(L[i + 3], L[i + 4], L[i + 5], L[i + 6]); }
+    c = { lit, ij: [ci, cj], n, a: new Float32Array(a), b: new Float32Array(b), ln: la.length / 4, la: new Float32Array(la), lb: new Float32Array(lb) }; this.cells.set(key, c); return c;
   }
   _land(x, z) {
     const W = this.world; if (this.mask.at(x, z)) return true; if (!inPoly(W.edge, x, z)) return false;
@@ -192,14 +192,16 @@ export class GroundCover {
     this.fall.visible = mf.value.y > 0.02 || mf.value.z > 0.02;
     const lit = this.fall.visible, moved = Math.hypot(focus.x - this.fx, focus.z - this.fz) > 2; U.uFocus.value.set(this.fx, this.fz, 0, this.q.R);
     if (!moved && !this.dirty && lit === this.litterOn) return;
+    // new cells grow within the time budget of the frame, nearest first; what is there is put together again a few times a second
+    const P = this.perf, ms = P && this.dirty ? P.slice('grass', 2) : 2, t0 = performance.now(); if (P && !moved && ms <= 0) return;
     if (moved) { this.fx = focus.x; this.fz = focus.z; } this.litterOn = lit; this.dirty = false;
     const ci = Math.floor(this.fx / CELL), cj = Math.floor(this.fz / CELL), A = this.A.array, B = this.B.array, max = this.q.max, D = this.q.dens, R = this.q.R; let n = 0;
     for (const [i, j, d] of this.ring) {
-      const key = (ci + i) + ',' + (cj + j); let c = this.cells.get(key); if (!c) { if (budget-- <= 0) { this.dirty = true; continue; } c = this._cell(ci + i, cj + j); }
+      const key = (ci + i) + ',' + (cj + j); let c = this.cells.get(key); if (c && lit && !c.lit) { this.cells.delete(key); c = null; } if (!c) { if (budget-- <= 0 || ms <= 0 || (P && performance.now() - t0 > ms)) { this.dirty = true; continue; } c = this._cell(ci + i, cj + j); }
       const f = D * (d < R * 0.35 ? 1 : d < R * 0.65 ? 0.72 : 0.45), k = Math.min(max - n, Math.ceil(c.n * f)); if (k > 0) { A.set(k === c.n ? c.a : c.a.subarray(0, k * 4), n * 4); B.set(k === c.n ? c.b : c.b.subarray(0, k * 4), n * 4); n += k; }
       if (lit) { const m = Math.min(max - n, c.ln); if (m > 0) { A.set(m === c.ln ? c.la : c.la.subarray(0, m * 4), n * 4); B.set(m === c.ln ? c.lb : c.lb.subarray(0, m * 4), n * 4); n += m; } }
     }
-    if (this.cells.size > 900) this.cells.clear();
+    P?.done('grass', performance.now() - t0); if (this.cells.size > 900) this.cells.clear();
     this.geo.instanceCount = this.count = n; this.A.clearUpdateRanges(); this.B.clearUpdateRanges(); this.A.addUpdateRange(0, n * 4); this.B.addUpdateRange(0, n * 4); this.A.needsUpdate = this.B.needsUpdate = true;
     if (moved || lit) this._falling();
   }

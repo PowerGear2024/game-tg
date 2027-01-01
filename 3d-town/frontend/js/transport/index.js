@@ -10,6 +10,7 @@ import { Panel } from './panel.js';
 import { Sound } from './sound.js';
 import { Taxi } from './taxi.js';
 import { Metro } from './metro.js';
+import { Guard } from './guard.js';
 
 const WALK = 2.2, RUN = 3.3, FLOOR = 0.36, W = 1.2, DOORS = [-4.35, 0, 4.35], AISLE = 0.42, BAY = 0.85, END = 5.2, OPEN_IN = 0.5, SHUT_IN = 1.3, SEND = 90;
 const SEATS = []; for (const z of [-3.3, -2.65, -1.55, -0.95, 0.95, 1.55, 2.65, 3.3]) for (const x of [-1, 1]) SEATS.push([x * 0.82, z, x < 0 ? 0 : Math.PI]);
@@ -28,13 +29,18 @@ class Car {
     if (r[1] < 0) { this.hand = { s: r[2] / 100, v: r[3] / 100, open: r[5], pid: r[6] }; this.dir = r[4]; } else { this.hand = null; this.tau = r[1] / 1000; this.rate = r[2] / 1000; this.late = r[3]; }
     if (!this.got || Boolean(was) !== Boolean(this.hand)) { this.got = true; this.show = this.hand ? this.hand.s : was ? this.tau : this.tau; }
   }
-  move(now, dt) {
+  /** lim: m/s, the own player is in the way (guard.js). */
+  move(now, dt, lim = 99) {
     const ln = this.line, age = clamp((now - this.t) / 1000, -0.5, 30), s0 = this.s; let side = 0;
     if (this.hand) {
       const h = this.hand, up = this.dir ? -1 : 1, want = h.s + up * h.v * Math.min(age, 1); const e = want - this.show; this.show = Math.abs(e) > 12 ? want : this.show + up * h.v * dt + e * (1 - Math.exp(-5 * dt)); this.s = this.show; side = h.open;
     } else {
       const P = ln.period, want = this.tau + this.rate * age; let e = want - this.show; e -= Math.round(e / P) * P;
-      this.show = Math.abs(e) > 2.5 ? want : this.show + Math.max(0, this.rate * dt + e * (1 - Math.exp(-3 * dt)));
+      if (Math.abs(e) > (this.held > 0 ? 6 : 2.5)) { this.show = want; this.go = this.rate; } else { // brakes and starts like a car, also when the news are late
+        let r = Math.max(0, this.rate + clamp(e * (1 - Math.exp(-3 * dt)) / Math.max(dt, 1e-3), -2, 0.9)); const vt = Math.abs(ln.sAt(this.show + 0.05) - ln.sAt(this.show - 0.05)) / 0.1, m = Math.max(vt, 1.5), was = this.go ?? r;
+        this.held = lim < r * vt ? 2 : Math.max(0, (this.held || 0) - dt); const stop = vt > 0.05 ? Math.min(r, lim / vt) : r; r = this.hard ? Math.min(stop, was + 4 * dt / m) : clamp(stop, was - 9 * dt / m, was + 4 * dt / m); this.go = Math.max(0, r); this.show += this.go * dt;
+      }
+      this.hard = false;
       this.s = ln.sAt(this.show); this.dir = ln.dirAt(this.show); const [c, here] = ln.callAt(this.show), t = ((this.show % P) + P) % P; if (here && t >= c[0] + OPEN_IN && t <= c[1] - SHUT_IN) side = c[4];
     }
     const v = Math.abs(this.s - s0) / Math.max(dt, 1e-3); this.v = v > 40 ? 0 : damp(this.v, v, 8, dt);
@@ -65,7 +71,7 @@ function inside(x, z, out) { z = clamp(z, -END, END); const w = DOORS.some((d) =
 export class Transport {
   constructor(app) { this._eta = new Map();
     this.app = app; this.cars = []; this.lines = []; this.fare = 6; this.ticket = 0; this.ride = null; this.by = new Map(); this._a = {}; this._b = {}; this._ah = { x: 0, z: 0 }; this.listT = 0;
-    this.taxi = new Taxi(this); this.metro = null; app.physics.skip = (c) => c.tag === 'metro_entrance' && c.surf === 'stone'; // the pavilions are open: stairs instead of a block
+    this.taxi = new Taxi(this); this.guard = new Guard(this); this.metro = null; app.physics.skip = (c) => c.tag === 'metro_entrance' && c.surf === 'stone'; // the pavilions are open: stairs instead of a block
     app.net.on('transport', (m) => { try { this.msg(m); } catch (e) { app._complain('transport', e); } });
     app.net.on('welcome', () => app.net.send('transport', { cmd: 'hello' }));
     if (app.net.connected && app.welcomed) app.net.send('transport', { cmd: 'hello' });
@@ -95,6 +101,7 @@ export class Transport {
     else if (m.cmd === 'metro') this.metro?.msg(m);
     else if (m.cmd === 'ride') this.board(m);
     else if (m.cmd === 'off') { const r = this.ride; this.leave(); if (m.why !== 'moved') { app._shift(...m.pos); app.me.rot = m.rot; app.me.vx = app.me.vz = 0; if (r) app.audio.play('door'); if (m.why === 'end') app.ui.toast('Конечная станция, поезд дальше не идёт', 'info'); } } else if (m.cmd === 'bell') this.sound.bell(this.cars[m.car]);
+    else if (m.cmd === 'aside') { if (!app.move?.mag && !app.me.seat && !app.dead) app.walkTo({ x: m.pos[0], y: m.pos[1], z: m.pos[2] }, false, null); }
     else if (m.cmd === 'drive') this.panel.drive(m);
     else if (m.cmd === 'shift_end') this.panel.done(m);
     else if (m.cmd === 'stop') this.panel.times?.(m);
@@ -173,8 +180,8 @@ export class Transport {
   // ---- every frame
   update(dt) {
     const { app } = this; if (!this.cars.length) return; const now = app.net.serverNow();
-    for (const c of this.cars) { c.move(now, dt); const [q, here] = c.hand ? [null, false] : c.line.callAt(c.show); c.row = c.li * 2 + (c.hand ? c.dir : here && q[2] === c.line.stops.length - 1 ? 1 : c.dir); }
-    this.taxi.update(dt); this.metro?.update(dt, now); if (this.ride) { this._camera(this.ride); return; }
+    for (const c of this.cars) { c.move(now, dt, this.guard.limit(c, dt)); const [q, here] = c.hand ? [null, false] : c.line.callAt(c.show); c.row = c.li * 2 + (c.hand ? c.dir : here && q[2] === c.line.stops.length - 1 ? 1 : c.dir); }
+    this.taxi.update(dt); this.metro?.update(dt, now); this.guard.step(dt); if (this.ride) { this._camera(this.ride); return; }
     for (const c of this.cars) if (c.cut || (Math.abs(c.x - app.me.x) < 14 && Math.abs(c.z - app.me.z) < 14)) { if (this._hides(c)) { c.seenT = 0.5; this.cutaway(c); } else if (c.cut && (c.seenT -= dt) <= 0) c.cut = null; }
   }
   /** Does the car stand between the viewer and the player? Then it is opened like the one he rides in. */
@@ -192,7 +199,7 @@ export class Transport {
   /** Hulls of the cars for the walker. */
   bodies(list, n) {
     const me = this.app.me; if (this.ride) return n;
-    for (const c of this.cars) { if (Math.abs(c.x - me.x) > 12 || Math.abs(c.z - me.z) > 12) continue; for (const f of c.frames) { const o = list[n]?.car ? list[n] : (list[n] = { car: true }); o.x = f.x; o.y = (f.y0 + f.y1) / 2; o.z = f.z; o.hw = W; o.hd = 2.45; o.rotY = Math.atan2(f.ux, f.uz); o.h = 2.8; n++; } }
+    for (const c of this.cars) { if (Math.abs(c.x - me.x) > 12 || Math.abs(c.z - me.z) > 12) continue; for (let i = 0; i < 3; i++) { const o = list[n]?.car ? list[n] : (list[n] = { car: true }); this.guard.box(c, i, o); n++; } }
     return n;
   }
   /** The streets ahead of the tram are wanted before the car is there. */

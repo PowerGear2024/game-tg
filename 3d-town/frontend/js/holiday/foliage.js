@@ -9,8 +9,9 @@ export const crownR = (y) => { const t = clamp((y - BOT) / (TOP - BOT), 0, 1); r
 let atlasTex = null;
 /** Channels: R needle light, G snow clumps, B bark, A coverage. Cells (2x2): spray, slim spray, hanging brush, snow pad. v = 0 at the twig base. */
 export function needleAtlas() { const it = atlasSteps(); for (;;) { const r = it.next(); if (r.done) return r.value; } }
-export function* atlasSteps() {
-  if (atlasTex) return atlasTex;
+export function* atlasSteps() { return atlasTex || setNeedles(yield* needleData()); }
+/** Only the picture, as numbers: it can come from the second thread. */
+export function* needleData() {
   const S = 1024, C = S / 2, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d', { willReadFrequently: true }), R = rng('needles');
   g.lineCap = 'round';
   const col = (l, s, b) => `rgb(${clamp(l, 0, 1) * 255 | 0},${clamp(s, 0, 1) * 255 | 0},${clamp(b, 0, 1) * 255 | 0})`;
@@ -54,7 +55,10 @@ void clump;
   g.restore();
   yield; const src = g.getImageData(0, 0, S, S).data, out = new Uint8Array(S * S * 4);
   for (let y = 0; y < S; y++) { if (y % 128 === 0) yield; for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4, a = src[i + 3]; if (a < 6) { out[o] = 120; out[o + 1] = 70; out[o + 2] = 10; out[o + 3] = 0; } else { out[o] = src[i]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + 2]; out[o + 3] = a; } } }
-  const t = atlasTex = new THREE.DataTexture(out, S, S, THREE.RGBAFormat); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
+  return out;
+}
+export function setNeedles(out, S = 1024) {
+  if (atlasTex) return atlasTex; const t = atlasTex = new THREE.DataTexture(out, S, S, THREE.RGBAFormat); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
 export const CELL = [[0, 0.5], [0.5, 0.5], [0, 0], [0.5, 0]];
 
@@ -79,7 +83,7 @@ export function* foliageSteps(branches, { dens = 1, size = 1, glow = null, seed 
   const R = rng(seed), cards = [], up = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), P = new THREE.Vector3(), Q = new THREE.Vector3(), S = new THREE.Vector3();
   const card = (p, d, side, len, w, cell, droop, snow, prio) => cards.push({ p: p.clone(), d: d.clone().normalize(), s: side.clone().normalize(), len, w, cell, droop, snow, prio });
   let step = 0; for (const b of branches) {
-    if (++step % 60 === 0) yield;
+    if (++step % 8 === 0) yield;
     const n = Math.max(3, Math.round(b.L / 0.12 * dens)), out = new THREE.Vector3(b.ca, 0, b.sa);
     for (let i = 0; i < n; i++) {
       const s = 0.2 + 0.8 * (i + R() * 0.7) / n; b.at(s, P); b.at(Math.min(1.04, s + 0.05), Q); T.subVectors(Q, P).normalize(); S.crossVectors(T, up).normalize();
@@ -108,7 +112,7 @@ export function* foliageSteps(branches, { dens = 1, size = 1, glow = null, seed 
 
   const N = cards.length, VN = cards.reduce((a, k) => a + (k.droop ? 6 : 4), 0), pos = new Float32Array(VN * 3), nor = new Int8Array(VN * 4), uv = new Float32Array(VN * 2), fx = new Uint8Array(VN * 4), gl = new Uint8Array(VN * 4), idx = new Uint32Array((VN - N * 2) * 3), g4 = [0, 0, 0, 0], nrm = new THREE.Vector3(), c = new THREE.Vector3(), rad = new THREE.Vector3();
   let ci = -1, vi = 0, ii = 0; for (const k of cards) {
-    if (++ci % 250 === 249) yield;
+    if (++ci % 60 === 59) yield;
     const [u0, v0] = CELL[k.cell], tint = R() * 255, fl = R() < 0.5; nrm.crossVectors(k.s, k.d); if (nrm.y < 0) nrm.negate();
     const rows = k.droop ? 3 : 2; for (let r = 0; r < rows; r++) {
       const t = r / (rows - 1); c.copy(k.p).addScaledVector(k.d, k.len * t); c.y -= k.droop * k.len * t * t;

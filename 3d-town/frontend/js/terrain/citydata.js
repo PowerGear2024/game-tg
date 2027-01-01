@@ -97,7 +97,7 @@ export class CityData {
   /** near = {crossings, buildings, hills, parkings} known around the tile. */
   chunkWorld(ix, iz, near) {
     const t = this.tiles.get(key(ix, iz)) || this._t(ix, iz), W = this.world;
-    return { edge: [], roads: [...t.rails, ...t.roads], plazas: t.plazas, zones: t.zones, forbid: t.forbid, water: { level: W.water?.level ?? -0.45, bodies: t.bodies, falls: [] }, bridges: t.bridges, piers: t.piers, granite: t.granite.map((g) => g.pts), parkings: [...t.parkings, ...near.parkings], crossings: near.crossings, buildings: near.buildings, hills: near.hills, tracks: t.tracks, reliefAt: this.reliefAt, pieces: t.granite };
+    return { edge: [], roads: [...t.rails, ...t.roads], plazas: t.plazas, zones: t.zones, forbid: t.forbid, water: { level: W.water?.level ?? -0.45, bodies: t.bodies, falls: [] }, bridges: t.bridges, piers: t.piers, granite: t.granite.map((g) => g.pts), parkings: [...t.parkings, ...near.parkings], crossings: near.crossings, buildings: near.buildings, hills: near.hills, tracks: t.tracks, reliefAt: this.reliefAt, nodes: { r: this.r, h: this.h }, pieces: t.granite };
   }
   waterAt(x, z) { const t = this.tiles.get(key(Math.floor(x / TILE_M), Math.floor(z / TILE_M))); return t && t.bodies.some((b) => inPoly(b.poly, x, z)) ? this.world.water.level : null; }
   /** Deck height over the ground on city bridges and old ones, or null. */

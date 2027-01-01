@@ -25,7 +25,7 @@ const SEE = 150, FAIR = 170;   // metres: small decor and stalls are there only 
 class Site {
   constructor(hol, pos, scale, plan = null) { this.hol = hol; this.pos = pos; this.scale = scale; this.plan = plan; this.group = new THREE.Group(); this.group.name = plan ? 'holiday-main' : 'holiday-quarter'; hol.group.add(this.group); this.tree = null; this.near = null; }
   * build(world) {
-    const h = this.hol, M = h.model, low = h.low; if (!M.ready) yield* M.build(); this.tree = new Tree(M, h.quality, this); this.group.add(this.tree.group); this.lod(); yield;
+    const h = this.hol, M = h.model, low = h.low; if (!M.ready) yield* M.build(!h.ctx.jobs); this.tree = new Tree(M, h.quality, this); this.group.add(this.tree.group); this.lod(); yield;
     const E = h.ctx.env, s = this.scale; this.light = E?.registerLight?.({ pos: this.pos.clone().add(new THREE.Vector3(0, 5.2 * s, 0)), color: '#ffb15a', intensity: 80 * s * s, range: 20 * s, halo: 0, isOn: () => (h.active ? HU.uOn.value : 0) });
     try {
       const kit = new Kit(), list = [], D = this.decor = yield* dressTown(world, kit, list, this.pos, this.plan); yield;
@@ -33,9 +33,9 @@ class Site {
       const solid = this.solid = new THREE.Mesh(yield* kit.steps(), M.toyMat), fir = this.fir = new THREE.Mesh(yield* D.fir.steps(), M.mat); solid.receiveShadow = fir.receiveShadow = true; fir.castShadow = false; solid.name = 'holiday-decor'; fir.name = 'holiday-fir'; solid.raycast = fir.raycast = () => {}; yield;
       // garlands of houses go last; every list thins out evenly on weak devices
       const own = even(list.filter((b) => b.s < 10)), eave = even(list.filter((b) => b.s >= 10)); this.nOwn = own.length; this.nEave = eave.length;
-      this.bulbs = new Bulbs([...own, ...eave]); const B = new THREE.Box3(), v = new THREE.Vector3(); for (const b of list) B.expandByPoint(v.set(...b.p)); this.bulbs.mesh.geometry.boundingSphere = B.getBoundingSphere(new THREE.Sphere()); this.bulbs.mesh.frustumCulled = list.length > 0;
+      yield; this.bulbs = new Bulbs([...own, ...eave]); yield; const B = new THREE.Box3(), v = new THREE.Vector3(); for (const b of list) B.expandByPoint(v.set(...b.p)); this.bulbs.mesh.geometry.boundingSphere = B.getBoundingSphere(new THREE.Sphere()); this.bulbs.mesh.frustumCulled = list.length > 0; yield;
       const near = this.near = new THREE.Group(); near.add(solid, fir, this.bulbs.mesh);
-      if (D.boards.length) { this.banner = new Banner(D.boards, low, h.sites.find((q) => q.banner)?.banner); near.add(this.banner.mesh); h._banner(); }
+      if (D.boards.length) { this.banner = new Banner(D.boards, low, h.sites.find((q) => q.banner)?.banner); near.add(this.banner.mesh); if (!this.banner.twin) { yield; this.banner.row(0, 'С Новым годом!'); this.banner.x.getImageData(0, 0, 1, 1); /* draws now: the first large letters take long */ } yield; h._banner(); yield; }
       this.group.add(near);
     } catch (e) { console.warn('holiday decor', e); }
     this.setQuality(h.quality);
@@ -57,7 +57,7 @@ export class Holiday {
   /** Long work goes into the common queue, one piece after another; without a queue (previews) it is done at once. */
   _work(gen, name) {
     const J = this.ctx.jobs, self = this; if (!J) { const it = gen(); while (!it.next().done); return; }
-    const before = [...this.works]; const job = J.add(function* () { while (before.some((j) => !j.dead)) yield; yield* gen(); }, { prio: 1, name, owner: 'holiday' }); this.works.add(job); job.done.then(() => self.works.delete(job));
+    const before = [...this.works]; const job = J.add(function* () { while (before.some((j) => !j.dead)) yield 'wait'; yield* gen(); }, { prio: 1, name, owner: 'holiday' }); this.works.add(job); job.done.then(() => self.works.delete(job));
   }
   /** Behind a loading screen: finish what stands within sight, at most `ms`. */
   async settle(ms = 8000) { const t = performance.now(), J = this.ctx.jobs; while (J && this.works.size && performance.now() - t < ms) { J.run(24); await new Promise((r) => setTimeout(r, 0)); } }

@@ -160,11 +160,11 @@ export class Characters {
   }
   /** geometry is built a few milliseconds per frame, nearest first */
   _build(want) {
-    let j = this.job; if (!j && !want.length) return; want.sort((x, y) => x.k - y.k); const t0 = performance.now(), budget = Math.max(0.6, (want.length && want[0].k < -400 ? 5.5 : 3.5) - (t0 - this.t0) - (this.spent || 0)); this.spent = 0;
+    let j = this.job; if (!j && !want.length) return; want.sort((x, y) => x.k - y.k); const P = this.ctx.perf, own = want.length > 0 && want[0].k < -400, t0 = performance.now(), budget = P ? P.slice('characters', own ? 5.5 : 3.5, want.length > 0 && want[0].k < -1400) : own ? 5.5 : 3.5; this.spent = 0; if (budget <= 0) return;
     do {
-      if (!j) { const w = want.shift(); if (!w) return; const s = slot(w.L); if (w.a.body.geo[s]) continue; j = this.job = { e: w.a.body, L: s, id: w.a.id, it: bodySteps(w.a.body, s) }; }
+      if (!j) { const w = want.shift(); if (!w) break; const s = slot(w.L); if (w.a.body.geo[s]) continue; j = this.job = { e: w.a.body, L: s, id: w.a.id, it: bodySteps(w.a.body, s) }; }
       let done = true; try { done = j.it.next().done; } catch (e) { console.error('character build', j.id, e); j.e.geo[j.L] = j.e.geo.find((g) => g) || new THREE.BufferGeometry(); } if (done) j = this.job = null;
-    } while (performance.now() - t0 < budget);
+    } while (performance.now() - t0 < budget); P?.done('characters', performance.now() - t0);
   }
   buildPreview(look, outfit) { return buildPreview(look, outfit); }
   dispose() { for (const a of this.order) a.dispose(); this.list.clear(); this.order.length = 0; this.blob.geometry.dispose(); this.blob.material.dispose(); this.group.removeFromParent(); }

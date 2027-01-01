@@ -271,7 +271,7 @@ export class TownApp {
     this._mark('start'); this.tg.init();
     if (!this.o.modules) for (const m of ['env', 'terrain', 'buildings', 'characters', 'nature', 'props', 'creatures']) import(`./${m}/index.js`).catch(() => {}); // all downloads at once, not one after another
     const json = async (u) => { for (let i = 0; ; i++) { try { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return await r.json(); } catch (e) { if (i >= 2) throw e; await sleep(500 * (i + 1)); } } };
-    const early = this.o.world ? null : { world: json('/api/health').catch(() => null), auth: this.net.authenticate(this.tg.getInitData(), this.tg.getDevKey()), index: fetch('/world/index.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), catalog: json('/shared/catalog.json').catch(() => null), people: json('/shared/residents.json').catch(() => null) }; // on their way while the interface loads
+    const early = this.o.world ? null : { world: json('/api/health').catch(() => null), auth: this.net.authenticate(this.tg.getInitData(), this.tg.getDevKey()), index: fetch('/world/index.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), catalog: json('/shared/catalog.json').catch(() => null), people: (globalThis.townPeople = json('/shared/residents.json').catch(() => null)) }; // on their way while the interface loads
     early?.auth.catch(() => {});
     await this._loadUI();
     const ui = this.ui;
@@ -783,7 +783,7 @@ export class TownApp {
     on('estate_sign', (m) => { if (m.sign) this.signs[m.id] = m.sign; else delete this.signs[m.id]; this._safe('props', (p) => p.setSale?.(m.id, m.sign, m.building)); ui.estateSign(m); });
     on('arrival', (m) => this._arrive(m));
     // Everything the town hall, shops, banks and jobs send goes to the screen method of the same name (city_log → ui.cityLog).
-    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'crew', 'living', 'biz_map', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
+    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'fun', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'crew', 'living', 'biz_map', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
     for (const t of ['chest', 'cook']) on(t, (m) => { ui[t](m); this.audio.play('open'); });
     on('dialog_end', () => ui.closeDialog());
     // Own homes: plans, finishes, furniture. js/builder/ is loaded with the first message.
@@ -1611,10 +1611,16 @@ export class TownApp {
     return out;
   }
 
+  /** js/leisure/ is loaded with the first step into the hall of a cinema. */
+  _cinema(dt) {
+    if (this.film) { try { this.film.update(dt); } catch (e) { this._complain('cinema', e); this.film.leave(); } }
+    else if (!this._filmP && /\/hall~\d+$/.test(this.me.room || '')) this._filmP = import('./leisure/cinema.js').then((m) => { this.film = new m.Cinema(this); }, (e) => { this._complain('cinema', e); setTimeout(() => { this._filmP = null; }, 5000); });
+  }
+
   // ---- loop ----
   _startLoop() {
     if (this._looping) return;
-    this._looping = true; this._last = performance.now();
+    this._resizeNow(); this._looping = true; this._last = performance.now();
     this.renderer.setAnimationLoop((t) => this._frame(t));
   }
   _frame() {
@@ -1632,6 +1638,7 @@ export class TownApp {
     this._updateRemote(dt);
     this._sane();
     if (this.arrival) { try { this.arrival.update(clamp(raw, 0.001, 0.25)); } catch (e) { this._complain('arrival', e); this.arrival?.end(); } } else this.rig.update(dt, this._viewSubject());
+    this._cinema(dt);
     this.camera.updateMatrixWorld();
     if ((this._slowT -= dt) <= 0) { this._slowT = 0.15; try { this._slow(); } catch (e) { this._complain('slow', e); } }
     this._safe('buildings', (m) => m.setFocus(this.rig.place, this.camera.position));
@@ -1650,6 +1657,7 @@ export class TownApp {
     if (this.still) return; // the level is changing: the world lives on under the last picture
     try { this.perf.frame(performance.now() - now); } catch (e) { this._complain('perf', e); }
     if (this.uiReal?.covered) return; // the big map hides the whole picture
+    this.film?.light(env);
     try { if (this.transport) this.transport.render(env); else env.render(); this._badFrames = 0; } catch (e) { this._complain('env.render', e); if (++this._badFrames >= 3) this._healRender(); }
     if (this._hidden && now > this._hidden.until) { const h = this._hidden; this._hidden = null; h.group.visible = true; this._badFrames = 1; }
     if (this.labels) { this.crowd.update(now); try { this.labels.update(this.camera, this._posOf); } catch (e) { this._complain('labels.update', e); } }
