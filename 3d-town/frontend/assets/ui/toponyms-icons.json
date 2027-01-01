@@ -1,0 +1,27 @@
+{
+  "atlas": "/assets/ui/toponyms-icons.webp",
+  "width": 1024,
+  "height": 1024,
+  "cols": 8,
+  "rows": 8,
+  "cell": 128,
+  "icons": {
+    "poi_derzhprom": [0, 0], "poi_mirror": [1, 0], "poi_blagovest": [2, 0], "poi_opera": [3, 0],
+    "poi_karazin": [4, 0], "poi_shpil": [5, 0], "poi_fountain_k": [6, 0], "poi_shevchenko": [7, 0],
+    "poi_uspen": [0, 1], "poi_pokrov": [1, 1], "poi_mosque": [2, 1], "poi_synagogue": [3, 1],
+    "poi_khpi": [4, 1], "poi_slovo": [5, 1], "poi_chimera": [6, 1], "poi_salamandra": [7, 1],
+    "poi_station": [0, 2], "poi_levada_st": [1, 2], "poi_metalist": [2, 2], "poi_dynamo": [3, 2],
+    "poi_foma": [4, 2], "poi_market": [5, 2], "poi_circus": [6, 2], "poi_tv": [7, 2],
+    "poi_wheel": [0, 3], "poi_cable_p": [1, 3], "poi_cable_pp": [1, 3], "poi_spring": [2, 3],
+    "poi_zoo": [3, 3], "poi_g_shevchenko_garden": [4, 3], "poi_g_central_park": [5, 3],
+    "poi_g_sarzhyn": [2, 3], "poi_g_botgarden": [6, 3], "poi_g_strelka_g": [7, 3],
+    "poi_pivn": [0, 4], "poi_hotel": [1, 4], "poi_oda": [2, 4], "poi_palace_h": [3, 4],
+    "poi_concert": [4, 4], "poi_history": [5, 4], "poi_university_old": [6, 4], "poi_horsovet": [7, 4],
+    "poi_pratsi": [0, 5], "poi_puppet": [1, 5], "poi_derzhbank": [2, 5], "poi_shev_theatre": [3, 5],
+    "poi_gorny": [4, 5], "poi_gorny2": [5, 5], "poi_drama": [6, 5], "poi_scientists": [7, 5],
+    "poi_law": [0, 6], "poi_post": [1, 6], "poi_railadm": [2, 6], "poi_park_fountain": [3, 6],
+    "poi_colonnade": [4, 6], "poi_kids_st": [5, 6], "poi_bot_gh": [6, 6], "poi_hh_church": [7, 6],
+    "poi_workshops": [0, 7], "poi_dk_zal": [1, 7], "poi_g_lisopark_g": [2, 7], "poi_g_hydropark": [3, 7],
+    "poi_g_lugopark": [4, 7], "poi_g_molod": [5, 7], "poi_g_victory_g": [6, 7], "poi_sq_beketova": [7, 7]
+  }
+}

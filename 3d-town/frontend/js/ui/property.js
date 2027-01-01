@@ -32,7 +32,7 @@ export class Property {
     this._soft();
   }
   card(m) { this.cards.set(m.id, m); if (this.wishId === `estate:${m.id}`) { this.wishId = null; this._keep({ id: `estate:${m.id}`, name: m.address || title(m), price: m.price }); } else if (this.wish?.id === `estate:${m.id}` && this.wish.price !== m.price) this._keep({ ...this.wish, price: m.price }); if (this.want === m.id) { this.want = null; if (this.ui.win.name !== 'lot') return this.open(m.id, true); } this._soft(); }
-  sign(m) { const x = this.items.find((i) => i.id === m.id); if (m.sign && x) Object.assign(x, { price: m.sign.price, status: m.sign.status }); else if (!m.sign && x) { this.items.splice(this.items.indexOf(x), 1); this.total--; } const open = this.ui.win.name === 'lot' && this.lot === m.id; this.cards.delete(m.id); if (open) this.ui.send('estate', { cmd: 'card', id: m.id }); if (open || this.waiting.length || this.mine?.some((q) => q.id === m.id)) this._mine(); this._soft(); }
+  sign(m) { const x = this.items.find((i) => i.id === m.id); if (m.sign && x) Object.assign(x, { price: m.sign.price, status: m.sign.status }); else if (!m.sign && x) { this.items.splice(this.items.indexOf(x), 1); this.total--; } const open = this.ui.win.name === 'lot' && this.lot === m.id; this.cards.delete(m.id); if (open) this.ui.send('estate', { cmd: 'card', id: m.id }); if (open || !m.sign || !this.mine || this.waiting.length || this.mine?.some((q) => q.id === m.id)) this._mine(); this._soft(); }
   city(m) { if (m.type === 'city_my') this.apps = m.apps || []; if (m.report) this.report = m.report; if (m.report?.districts) this.districts = m.report.districts; this._soft(); }
   /** S→C application: what the town hall says to my building requests (the newest first) */
   permit(m) {

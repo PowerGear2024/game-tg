@@ -190,6 +190,22 @@ export class Geo {
   }
 
   build(skinned = true) { const it = this.buildSteps(skinned); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+  /** Convert growing JS arrays to compact typed arrays once a reusable mesh is finished. */
+  compact() {
+    if (!(this.p instanceof Float32Array)) {
+      this.p = new Float32Array(this.p);
+      this.n = new Float32Array(this.n);
+      this.uv = new Float32Array(this.uv);
+      this.c = new Float32Array(this.c);
+      this.c2 = new Float32Array(this.c2);
+      this.sw = new Float32Array(this.sw);
+      this.m = new Uint8Array(this.m);
+      this.si = new Uint8Array(this.si);
+      this.i = this.n0 > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i);
+      this.tg = null;
+    }
+    return this;
+  }
   *buildSteps(skinned = true) {
     const g = new THREE.BufferGeometry(), n = this.n0, B4 = (a, k = 4, norm = true) => new THREE.BufferAttribute(a, k, norm);
     const pad = (a) => { const r = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) r[i * 4 + k] = Math.max(0, Math.min(255, Math.round(a[i * 3 + k] * 255))); r[i * 4 + 3] = 255; } return r; };

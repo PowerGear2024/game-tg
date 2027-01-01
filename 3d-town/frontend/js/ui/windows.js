@@ -1,5 +1,6 @@
 /** Window manager: one little house at a time, keyboard and back-gesture friendly. */
 import { h, icon, clear, add } from './dom.js';
+import { t } from '../i18n.js';
 
 const EAVES = { map: 'blue', houses: 'red', bag: 'ochre', chest: 'ochre', cook: 'ochre', settings: 'blue', online: 'blue', family: 'green', journal: 'red', card: 'green', shop: 'awning', goods: 'awning', estate: 'red', lot: 'red', money: 'ochre', living: 'green', biz: 'green', premise: 'green', mybiz: 'green', bizshop: 'awning' };
 
@@ -28,7 +29,7 @@ export class Windows {
     w.shade = h('div.shade', { on: { pointerdown: (e) => { if (e.target === w.shade) this.close(); } } });
     if (!bare) {
       w.title = h('h2'); w.extra = h('div.row'); w.tabs = h('div.tabs', { role: 'tablist', hidden: true }); w.body = h('div.win__body.scroll'); w.foot = h('div.win__foot', { hidden: true });
-      w.frame = h('div.win__frame', h('header.win__head', w.title, w.extra, h('button.x', { click: () => this.close(), 'aria-label': 'Закрыть' }, icon('close'))), w.tabs, w.body, w.foot);
+      w.frame = h('div.win__frame', h('header.win__head', w.title, w.extra, h('button.x', { click: () => this.close(), 'aria-label': t('ui.close') }, icon('close'))), w.tabs, w.body, w.foot);
       w.el = h(`section.win.win--${name}${wide ? '.win--wide' : ''}`, { role: 'dialog', 'aria-modal': 'true', tabindex: '-1', style: { '--eave': `var(--${EAVES[name] === 'awning' ? 'awning' : 'eave-' + (EAVES[name] || 'red')})` } }, h('div.win__eave'), w.frame);
       w.shade.append(w.el);
     }

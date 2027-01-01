@@ -51,38 +51,49 @@ export class Sky {
         void main(){
           vec3 d = normalize(vD); float y = d.y;
           float up = max(y, 0.0);
-          vec3 col = mix(uHor, uMid, smoothstep(0.0, 0.26, up)); col = mix(col, uZen, smoothstep(0.12, 0.85, up));
-          col = mix(col, uBelow, smoothstep(0.02, -0.28, y));
-          float sd = dot(d, uSun), s0 = max(sd, 0.0);
-          float low = 1.0 - smoothstep(0.0, 0.5, up);
-          col += uGlow * uGl * (0.38 * pow(s0, 4.0) * low + 0.30 * pow(s0, 24.0) + 0.5 * pow(s0, 220.0));
+          float mT = smoothstep(0.0, 0.42, up);
+          float zT = smoothstep(0.18, 0.92, pow(max(up, 1e-4), 0.86));
+          vec3 col = mix(uHor, uMid, mT);
+          col = mix(col, uZen, zT);
+          col = mix(col, uHor * 1.03, exp(-up * 16.0) * 0.22 * (1.0 - uStars * 0.55));
+          col = mix(col, uBelow, smoothstep(0.025, -0.30, y));
+          float sd = dot(d, uSun), s0 = max(sd, 1e-4);
+          float low = 1.0 - smoothstep(0.0, 0.52, up);
+          float sunHalo = 0.32 * pow(s0, 3.5) * (0.35 + 0.65 * low)
+                        + 0.24 * pow(s0, 14.0) * (0.55 + 0.45 * low)
+                        + 0.22 * pow(s0, 52.0)
+                        + 0.42 * pow(s0, 260.0);
+          col += uGlow * uGl * sunHalo * (1.0 - 0.15 * uStars);
           float cloud = 0.0; vec3 cc = uCs;
           if (uSimple < 0.5) {
-            // stars
+            // stars (subtle slow twinkle, temperature variation, soft horizon fade)
             if (uStars > 0.01 && y > 0.0) {
               vec3 p = d * 95.0, id = floor(p), r = h3(id);
               float m = length(fract(p) - 0.25 - 0.5 * h3(id + 7.0));
-              float b = step(0.80, r.x) * (0.25 + 0.75 * pow(r.y, 4.0));
-              float tw = 0.72 + 0.28 * sin(uTime * (1.5 + 4.0 * r.z) + r.x * 90.0);
-              col += mix(vec3(0.75,0.85,1.0), vec3(1.0,0.86,0.7), step(0.8, r.z)) * b * tw * smoothstep(0.17, 0.02, m) * 2.2 * uStars * smoothstep(0.0, 0.25, y);
+              float b = step(0.80, r.x) * (0.24 + 0.76 * pow(r.y, 4.0));
+              float tw = 0.86 + 0.14 * sin(uTime * (0.7 + 1.8 * r.z) + r.x * 90.0 + sin(uTime * 0.35 + r.y * 50.0));
+              vec3 sCol = mix(mix(vec3(0.76, 0.86, 1.0), vec3(0.97, 0.96, 1.0), smoothstep(0.25, 0.65, r.z)), vec3(1.0, 0.87, 0.72), smoothstep(0.78, 0.98, r.z));
+              col += sCol * b * tw * smoothstep(0.16, 0.02, m) * 2.1 * uStars * smoothstep(0.04, 0.30, y);
               // a faint milky band
-              float bn = exp(-pow(dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.2, 2.0));
-              col += vec3(0.10, 0.13, 0.26) * bn * uStars * (0.3 + 0.9 * textureLod(uNoise, d.xz * 0.9 + d.y * 0.4, 1.0).b) * smoothstep(0.02, 0.4, y);
+              float bn = exp(-pow(dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.4, 2.0));
+              col += vec3(0.085, 0.115, 0.22) * bn * uStars * (0.28 + 0.85 * textureLod(uNoise, d.xz * 0.9 + d.y * 0.4, 1.0).b) * smoothstep(0.04, 0.42, y);
             }
-            // sun disc
-            col += (uSunCol * 7.0 + 1.0) * smoothstep(0.99915, 0.99945, sd) * uSunVis;
-            // moon
+            // sun disc + soft atmospheric corona
+            float sCor = 0.55 * smoothstep(0.9965, 0.9995, sd) * (0.4 + 0.6 * uGl);
+            col += (uSunCol * 6.5 + 0.85) * smoothstep(0.99905, 0.99950, sd) * uSunVis + uSunCol * sCor * uSunVis;
+            // moon with soft layered atmospheric glow
             float md = dot(d, uMoon);
-            if (md > 0.985 && uStars > 0.02) {
+            if (md > 0.965 && uStars > 0.02) {
               vec3 mx = normalize(cross(vec3(0,1,0), uMoon)), my = cross(uMoon, mx);
               vec2 q = vec2(dot(d, mx), dot(d, my)) / 0.042; float rr = dot(q, q);
-              col += vec3(0.30, 0.42, 0.78) * uStars * 0.42 * exp(-max(rr - 1.0, 0.0) * 0.16) * smoothstep(0.985, 0.994, md);
+              float mHalo = 0.26 * exp(-max(rr - 1.0, 0.0) * 0.14) + 0.22 * exp(-max(rr - 1.0, 0.0) * 0.045);
+              col += vec3(0.32, 0.44, 0.78) * uStars * mHalo * smoothstep(0.965, 0.990, md);
               if (rr < 1.0) {
                 vec3 n = vec3(q, sqrt(1.0 - rr)); float a = uPhase * 6.2831853;
-                float lit = smoothstep(-0.08, 0.22, dot(n, vec3(sin(a), 0.12, -cos(a))));
+                float lit = smoothstep(-0.10, 0.24, dot(n, vec3(sin(a), 0.12, -cos(a))));
                 float cr = textureLod(uNoise, q * 0.16 + 0.3, 1.0).r;
-                float k = smoothstep(1.0, 0.92, rr) * uStars;
-                col = mix(col, vec3(1.5, 1.55, 1.7) * (0.62 + 0.6 * smoothstep(0.25, 0.65, cr)) * (0.05 + 0.95 * lit), k * (0.35 + 0.65 * lit));
+                float k = smoothstep(1.0, 0.90, rr) * uStars;
+                col = mix(col, vec3(1.42, 1.48, 1.65) * (0.64 + 0.56 * smoothstep(0.25, 0.65, cr)) * (0.06 + 0.94 * lit), k * (0.35 + 0.65 * lit));
               }
             }
           }
@@ -95,13 +106,13 @@ export class Sky {
             float dt = textureLod(uNoise, uv * 3.1 + uWind * 0.6, lod).g * 0.65 + textureLod(uNoise, uv * 8.3, lod + 0.5).g * 0.35;
             float dn = n + (dt - 0.5) * 0.34;
             float th = 0.80 - uCover * 0.62;
-            float a = smoothstep(th, th + 0.09 + 0.1 * uFlat, dn) * smoothstep(0.015, 0.20, y);
+            float a = smoothstep(th, th + 0.09 + 0.1 * uFlat, dn) * smoothstep(0.015, 0.24, y);
             float n2 = textureLod(uNoise, uv + toS * 0.018, lod + 1.0).r;
             float lit = clamp(0.62 + (n - n2) * 4.2 + (dt - 0.5) * 0.5 - (dn - th) * 0.55, 0.0, 1.0);
             float w = textureLod(uNoise, uv * 0.55 + uWind * 0.4 + 0.4, lod).b;
-            float wa = smoothstep(0.50, 0.85, w) * 0.42 * (1.0 - uFlat) * (1.0 - 0.75 * uStars) * smoothstep(0.05, 0.35, y);
+            float wa = smoothstep(0.50, 0.85, w) * 0.40 * (1.0 - uFlat) * (1.0 - 0.72 * uStars) * smoothstep(0.05, 0.35, y);
             col = mix(col, uCl, wa);
-            col = mix(col, mix(uCs, uCl, mix(lit, 0.35 + 0.4 * dt, uFlat * 0.6)) + uGlow * uGl * 0.35 * pow(s0, 6.0), a * 0.96);
+            col = mix(col, mix(uCs, uCl, mix(lit, 0.35 + 0.4 * dt, uFlat * 0.6)) + uGlow * uGl * 0.40 * pow(s0, 5.5) * (1.0 - a * 0.32), a * 0.96);
             cloud = a;
           }
           {
@@ -111,10 +122,10 @@ export class Sky {
             float n = textureLod(uNoise, uv, 1.0 + uSimple * 2.0).r, dt = textureLod(uNoise, uv * 3.0, 0.5).g * 0.7 + textureLod(uNoise, uv * 8.0, 0.5).g * 0.3;
             float e = n + (dt - 0.5) * 0.34 - max(y, 0.0) * 1.45 + min(y, 0.0) * 0.8;
             float th = 0.46 - uCover * 0.24;
-            float a = smoothstep(th, th + 0.07, e) * smoothstep(-0.25, -0.05, y);
+            float a = smoothstep(th, th + 0.075, e) * smoothstep(-0.25, -0.05, y);
             float n2 = textureLod(uNoise, uv + vec2(-0.02 * dot(normalize(vec2(d.z, -d.x)), toS), 0.035), 1.5).r;
             float lit = clamp(0.50 + (n - n2) * 3.4 + (dt - 0.45) * 0.9 + y * 1.5, 0.0, 1.0);
-            vec3 c2 = mix(uCs, uCl, lit); c2 = mix(c2, uHor, 0.35 * (1.0 - smoothstep(0.0, 0.16, y))) + uGlow * uGl * (0.30 * pow(s0, 5.0));
+            vec3 c2 = mix(uCs, uCl, lit); c2 = mix(c2, uHor, 0.42 * (1.0 - smoothstep(0.0, 0.20, y))) + uGlow * uGl * (0.32 * pow(s0, 4.8));
             col = mix(col, c2, a * (0.92 - 0.35 * uFlat));
           }
           col = mix(col, uHor, uHaze * (1.0 - smoothstep(0.1, 0.9, y) * 0.55));

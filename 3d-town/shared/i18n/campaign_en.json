@@ -1,0 +1,218 @@
+{
+  "arrival": [
+    {
+      "text": "Train, station, then a tram. {name}, welcome to Kharkiv."
+    },
+    {
+      "text": "Old Quarter on the Lopan river. Nobody knows you here yet, but not for long.",
+      "city": "Old Quarter on the Lopan river. Soon you will take the tram here and feel right at home."
+    },
+    {
+      "text": "{address}. The key fits. This is your apartment."
+    }
+  ],
+  "chapters": {
+    "1": { "title": "Newcomer", "intro": "The station, your apartment key, first acquaintances, and your first shift." },
+    "2": { "title": "One of Us", "intro": "A calling, new friends, and an old quarrel nobody wants to end first." },
+    "3": { "title": "Storm Test", "intro": "A heavy storm, flooded cellars, and leaky roofs show what everyone is made of." },
+    "4": { "title": "Quarter Festival", "intro": "Posters, a stage, a cake, and the evening it all led up to." },
+    "5": { "title": "The Tin Box", "intro": "An old discovery, a hidden diary, and a craft of your own." },
+    "6": { "title": "Two Banks", "intro": "A company wants to buy the forest. Neighbors argue, and your vote matters." },
+    "7": { "title": "The Night the Fire Went Out", "intro": "A forty-five-year-old secret and someone lost in the fog." },
+    "8": { "title": "Fire on the Glade", "intro": "The founders' fund, unspoken words, and the evening the fire is lit again." }
+  },
+  "pages": {
+    "p01": { "title": "The Box", "text": "\"My name is Arina Vetrova. If you are reading this, someone finally planted a rose here. There were five of us. We came to this bank of the Lopan where not a single window glowed, and first thing we lit a fire.\"", "hint": "Khariton will tell you about the find on day 31." },
+    "p02": { "title": "Why the Fire", "text": "\"Gordey asks why burn wood when nobody is coming. I tell him: that is precisely why. The fire is not for those at home; it is for those still on the road.\"", "hint": "Shelves in the town hall, day 32." },
+    "p03": { "title": "Five Promises", "text": "\"Matvey keeps the forest. Stepan the field. Olga the bread. Gordey the road. I keep the fire. None of it may be sold by one or forbidden to another.\"", "hint": "The founders' children remember, day 37." },
+    "p04": { "title": "The One Who Never Blinks", "text": "\"We placed a monument to the first rain in the square. I hid a page here for anyone curious enough to look closely.\"", "hint": "\"Trusted to the one who never blinks\": inspect the monument in the river square or rose garden." },
+    "p05": { "title": "The Cliff", "text": "\"From the overlook you can see the Lopan all the way to the bend. Tonight I counted three distant fires in the fog. That means ours is visible to someone too.\"", "hint": "\"See the Lopan to the bend\": spyglass at the overlook." },
+    "p06": { "title": "Gordey", "text": "\"Gordey was never late once in fifteen years. If they ever say he failed his watch, ask who he was covering for.\"", "hint": "Cabinet in the police station, day 46." },
+    "p07": { "title": "The Fifth Plank", "text": "\"We built the stage. I nailed the fifth plank slightly crooked on purpose so it creaks — so you know it is a real person up there, not an act.\"", "hint": "\"I nailed the fifth plank myself\": perform on the stage in the river square." },
+    "p08": { "title": "Young Ladeykin", "text": "\"Fedor Ladeykin plays white and always admits a mistake first. A good boy. The fire needs people with a conscience.\"", "hint": "\"Where people argue in silence\": sit at the outdoor chess table." },
+    "p09": { "title": "That Night", "text": "\"I came back by morning. The fire was dead, the bridge washed away, Petka alive. Gordey took the blame, though Petka wore Fedor's coat. I said nothing.\"", "hint": "Under the campfire stones, day 51." },
+    "p10": { "title": "The Log", "text": "\"Every important decision was made on this log. When we argued, we sat close together so we could not wave our arms. It helps.\"", "hint": "\"Sat close together\": sit on the log by the campfire glade." },
+    "p11": { "title": "The Unsent Letter", "text": "\"Leaving for my sister's place. I wrote Fedor a letter and never sent it. One line: I know, and I would have run too.\"", "hint": "\"Never sent\": check the old mailbox by the town hall." },
+    "p12": { "title": "The Last Page", "text": "\"The fire went out to save a life. That was why it burned. When you light it again, do not look for blame — look for the next watch.\"", "hint": "Inside the lining of the tin box, day 59." }
+  },
+  "finales": {
+    "keeper": { "title": "Keeper of the Fire", "text": "Fedor and Boris placed the first log together in silence: everything had already been said. Tsvetana opened the diary to a clean page and handed you a pencil. The fire on the glade burns on. {fund} {path}" },
+    "crack": { "title": "A Fire with a Crack", "text": "The fire was lit and guests applauded, yet Khariton left early and Fedor never looked at Boris. The quarter grew richer and a little quieter. {fund}" },
+    "own_shore": { "title": "Our Own Shore", "text": "The first guests drove straight to the fire. Emma counted beds, Mikhail gave rides on the lake. The quarter neither sold itself nor locked its doors. {truth} {fund}" },
+    "quiet_forest": { "title": "Quiet Forest", "text": "The fire lit the edge of the woods, and Khariton named every tree for the children. The morning forest still stood. Sometimes that is victory. {truth} {fund}" },
+    "big_lights": { "title": "Bright Lights", "text": "The glade is circled in red on every blueprint: untouched, shining outward. Igor keeps all nine clauses framed on the wall. {truth} {fund}" },
+    "window": { "title": "Light in the Window", "text": "You stood slightly aside warming your hands on a mug. Two months ago your window lit up for the first time; now it shines straight to the glade. {fund}" }
+  },
+  "epilogue": {
+    "path": {
+      "forest": "The forest stayed a forest, hollow oak and all.",
+      "own": "All eight beds at Emma's inn are booked a month ahead.",
+      "resort": "The shore stays open to everyone, just as clause nine promises."
+    },
+    "truth": {
+      "confess": "Fedor and Boris play chess every Thursday, white pieces back on the board.",
+      "public": "Fedor came back after Boris went to find him himself.",
+      "silent": "One story remained untold."
+    },
+    "fund": {
+      "clinic": "The clinic now has its bright yellow ward.",
+      "school": "Kolya's crooked shelf hangs in the school workshop above a new model bridge.",
+      "boat": "The rescue boat \"Arina\" bobs gently by the pier."
+    }
+  },
+  "weekly": {
+    "title": "Quarter Week",
+    "story": "The fire burns, watches change, and neighbors share weekly goals. Complete goals together to earn rewards every Monday.",
+    "goals": {
+      "wk_wood": { "text": "Gather firewood for the bonfire", "hint": "The woodpile stands by the campfire glade." },
+      "wk_cook": { "text": "Cook food for the watch", "hint": "Cook at home or by the campfire." },
+      "wk_work": { "text": "Work shared hours (minutes)", "hint": "Any shift at any job counts." },
+      "wk_garden": { "text": "Water the quarter flowerbeds", "hint": "Beds are in the park, rose garden, and square." },
+      "wk_help": { "text": "Complete residents' requests", "hint": "Look for the \"!\" marker." },
+      "wk_gift": { "text": "Share gifts and treats", "hint": "Any gift given to a resident counts." },
+      "wk_fish": { "text": "Catch fish for the community soup", "hint": "You need a rod and a spot by the water." },
+      "wk_earn": { "text": "Earn together (coins)", "hint": "Shifts, sales, and request rewards count." },
+      "wk_talk": { "text": "Greet neighbors with a kind word", "hint": "Every conversation counts." },
+      "wk_shop": { "text": "Support local shops", "hint": "Every purchase counts." }
+    }
+  },
+  "holiday": {
+    "title": "Alisa's Letter",
+    "story": "Alisa wrote to ask not for a doll, but that Khariton would not spend New Year's Eve alone.",
+    "tasks": {
+      "ny_letter": { "text": "Ask Alisa about her letter", "hint": "She is by the tree, playground, or home: {home:alisa}." },
+      "ny_tree": { "text": "Admire the festive tree on the square in the evening", "hint": "From 16:00 until midnight while the lights shine." },
+      "ny_khariton": { "text": "Bring Khariton a gift and a hot drink", "hint": "Even a postcard counts. Hot drinks are at the cafe. Home: {home:khariton}." },
+      "ny_kids": { "text": "Treat three children to sweets", "hint": "Sweets are sold at the bakery and shop." },
+      "ny_wishes": { "text": "Wish eight residents a Happy New Year", "hint": "Simply walk up and talk." }
+    },
+    "lines": {
+      "alisa": "Did you find my letter? Shh. Uncle Khariton is all alone. Could you help him? It's a secret.",
+      "khariton": "For me? From whom? ...A child's handwriting. Tell her the tree in the park is decorated too. I did it myself."
+    },
+    "thanks": {
+      "khariton": "You didn't have to. ...No, thank you. Happy New Year.",
+      "*": "Happy New Year! What a lovely surprise."
+    }
+  },
+  "festival": {
+    "quiet": { "recap": "The festival ended quietly, yet a place on the bench is now yours.", "title": "Quiet Festival", "text": "You stood by the edge as music played, until Emma slid over and someone handed you hot tea." },
+    "neighbour": { "recap": "People kept singing on the square long after the festival ended.", "title": "One of the Folks", "text": "They pulled you in to dance twice, and Igor raised his mug to the neighbor who didn't walk past." },
+    "heart": { "recap": "Everyone still laughs about Barsik falling asleep on your lap at the festival.", "title": "Heart of the Quarter", "text": "When the lanterns were lit, every neighbor carried one with your name on it." }
+  },
+  "unlocks": {
+    "skill_flowers": "Florist shift unlocked",
+    "skill_farm": "Farm shift unlocked",
+    "skill_hall": "Town hall helper shift unlocked",
+    "skill_site": "Builder shift unlocked",
+    "skill_inn": "Innkeeper shift unlocked",
+    "recipe_cake": "Holiday cake recipe unlocked"
+  },
+  "days": {
+    "1": {
+      "title": "Apartment Key",
+      "story": "The train arrived at Kharkiv station, followed by a tram, bridges, and unfamiliar streets. In your pocket is your apartment key and a thousand coins to start. Bread and water are in your bag, with a note on the table: \"Make yourself at home. Eat, drink, sleep well. — The neighbors.\"",
+      "tasks": {
+        "d01_main": { "text": "Eat, drink, and sleep in your own bed", "hint": "Food is in your bag. Water comes from any tap. Your home has a golden marker." },
+        "d01_plaza": { "text": "Walk to the square", "hint": "Central square of the Old Quarter by the town hall." },
+        "d01_hello": { "text": "Talk to any resident", "hint": "Walk closer and press Talk." },
+        "d01_chest": { "text": "Store 50 coins in your home chest", "hint": "Coins in your chest are safe no matter what." }
+      }
+    },
+    "2": {
+      "title": "First Faces",
+      "story": "Morning in a new city feels brighter when you know a few names. Step outside and meet your neighbors.",
+      "tasks": {
+        "d02_main": { "text": "Meet three neighbors", "hint": "Walk up to residents on the street or near shops and say hello." }
+      }
+    },
+    "3": {
+      "title": "First Shift",
+      "story": "Money goes fast when settling in. Pick up a quick shift nearby and see how the quarter works.",
+      "tasks": {
+        "d03_main": { "text": "Complete your first work shift", "hint": "Open Work in the menu or visit a nearby shop or cafe." }
+      }
+    },
+    "4": {
+      "title": "Your Own Kitchen",
+      "story": "Homemade food warms better than anything bought on the run. Try cooking something on your stove.",
+      "tasks": {
+        "d04_main": { "text": "Cook a meal at home", "hint": "Approach your stove inside your apartment." }
+      }
+    },
+    "5": {
+      "title": "Who Is There?",
+      "story": "The Old Quarter is just a tram ride away. Visit a neighbor or explore the square.",
+      "tasks": {
+        "d05_main": { "text": "Take a ride on the tram or visit the Old Quarter", "hint": "Follow the arrow to the nearest tram stop." }
+      }
+    },
+    "6": {
+      "title": "Lanterns by the River",
+      "story": "Evening falls softly along the Lopan. Take a stroll by the river square and meet the locals.",
+      "tasks": {
+        "d06_main": { "text": "Walk by the river square at dusk", "hint": "Follow the marker toward the embankment." }
+      }
+    },
+    "7": {
+      "title": "Housewarming",
+      "story": "Your first week in Kharkiv is done. Your window glows warmly every evening — time to celebrate.",
+      "tasks": {
+        "d07_main": { "text": "Celebrate your first week in town", "hint": "Visit friends or share a treat with a neighbor." }
+      }
+    },
+    "8": { "title": "A Craft to Your Liking" },
+    "9": { "title": "Barsik Got Offended" },
+    "10": { "title": "Keeping One's Word" },
+    "11": { "title": "Someone Else's Garden" },
+    "12": { "title": "The Cabbage Quarrel" },
+    "13": { "title": "Making Peace" },
+    "14": { "title": "Club of the Quiet" },
+    "15": { "title": "Common Cause" },
+    "16": { "title": "Smells Like a Storm" },
+    "17": { "title": "Lightning and the Fuse Box" },
+    "18": { "title": "Roofs and Fences" },
+    "19": { "title": "Empty Shelves" },
+    "20": { "title": "Community Pot" },
+    "21": { "title": "Khariton Fell Ill" },
+    "22": { "title": "Working for Two" },
+    "23": { "title": "The Road Is Open" },
+    "24": { "title": "The Poster" },
+    "25": { "title": "A Stage for Maxim" },
+    "26": { "title": "Full Till" },
+    "27": { "title": "Warm Words" },
+    "28": { "title": "Rehearsal" },
+    "29": { "title": "Last Errands" },
+    "30": { "title": "Quarter Festival" },
+    "31": { "title": "Discovery Under the Rose" },
+    "32": { "title": "Archive Under the Stairs" },
+    "33": { "title": "What Will You Do" },
+    "34": { "title": "Map on the Back" },
+    "35": { "title": "First Order" },
+    "36": { "title": "Campfire Glade" },
+    "37": { "title": "Five Promises" },
+    "38": { "title": "Guest with Blueprints" },
+    "39": { "title": "Two Sides" },
+    "40": { "title": "Whose Side Are You On" },
+    "41": { "title": "First Steps" },
+    "42": { "title": "Roll Up Your Sleeves" },
+    "43": { "title": "A Table for the Whole Quarter" },
+    "44": { "title": "Last Evening Before the Meeting" },
+    "45": { "title": "Town Meeting" },
+    "46": { "title": "Watchman's Log" },
+    "47": { "title": "Someone Else's Handwriting" },
+    "48": { "title": "Chess Without White" },
+    "49": { "title": "What to Do with the Truth" },
+    "50": { "title": "Fog Over the Lopan" },
+    "51": { "title": "The Fire" },
+    "52": { "title": "The Morning After" },
+    "53": { "title": "The Founders' Fund" },
+    "54": { "title": "For What Cannot Be Missed" },
+    "55": { "title": "A Name on the Sign" },
+    "56": { "title": "What Was Left Unsaid" },
+    "57": { "title": "The Five's Deed" },
+    "58": { "title": "The Nameless Stone" },
+    "59": { "title": "The Five" },
+    "60": { "title": "Fire on the Glade" }
+  }
+}

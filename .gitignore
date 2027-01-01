@@ -13,6 +13,8 @@ mayor_id.txt
 
 # pictures-only test areas of the city (python tools/worldgen/city)
 3d-town/shared/world/area_*.json
+3d-town/frontend/dist/
+3d-town/frontend/node_modules/
 .claude/scheduled_tasks.lock
 
 # joined scripts, made by python tools/bundle.py

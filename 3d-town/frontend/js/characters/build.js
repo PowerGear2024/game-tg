@@ -65,7 +65,7 @@ function* finish(e, g) { const n = g.i.length; if (g !== e.far) g.append(e.far);
 /** Build split into steps so that the game can spread it over frames. */
 export function* bodySteps(e, lod) {
   if (e.geo[lod]) return;
-  if (!e.far) { const raw = yield* rawSteps(e, 2), hid = covered(raw, e.D, true); yield; const far = yield* raw.simplify(cells(raw, 0.078, 0.05, 0.026), hid); yield; const tiny = yield* raw.simplify(cells(raw, 0.13, 0.1, 0.055), hid.map((h, i) => (raw.tg[i] === 1 ? 0 : h))); yield; if (!e.far) { e.far = far; const a = yield* finish(e, far), b = yield* tiny.buildSteps(); if (e.refs > 0) { e.geo[2] ||= a; e.geo[3] ||= b; } } }
+  if (!e.far) { const raw = yield* rawSteps(e, 2), hid = covered(raw, e.D, true); yield; const far = yield* raw.simplify(cells(raw, 0.078, 0.05, 0.026), hid); yield; const tiny = yield* raw.simplify(cells(raw, 0.13, 0.1, 0.055), hid.map((h, i) => (raw.tg[i] === 1 ? 0 : h))); yield; if (!e.far) { far.compact(); e.far = far; const a = yield* finish(e, far), b = yield* tiny.buildSteps(); if (e.refs > 0) { e.geo[2] ||= a; e.geo[3] ||= b; } } }
   if (e.geo[lod]) return;
   let g = yield* rawSteps(e, FROM[lod]); const hid = covered(g, e.D, false); yield;
   if (lod === 1) g = yield* g.simplify(cells(g, 0.046, 0.023, 0.005), hid); else g.i = keep(g.i, hid); yield;

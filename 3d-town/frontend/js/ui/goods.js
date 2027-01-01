@@ -5,6 +5,7 @@
 import { h, icon, btn, coins, bar, fmt, plural } from './dom.js';
 import { goodsPic, WORKS } from './goods-art.js';
 import { opId, numField, empty, sure, day } from './property.js';
+import { t } from '../i18n.js';
 
 /** Names and rooms of the furniture come from the table the builder of rooms uses (shared/furnish.json). */
 let furnP = null; const furn = () => (furnP ||= fetch('/shared/furnish.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
@@ -52,7 +53,7 @@ function goods(ui, w, tab) {
   const tile = (x) => { const n = has(x), star = wish === x.id || wish.startsWith(`${x.id}:`); return h('button.good', { cls: `${w.sel === x.id ? 'on' : ''} ${x.price > ui.money ? 'poor' : ''}`, 'aria-pressed': String(w.sel === x.id), click: () => { w.sel = w.sel === x.id ? null : x.id; w.ask = false; again(); if (w.sel) w.body.querySelector('.good.on')?.scrollIntoView({ block: 'nearest' }); } }, h('span.good__pic', goodsPic(x.id, x.name), n ? h('b.good__n', { 'aria-label': `У вас ${n}` }, n) : null, star ? icon('star3', 'good__star') : null), h('div.good__board'), h('span.good__name', { cls: /\S{14}/.test(x.name) ? 'long longer' : /\S{12}/.test(x.name) ? 'long' : '' }, x.name), h('span.good__tag', coins(x.price))); };
   const sets = w.grp === 'fashion' ? [...new Set(L.map((x) => x.set))] : [null], limit = ui.prop.report?.threshold;
   const buy = () => { ui.send('goods', { cmd: 'buy', id: gid, n: 1, op: w.op }); w.ask = false; again(); };
-  w.fill({ title: 'Для дома', extra: coins(ui.money, 'coins--own'), body: [strip, rooms.length > 1 ? chips(rooms.map((r) => [r.id, r.name]), w.room, (r) => { w.room = r; w.sel = null; w.ask = false; w.body.scrollTop = 0; again(); }, 'rooms', 'Комнаты') : null, wish && !sel ? ui.prop.wishEl() : null,
+  w.fill({ title: 'Для дома', extra: coins(ui.money, 'coins--own'), body: [strip, h('div.row', { style: { marginBottom: '8px', justifyContent: 'flex-end' } }, btn(t('stars.btn'), () => ui.open('stars'), { kind: 'quiet', cls: 'btn--sm', ic: 'star3' })), rooms.length > 1 ? chips(rooms.map((r) => [r.id, r.name]), w.room, (r) => { w.room = r; w.sel = null; w.ask = false; w.body.scrollTop = 0; again(); }, 'rooms', 'Комнаты') : null, wish && !sel ? ui.prop.wishEl() : null,
     sets.map((s) => { const P = s ? L.filter((x) => x.set === s) : L, n = s ? P.filter((x) => own[x.id]).length : 0; return h('section.shop-set', s ? h('div.set-h', h('h3', s), h('div.setdots', { role: 'img', 'aria-label': `Собрано ${n} из ${P.length}` }, P.map((x) => h('i', { cls: own[x.id] ? 'on' : '' }))), h('p', P[0].until ? `В продаже до ${day(P[0].until)}` : `Собрано ${n} из ${P.length}`)) : null, h('div.shelf', P.map(tile))); })],
     foot: !sel ? null : w.ask ? sure(`Купить за ${fmt(price)} ${plural(price, 'монету', 'монеты', 'монет')}?`, limit && price > limit ? `«${sel.name}» — дорогая покупка, её подтвердит губернатор. Монеты отложим, при отказе вернём.` : `${sel.name}${tier ? `, качество: ${tier.name.toLowerCase()}` : ''}. После покупки останется ${fmt(ui.money - price)}.`, 'Купить', buy, () => { w.ask = false; again(); })
       : podium(ui, { pic: goodsPic(sel.id, sel.name, true), name: sel.name, sub: sel.set || (has(sel) ? `У вас уже есть: ${has(sel)}` : sel.tiers ? null : LINES[w.grp]), price, wish: gid },

@@ -3,10 +3,13 @@ import { h, icon, btn, clear, round, seg } from './dom.js';
 import { nick } from './data.js';
 import { CATEGORIES, COLORS, HAIR_FALLBACK, SET_NAMES, normalizeLook, slot, surprise } from './look.js';
 import { Stage, stills, setBuilder, getBuilder } from './studio.js';
+import { getLang } from '../i18n.js';
+const wl = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 
 /** Catalogue lists of characters/styles.js by outfit key. Lists not named here (chain, watch, cane) get their own section when they hold mayor's items. */
 const LISTS = { TOPS: 'top', BOTTOMS: 'bottom', SHOES: 'shoes', HATS: 'hat', GLASSES: 'glasses', BAGS: 'bag', PATTERNS: 'pattern', CHAINS: 'chain', NECKS: 'chain', WATCHES: 'watch', CANES: 'cane' };
-const EXTRA_TITLE = { chain: 'Знак власти', watch: 'Часы', cane: 'Трость' };
+const extraTitle = (key) => ({ chain: wl('Знак влади', 'Знак власти', 'Badge of office'), watch: wl('Годинник', 'Часы', 'Watch'), cane: wl('Тростина', 'Трость', 'Cane') }[key]);
+const EXTRA_TITLE = { chain: 'chain', watch: 'watch', cane: 'cane' };
 let catalog = null, catalogP = null;
 /** {hair:[[id,name]], own:{key:[[id,name]]}, extra:[[key,[[id,name]]]]}; pass a module to replace the real one (preview). */
 export function readCatalog(m) {
@@ -30,12 +33,12 @@ export class Wardrobe {
     this.first = first; this.cats = first?.cats || (first || ui.self.mayor ? CATEGORIES : HOME);
     this.ui = ui; setBuilder(build); this.look = normalizeLook(look); this.start = JSON.stringify(this.look); this.set = this.look.outfits[ui.season] ? ui.season : 'autumn'; this.cat = 'hair'; this.gen = 0; this.hairs = HAIR_FALLBACK; this.cat3 = { own: {}, extra: [] };
     const cv = h('canvas');
-    this.hint = h('div.stage__spin', icon('rotate'), 'Потяните, чтобы повернуть');
-    this.stageEl = h('div.stage', cv, h('div.stage__name', h('div.stage__plate', first ? first.name : nick(ui.self))), h('div.stage__r', first?.salon ? null : round('dice', 'Случайный образ', () => this.random(), 'round--dice')), this.hint);
+    this.hint = h('div.stage__spin', icon('rotate'), wl('Потягніть, щоб повернути', 'Потяните, чтобы повернуть', 'Drag to rotate'));
+    this.stageEl = h('div.stage', cv, h('div.stage__name', h('div.stage__plate', first ? first.name : nick(ui.self))), h('div.stage__r', first?.salon ? null : round('dice', wl('Випадковий образ', 'Случайный образ', 'Random look'), () => this.random(), 'round--dice')), this.hint);
     this.rail = h('div.kit__rail', { role: 'tablist' }, this.cats.map((c) => h('button', { role: 'tab', data: { id: c.id }, 'aria-label': c.label, click: () => this.pick(c.id) }, icon(c.icon), h('span', c.short || c.label))));
     this.opts = h('div.kit__opts.scroll');
-    this.save = btn(first?.label || (first ? 'Начать' : 'Сохранить'), () => this.done(), { ic: 'check' });
-    this.el = h('section.studio', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Внешность персонажа', tabindex: '-1' }, this.stageEl, h('div.kit', { style: { '--eave': 'var(--eave-red)' } }, h('div.win__eave'), h('div.kit__in', this.rail, this.opts, h('div.kit__foot', btn(first && !first.salon ? 'Назад' : 'Отмена', () => (first ? first.back(this.look) : this.close()), { kind: 'quiet' }), this.save))));
+    this.save = btn(first?.label || (first ? wl('Почати', 'Начать', 'Start') : wl('Зберегти', 'Сохранить', 'Save')), () => this.done(), { ic: 'check' });
+    this.el = h('section.studio', { role: 'dialog', 'aria-modal': 'true', 'aria-label': wl('Зовнішність персонажа', 'Внешность персонажа', 'Character appearance'), tabindex: '-1' }, this.stageEl, h('div.kit', { style: { '--eave': 'var(--eave-red)' } }, h('div.win__eave'), h('div.kit__in', this.rail, this.opts, h('div.kit__foot', btn(first && !first.salon ? wl('Назад', 'Назад', 'Back') : wl('Скасувати', 'Отмена', 'Cancel'), () => (first ? first.back(this.look) : this.close()), { kind: 'quiet' }), this.save))));
     this.key = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); if (!first || first.salon) this.close(); } };
     window.addEventListener('keydown', this.key, true);
     ui.el.append(this.el); ui.h.onPanel?.('studio'); this.el.focus({ preventScroll: true });
@@ -44,7 +47,7 @@ export class Wardrobe {
     loadCatalog().then((c) => { this.hairs = c.hair; this.ready = c.ready || []; if (ui.self.mayor) this.cat3 = c; if (!this.closed) this.render(); });
     getBuilder().then((b) => {
       if (this.closed) return;
-      if (!b) { clear(this.hint, 'Объёмная модель не загрузилась, но изменения сохранятся'); return; }
+      if (!b) { clear(this.hint, wl('Об’ємна модель не завантажилася, але зміни збережуться', 'Объёмная модель не загрузилась, но изменения сохранятся', '3D preview failed to load, changes will still save')); return; }
       try { this.stage = new Stage(cv, b, this.look, this.outfit()); this.stage.onTouch = () => this.hint.classList.add('off'); this.stage.setView('body'); setTimeout(() => { if (!this.closed && !this.stage.touched) this.stage.setView(this.view()); }, 900); } catch (e) { console.error('ui: stage failed', e); }
     });
   }
@@ -71,9 +74,9 @@ export class Wardrobe {
 
   render() {
     const c = this.cats.find((x) => x.id === this.cat), y = this.opts.scrollTop, gen = ++this.gen, out = [], jobs = [];
-    if (c.wear) out.push(h('div.kit__sets', { role: 'radiogroup', 'aria-label': 'Набор одежды' }, SET_NAMES.map(([id, name, ic]) => h('button', { role: 'radio', 'aria-checked': String(this.set === id), cls: this.set === id ? 'on' : '', click: () => { this.set = id; this.setChosen = true; this.stage?.setLook(this.look, this.outfit()); this.render(); } }, icon(ic), name))));
-    if (this.cats === HOME && c.id === 'face') out.push(h('p.small.muted', 'Причёску, цвет волос и бороду меняют в парикмахерской'));
-    const extra = c.id === 'extra' ? this.cat3.extra.map((key) => ({ kind: 'tiles', at: 'outfit', key, title: EXTRA_TITLE[key], frame: key === 'chain' ? 'top' : 'body', opts: [['none', 'Без этого']] })) : [];
+    if (c.wear) out.push(h('div.kit__sets', { role: 'radiogroup', 'aria-label': wl('Набір одягу', 'Набор одежды', 'Outfit set') }, SET_NAMES.map(([id, name, ic]) => h('button', { role: 'radio', 'aria-checked': String(this.set === id), cls: this.set === id ? 'on' : '', click: () => { this.set = id; this.setChosen = true; this.stage?.setLook(this.look, this.outfit()); this.render(); } }, icon(ic), name))));
+    if (this.cats === HOME && c.id === 'face') out.push(h('p.small.muted', wl('Зачіску, колір волосся та бороду змінюють у перукарні', 'Причёску, цвет волос и бороду меняют в парикмахерской', 'Hair and beard are done at the hairdresser')));
+    const extra = c.id === 'extra' ? this.cat3.extra.map((key) => ({ kind: 'tiles', at: 'outfit', key, title: extraTitle(key), frame: key === 'chain' ? 'top' : 'body', opts: [['none', wl('Без цього', 'Без этого', 'None')]] })) : [];
     for (const s of [...extra, ...c.sections]) {
       const box = slot(this.look, this.set, s.at), cur = box[s.key]; if (s.when && !s.when(box, this.look)) continue;
       if (s.kind === 'toggle') { const t = h('button.tog', { role: 'switch', 'aria-checked': String(Boolean(cur)), 'aria-label': s.title, click: () => { const on = t.getAttribute('aria-checked') !== 'true'; t.setAttribute('aria-checked', String(on)); this.change(s, on, true); } }); out.push(h('div.set', s.title, t)); continue; }
@@ -83,7 +86,7 @@ export class Wardrobe {
       else if (s.kind === 'swatch') out.push(this.swatches(s, cur));
       else {
         const own = this.cat3.own[s.key] || [], L = s.opts === 'hair' ? this.hairs : [...own, ...s.opts];
-        if (own.length) out.push(h('p.excl', icon('crest'), this.ui.self.title === 'Мэр' ? 'Только для мэра' : 'Только для губернатора'));
+        if (own.length) out.push(h('p.excl', icon('crest'), this.ui.self.title === 'Мэр' ? wl('Лише для мера', 'Только для мэра', 'Mayor only') : wl('Лише для губернатора', 'Только для губернатора', 'Governor only')));
         out.push(h('div.tiles', { role: 'radiogroup', 'aria-label': s.title }, L.map(([v, label]) => {
           const on = (cur ?? 'none') === v, none = v === 'none' && s.key !== 'beard' && s.key !== 'pattern', cv = none ? null : h('canvas', { width: 168, height: 168 }), t = h('button.tile', { role: 'radio', 'aria-checked': String(on), 'aria-label': label, title: label, cls: `${on ? 'on' : ''} ${own.some((x) => x[0] === v) ? 'tile--gold' : ''}`, click: () => this.change(s, v) }, cv, none ? h('span.tile__none', icon('close')) : null, h('span.tile__ok', icon('check')));
           if (cv) jobs.push([cv, s, v]); return t;
@@ -105,14 +108,14 @@ export class Wardrobe {
   }
   swatches(s, cur) {
     const L = COLORS[s.colors], same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase(), custom = s.any && cur && !L.some((x) => same(x, cur));
-    return h('div.sws', { role: 'radiogroup', 'aria-label': s.title }, s.none ? h('button.swt', { role: 'radio', 'aria-label': 'Без шарфа', title: 'Без шарфа', cls: cur === 'none' ? 'on' : '', style: { display: 'grid', placeItems: 'center', color: '#a5774a' }, click: () => this.change(s, 'none') }, icon('close')) : null,
-      L.map((c, i) => h('button.swt', { role: 'radio', 'aria-checked': String(same(c, cur)), 'aria-label': `${s.title}, вариант ${i + 1}`, cls: same(c, cur) ? 'on' : '', style: { '--c': c }, click: () => this.change(s, c) }, h('i'))),
-      s.any ? h('label.swt.swt--any', { cls: custom ? 'on' : '', title: 'Свой цвет' }, h('i', { style: custom ? { background: cur } : {} }), h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#c9472f', 'aria-label': 'Свой цвет', on: { input: (e) => this.change(s, e.target.value, true), change: (e) => this.change(s, e.target.value) } })) : null);
+    return h('div.sws', { role: 'radiogroup', 'aria-label': s.title }, s.none ? h('button.swt', { role: 'radio', 'aria-label': wl('Без шарфа', 'Без шарфа', 'No scarf'), title: wl('Без шарфа', 'Без шарфа', 'No scarf'), cls: cur === 'none' ? 'on' : '', style: { display: 'grid', placeItems: 'center', color: '#a5774a' }, click: () => this.change(s, 'none') }, icon('close')) : null,
+      L.map((c, i) => h('button.swt', { role: 'radio', 'aria-checked': String(same(c, cur)), 'aria-label': `${s.title}, ${wl('варіант', 'вариант', 'option')} ${i + 1}`, cls: same(c, cur) ? 'on' : '', style: { '--c': c }, click: () => this.change(s, c) }, h('i'))),
+      s.any ? h('label.swt.swt--any', { cls: custom ? 'on' : '', title: wl('Свій колір', 'Свой цвет', 'Custom color') }, h('i', { style: custom ? { background: cur } : {} }), h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#c9472f', 'aria-label': wl('Свій колір', 'Свой цвет', 'Custom color'), on: { input: (e) => this.change(s, e.target.value, true), change: (e) => this.change(s, e.target.value) } })) : null);
   }
   done() {
     if (this.first?.salon) { this.first.start(this.look); return; }
     if (this.first) { clearTimeout(this._dt); this.save.disabled = true; setTimeout(() => { this.save.disabled = false; }, 4000); this.first.start(this.look); return; }
-    if (JSON.stringify(this.look) !== this.start) { this.ui.send('update_avatar', { look: this.look }); this.ui.self.look = this.look; this.ui.setSelf(this.ui.self); this.ui.toast('Образ сохранён', 'success'); }
+    if (JSON.stringify(this.look) !== this.start) { this.ui.send('update_avatar', { look: this.look }); this.ui.self.look = this.look; this.ui.setSelf(this.ui.self); this.ui.toast(wl('Образ збережено', 'Образ сохранён', 'Look saved'), 'success'); }
     this.close();
   }
   close() { if (this.closed) return; this.closed = true; this.stage?.dispose(); window.removeEventListener('keydown', this.key, true); this.el.remove(); this.ui.studio = null; this.ui.syncOpen(); this.ui.h.onPanel?.(null); this.ui.win.flush(); }

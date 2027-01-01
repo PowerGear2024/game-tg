@@ -280,7 +280,8 @@ class TownDatabase:
                                ("held_at", "REAL NOT NULL DEFAULT 0"), ("renamed_at", "REAL NOT NULL DEFAULT 0"),
                                ("created", "INTEGER NOT NULL DEFAULT 0"),           # creation finished
                                ("step", "TEXT NOT NULL DEFAULT 'name'"),
-                               ("muted_until", "REAL NOT NULL DEFAULT 0"), ("banned_until", "REAL NOT NULL DEFAULT 0")):
+                               ("muted_until", "REAL NOT NULL DEFAULT 0"), ("banned_until", "REAL NOT NULL DEFAULT 0"),
+                               ("supporter", "INTEGER NOT NULL DEFAULT 0")):
                 if name not in cols:
                     c.execute(f"ALTER TABLE users ADD COLUMN {name} {spec}")
             for sql in (
@@ -306,6 +307,12 @@ class TownDatabase:
                 "CREATE INDEX IF NOT EXISTS idx_coins ON coins (no, at)",
                 "CREATE INDEX IF NOT EXISTS idx_operations_who ON operations (who, at)",
                 "CREATE TABLE IF NOT EXISTS old_names (nick_key TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, until REAL NOT NULL)",
+                """CREATE TABLE IF NOT EXISTS referrals (invitee_tg INTEGER PRIMARY KEY, invitee_no INTEGER, inviter_no INTEGER NOT NULL,
+                   claimed INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, claimed_at REAL)""",
+                "CREATE INDEX IF NOT EXISTS idx_referrals_inviter ON referrals (inviter_no)",
+                """CREATE TABLE IF NOT EXISTS stars_orders (order_id TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, player_no INTEGER NOT NULL,
+                   sku TEXT NOT NULL, stars INTEGER NOT NULL, status TEXT NOT NULL, tg_charge_id TEXT UNIQUE, created_at REAL NOT NULL, paid_at REAL)""",
+                "CREATE INDEX IF NOT EXISTS idx_stars_orders_player ON stars_orders (player_no)",
                 "INSERT OR IGNORE INTO counters VALUES ('next_no', 2)",     # 1 is the mayor
                 "INSERT OR IGNORE INTO counters VALUES ('rev', 1)",
             ):
@@ -550,6 +557,7 @@ class TownDatabase:
         return {"id": f"p:{no}", "no": no, "telegramId": no, "nickname": str(r["nickname"]), "username": str(r["username"]), "photoUrl": str(r["photo_url"]),
                 "avatar": self._look(r), "level": int(r["level"]), "xp": int(r["xp"]), "created": bool(r["created"]), "mutedUntil": float(r["muted_until"]),
                 "inventory": {"wood": int(r["wood"]), "stone": int(r["stone"]), "fish": int(r["fish"])},
+                "supporter": bool(r["supporter"]),
                 "familyId": r["family_id"], "family": family, "createdAt": float(r["created_at"])}
 
     def update_look(self, no: int, look: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -751,6 +759,104 @@ class TownDatabase:
                     sim_new.setdefault(name, {}).setdefault("players", {})[str(r["no"])] = part
             chars[int(r["no"])] = st
         return {"sim": sim, "loose": sim_new if sim is None and sim_new else None, "savedAt": float(full.get("savedAt") or time.time()), "players": chars}
+
+    # -- referrals & Telegram Stars -----------------------------------------
+    def record_referral(self, invitee_tg: int, inviter_no: int) -> bool:
+        """Bind a new (not yet created) Telegram account to its inviter town number."""
+        inviter_tg = self.tg_of(inviter_no)
+        if inviter_tg is None or inviter_tg == invitee_tg:
+            return False
+        with self._tx() as c:
+            row = c.execute("SELECT created FROM users WHERE telegram_id = ?", (invitee_tg,)).fetchone()
+            if row is not None and row["created"]:
+                return False
+            cur = c.execute("INSERT OR IGNORE INTO referrals (invitee_tg, invitee_no, inviter_no, claimed, created_at) VALUES (?, NULL, ?, 0, ?)",
+                            (int(invitee_tg), int(inviter_no), time.time()))
+            return cur.rowcount > 0
+
+    def pending_inviter(self, player_no: int) -> Optional[int]:
+        tg = self.tg_of(player_no)
+        if tg is None:
+            return None
+        with self._lock:
+            row = self._conn.execute("SELECT inviter_no FROM referrals WHERE invitee_tg = ? AND claimed = 0 AND inviter_no != ?", (tg, int(player_no))).fetchone()
+            return int(row["inviter_no"]) if row else None
+
+    def claim_referral(self, player_no: int) -> Optional[int]:
+        """Atomically mark a pending referral as claimed and return inviter_no once."""
+        tg = self.tg_of(player_no)
+        if tg is None:
+            return None
+        with self._tx() as c:
+            row = c.execute("SELECT inviter_no FROM referrals WHERE invitee_tg = ? AND claimed = 0 AND inviter_no != ?", (tg, int(player_no))).fetchone()
+            if row is None:
+                return None
+            cur = c.execute("UPDATE referrals SET claimed = 1, invitee_no = ?, claimed_at = ? WHERE invitee_tg = ? AND claimed = 0",
+                            (int(player_no), time.time(), tg))
+            return int(row["inviter_no"]) if cur.rowcount > 0 else None
+
+    def referral_count(self, inviter_no: int) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) FROM referrals WHERE inviter_no = ? AND claimed = 1", (int(inviter_no),)).fetchone()
+            return int(row[0]) if row else 0
+
+    def set_supporter(self, player_no: int, on: bool = True) -> None:
+        with self._tx() as c:
+            c.execute("UPDATE users SET supporter = ?, updated_at = ? WHERE no = ?", (1 if on else 0, time.time(), int(player_no)))
+
+    def create_stars_order(self, order_id: str, tg: int, player_no: int, sku: str, stars: int) -> Dict[str, Any]:
+        now = time.time()
+        with self._tx() as c:
+            c.execute("INSERT INTO stars_orders (order_id, telegram_id, player_no, sku, stars, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                      (order_id, int(tg), int(player_no), sku, int(stars), now))
+        return {"order_id": order_id, "telegram_id": int(tg), "player_no": int(player_no), "sku": sku, "stars": int(stars), "status": "pending", "created_at": now}
+
+    def get_stars_order(self, order_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM stars_orders WHERE order_id = ?", (order_id,)).fetchone()
+            return dict(r) if r else None
+
+    def mark_stars_order_paid(self, order_id: str, tg_charge_id: str) -> Optional[Dict[str, Any]]:
+        """Atomic idempotent transition pending -> paid. Returns order dict ONLY on first transition."""
+        now = time.time()
+        try:
+            with self._tx() as c:
+                r = c.execute("SELECT * FROM stars_orders WHERE order_id = ?", (order_id,)).fetchone()
+                if r is None or r["status"] != "pending":
+                    return None
+                cur = c.execute("UPDATE stars_orders SET status = 'paid', tg_charge_id = ?, paid_at = ? WHERE order_id = ? AND status = 'pending'",
+                                (str(tg_charge_id), now, order_id))
+                if cur.rowcount <= 0:
+                    return None
+                out = dict(r)
+                out["status"] = "paid"
+                out["tg_charge_id"] = str(tg_charge_id)
+                out["paid_at"] = now
+                return out
+        except sqlite3.IntegrityError:
+            return None
+
+    def undelivered_stars(self, player_no: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Paid, but the goods are not handed over yet: the server went down in between."""
+        with self._lock:
+            q, a = "SELECT * FROM stars_orders WHERE status = 'paid'", ()
+            if player_no is not None:
+                q, a = q + " AND player_no = ?", (int(player_no),)
+            return [dict(r) for r in self._conn.execute(q, a).fetchall()]
+
+    def set_stars_status(self, order_id: str, old: Tuple[str, ...], new: str) -> bool:
+        with self._tx() as c:
+            return c.execute(f"UPDATE stars_orders SET status = ? WHERE order_id = ? AND status IN ({','.join('?' * len(old))})", (new, order_id, *old)).rowcount > 0
+
+    def stars_order_by_charge(self, charge: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM stars_orders WHERE tg_charge_id = ?", (charge,)).fetchone()
+            return dict(r) if r else None
+
+    def paid_stars_skus(self, player_no: int) -> Dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute("SELECT sku, COUNT(*) AS n FROM stars_orders WHERE player_no = ? AND status IN ('paid', 'done') GROUP BY sku", (int(player_no),)).fetchall()
+            return {str(r["sku"]): int(r["n"]) for r in rows}
 
     def close(self) -> None:
         with self._lock:

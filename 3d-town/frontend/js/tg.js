@@ -60,6 +60,32 @@ export class TelegramBridge {
 
   getInitData() { return this.app?.initData || ''; }
 
+  getStartParam() {
+    const raw = this.app?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('tgWebAppStartParam') || new URLSearchParams(location.search).get('startapp') || '';
+    return String(raw).trim().slice(0, 64);
+  }
+
+  shareLink(url, text = '') {
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}${text ? `&text=${encodeURIComponent(text)}` : ''}`;
+    if (this.isTelegram && this.app?.openTelegramLink) {
+      this._try((a) => a.openTelegramLink(shareUrl));
+      return true;
+    }
+    try { window.open(shareUrl, '_blank', 'noopener,noreferrer'); return true; } catch { return false; }
+  }
+
+  openInvoice(url) {
+    return new Promise((resolve) => {
+      if (this.isTelegram && this.app?.openInvoice) {
+        try {
+          this.app.openInvoice(url, (status) => resolve(status || 'unknown'));
+          return;
+        } catch { /* fall through */ }
+      }
+      resolve('unavailable');
+    });
+  }
+
   getDevKey() {
     const forced = new URLSearchParams(location.search).get('dev');
     if (forced) return forced;

@@ -14,7 +14,8 @@ export class QualityManager {
   constructor(app) {
     this.app = app;
     const nav = navigator, ua = nav.userAgent || '';
-    this.mobile = /Android|iPhone|iPad|Mobile/i.test(ua) || (nav.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
+    this.ios = /iPhone|iPad|iPod/i.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1); // its web view is closed by the system when it takes too much memory
+    this.mobile = this.ios || /Android|Mobile/i.test(ua) || (nav.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
     const url = new URLSearchParams(location.search).get('q'), saved = store.get(QKEY);
     this.setting = LEVELS.includes(url) ? url : LEVELS.includes(saved) ? saved : 'auto';
     this.eco = 0; this.fps = 60; this.frame = 16; this.cpu = 0; this.hold = 4; this.t = 0; this.n = 0; this.slow = 0; this.calm = 0; this.wait = 8; this.dead = 0; this.lastUp = null; this.huge = 0; this.age = 0; this.bad = 0;

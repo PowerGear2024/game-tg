@@ -2,6 +2,7 @@
 import { h, icon, setIcon, setText, clear, round, bar, fmt, clamp } from './dom.js';
 import { glyph } from './icons.js';
 import { SEASON, VITALS, EMOTES, clockText, distText, nick, xpLevel } from './data.js';
+import { t, tText } from '../i18n.js';
 import { putFace } from './studio.js';
 import { normalizeLook, outfitOf } from './look.js';
 
@@ -20,34 +21,39 @@ export class Hud {
     // identity
     this.xp = ring(26, 56); this.xp.style.setProperty('--c', '#3fa2ff');
     this.face = h('span.face'); this.lvl = h('span.me__lvl', { hidden: true }); this.name = h('span.me__name'); this.cash = h('b'); this.cashRow = h('span.me__cash', { hidden: true }, icon('coin'), this.cash); // nothing is shown before the server has said it: no invented money, season or health
-    this.me = h('button.me', { hidden: true, click: () => ui.open('me'), 'aria-label': 'Мой персонаж' }, h('span.me__pic', this.xp, this.face, this.lvl), h('span', h('span.me__name', { cls: 'nm' }), this.cashRow));
+    this.me = h('button.me', { hidden: true, click: () => ui.open('me'), 'aria-label': t('hud.me') }, h('span.me__pic', this.xp, this.face, this.lvl), h('span', h('span.me__name', { cls: 'nm' }), this.cashRow));
     this.name = this.me.querySelector('.nm'); this.name.style.display = 'block';
     // sky
     this.wIcon = icon('sunny', 'none'); this.clock = h('span'); this.season = h('span.sky__season'); this.day = h('span'); this.daySep = h('span.sky__sep', { hidden: true }); this.dayOf = h('span.sky__of'); this.dayBox = h('span.sky__day', { hidden: true }, this.day, this.dayOf);
     this.place = h('span.sky__place'); this.placePill = h('div.pill.pill--place', { hidden: true }, icon('home'), this.place);
-    this.sky = h('button.pill.sky', { hidden: true, click: () => ui.open('journal'), 'aria-label': 'Время, погода и день истории' }, this.wIcon, this.season, this.clock, this.daySep, this.dayBox);
+    this.sky = h('button.pill.sky', { hidden: true, click: () => ui.open('journal'), 'aria-label': t('hud.sky') }, this.wIcon, this.season, this.clock, this.daySep, this.dayBox);
     // corner
     this.online = h('span', { hidden: true });
-    this.corner = h('div.corner', h('button.pill', { click: () => ui.open('online'), 'aria-label': 'Кто в городе' }, icon('users'), this.online), this.cam = round('camera', 'Сменить камеру', () => H.onToggleCamera?.(), 'round--cam'), round('gear', 'Настройки', () => ui.open('settings'), 'round--gear'), round('menu', 'Меню', () => ui.open('menu'), 'round--menu'));
+    this.onlineBtn = h('button.pill', { click: () => ui.open('online'), 'aria-label': t('hud.online') }, icon('users'), this.online);
+    this.gearBtn = round('gear', t('hud.settings'), () => ui.open('settings'), 'round--gear');
+    this.menuBtn = round('menu', t('hud.menu'), () => ui.open('menu'), 'round--menu');
+    this.corner = h('div.corner', this.onlineBtn, this.cam = round('camera', t('hud.camera'), () => H.onToggleCamera?.(), 'round--cam'), this.gearBtn, this.menuBtn);
     this.qdot = h('span.dot', { hidden: true });
-    this.miniBtn = h('button.mini', { click: () => ui.open('map'), 'aria-label': 'Карта города' });
-    this.jbtn = round('book', 'Журнал', () => ui.open('journal')); this.jbtn.append(this.qdot);
-    this.tools = h('div.tools', round('bag', 'Сумка', () => ui.open('bag')), this.jbtn, this.wbtn = round('briefcase', 'Работа', () => ui.openJobs()), round('home', 'Дома', () => ui.open('houses')), this.crest = round('crest', 'Кабинет главы города', () => ui.openMayor(), 'round--crest'));
+    this.miniBtn = h('button.mini', { click: () => ui.open('map'), 'aria-label': t('hud.map') });
+    this.jbtn = round('book', t('hud.journal'), () => ui.open('journal')); this.jbtn.append(this.qdot);
+    this.bagBtn = round('bag', t('hud.bag'), () => ui.open('bag'));
+    this.housesBtn = round('home', t('hud.houses'), () => ui.open('houses'));
+    this.tools = h('div.tools', this.bagBtn, this.jbtn, this.wbtn = round('briefcase', t('hud.work'), () => ui.openJobs()), this.housesBtn, this.crest = round('crest', t('hud.mayor'), () => ui.openMayor(), 'round--crest'));
     this.crest.hidden = true; this.cdot = h('span.dot', { hidden: true }); this.crest.append(this.cdot);
     // vitals
     this.vals = {}; this.vit = {};
-    this.vitBar = h('button.vit', { hidden: true, click: () => this.toggleVit(), 'aria-label': 'Самочувствие' });
+    this.vitBar = h('button.vit', { hidden: true, click: () => this.toggleVit(), 'aria-label': t('hud.vitals') });
     for (const [k, name, c] of VITALS) { const r = ring(14, 32), el = h('span.vit__i', { style: { '--c': c }, title: name }, r, icon(k)); this.vit[k] = { el, r }; this.vitBar.append(el); }
     // tracker
     this.arrow = icon('arrow'); this.tText = h('span.track__txt'); this.tSub = h('span.track__sub');
     this.track = h('button.track', { hidden: true, click: () => ui.unguide() || (this.t?.tap ? this.t.tap() : ui.open(this.t?.open || 'journal')) }, h('span.track__dial', this.arrow), h('span.grow', this.tText, this.tSub), this.tSide = h('span.track__side', { hidden: true }));
     // actions
-    this.main = h('button.act.act--main', { click: () => H.onInteract?.(), 'aria-label': 'Действие' }, icon('hand'));
-    this.jump = h('button.act.act--jump', { click: () => (this.sitting ? H.onStand?.() : this.weak ? ui.toast('Нет сил прыгать. Поспите в своей кровати', 'warn') : H.onJump?.()), 'aria-label': 'Прыжок', title: ui.fine ? 'Прыжок, пробел' : null }, icon('jump'));
-    this.emo = h('button.act.act--emote', { click: () => this.toggleEmotes(), 'aria-label': 'Эмоции' }, icon('smile'));
+    this.main = h('button.act.act--main', { click: () => H.onInteract?.(), 'aria-label': t('hud.action') }, icon('hand'));
+    this.jump = h('button.act.act--jump', { click: () => (this.sitting ? H.onStand?.() : this.weak ? ui.toast(t('vital.noJump'), 'warn') : H.onJump?.()), 'aria-label': t('hud.jump'), title: ui.fine ? t('hud.jumpTitle') : null }, icon('jump'));
+    this.emo = h('button.act.act--emote', { click: () => this.toggleEmotes(), 'aria-label': t('hud.emotes') }, icon('smile'));
     this.acts = h('div.acts', this.main, this.jump, this.emo);
     this.pIcon = icon('hand'); this.pLabel = h('span'); this.pHint = h('small'); this.prompt = h('button.prompt', { hidden: true, click: () => H.onInteract?.() }, this.pIcon, h('span', this.pLabel, this.pHint), ui.fine ? h('kbd', 'E') : null);
-    this.toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); this.off = h('div.offline', { hidden: true, role: 'alert' }, icon('offline'), 'Связь пропала, подключаемся');
+    this.toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); this.offText = h('span', t('hud.offline')); this.off = h('div.offline', { hidden: true, role: 'alert' }, icon('offline'), this.offText);
     this.el = h('div.hud', this.me, this.sky, this.placePill, this.corner, this.miniBtn, this.tools, this.vitBar, this.track, this._joystick(), this.acts, this.prompt);
     ui.el.append(this.el, this.toasts, this.off);
     document.addEventListener('pointerdown', (e) => {
@@ -83,7 +89,33 @@ export class Hud {
   _sky(hour) { this.hour = hour; const night = hour < 6 || hour >= 21; this.wIcon.classList.toggle('none', !this.w); if (this.w) setIcon(this.wIcon, night && this.w === 'sunny' ? 'night' : this.w); }
   /** On a phone the name stays for a few seconds after every change; layout.js hides the pill then. */
   setPlace(n) { this.placePill.hidden = !n; if (n) { this.placeNew = true; clearTimeout(this._pt2); this._pt2 = setTimeout(() => { this.placeNew = false; this.ui.lay?.request(); }, 5000); } if (n && innerWidth < 600) n = n.replace(/^Площадь /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^Станция метро /, 'м. '); if (this.place.textContent !== (n || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, n || ''); } // free size again → layout.js measures it anew
-  setDay(d, total) { this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? `День ${d}` : ''); setText(this.dayOf, d && total ? `/${total}` : ''); }
+  relabel() {
+    this.me.setAttribute('aria-label', t('hud.me'));
+    this.sky.setAttribute('aria-label', t('hud.sky'));
+    this.onlineBtn.setAttribute('aria-label', t('hud.online'));
+    this.cam.setAttribute('aria-label', t('hud.camera'));
+    this.gearBtn.setAttribute('aria-label', t('hud.settings'));
+    this.menuBtn.setAttribute('aria-label', t('hud.menu'));
+    this.miniBtn.setAttribute('aria-label', t('hud.map'));
+    this.bagBtn.setAttribute('aria-label', t('hud.bag'));
+    this.jbtn.setAttribute('aria-label', t('hud.journal'));
+    this.wbtn.setAttribute('aria-label', t('hud.work'));
+    this.housesBtn.setAttribute('aria-label', t('hud.houses'));
+    this.crest.setAttribute('aria-label', t('hud.mayor'));
+    this.vitBar.setAttribute('aria-label', t('hud.vitals'));
+    this.main.setAttribute('aria-label', t('hud.action'));
+    this.jump.setAttribute('aria-label', this.sitting ? t('hud.stand') : t('hud.jump'));
+    if (this.ui.fine) this.jump.title = t('hud.jumpTitle');
+    this.emo.setAttribute('aria-label', t('hud.emotes'));
+    setText(this.offText, t('hud.offline'));
+    for (const [k, name] of VITALS) if (this.vit[k]) this.vit[k].el.title = name;
+    if (this.ui.season) setText(this.season, SEASON[this.ui.season] || '');
+    if (this._dayNum) this.setDay(this._dayNum, this._dayTotal);
+    if (this.card) this._card();
+    if (this.emoBox) { this.toggleEmotes(false); this.toggleEmotes(true); }
+    this.compass();
+  }
+  setDay(d, total) { this._dayNum = d; this._dayTotal = total; this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? t('hud.day', { n: d }) : ''); setText(this.dayOf, d && total ? `/${total}` : ''); }
   setOnline(n) { this.online.hidden = n == null; setText(this.online, n ?? ''); }
 
   setVitals(v) {
@@ -98,7 +130,7 @@ export class Hud {
   _card() {
     const v = this.vals, worst = VITALS.filter(([k]) => (v[k] ?? 100) <= 30).sort((a, b) => v[a[0]] - v[b[0]])[0];
     clear(this.card, VITALS.filter(([k]) => v[k] != null).map(([k, name, c]) => { const n = Math.round(v[k]); return h('div.vitcard__r', { style: { '--c': n <= 12 ? '#ff5a50' : c } }, icon(k), h('span', name), bar(n / 100, n <= 12 ? '#ff5a50' : c), h('b', n)); }),
-      ((L) => (L.length ? h('div.chips', L.map((s) => h('span.chip', s))) : null))([...(v.status || []), v.canRun === false ? 'нет сил бежать' : null, v.speed < 0.97 ? `шаг медленнее на ${Math.round((1 - v.speed) * 100)}%` : null, v.reward < 0.97 ? `заработок меньше на ${Math.round((1 - v.reward) * 100)}%` : null].filter(Boolean)), h('p.vitcard__tip', worst ? worst[3] : 'Самочувствие хорошее'));
+      ((L) => (L.length ? h('div.chips', L.map((s) => h('span.chip', s))) : null))([...(v.status || []), v.canRun === false ? t('vital.noRun') : null, v.speed < 0.97 ? t('vital.slowStep', { pct: Math.round((1 - v.speed) * 100) }) : null, v.reward < 0.97 ? t('vital.lessPay', { pct: Math.round((1 - v.reward) * 100) }) : null].filter(Boolean)), h('p.vitcard__tip', worst ? worst[3] : t('vital.good')));
   }
 
   setTrack(t) {
@@ -108,19 +140,19 @@ export class Hud {
   _sub(t, text) { const l = t.until != null && !t.done ? this.ui.left(t.until) : ''; this.track.classList.toggle('late', Boolean(l) && this.ui.hoursTo(t.until) < 1); return [l, text].filter(Boolean).join(', '); }
   /** 5 Hz: arrow, distance and time left only */
   compass() {
-    const t = this.t, v = this.ui.view(); if (t && !t.target && t.until != null) setText(this.tSub, this._sub(t, t.sub || '')); if (!t?.target || t.done || !v) return; const T = this.ui.h.step?.(t.target) || t.target; // behind a wall: first the next door
-    const dx = T.x - v.x, dz = T.z - v.z, d = Math.hypot(dx, dz), up = T.via ? '' : T.lift > 0 ? 'выше' : T.lift < 0 ? 'ниже' : '' /* another floor: the server knows it */, f = v.heading, fx = Math.sin(f), fz = Math.cos(f);
+    const t_ = this.t, v = this.ui.view(); if (t_ && !t_.target && t_.until != null) setText(this.tSub, this._sub(t_, t_.sub || '')); if (!t_?.target || t_.done || !v) return; const T = this.ui.h.step?.(t_.target) || t_.target; // behind a wall: first the next door
+    const dx = T.x - v.x, dz = T.z - v.z, d = Math.hypot(dx, dz), up = T.via ? '' : T.lift > 0 ? t('hud.higher') : T.lift < 0 ? t('hud.lower') : '' /* another floor: the server knows it */, f = v.heading, fx = Math.sin(f), fz = Math.cos(f);
     const ax = (T.ax ?? T.x) - v.x, az = (T.az ?? T.z) - v.z /* the corner to walk to now */, a = Math.round(Math.atan2(-ax * fz + az * fx, ax * fx + az * fz) * 57.3);
     if (this._a !== a) { this._a = a; this.arrow.style.transform = `rotate(${a}deg)`; }
-    setText(this.tSub, this._sub(t, `${t.note ? t.note + ', ' : ''}${d < 3 && !up ? (T.via ? T.label || 'дверь рядом' : T.who ? 'совсем рядом' : 'вы на месте') : `${T.label && T.label !== t.text && (!t.note || T.near || T.via || T.label.length < 12) ? T.label + ', ' : ''}${d < 3 ? '' : distText(d)}${up ? (d < 3 ? '' : ', ') + up : ''}`}`));
+    setText(this.tSub, this._sub(t_, `${t_.note ? t_.note + ', ' : ''}${d < 3 && !up ? (T.via ? T.label || t('hud.doorNear') : T.who ? t('hud.veryNear') : t('hud.arrived')) : `${T.label && T.label !== t_.text && (!t_.note || T.near || T.via || T.label.length < 12) ? T.label + ', ' : ''}${d < 3 ? '' : distText(d)}${up ? (d < 3 ? '' : ', ') + up : ''}`}`));
   }
 
   setPrompt(p) {
     this.prompt.hidden = !p; this.main.classList.toggle('live', Boolean(p)); setIcon(this.main.firstChild, p?.icon || 'hand');
-    if (p) { setIcon(this.pIcon, p.icon); setText(this.pLabel, p.label || ''); setText(this.pHint, p.hint || ''); this.pHint.hidden = !p.hint; const t = `${p.label}|${p.hint}`; if (t !== this._pt || this._ph) { this._pt = t; this.ui.lay?.prompt(); } }
+    if (p) { setIcon(this.pIcon, p.icon); setText(this.pLabel, tText(p.label || '')); setText(this.pHint, tText(p.hint || '')); this.pHint.hidden = !p.hint; const t_ = `${p.label}|${p.hint}`; if (t_ !== this._pt || this._ph) { this._pt = t_; this.ui.lay?.prompt(); } }
     this._ph = !p;
   }
-  setSitting(b) { this.sitting = Boolean(b); setIcon(this.jump.firstChild, b ? 'stand' : 'jump'); this.jump.setAttribute('aria-label', b ? 'Встать' : 'Прыжок'); this.jump.classList.toggle('up', this.sitting); }
+  setSitting(b) { this.sitting = Boolean(b); setIcon(this.jump.firstChild, b ? 'stand' : 'jump'); this.jump.setAttribute('aria-label', b ? t('hud.stand') : t('hud.jump')); this.jump.classList.toggle('up', this.sitting); }
 
   toggleEmotes(on = !this.emoBox) {
     if (!on) { if (this.emoBox) { this.emoBox.remove(); this.emoBox = null; this.ui.lay?.request(); } return; } if (this.emoBox) return;
@@ -129,7 +161,7 @@ export class Hud {
   }
 
   toast(text, kind = 'info') {
-    if (!text) return; let pic = ''; text = String(text).replace(/^(\p{Extended_Pictographic})[\uFE0F\u200D]*\s+/u, (_, e) => { pic = glyph(e, ''); return ''; }); // the server may put an emoji first: our own picture stands for it
+    if (!text) return; let pic = ''; text = tText(String(text).replace(/^(\p{Extended_Pictographic})[\uFE0F\u200D]*\s+/u, (_, e) => { pic = glyph(e, ''); return ''; })); // the server may put an emoji first: our own picture stands for it
     if (this.lastToast?.isConnected && this.lastToast._k === text) return;
     const el = this.lastToast = h('div.toast', { cls: `toast--${kind}` }, icon(pic || { success: 'check', warn: 'alert', warning: 'alert', danger: 'alert', error: 'alert', mail: 'mail', money: 'coin' }[kind] || 'info'), h('span', text)); el._k = text;
     this.toasts.append(el); while (this.toasts.children.length > 4) this.toasts.children[1].remove(); // one after another: layout.js calls start() when a notice gets its place

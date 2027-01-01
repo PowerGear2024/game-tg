@@ -1,6 +1,7 @@
 /** Everything the player can do nearby: best target search, Russian prompts, access explanations, tap picking and tap-to-walk paths. */
 
 import { doorAccess, flatOf, premiseOf } from './access.js';
+import { getLang } from './i18n.js';
 
 const REACH = 1.55;          // client limit; the server allows 1.8 m
 const TALK_REACH = 2.3;

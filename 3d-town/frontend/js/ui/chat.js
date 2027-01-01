@@ -3,26 +3,42 @@ import { h, icon, clear, setText, round, store } from './dom.js';
 import { hue, nick } from './data.js';
 import { putFace } from './studio.js';
 import { normalizeLook, outfitOf } from './look.js';
+import { t } from '../i18n.js';
 
 const SMILES = ['😊', '😂', '😍', '👋', '👍', '❤️', '🎉', '🔥', '😢', '😮', '😴', '🤔', '🌧️', '❄️', '🎣', '🏡'];
 export class Chat {
   constructor(ui) {
     this.ui = ui; this.tab = 'all'; this.unread = 0; this.dmUnread = 0; this.peer = null;
     this.badge = h('span.dot', { hidden: true }); this.last = h('button.chat__last.off', { click: () => this.toggle(true) });
-    this.bAll = h('button.on', { role: 'tab', click: () => this.show('all') }, 'Общий'); this.dmBadge = h('span.dot', { hidden: true }); this.bDm = h('button', { role: 'tab', click: () => this.show('dm') }, 'Личный', this.dmBadge);
+    this.bAll = h('button.on', { role: 'tab', click: () => this.show('all') }, t('chat.all')); this.dmBadge = h('span.dot', { hidden: true }); this.bDm = h('button', { role: 'tab', click: () => this.show('dm') }, t('chat.dm'), this.dmBadge);
     this.log = h('div.chat__log.scroll', { 'aria-live': 'off' }); this.dms = h('div.chat__log.scroll', { hidden: true });
-    this.input = h('input', { type: 'text', maxlength: '240', placeholder: 'Написать сообщение', 'aria-label': 'Сообщение', enterkeyhint: 'send', autocomplete: 'off', on: {
+    this.input = h('input', { type: 'text', maxlength: '240', placeholder: t('chat.placeholder'), 'aria-label': t('chat.inputAria'), enterkeyhint: 'send', autocomplete: 'off', on: {
       focus: () => { document.body.classList.add('typing'); ui.lay?.request(); }, blur: () => setTimeout(() => { if (document.activeElement !== this.input) { document.body.classList.remove('typing'); ui.lay?.request(); } }, 120),
       keydown: (e) => { e.stopPropagation(); if (e.key === 'Escape') this.input.blur(); } } });
-    this.form = h('form.chat__form', { on: { submit: (e) => { e.preventDefault(); this.submit(); } } }, this.input, round('smile', 'Смайлы', () => { this.emo.hidden = !this.emo.hidden; }), h('button.round.go', { type: 'submit', 'aria-label': 'Отправить' }, icon('send')));
+    this.smileBtn = round('smile', t('chat.smiles'), () => { this.emo.hidden = !this.emo.hidden; });
+    this.sendBtn = h('button.round.go', { type: 'submit', 'aria-label': t('chat.send') }, icon('send'));
+    this.form = h('form.chat__form', { on: { submit: (e) => { e.preventDefault(); this.submit(); } } }, this.input, this.smileBtn, this.sendBtn);
     this.emo = h('div.chat__emo', { hidden: true }, SMILES.map((s) => h('button', { on: { pointerdown: (e) => e.preventDefault() }, click: () => { this.input.value += s; } }, s)));
-    this.el = h('section.chat', { 'aria-label': 'Чат' },
-      h('div.chat__open', h('button.round', { click: () => this.toggle(true), 'aria-label': 'Открыть чат' }, icon('chat'), this.badge), this.last),
-      h('div.chat__tabs', { role: 'tablist' }, this.bAll, this.bDm, h('button.chat__min', { click: () => this.toggle(false), 'aria-label': 'Свернуть чат' }, icon('down'))),
+    this.openBtn = h('button.round', { click: () => this.toggle(true), 'aria-label': t('chat.open') }, icon('chat'), this.badge);
+    this.minBtn = h('button.chat__min', { click: () => this.toggle(false), 'aria-label': t('chat.min') }, icon('down'));
+    this.el = h('section.chat', { 'aria-label': t('chat.aria') },
+      h('div.chat__open', this.openBtn, this.last),
+      h('div.chat__tabs', { role: 'tablist' }, this.bAll, this.bDm, this.minBtn),
       h('div.chat__box', this.log, this.dms, this.emo, this.form));
     ui.hud.el.append(this.el);
     // a small screen or a finger: folded until the player opens it himself, and then as he left it
     this.key = ui.fine && !ui.small() ? 'chat' : 'chatSmall'; this.toggle(store.get(this.key, this.key === 'chat'), true);
+  }
+  relabel() {
+    this.bAll.textContent = t('chat.all');
+    this.bDm.replaceChildren(t('chat.dm'), this.dmBadge);
+    this.input.placeholder = t('chat.placeholder');
+    this.input.setAttribute('aria-label', t('chat.inputAria'));
+    this.smileBtn.setAttribute('aria-label', t('chat.smiles'));
+    this.sendBtn.setAttribute('aria-label', t('chat.send'));
+    this.openBtn.setAttribute('aria-label', t('chat.open'));
+    this.minBtn.setAttribute('aria-label', t('chat.min'));
+    this.el.setAttribute('aria-label', t('chat.aria'));
   }
   toggle(on, silent) { this.open = on; this.el.classList.toggle('open', on); if (!silent) store.set(this.key, on); this.ui.lay?.run(); if (on) { this._seen(); this._end(this.log); } }
   _end(el) { el.scrollTop = el.scrollHeight; }
@@ -60,29 +76,29 @@ export class Chat {
   }
   // ── letters
   async list() {
-    this.peer = null; this.form.hidden = true; clear(this.dms, h('p.sys', 'Загружаем письма'));
+    this.peer = null; this.form.hidden = true; clear(this.dms, h('p.sys', t('chat.loadingDms')));
     const c = (await Promise.resolve(this.ui.h.fetchDmConversations?.()).catch(() => null)) || [];
     if (this.peer || this.tab !== 'dm') return;
     clear(this.dms, c.length ? c.map(({ peer, unread, lastText }) => {
       const f = h('span.face'); const L = normalizeLook(peer.avatar); putFace(f, L, outfitOf(L, this.ui.season), { w: 72 });
-      return h('button.dm', { click: () => this.openDm(peer) }, f, h('span.grow', peer.nickname, h('small', lastText || (peer.online ? 'В городе' : 'Не в сети'))), unread ? h('span.dot', unread) : null);
-    }) : h('p.sys', 'Писем пока нет. Откройте карточку игрока, чтобы написать ему.'));
+      return h('button.dm', { click: () => this.openDm(peer) }, f, h('span.grow', peer.nickname, h('small', lastText || (peer.online ? t('chat.inTown') : t('chat.offline')))), unread ? h('span.dot', unread) : null);
+    }) : h('p.sys', t('chat.noDms')));
   }
   async openDm(peer) {
     this.toggle(true, true); this.tab = 'dm'; this.peer = peer; this.show('dm'); this.form.hidden = false;
-    this.thread = h('div'); clear(this.dms, h('div.dm__peer', round('back', 'К списку писем', () => this.list()), nick(peer)), this.thread);
+    this.thread = h('div'); clear(this.dms, h('div.dm__peer', round('back', t('chat.backToList'), () => this.list()), nick(peer)), this.thread);
     const list = (await Promise.resolve(this.ui.h.fetchDmHistory?.(peer.telegramId)).catch(() => null)) || [];
     if (this.peer !== peer) return;
     for (const m of list) this._dmLine(m);
-    if (!list.length) this.thread.append(h('p.sys', 'Напишите первое письмо.'));
+    if (!list.length) this.thread.append(h('p.sys', t('chat.firstDm')));
     this._end(this.dms); if (this.ui.fine) this.input.focus();
   }
-  _dmLine(m) { const me = this.isMe(m.senderId); this.thread.append(this.line({ ...m, senderName: me ? 'Вы' : nick(this.peer) }, me)); }
+  _dmLine(m) { const me = this.isMe(m.senderId); this.thread.append(this.line({ ...m, senderName: me ? t('ui.you') : nick(this.peer) }, me)); }
   dm(m) {
     const me = this.isMe(m.senderId), other = me ? m.recipientId : m.senderId;
     if (this.tab === 'dm' && this.peer && String(this.peer.telegramId) === String(other)) { this.thread.querySelector('.sys')?.remove(); this._dmLine(m); this._end(this.dms); if (this.open) return; }
     if (me) return;
-    this.dmUnread += 1; this._badges(); this.ui.toast(`${m.senderName || 'Письмо'}: ${String(m.text).slice(0, 60)}`, 'mail');
+    this.dmUnread += 1; this._badges(); this.ui.toast(`${m.senderName || t('ui.letter')}: ${String(m.text).slice(0, 60)}`, 'mail');
     if (this.tab === 'dm' && !this.peer) this.list();
   }
 }

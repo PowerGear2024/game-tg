@@ -7,6 +7,7 @@ import { mountArt } from './art.js';
 import { splashProgress, hideSplash } from './splash.js';
 import { setText, h, fmt } from './dom.js';
 import { loadItems, loadResidents, leftText, resident, townNo } from './data.js';
+import { lx, t } from '../i18n.js';
 import { normalizeLook } from './look.js';
 import { Hud } from './hud.js';
 import { Chat } from './chat.js';
@@ -28,8 +29,9 @@ import { Living, LIVING_SCREENS } from './living.js';
 import { Biz, BIZ_SCREENS } from './biz.js';
 import { Fines, FINES_SCREENS } from './fines.js';
 import { Leisure, LEISURE_SCREENS } from './leisure.js';
+import { Stars, STARS_SCREENS } from './stars.js';
 
-Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS, BIZ_SCREENS, FINES_SCREENS, LEISURE_SCREENS); for (const n of ['goods', 'estate', 'biz']) WIDE.add(n);
+Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS, BIZ_SCREENS, FINES_SCREENS, LEISURE_SCREENS, STARS_SCREENS); for (const n of ['goods', 'estate', 'biz', 'stars']) WIDE.add(n);
 
 export class UI {
   constructor(handlers = {}) {
@@ -37,7 +39,7 @@ export class UI {
     this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
     this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
     this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = null; this.items = {}; this.online = null; this.season = null; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
-    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this); this.biz_ = new Biz(this); this.fines = new Fines(this); this.leis = new Leisure(this);
+    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this); this.biz_ = new Biz(this); this.fines = new Fines(this); this.leis = new Leisure(this); this.stars = new Stars(this);
     this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.bigMap = new CityMap(this); this.lay = new Layout(this); this.first = new Creation(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this.plate = document.getElementById('boot-splash')?.cloneNode(true); // for «Выйти»: the same picture without loading
@@ -72,10 +74,10 @@ export class UI {
   estateCard(m) { this.prop.card(m); }
   /** What the sign of an empty plot says to this player; null = free */
   plotOf(bid, signs) {
-    const P = this.prop; if (!P.mine) { if (!this._askedPlots) { this._askedPlots = true; P._mine(); } return { label: 'Участок под дом', hint: 'Посмотреть' }; } // whose it is comes in a moment
-    const own = P.mine.find((x) => x.building === bid); if (own) { const p = P.plan(own); return { label: 'Ваш участок', hint: !p || p.choose ? 'Выбрать дом' : p.text }; }
+    const P = this.prop; if (!P.mine) { if (!this._askedPlots) { this._askedPlots = true; P._mine(); } return { label: lx('Ділянка під дім', 'Участок под дом', 'Building plot'), hint: lx('Подивитися', 'Посмотреть', 'Look') }; } // whose it is comes in a moment
+    const own = P.mine.find((x) => x.building === bid); if (own) { const p = P.plan(own); return { label: t('plot.yours'), hint: !p || p.choose ? t('plot.chooseHouse') : p.text }; }
     const S = Object.values(signs || {}), s = S.find((x) => x.building === bid); if (!S.length || s?.status === 'free') return null;
-    return s ? { label: s.status === 'held' ? 'Участок покупают' : 'Участок продаёт житель', hint: s.status === 'held' ? 'Ответ за мэрией' : 'Посмотреть цену' } : { label: 'Участок занят', hint: 'У него есть хозяин' };
+    return s ? { label: s.status === 'held' ? t('plot.buying') : t('plot.selling'), hint: s.status === 'held' ? t('plot.hallReply') : t('plot.seePrice') } : { label: t('plot.busy'), hint: t('plot.hasOwner') };
   }
   estateSign(m) { this.prop.sign(m); }
   bank(m) { this.prop.bankMsg(m); }
@@ -99,7 +101,15 @@ export class UI {
   openJobs(id) { this.jobPick = typeof id === 'string' ? id : null; this.send('job', { cmd: 'board' }); }
   /** Answer to a wish for another nickname: price, reason of a refusal, or done. */
   rename(m) { this.renameData = m; if (this.win.name === 'rename') { if (m.ok && this.renaming) { this.renaming = false; this.win.close(); } else this.win.refresh('rename'); } else if (m.error) this.toast(m.error, 'warn'); }
-  replaced(m) { this.toast(m?.text || 'Игра открыта в другом окне', 'warn'); }
+  replaced(m) { this.toast(m?.text || t('load.replaced'), 'warn'); }
+  starsOk(m) { this.stars.onOk(m); }
+  onLangChange() {
+    this.hud.relabel();
+    this.chatUI.relabel?.();
+    this._track();
+    if (this.win.cur) this.win.refresh();
+    if (this.first.plate) this.first.nick(this.first.input?.value, this.first.lastSuggest);
+  }
   openMayor() { this._office('open'); }
   /** mayor.js exports mountMayor(ui) → { open(), mayor(m), application(m), board(m) } */
   _office(fn, m) {
@@ -157,28 +167,28 @@ export class UI {
   }
   campaign(c) {
     const prev = this.camp; this.camp = c; if (c.nextDayIn != null && this.abs) c.nextAt = c.nextDayIn - this.hoursTo(0); this.hud.setDay(c.day, c.total);
-    if (prev && prev.day === c.day) for (const t of c.tasks || []) if (t.done && !prev.tasks?.find((x) => x.id === t.id)?.done) { this.hud.setTrack({ text: t.text, sub: 'Готово', done: true }); clearTimeout(this._tt); this._tt = setTimeout(() => { this._tt = 0; this._track(); }, 2600); }
+    if (prev && prev.day === c.day) for (const t of c.tasks || []) if (t.done && !prev.tasks?.find((x) => x.id === t.id)?.done) { this.hud.setTrack({ text: t.text, sub: lx('Готово', 'Готово', 'Done'), done: true }); clearTimeout(this._tt); this._tt = setTimeout(() => { this._tt = 0; this._track(); }, 2600); }
     this._track(); this.need_?.draw(); this.win.refresh('journal'); if (this.win.name === 'day') this.win.refresh('day');
     let seen = null; try { seen = localStorage.getItem('town.day'); } catch { /* private mode */ }
     const mark = c.finished ? 'end' : String(c.day);
     if (c.title && mark !== seen) { try { localStorage.setItem('town.day', mark); } catch { /* private mode */ } this.win.whenFree(() => showDay(this, prev && (prev.day < c.day || (c.finished && !prev.finished)) ? prev : null)); }
   }
   pin(id) { this.pinned = id; this._track(); this.h.onTask?.(); }
-  _track() { if (!this._tt) this.hud.setTrack(this.goal ? { text: this.goal.label, sub: 'Идём сюда', target: this.goal } : this.taskLine()); }
+  _track() { if (!this._tt) this.hud.setTrack(this.goal ? { text: this.goal.label, sub: lx('Йдемо сюди', 'Идём сюда', 'On the way'), target: this.goal } : this.taskLine()); }
   /** What the line of the current task says; its target also gets the light column (app.js), so that both lead to one place. null = nothing to do. */
   taskLine() {
     const step = (q) => (q.steps || []).find((s) => s.active && !s.done) || (q.steps || []).find((s) => !s.done), Q = this.q.active, c = this.camp, pq = Q.find((q) => q.id === this.pinned);
     const T = (c?.tasks || []).filter((t) => !t.done), main = T.find((t) => t.main) || null, t = pq ? null : main || T.find((x) => x.target) || T[0];
-    if (!pq && c?.canSleep && c.asleep) return { text: 'Вы спите, скоро утро', sub: '' };
-    if (!pq && c?.canSleep && c.care) return { text: c.care.text, sub: c.care.open ? 'Откройте сумку' : 'Потом можно спать', open: c.care.open, target: c.care.target };
-    if (!pq && c?.canSleep) { const n = T.length, left = this.hoursTo(c.nextAt); return { text: 'Можно ложиться спать', sub: n ? `Можно успеть ещё: ${n}` : left > 9 ? `Новый день истории: ${this.left(c.nextAt)}` : 'После сна начнётся новый день', target: c.bed || this.homeWay() }; }
+    if (!pq && c?.canSleep && c.asleep) return { text: lx('Ви спите, скоро ранок', 'Вы спите, скоро утро', 'You are asleep, morning is near'), sub: '' };
+    if (!pq && c?.canSleep && c.care) return { text: c.care.text, sub: c.care.open ? lx('Відкрийте сумку', 'Откройте сумку', 'Open your bag') : lx('Потім можна спати', 'Потом можно спать', 'Then you can sleep'), open: c.care.open, target: c.care.target };
+    if (!pq && c?.canSleep) { const n = T.length, left = this.hoursTo(c.nextAt); return { text: lx('Можна лягати спати', 'Можно ложиться спать', 'You can go to bed'), sub: n ? lx(`Можна ще встигнути: ${n}`, `Можно успеть ещё: ${n}`, `Still possible today: ${n}`) : left > 9 ? lx(`Новий день історії: ${this.left(c.nextAt)}`, `Новый день истории: ${this.left(c.nextAt)}`, `New story day: ${this.left(c.nextAt)}`) : lx('Після сну почнеться новий день', 'После сна начнётся новый день', 'A new day starts after sleep'), target: c.bed || this.homeWay() }; }
     if (t) { const p = Array.isArray(t.progress) ? `${t.progress[0]} из ${t.progress[1]}` : ''; return { text: t.now || t.text, open: t.open, target: t.target, note: p, sub: [p, t.step].filter(Boolean).join(', ') || `День ${c.day}` }; }
-    if (!pq && c?.nextAt != null && !Q.length) return { text: 'Новый день истории', sub: '', until: c.nextAt };
+    if (!pq && c?.nextAt != null && !Q.length) return { text: lx('Новий день історії', 'Новый день истории', 'New story day'), sub: '', until: c.nextAt };
     if (pq || Q.length) { const q = pq || Q[0], s = step(q); return { text: s?.text || q.title, target: s?.target, sub: q.title, until: s?.until }; }
-    return this.q.available.length ? { text: 'Жителям нужна помощь', sub: `Просьб: ${this.q.available.length}` } : null;
+    return this.q.available.length ? { text: lx('Мешканцям потрібна допомога', 'Жителям нужна помощь', 'Residents need help'), sub: lx(`Прохань: ${this.q.available.length}`, `Просьб: ${this.q.available.length}`, `Requests: ${this.q.available.length}`) } : null;
   }
   /** The way home: the own stairs, or the front door of a house; the middle of a house is no place to walk to. */
-  homeWay() { const b = this.houseOf(this.homeId); return this.h.homeWay?.() || (b ? { x: b.x, z: b.z, label: 'Мой дом', door: true } : null); }
+  homeWay() { const b = this.houseOf(this.homeId); return this.h.homeWay?.() || (b ? { x: b.x, z: b.z, label: lx('Мій дім', 'Мой дом', 'My home'), door: true } : null); }
   /** Every open goal with coordinates, for the map */
   targets() { const o = []; for (const t of this.camp?.tasks || []) if (!t.done && t.target) o.push({ ...t.target, text: t.text }); for (const q of this.q.active) for (const s of q.steps || []) if (!s.done && s.target) o.push({ ...s.target, text: s.text }); return o; }
   event(e) { if (e?.id) showEvent(this, e); }
@@ -197,8 +207,8 @@ export class UI {
   houseOf(id) { return id ? this.list.find((b) => b.id === id) || this.building(id) : null; }
   building(id) { return this.mapUI.P?.byId.get(id) || null; }
   family(f) { this.self.family = f || null; this.win.refresh('family'); this.win.refresh('me'); }
-  familyInvite(i) { const r = (accept) => this.send('family_respond', { familyId: i.familyId, accept }); showKnock(this, { title: `Семья «${i.familyName}»`, text: `${i.fromName} зовёт вас жить вместе`, look: this.lookOf(`p:${i.fromId}`), ic: 'family', sec: 60, yes: 'Вступить', no: 'Не сейчас', onYes: () => r(true), onNo: () => r(false) }); }
-  invite(i) { const r = (accept) => this.send('invite_reply', { from: i.from, accept }); showKnock(this, { title: `${i.name} стучится к вам`, text: 'Впустить в дом на два часа?', look: this.lookOf(i.from), sec: 25, yes: 'Впустить', no: 'Не сейчас', onYes: () => r(true), onNo: () => r(false) }); }
+  familyInvite(i) { const r = (accept) => this.send('family_respond', { familyId: i.familyId, accept }); showKnock(this, { title: t('family.inviteTitle', { name: i.familyName }), text: t('family.inviteText', { name: i.fromName }), look: this.lookOf(`p:${i.fromId}`), ic: 'family', sec: 60, yes: t('family.join'), no: t('family.notNow'), onYes: () => r(true), onNo: () => r(false) }); }
+  invite(i) { const r = (accept) => this.send('invite_reply', { from: i.from, accept }); showKnock(this, { title: t('knock.title', { name: i.name }), text: t('knock.text'), look: this.lookOf(i.from), sec: 25, yes: t('knock.letIn'), no: t('family.notNow'), onYes: () => r(true), onNo: () => r(false) }); }
   death(d) { showDeath(this, d); this.syncOpen(); }
   /** S→C need: food, water, strength or warmth is running out */
   need(m) { (this.need_ ||= new NeedBanner(this)).show(m); }
@@ -246,7 +256,7 @@ export class UI {
   /** «Выйти»: the server puts the person to bed at home and ends the session, then comes `away`. */
   logout() {
     if (this.leaving) return; this.leaving = true; this.win.close(); this.hud.stopJoy(); this.send('logout', {});
-    setTimeout(() => { if (this.leaving && !this.away_) { this.leaving = false; this.toast('Нет связи с городом. Попробуйте выйти ещё раз', 'warn'); } }, 6000);
+    setTimeout(() => { if (this.leaving && !this.away_) { this.leaving = false; this.toast(t('load.noLogout'), 'warn'); } }, 6000);
   }
   unguide() { if (!this.goal) return false; this.goal = null; this.h.onLocate?.(null); this._track(); return true; }
   busy() { return Boolean(this.first.active || this.win.cur || this.talk || this.studio || this.death_ || this.away_ || document.getElementById('boot-splash')?.classList.contains('gone') === false); }

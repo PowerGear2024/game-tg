@@ -580,7 +580,7 @@ async def production(http: aiohttp.ClientSession) -> None:
     srv = Real("prod", DEV_MODE="0", TELEGRAM_BOT_TOKEN=TOKEN, INIT_DATA_MAX_USES="3", LOGINS_PER_MIN="1000")
     try:
         h = await srv.ready(http)
-        check(set(h) <= {"status", "playersOnline", "devMode", "world", "worldHash"}, "the health page tells nothing of the computer", h)
+        check(set(h) <= {"status", "playersOnline", "devMode", "world", "worldHash", "cityId", "city"}, "the health page tells nothing of the computer", h)
 
         async def login(init: Any, **more: Any) -> int:
             async with http.post(srv.base + "/api/auth/session", json={"initData": init, **more}) as r:

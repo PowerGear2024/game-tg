@@ -1,0 +1,115 @@
+{
+  "currency": "XTR",
+  "referral": {
+    "inviterBonus": 150,
+    "inviteeBonus": 120,
+    "maxRewarded": 20
+  },
+  "items": [
+    {
+      "sku": "cosmetic_cat",
+      "stars": 50,
+      "icon": "heart",
+      "unique": false,
+      "max": 2,
+      "title": {
+        "uk": "Кіт з притулку",
+        "ru": "Кот из приюта",
+        "en": "Shelter cat"
+      },
+      "desc": {
+        "uk": "Пухнастий друг чекатиме вас удома та гулятиме поруч містом.",
+        "ru": "Пушистый друг будет ждать вас дома и гулять рядом по городу.",
+        "en": "A cozy companion who waits at home and walks beside you."
+      },
+      "grants": {
+        "goods": ["pets:cat"]
+      }
+    },
+    {
+      "sku": "cosmetic_dog",
+      "stars": 60,
+      "icon": "heart",
+      "unique": false,
+      "max": 2,
+      "title": {
+        "uk": "Пес з притулку",
+        "ru": "Пёс из приюта",
+        "en": "Shelter dog"
+      },
+      "desc": {
+        "uk": "Вірний песик, який зустрічає вдома і біжить поруч на прогулянці.",
+        "ru": "Верный пёс, который встречает дома и бежит рядом на прогулке.",
+        "en": "A loyal pup who greets you at home and joins your walks."
+      },
+      "grants": {
+        "goods": ["pets:dog"]
+      }
+    },
+    {
+      "sku": "furniture_cozy",
+      "stars": 75,
+      "icon": "it-armchair",
+      "unique": false,
+      "max": 3,
+      "title": {
+        "uk": "Преміум-набір для вітальні",
+        "ru": "Премиум-набор для гостиной",
+        "en": "Premium living room set"
+      },
+      "desc": {
+        "uk": "Диван, камін і люстра найвищої якості — лише для затишку.",
+        "ru": "Диван, камин и люстра высшего качества — только для уюта.",
+        "en": "Premium sofa, fireplace, and chandelier — purely cosmetic."
+      },
+      "grants": {
+        "goods": [
+          "furniture:sofa:premium",
+          "furniture:fireplace:premium",
+          "furniture:chandelier:premium"
+        ]
+      }
+    },
+    {
+      "sku": "named_bench",
+      "stars": 100,
+      "icon": "star",
+      "unique": false,
+      "max": 3,
+      "title": {
+        "uk": "Іменна лавка в парку",
+        "ru": "Именная скамейка в парке",
+        "en": "Named park bench"
+      },
+      "desc": {
+        "uk": "Пам’ятна табличка з вашим іменем для улюбленого куточка міста.",
+        "ru": "Памятная табличка с вашим именем для любимого уголка города.",
+        "en": "A commemorative plaque bearing your name in the city park."
+      },
+      "grants": {
+        "goods": ["named:bench"]
+      }
+    },
+    {
+      "sku": "supporter_kharkiv",
+      "stars": 150,
+      "icon": "star3",
+      "unique": true,
+      "max": 1,
+      "title": {
+        "uk": "Меценат міста",
+        "ru": "Меценат города",
+        "en": "City Patron"
+      },
+      "desc": {
+        "uk": "Золотий значок у профілі та іменна зірка на алеї друзів. Без переваги у грі.",
+        "ru": "Золотой значок в профиле и именная звезда на аллее друзей. Без преимущества в игре.",
+        "en": "Golden profile badge and a star on the avenue of friends. Zero pay-to-win."
+      },
+      "grants": {
+        "supporter": true,
+        "goods": ["named:star"]
+      }
+    }
+  ]
+}

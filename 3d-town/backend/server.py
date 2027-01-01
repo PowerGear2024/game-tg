@@ -36,9 +36,11 @@ from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
 from database import TIDY, TownDatabase
 from cityworld import load as load_city
+from i18n import get_city_config, normalize_lang, t_sys
 from interest import Interest, View
 from sim.actions import Actions, Bucket
 from sim.sim import SYSTEMS, Sim
+from stars import StarsService
 from world.nav import Nav
 from wire import Frames
 from world.physics import Physics
@@ -121,6 +123,7 @@ class Session:
         self.late = 0                        # looks around in a row with a long queue
         self.queue: List[str] = []
         self.bytes = 0
+        self.lang: str = "ru"
 
     def enter(self, user: Dict[str, Any]) -> None:
         self.user, self.pid = user, user["no"]
@@ -254,6 +257,9 @@ def content_policy(html: str) -> str:
 class TownServer:
     def __init__(self) -> None:
         self.world_name = TOWN_WORLD
+        self.city = get_city_config()
+        self.city_id = self.city["id"]
+        self.user_langs: Dict[int, str] = {}
         if TOWN_WORLD == "city":
             self.solid, self.world = load_city(WORLD_DIR)        # for physics and navigation / for the simulation
         else:
@@ -268,6 +274,10 @@ class TownServer:
         self._dev_mayor: Optional[int] = None
         self.db = TownDatabase(path, self.is_mayor_tg, Names.of_town(self.residents))
         auth.use_persistent_secret(self.db.session_secret())
+        self.bot_username = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+        self.app_short_name = os.environ.get("TELEGRAM_APP_SHORT_NAME", "").strip()
+        self.webhook_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+        self.stars = StarsService(self)
         if DEV_MODE:
             self._dev_mayor = make_dev_identity("mayor")["telegram_id"]
         self.static = StaticFiles()
@@ -306,9 +316,22 @@ class TownServer:
         self._pass = 0
         self._looked = -1e9                           # when the bodies were looked at; not at all while nobody plays
         self._build_world()
+        if getattr(self.sim, "campaign", None) is not None:
+            self.sim.campaign.lang_of = self.lang_of_pid
         self.actions = Actions(self)
         self._away: List[Any] = []                    # left the game open and went off: their sessions end after this tick
         self.sim.bus.on("away", lambda who="", **_: self._away.append(who))
+
+    def lang_of_pid(self, pid: Any) -> str:
+        try:
+            no = int(str(pid).removeprefix("p:"))
+        except ValueError:
+            return "ru"
+        s = self.sessions.get(no)
+        if s is not None:
+            return s.lang
+        tg = self.db.tg_of(no)
+        return self.user_langs.get(tg, "ru") if tg is not None else "ru"
 
     def is_mayor_tg(self, tg: Any) -> bool:
         """The verified Telegram account decides, never a town number or a word from the client."""
@@ -730,7 +753,8 @@ class TownServer:
 
     # -- REST ---------------------------------------------------------------
     async def handle_health(self, request: web.Request) -> web.Response:
-        out = {"status": "ok", "playersOnline": len(self.sessions), "devMode": DEV_MODE, "world": self.world_name, "worldHash": self.world_files.rev}
+        out = {"status": "ok", "playersOnline": len(self.sessions), "devMode": DEV_MODE, "world": self.world_name, "worldHash": self.world_files.rev,
+               "cityId": self.city_id, "city": self.city}
         if DEV_MODE:
             t = sorted(self.recent) or [0.0]
             out.update(pid=os.getpid(), weather=self.actions.weather_msg(), clock=self.actions.clock_msg(), parts=self.last_parts, errors=dict(self.sim.guard.errors),
@@ -759,13 +783,15 @@ class TownServer:
         if len(self.logins) > 5000:
             self.logins.clear()
         if not self.logins.setdefault(ip, Bucket(LOGINS_PER_MIN / 60, LOGINS_PER_MIN)).take():
-            return web.json_response({"error": "Слишком много попыток, подождите минуту"}, status=429)
+            return web.json_response({"error": t_sys("rate_limit", "ru")}, status=429)
         try:
             body = await request.json()
         except Exception:
             body = None
         if not isinstance(body, dict):
             return web.json_response({"error": "Invalid JSON"}, status=400)
+        has_lang = isinstance(body.get("lang"), str) and bool(body.get("lang").strip())
+        lang = normalize_lang(body.get("lang"), default="ru") if has_lang else "ru"
         identity: Optional[Dict[str, Any]] = None
         init = body.get("initData")
         if init:
@@ -778,16 +804,23 @@ class TownServer:
                 identity = None
         if identity is None:
             if not DEV_MODE:
-                return web.json_response({"error": "Откройте игру через бота в Telegram"}, status=401)
+                return web.json_response({"error": t_sys("telegram_only", lang)}, status=401)
             identity = make_dev_identity(str(body.get("devKey") or "") or None)
         tg = identity["telegram_id"]
+        if has_lang:
+            self.user_langs[tg] = lang
         a = self.db.login(tg, identity["username"], identity["first_name"], identity["photo_url"])
         if a["banned"] > time.time():
-            return web.json_response({"error": "Доступ в городок закрыт администрацией"}, status=403)
+            return web.json_response({"error": t_sys("banned", lang)}, status=403)
+        start_raw = str(identity.get("start_param") or (body.get("startParam") if identity["is_dev"] and isinstance(body.get("startParam"), str) else "")).strip()     # signed by Telegram, or nobody invited
+        ref_m = re.fullmatch(r"inv_(\d{1,9})", start_raw)
+        if ref_m and not a["created"]:
+            self.db.record_referral(tg, int(ref_m[1]))
         user = self.db.get_user(a["no"]) if a["created"] else {"id": None, "no": None, "nickname": a["nickname"], "avatar": a["look"], "level": 1, "xp": 0, "family": None}
         user["mayor"] = a["mayor"]
         return web.json_response({"token": self.db.new_token(tg, SESSION_TTL), "user": user, "creating": not a["created"],
-                                  "weather": self.actions.weather_msg(), "devMode": identity["is_dev"]})
+                                  "weather": self.actions.weather_msg(), "devMode": identity["is_dev"],
+                                  "cityId": self.city_id, "city": self.city, "lang": lang})
 
     def _auth_request(self, request: web.Request) -> int:
         header = request.headers.get("Authorization", "")
@@ -810,9 +843,10 @@ class TownServer:
 
     async def handle_profile(self, request: web.Request) -> web.Response:
         self._auth_request(request)
+        lang = normalize_lang(request.query.get("lang"), default="ru")
         user = self.db.get_user(self._no_arg(request))
         if not user:
-            return web.json_response({"error": "Житель с таким ID не найден"}, status=404)
+            return web.json_response({"error": t_sys("player_not_found", lang)}, status=404)
         return web.json_response(self.actions.profile(user))
 
     async def handle_dm_list(self, request: web.Request) -> web.Response:
@@ -827,6 +861,40 @@ class TownServer:
 
     async def handle_weather_get(self, request: web.Request) -> web.Response:
         return web.json_response(self.actions.weather_msg())
+
+    async def handle_stars_catalog(self, request: web.Request) -> web.Response:
+        no = self._auth_request(request)
+        lang = normalize_lang(request.query.get("lang"), default="uk")
+        return web.json_response(self.stars.catalog_for(no, lang))
+
+    async def handle_stars_invoice(self, request: web.Request) -> web.Response:
+        self.check_origin(request)
+        no = self._auth_request(request)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        lang = normalize_lang(body.get("lang"), default="uk")
+        status, payload = await self.stars.create_invoice(no, body.get("sku"), lang)
+        return web.json_response(payload, status=status)
+
+    async def handle_stars_dev_complete(self, request: web.Request) -> web.Response:
+        if not DEV_MODE:
+            return web.json_response({"error": "Forbidden"}, status=403)
+        self.check_origin(request)
+        no = self._auth_request(request)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        order_id = str(body.get("orderId") or "") if isinstance(body, dict) else ""
+        order = self.db.get_stars_order(order_id) if order_id else None
+        if not order or int(order["player_no"]) != no:
+            return web.json_response({"error": "Order not found"}, status=404)
+        fulfilled, _ = self.stars.fulfill_order(order_id, f"dev_{order_id}")
+        return web.json_response({"ok": True, "fulfilled": fulfilled, "orderId": order_id})
 
     # -- WebSocket ------------------------------------------------------------
     async def handle_ws(self, request: web.Request) -> web.StreamResponse:
@@ -843,6 +911,12 @@ class TownServer:
         ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=MAX_MSG, compress=len(self.sessions) < 100)
         await ws.prepare(request)
         s = Session(tg, ws, ip, request.transport, self.pending)
+        q_lang = request.query.get("lang")
+        if q_lang:
+            s.lang = normalize_lang(q_lang, default="ru")
+            self.user_langs[tg] = s.lang
+        else:
+            s.lang = self.user_langs.get(tg, "ru")
         self.seat(s, seats)
         try:
             if account["created"]:
@@ -851,7 +925,7 @@ class TownServer:
                 self.park(self.creating.get(tg))
                 self.creating[tg] = s
                 s.active = True
-                s.send(self.creation.state(tg))
+                s.send(self.creation.state(tg, lang=s.lang))
                 self.release_soon(s)
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
@@ -895,6 +969,15 @@ class TownServer:
                 s.send({"type": "pong", "t": t if isinstance(t, (int, float)) and not isinstance(t, bool) else 0})
             elif not s.active:
                 pass
+            elif d["type"] == "lang":
+                new_lang = normalize_lang(d.get("lang"), default=s.lang)
+                s.lang = new_lang
+                self.user_langs[s.tg] = new_lang
+                s.send({"type": "lang", "lang": new_lang})
+                if s.pid:
+                    s.send(self.actions.campaign.payload(s.pid, lang=new_lang))
+                elif self.creating.get(s.tg) is s:
+                    s.send(self.creation.state(s.tg, lang=new_lang))
             elif s.pid:
                 self.actions.handle(s, d)
                 self.flush_outbox()
@@ -919,8 +1002,9 @@ class TownServer:
             return
         old.active = False
         self.passive.append(old)
-        old.send({"type": "replaced", "text": "Игра открыта в другом окне"})
-        old.send({"type": "toast", "text": "Игра открыта в другом окне", "kind": "warn"})
+        msg_rep = t_sys("replaced", old.lang)
+        old.send({"type": "replaced", "text": msg_rep})
+        old.send({"type": "toast", "text": msg_rep, "kind": "warn"})
         mine = [p for p in self.passive if p.tg == old.tg and not p.ws.closed]
         if len(mine) > MAX_PARKED:
             asyncio.ensure_future(mine[0].ws.close(code=1008, message=b"too many windows"))
@@ -938,10 +1022,10 @@ class TownServer:
         s.view = View()
         before = len(s.queue)
         welcome = self.actions.join(s, resumed)
-        scene = self.actions.arrival(s.pid, s.user["nickname"]) if first else None
+        scene = self.actions.arrival(s.pid, s.user["nickname"], lang=s.lang) if first else None
         if scene:
             welcome["self"].update(pos=scene["pos"], rot=scene["rot"], anim=self.actions.body(s.pid).anim)
-            welcome["campaign"] = self.actions.campaign.payload(s.pid)
+            welcome["campaign"] = self.actions.campaign.payload(s.pid, lang=s.lang)
         welcome["firstEntry"] = first
         self.flush_outbox()
         held = s.queue[before:]               # caused by the login itself; the client must see the welcome first
@@ -956,6 +1040,7 @@ class TownServer:
             s.send_raw(text)
         if scene:
             s.send(scene)
+        self.stars.settle(s.pid)
         self.actions.after_welcome(s)
         self._count_changed = True
         self.release_soon(s)
@@ -981,7 +1066,7 @@ class TownServer:
         self.passive = [p for p in self.passive if p.pid != pid]          # closing: none of them may take over when he comes back at once
         for w in windows:
             w.active = False
-            w.send({"type": "away", "text": "Вы отошли. Персонаж спит дома. Нажмите, чтобы вернуться"})
+            w.send({"type": "away", "text": t_sys("away", w.lang)})
             asyncio.get_running_loop().call_later(1.0, lambda ws=w.ws: asyncio.ensure_future(ws.close(code=4000)))
         self.release_soon(*windows)
         self._count_changed = True
@@ -997,7 +1082,7 @@ class TownServer:
                 self.passive.remove(heir)
                 heir.active = True
                 self.creating[s.tg] = heir
-                heir.send(self.creation.state(s.tg))
+                heir.send(self.creation.state(s.tg, lang=heir.lang))
             return
         if self.sessions.get(s.pid) is not s:
             return
@@ -1109,6 +1194,10 @@ def create_app() -> web.Application:
     r.add_get("/api/dm", town.handle_dm_list)
     r.add_get("/api/dm/{no}", town.handle_dm_history)
     r.add_get("/api/weather", town.handle_weather_get)
+    r.add_get("/api/stars/catalog", town.handle_stars_catalog)
+    r.add_post("/api/stars/invoice", town.handle_stars_invoice)
+    r.add_post("/api/stars/dev-complete", town.handle_stars_dev_complete)
+    r.add_post("/api/telegram/webhook", town.stars.handle_webhook)
     # `no-cache` = revalidate by ETag: modules have no hashed names, a stale one would break the client after an update
     r.add_get("/world/{path:.+}", town.world_files.handle)
     files("/js/", os.path.join(FRONTEND_DIR, "js"))

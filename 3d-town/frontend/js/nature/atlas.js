@@ -271,6 +271,7 @@ export function foliageAtlas(size = 2048) {
   for (let i = 3; i < A.length; i += 4) B[i] = A[i];
   const tex = new THREE.DataTexture(new Uint8Array(B.buffer), size, size, THREE.RGBAFormat);
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = 4; tex.needsUpdate = true;
-  tex.userData = { size, canvas: a };
+  tex.userData = { size };
+  a.width = a.height = 0; b.width = b.height = 0;
   return (cached = tex);
 }

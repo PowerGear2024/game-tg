@@ -8,7 +8,12 @@ const FRAMES = {
   body: { y: 0.5, s: 1.18, yaw: 0.35 }, top: { y: 0.34, s: 0.52, yaw: 0.35 }, legs: { y: 0.2, s: 0.52, yaw: 0.4 }, feet: { y: 0.08, s: 0.3, yaw: 0.75 }, bag: { y: 0.36, s: 0.66, yaw: 2.45 },
   head: { y: 0.8, s: 0.6, yaw: 0.1 }, close: { y: 0.73, s: 0.38, yaw: 0.35 }, eyes: { y: 0.77, s: 0.33, yaw: 0 }, hair: { y: 0.82, s: 0.62, yaw: 0.5 }, face: { y: 0.8, s: 0.78, yaw: 0.25 }, portrait: { y: 0.8, s: 0.66, yaw: 0.22 }, bust: { y: 0.72, s: 0.74, yaw: 0.3 },
 };
-let builderP = null, builderFn = null, calm = null;
+let builderP = null, builderFn = null, calm = null, sharedRenderer = null;
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const SRGB_LUT = new Uint8Array(256);
+for (let i = 0; i < 256; i++) SRGB_LUT[i] = Math.min(255, Math.round(Math.pow(i / 255, 1 / 2.2) * 255));
+/** Reuse the game's WebGLRenderer for portrait stills so iOS WKWebView does not create a second WebGL context. */
+export const setRenderer = (r) => { sharedRenderer = r || null; };
 /** While the game loads, faces stay drawings: a second renderer and two more bodies cost seconds on a phone. p = promise of the first step. */
 export const waitFor = (p) => { calm = p; };
 export const setBuilder = (fn) => { if (fn) builderFn = fn; };
@@ -25,20 +30,27 @@ function setup(r) { r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingEx
 
 // ── stills ────────────────────────────────────────────────────────────────
 class Stills {
-  constructor() { this.q = []; this.size = 0; this.busy = false; }
+  constructor() { this.q = []; this.size = 0; this.busy = false; this.rt = null; this.pixels = null; this.shared = false; }
   async _boot() {
     await calm; const build = await getBuilder();
     if (!build) return false;
-    this.r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: 'low-power' });
-    setup(this.r); this.r.setPixelRatio(1);
+    this.shared = Boolean(sharedRenderer);
+    if (this.shared) {
+      this.r = sharedRenderer;
+    } else {
+      this.r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: 'low-power' });
+      setup(this.r); this.r.setPixelRatio(1);
+      this.r.debug.checkShaderErrors = false; // asking for errors makes the browser wait for the graphics card
+    }
     this.scene = new THREE.Scene(); lights(this.scene);
     this.cam = new THREE.PerspectiveCamera(20, 1, 0.1, 30);
     const l = normalizeLook({});
     this.p = build(l, outfitOf(l));
-    this.scene.add(this.p.object); this.r.debug.checkShaderErrors = false; // asking for errors makes the browser wait for the graphics card
-    try { await this.r.compileAsync(this.scene, this.cam); } catch { /* the first picture compiles */ }
+    this.scene.add(this.p.object);
+    if (!this.shared) { try { await this.r.compileAsync(this.scene, this.cam); } catch { /* the first picture compiles */ } }
     return true;
   }
+  _dropRT() { if (this.rt) { this.rt.dispose(); this.rt = null; this.pixels = null; this.w = this.hh = 0; } }
   ready() { return (this.bootP ||= this._boot().catch((e) => { console.warn('ui: 3D portraits off', e); return false; })); }
   /** Paint a still into a 2D canvas; resolves true when drawn, false when 3D is unavailable or the job was dropped. */
   shoot(canvas, look, outfit, { frame = 'portrait', emo = 'neutral', alive = null, urgent = false } = {}) {
@@ -58,20 +70,72 @@ class Stills {
         if (j.alive && !j.alive()) { j.res(false); continue; }
         try { this._draw(j); j.res(true); } catch (e) { console.warn('ui: still failed', e); j.res(false); }
       }
-      if (this.q.length) requestAnimationFrame(step); else this.busy = false;
+      if (this.q.length) requestAnimationFrame(step); else { if (this.shared) this._dropRT(); this.busy = false; }
     };
     requestAnimationFrame(step);
   }
   _draw({ canvas, look, outfit, frame, emo }) {
     const w = canvas.width, hgt = canvas.height, f = FRAMES[frame] || FRAMES.portrait, H = look.height || 1.62;
-    if (this.w !== w || this.hh !== hgt) { this.r.setSize(w, hgt, false); this.w = w; this.hh = hgt; this.cam.aspect = w / hgt; this.cam.updateProjectionMatrix(); }
     this.p.setLook(look, outfit); this.p.setAnim?.('idle'); this.p.setEmo?.(emo || 'neutral');
     for (let i = 0; i < 4; i++) this.p.update?.(0.3);
     this.p.object.rotation.y = f.yaw;
     const s = f.s * H / Math.min(1, w / hgt * 1.02), d = s / 2 / Math.tan(THREE.MathUtils.degToRad(10));
+    this.cam.aspect = w / hgt; this.cam.updateProjectionMatrix();
     this.cam.position.set(0, f.y * H + d * 0.05, d); this.cam.lookAt(0, f.y * H, 0);
+    const c = canvas.getContext('2d');
+    if (this.shared) {
+      const r = this.r;
+      if (!this.rt || this.w !== w || this.hh !== hgt) {
+        this._dropRT();
+        this.rt = new THREE.WebGLRenderTarget(w, hgt, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+        this.pixels = new Uint8Array(w * hgt * 4);
+        this.w = w; this.hh = hgt;
+      }
+      const prevRT = r.getRenderTarget();
+      const prevColor = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
+      const prevAuto = r.autoClear, prevShEn = r.shadowMap.enabled, prevShAuto = r.shadowMap.autoUpdate;
+      const prevScissor = r.getScissorTest(), prevVP = r.getViewport(new THREE.Vector4());
+      const prevTM = r.toneMapping, prevExp = r.toneMappingExposure;
+      try {
+        r.setRenderTarget(this.rt);
+        r.setScissorTest(false);
+        r.setViewport(0, 0, w, hgt);
+        r.autoClear = true;
+        r.shadowMap.enabled = false;
+        r.shadowMap.autoUpdate = false;
+        r.toneMapping = THREE.ACESFilmicToneMapping;
+        r.toneMappingExposure = 1.06;
+        r.setClearColor(0x000000, 0);
+        r.clear(true, true, false);
+        r.render(this.scene, this.cam);
+        r.readRenderTargetPixels(this.rt, 0, 0, w, hgt, this.pixels);
+      } finally {
+        r.setRenderTarget(prevRT);
+        r.setClearColor(prevColor, prevAlpha);
+        r.autoClear = prevAuto;
+        r.shadowMap.enabled = prevShEn;
+        r.shadowMap.autoUpdate = prevShAuto;
+        r.toneMapping = prevTM;
+        r.toneMappingExposure = prevExp;
+        r.setScissorTest(prevScissor);
+        r.setViewport(prevVP);
+      }
+      const img = c.createImageData(w, hgt), dst = img.data, src = this.pixels;
+      for (let y = 0; y < hgt; y++) {
+        const sRow = (hgt - 1 - y) * w * 4, dRow = y * w * 4;
+        for (let x = 0; x < w * 4; x += 4) {
+          dst[dRow + x] = SRGB_LUT[src[sRow + x]];
+          dst[dRow + x + 1] = SRGB_LUT[src[sRow + x + 1]];
+          dst[dRow + x + 2] = SRGB_LUT[src[sRow + x + 2]];
+          dst[dRow + x + 3] = src[sRow + x + 3];
+        }
+      }
+      c.putImageData(img, 0, 0);
+      return;
+    }
+    if (this.w !== w || this.hh !== hgt) { this.r.setSize(w, hgt, false); this.w = w; this.hh = hgt; }
     this.r.render(this.scene, this.cam);
-    const c = canvas.getContext('2d'); c.clearRect(0, 0, w, hgt); c.drawImage(this.r.domElement, 0, 0);
+    c.clearRect(0, 0, w, hgt); c.drawImage(this.r.domElement, 0, 0);
   }
 }
 export const stills = new Stills();
@@ -91,10 +155,10 @@ export function putFace(el, look, outfit, { emo = 'neutral', frame = 'portrait',
 export class Stage {
   constructor(canvas, build, look, outfit) {
     this.canvas = canvas;
-    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    setup(r); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-    r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-    this.scene = new THREE.Scene(); lights(this.scene, true);
+    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !isIOS });
+    setup(r); r.shadowMap.enabled = !isIOS; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.setPixelRatio(Math.min(devicePixelRatio || 1, isIOS ? 1 : 1.5));
+    this.scene = new THREE.Scene(); lights(this.scene, !isIOS);
     this.cam = new THREE.PerspectiveCamera(24, 1, 0.1, 30);
     this._podium();
     this.p = build(look, outfit); this.p.object.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });

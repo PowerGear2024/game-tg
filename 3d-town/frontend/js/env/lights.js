@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { G, clamp } from '../lib/shared.js';
 import { E } from './patch.js';
 
-const GAIN = 1.9, GAIN_IN = 1.35;   // night exposure of outdoor / indoor lamps
+const GAIN = 2.15, GAIN_IN = 1.48;   // night exposure of outdoor / indoor lamps
 const MAP = 160, RES = 320, MAXI = 256;
 const POOL = { low: 2, medium: 4, high: 8 };
 
@@ -32,8 +32,11 @@ export class Lights {
       vertexShader: `attribute vec4 iPos, iCol; uniform vec4 uRect; varying vec2 q; varying vec4 vC; varying vec2 vH;
         void main(){ q = position.xy * iPos.w; vC = iCol; vH = vec2(iPos.y, iPos.w); vec2 p = (iPos.xz + q - uRect.xy) * uRect.z * 2.0 - 1.0; gl_Position = vec4(p, 0.0, 1.0); }`,
       fragmentShader: `varying vec2 q; varying vec4 vC; varying vec2 vH;
-        void main(){ float r2 = dot(q, q), h = max(vC.a, 1.0); float d2 = r2 + h * h; float k = clamp(1.0 - pow(sqrt(d2) / (vH.y * 1.15), 4.0), 0.0, 1.0);
-          vec3 c = vC.rgb * k * k / d2 * step(r2, vH.y * vH.y); gl_FragColor = vec4(c, (c.r + c.g + c.b) * vH.x); }` });
+        void main(){ float r2 = dot(q, q), R2 = max(vH.y * vH.y, 1e-4), rn = r2 / R2; if (rn >= 1.0) discard;
+          float h = max(vC.a, 1.0); float d2 = r2 + h * h;
+          float edge = 1.0 - smoothstep(0.28, 1.0, rn);
+          float att = mix(1.0 / (d2 + 1.4), 1.0 / max(d2, 0.75), 0.65);
+          vec3 c = vC.rgb * edge * edge * att; gl_FragColor = vec4(c, (c.r + c.g + c.b) * vH.x); }` });
     this.mapScene = new THREE.Scene(); this.mapCam = new THREE.Camera();
     this.mapMesh = new THREE.Mesh(this.mapGeo, mm); this.mapMesh.frustumCulled = false; this.mapScene.add(this.mapMesh);
     // building footprints cut street light out of rooms
@@ -45,11 +48,14 @@ export class Lights {
     this.halo = new THREE.Mesh(inst(quad, { iPos: this.hPos, iCol: this.hCol }), new THREE.ShaderMaterial({ ...glow,
       vertexShader: `attribute vec4 iPos, iCol; uniform float uMist, uFog; varying vec2 q; varying vec3 vC;
         void main(){ q = position.xy; vec4 mv = viewMatrix * vec4(iPos.xyz, 1.0); float d = -mv.z;
-          float s = iPos.w * (1.0 + 1.1 * uMist) * (1.0 + d * 0.006); mv.xyz *= 1.0 - min(0.4, d * 0.1) / max(d, 0.1); mv.xy += position.xy * s;
-          float f = exp(-d * d * uFog * uFog * 0.5) * smoothstep(0.6, 3.0, d); vC = iCol.rgb * f * (0.5 + 0.45 * uMist); gl_Position = projectionMatrix * mv; }`,
+          float s = iPos.w * (1.0 + 1.15 * uMist) * (1.0 + d * 0.0065); mv.xyz *= 1.0 - min(0.4, d * 0.1) / max(d, 0.1); mv.xy += position.xy * s;
+          float f = exp(-d * d * uFog * uFog * 0.42) * smoothstep(0.5, 2.6, d); vC = iCol.rgb * f * (0.52 + 0.46 * uMist); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `varying vec2 q; varying vec3 vC; uniform float uMist;
-        void main(){ float r = length(q); if (r > 1.0) discard; float e = 1.0 - r; float a = e * e * (0.14 + 0.16 * uMist) + pow(e, 7.0) * 0.8;
-          gl_FragColor = vec4(vC * a, 1.0);
+        void main(){ float r = length(q); if (r > 1.0) discard; float e = 1.0 - r;
+          float corona = e * e * (0.14 + 0.17 * uMist) + pow(e, 4.0) * 0.16;
+          float core = pow(e, 7.5) * 0.88;
+          vec3 tint = mix(vC, vC * vec3(1.04, 1.0, 0.92), smoothstep(0.35, 1.0, e));
+          gl_FragColor = vec4(tint * (corona + core), 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }` }));
@@ -64,9 +70,10 @@ export class Lights {
           vC = iCol.rgb * fres * smoothstep(75.0, 35.0, D) * smoothstep(1.0, 4.0, D); vP = vec3(p.x, gy + 0.05, p.y); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
       fragmentShader: `varying vec2 q; varying vec3 vC; varying vec3 vP; uniform float uWet, uTime, uStreak; uniform sampler2D uNoise;
         void main(){ float n = texture2D(uNoise, vP.xz * 0.19).g, n2 = texture2D(uNoise, vP.xz * 0.61 + 0.2).r;
-          float x = abs(q.x) + (n - 0.5) * 0.45; float a = smoothstep(1.0, 0.0, x) * smoothstep(1.0, 0.1, abs(q.y)); a *= a;
-          a *= 0.25 + 1.5 * smoothstep(0.32, 0.72, n2 * 0.6 + n * 0.45);
-          gl_FragColor = vec4(vC * a * smoothstep(0.15, 0.85, uWet) * uStreak * 0.5, 1.0);
+          float x = abs(q.x) + (n - 0.5) * 0.42; float a = smoothstep(1.0, 0.0, x) * smoothstep(1.0, 0.12, abs(q.y)); a *= a;
+          a *= 0.28 + 1.45 * smoothstep(0.30, 0.72, n2 * 0.6 + n * 0.45);
+          a *= 0.94 + 0.06 * sin(uTime * 1.9 + vP.x * 1.7 + vP.z * 1.3);
+          gl_FragColor = vec4(vC * a * smoothstep(0.14, 0.82, uWet) * uStreak * 0.56, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }` }));
@@ -143,7 +150,7 @@ export class Lights {
       if (!e) { l.intensity = 0; continue; }
       const f = clamp(s.f + (s.keep ? dt : -dt) * 2.2, 0, 1); if (f !== s.f) { s.f = f; if (!e.indoor) moved = true; }
       e.w = s.f;
-      l.position.copy(e.pos); l.color.copy(e.color); l.distance = e.range * 1.15; l.intensity = e.intensity * (e.indoor ? GAIN_IN : GAIN) * e.on * s.f;
+      l.position.copy(e.pos); l.color.copy(e.color); l.distance = e.range * 1.25; l.intensity = e.intensity * (e.indoor ? GAIN_IN : GAIN) * e.on * s.f;
       if (!s.keep && s.f <= 0) { e.slot = null; e.w = 0; s.e = null; l.intensity = 0; }
     }
     if (moved) this.dirty = true;
