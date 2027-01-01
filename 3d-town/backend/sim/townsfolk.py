@@ -607,6 +607,7 @@ class Townsfolk:
                 act = "cafe" if "cafe" in str(self._use(place)) else "shop"
             if act == "tree":
                 q = self._ring(self._tree[m.id][0], *TREE)
+                q = q and self.beside(q)                       # the trolleybus passes the square
                 q = q and (q, None)
             else:
                 q = self._spot(r2, act, place)
@@ -815,7 +816,7 @@ class Townsfolk:
 
     def _home(self, n: Folk) -> bool:
         m = n.person
-        return n.task is None and m.dep is None and m.stays[m.i].act == "home" and n.dialog_pid is None
+        return n.task is None and m.dep is None and m.stays[m.i].act == "home" and n.dialog_pid is None and getattr(n, "tramcar", None) is None      # the driver of a tram is at work
 
     def tick(self, dt: float) -> None:
         sim = self.sim
@@ -990,7 +991,7 @@ class Townsfolk:
         p = (body.x, body.y, body.z) if body is not None else (self._follow(m) or (*m.home, None))[:3]
         at_home = body is None and math.hypot(p[0] - m.home[0], p[2] - m.home[2]) < 0.5
         self.plan(m, int((t - DAWN) // 24))
-        here = Stay(t, t, "home" if at_home else "phone", m.data["house"], tuple(p))
+        here = Stay(t, t, "home" if at_home else "phone", m.data["house"], tuple(p) if at_home else self.beside(tuple(p[:3])))
         rest = list(first or ())                             # extra stops before the others
         busy = rest[-1].end if rest else 0.0
         for s in m.stays[1:]:

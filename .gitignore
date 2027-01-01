@@ -19,3 +19,6 @@ mayor_id.txt
 
 # joined scripts, made by python tools/bundle.py
 3d-town/frontend/build/
+
+# local copies that run behind the links on this computer, and helper scripts
+/.live/

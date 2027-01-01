@@ -22,7 +22,7 @@ export class Panel {
   /** State of the shift from the server; null = no longer at the controls. */
   drive(m) {
     const was = this.d; this.d = m; this.desk.hidden = !m; document.body.classList.toggle('tram-drive', Boolean(m)); if (!m) { this.press = this.sent = 0; return; } const { app } = this.T;
-    if (m.what === 'start') app.ui.toast(trl('Ви керуєте трамваєм. Тримайте «Хід», гальмуйте завчасно і зупиняйтеся точно на зупинці', 'Вы ведёте трамвай. Держите «Ход», тормозите заранее и останавливайтесь точно у остановки', 'You are driving the tram. Hold Drive, brake early, and stop right at the platform'), 'info');
+    if (m.what === 'start') app.ui.toast(this.T.ride?.car?.line?.kind === 'trolley' ? trl('Ви керуєте тролейбусом. Тримайте «Хід», гальмуйте завчасно і зупиняйтеся точно на зупинці', 'Вы ведёте троллейбус. Держите «Ход», тормозите заранее и останавливайтесь точно у остановки', 'You are driving the trolleybus. Hold Drive, brake early, and stop right at the stop') : trl('Ви керуєте трамваєм. Тримайте «Хід», гальмуйте завчасно і зупиняйтеся точно на зупинці', 'Вы ведёте трамвай. Держите «Ход», тормозите заранее и останавливайтесь точно у остановки', 'You are driving the tram. Hold Drive, brake early, and stop right at the platform'), 'info');
     if (m.what === 'stop') { app.audio.play('door'); app.ui.toast(`${m.stop}: ${m.mark >= 0.9 ? trl('точно на місці', 'точно по месту', 'spot on') : m.mark >= 0.7 ? trl('добре', 'хорошо', 'good stop') : trl('можна точніше', 'можно точнее', 'a bit off')}`, m.mark >= 0.7 ? 'success' : 'info'); }
     if (m.what === 'state' && was && was.what === 'stop') m.what = was.what;
   }

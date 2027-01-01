@@ -221,11 +221,11 @@ class Transport:
             def ground(x: float, z: float, last: float) -> Optional[float]:
                 return ph.ground(x, z, last) if last else ph.ground(x, z, 99.0)
             self.lines = lines_of(sim.world, ground)
-        for i, ln in enumerate(self.lines):
+        for ln in self.lines:
             for d in (0, 1):
                 self.strips[ln.id, d] = self._strip(ln, d)
             for j in range(int(round(ln.period / HEADWAY))):
-                self.cars.append(Car(len(self.cars), ln, self.now + j * HEADWAY + i * HEADWAY / max(1, len(self.lines))))
+                self.cars.append(Car(len(self.cars), ln, self.now + j * HEADWAY + ln.offset))
         for c in self.cars:
             c.phase = c.tau
             self._follow(c)
@@ -489,7 +489,7 @@ class Transport:
             if hasattr(b, "aside"):
                 b.aside()
             elif c.wait > 1.0 and hasattr(b, "pid"):
-                self.bus.push(("player", b.pid), {"type": "toast", "text": "Вы стоите на путях. Пропустите трамвай", "kind": "warn"})
+                self.bus.push(("player", b.pid), {"type": "toast", "text": "Вы стоите на дороге. Пропустите троллейбус" if c.line.kind == "trolley" else "Вы стоите на путях. Пропустите трамвай", "kind": "warn"})
         again = self.led.get(getattr(b, "eid", None), -99.0) > self.now - 90.0          # led aside a moment ago and back on the rails
         if self.now - c.since > (1.5 if again else 4.0 if c.phase - c.tau > 15.0 else 8.0):
             for o in self._ahead(c, 14.0):                 # all of them at once, not one after the other
@@ -839,7 +839,7 @@ class Transport:
         eco, n = self.sim.economy, self.fare(w)
 
         def go() -> Result:
-            if n and not eco.transfer(w, "treasury", n, "билет на трамвай"):
+            if n and not eco.transfer(w, "treasury", n, "билет на троллейбус" if c.line.kind == "trolley" else "билет на трамвай"):
                 return fail(f"Билет стоит {money_text(n, 'a')}, у вас не хватает")
             self.store.put("tickets", w, {"until": time.time() + TICKET})
             return ok(price=n, gift=not n)
@@ -1228,7 +1228,7 @@ class Transport:
             return True
         if kind in ("use", "door", "knock", "light", "jump", "work", "pickup", "drop"):
             if kind != "jump" and not (kind == "use" and str(d.get("id", "")).startswith("a:")):
-                self._answer(pid, "Сначала выйдите из поезда" if self.rides[norm(pid)].car.metro else "Сначала выйдите из трамвая")
+                self._answer(pid, "Сначала выйдите из поезда" if self.rides[norm(pid)].car.metro else "Сначала выйдите из троллейбуса" if self.rides[norm(pid)].car.line.kind == "trolley" else "Сначала выйдите из трамвая")
             return True
         return False
 
@@ -1295,7 +1295,7 @@ class Transport:
     def net(self) -> dict:
         if self._net is None:
             self._net = {"v": 1, "floor": FLOOR, "headway": HEADWAY, "lines": [{
-                "id": ln.id, "n": ln.number, "name": ln.name, "color": ln.color, "period": ln.period, "turn": round(ln.turn, 2), "a0": round(ln.a0, 3), "b1": round(ln.b1, 3),
+                "id": ln.id, "kind": ln.kind, "n": ln.number, "name": ln.name, "color": ln.color, "period": ln.period, "turn": round(ln.turn, 2), "a0": round(ln.a0, 3), "b1": round(ln.b1, 3),
                 "stops": [{"id": q["id"], "name": q["name"], "s": round(q["s"], 2), "x": q["x"], "z": q["z"]} for q in ln.stops],
                 "calls": [[round(c.arr, 2), round(c.dep, 2), c.stop, c.dir, c.side] for c in ln.calls],
                 "y": [round(v * 100) for v in ln.track.y[::2]],

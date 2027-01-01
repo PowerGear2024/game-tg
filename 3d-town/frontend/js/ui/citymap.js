@@ -148,7 +148,7 @@ export class CityMap {
   _trams() {
     const T = this.ui.h.transport?.(); if (!T?.lines?.length) return null; if (this.rails?.src === T.lines) return T;
     const stops = [], bare = (t) => String(t).replace(/^Остановка\s*[«"]?|[»"]$/g, ''), near = (L, p) => L.find((q) => bare(q.name) === bare(p.name) && Math.hypot(q.x - p.x, q.z - p.z) < 90);
-    const lines = T.lines.map((l) => { const p = new Path2D(), n = l.x.length; for (let i = 0; i < n; i += 4) i ? p.lineTo(l.x[i], l.z[i]) : p.moveTo(l.x[0], l.z[0]); p.lineTo(l.x[n - 1], l.z[n - 1]); for (const s of l.stops) { const q = near(stops, s); if (q) { if (!q.ids.includes(s.id)) q.ids.push(s.id); } else stops.push({ name: s.name, x: s.x, z: s.z, ids: [s.id], cat: 'ride', tram: true }); } return { p, color: l.color, n: l.n, at: [0.2, 0.5, 0.8].map((k) => { const i = Math.floor(k * (n - 1)); return [l.x[i], l.z[i]]; }) }; });
+    const lines = T.lines.map((l) => { const p = new Path2D(), n = l.x.length; for (let i = 0; i < n; i += 4) i ? p.lineTo(l.x[i], l.z[i]) : p.moveTo(l.x[0], l.z[0]); p.lineTo(l.x[n - 1], l.z[n - 1]); for (const s of l.stops) { const q = near(stops, s); if (q) { if (!q.ids.includes(s.id)) q.ids.push(s.id); } else stops.push({ name: s.name, x: s.x, z: s.z, ids: [s.id], cat: 'ride', tram: true }); } return { p, kind: l.kind || 'tram', color: l.color, n: l.n, at: [0.2, 0.5, 0.8].map((k) => { const i = Math.floor(k * (n - 1)); return [l.x[i], l.z[i]]; }) }; });
     this.rails = { src: T.lines, lines, stops }; this.ride = [...this.ride.filter((p) => p.metro || (!p.tram && !near(stops, p))), ...stops]; return T;
   }
   /** Taxi of TRANSPORT; null until the game has it. */
@@ -256,10 +256,10 @@ export class CityMap {
       if (only === 'ride' && khT) {
         if (rm === 'all' || rm === 'metro') for (const ml0 of khT.metroLines) strokePath(ml0.p, ml0.color, 7.2, 4, dim);
         if (rm === 'all' || rm === 'tram') for (const r of khT.tram) if (!r.sim3d) strokePath(r.p, r.color, 4.4, 2.2, 0.72 * dim);
-        if (rm === 'trolley') for (const r of khT.trolley) strokePath(r.p, r.color, 4.4, 2.2, 0.78 * dim);
+        if (rm === 'trolley') for (const r of khT.trolley) if (!r.sim3d) strokePath(r.p, r.color, 4.4, 2.2, 0.78 * dim);
         if (rm === 'bus') for (const r of khT.bus) strokePath(r.p, r.color, 4.4, 2.2, 0.76 * dim);
       }
-      if (only === 'ride' && (rm === 'all' || rm === 'tram')) for (const [p, c] of rails ? rails.map((l) => [l.p, l.color]) : this.lines) strokePath(p, c, 6, 3.2, dim);
+      if (only === 'ride' && (rm === 'all' || rm === 'tram' || rm === 'trolley')) for (const [p, c] of rails ? rails.filter((l) => rm === 'all' || l.kind === rm).map((l) => [l.p, l.color]) : this.lines) strokePath(p, c, 6, 3.2, dim);
       if (ar?.p) strokePath(ar.p, ar.color || '#b8322a', 8.5, 4.6, 1);
       g.restore();
     }
@@ -276,7 +276,7 @@ export class CityMap {
       };
       if (ar?.p) drawBadge(ar, true);
       else if (s > 0.45) {
-        const list = rm === 'tram' ? khT.tram.filter((r) => !r.sim3d) : rm === 'trolley' ? khT.trolley : rm === 'bus' ? khT.bus : [];
+        const list = rm === 'tram' ? khT.tram.filter((r) => !r.sim3d) : rm === 'trolley' ? khT.trolley.filter((r) => !r.sim3d) : rm === 'bus' ? khT.bus : [];
         for (const r of list) if (r.p) drawBadge(r);
       }
       if (rm === 'all' || rm === 'metro') for (const st of khT.khMetro) {
@@ -287,9 +287,9 @@ export class CityMap {
         if (s >= 0.85) under(ml(st.name, st.nameRu || st.name, st.name), px, py + 14, 11);
       }
     }
-    if (only === 'ride' && T0 && (rm === 'all' || rm === 'tram')) {
-      if (s > 0.5) for (const l of rails) for (const [lx, lz] of l.at) { const px = X(lx), py = Y(lz); if (this.ride.some((q) => Math.abs(X(q.x) - px) < 24 && Math.abs(Y(q.z) - py) < 22) || !room(px - 12, py - 10, px + 12, py + 10)) continue; g.beginPath(); g.roundRect(px - 11, py - 9, 22, 18, 6); g.fillStyle = l.color; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 2; g.stroke(); word(l.n, px, py, 12, { ink: '#fff', halo: 'rgba(0,0,0,0)', force: true }); }
-      for (const c of T0.cars) { const px = X(c.x), py = Y(c.z); if (!(px > -9 && py > -9 && px < W + 9 && py < H + 9)) continue; g.beginPath(); g.arc(px, py, 6, 0, 7); g.fillStyle = '#ffc53d'; g.fill(); g.strokeStyle = c.line?.color || rails[c.li]?.color || '#3a2112'; g.lineWidth = 3; g.stroke(); }
+    if (only === 'ride' && T0 && (rm === 'all' || rm === 'tram' || rm === 'trolley')) {
+      if (s > 0.5) for (const l of rails) { if (rm !== 'all' && l.kind !== rm) continue; const lbl = l.kind === 'trolley' ? `Тб${l.n}` : l.n, bw = Math.max(22, lbl.length * 7.5 + 8); for (const [lx, lz] of l.at) { const px = X(lx), py = Y(lz); if (this.ride.some((q) => Math.abs(X(q.x) - px) < 24 && Math.abs(Y(q.z) - py) < 22) || !room(px - bw / 2 - 1, py - 10, px + bw / 2 + 1, py + 10)) continue; g.beginPath(); g.roundRect(px - bw / 2, py - 9, bw, 18, 6); g.fillStyle = l.color; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 2; g.stroke(); word(lbl, px, py, 11.5, { ink: '#fff', halo: 'rgba(0,0,0,0)', force: true }); } }
+      for (const c of T0.cars) { const lk = c.line?.kind || rails[c.li]?.kind || 'tram'; if (rm !== 'all' && lk !== rm) continue; const px = X(c.x), py = Y(c.z); if (!(px > -9 && py > -9 && px < W + 9 && py < H + 9)) continue; g.beginPath(); g.arc(px, py, 6, 0, 7); g.fillStyle = lk === 'trolley' ? '#38b566' : '#ffc53d'; g.fill(); g.strokeStyle = c.line?.color || rails[c.li]?.color || '#3a2112'; g.lineWidth = 3; g.stroke(); }
     }
     // the player's own things keep their room, whatever else is there
     const keep = (q, up, r) => { const px = X(q.x), py = Y(q.z); used.push([px - r, py - up, px + r, py + r * 0.6]); }; for (const q of T) keep(q, 30, 11); if (hb) keep(hb, 13, 13); if (me) keep(me, 12, 11); if (this.flag) keep(this.flag, 34, 10); if (job) keep(job, 14, 14);

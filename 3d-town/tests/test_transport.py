@@ -119,7 +119,7 @@ class Trams(unittest.TestCase):
 
     # -- timetable
     def test_01_timetable(self) -> None:
-        self.assertEqual(len(self.T.lines), 3)
+        self.assertEqual(len(self.T.lines), 4)
         for ln in self.T.lines:
             self.assertEqual(ln.period % tramline.HEADWAY, 0)
             self.assertEqual(len([c for c in ln.calls if c.dir == 0]), len(ln.stops))
@@ -133,7 +133,8 @@ class Trams(unittest.TestCase):
                 self.assertEqual(end.side, ln.stops[end.stop]["side"], "the doors open to the shelter of the last stop")
 
     def test_02_cars_never_meet(self) -> None:
-        d, who = tramline.nearest_pass(self.T.lines, [0.0, 40.0, 80.0], 0.5)
+        phases = [ln.offset for ln in self.T.lines]
+        d, who = tramline.nearest_pass(self.T.lines, phases, 0.5)
         self.assertGreater(d, 2.6, who)
 
     def test_03_bends(self) -> None:

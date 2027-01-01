@@ -98,8 +98,8 @@ def test_street():
         most = max([most] + [sum(1 for n in F.active.values() if n.near_pid == i) for i in (1, 2)])
         now = {}
         for i, n in F.active.items():
-            now[i] = (n.x, n.z, n.acc + 0.1)           # + the time its next step covers: a body far away saves up several
-            if i in last and math.hypot(n.x - last[i][0], n.z - last[i][1]) > 6.0 * last[i][2] + 0.1 and not n._exit:
+            now[i] = (n.x, n.z, n.acc + 0.1, getattr(n, "tramcar", None) is not None)           # + the time its next step covers: a body far away saves up several
+            if i in last and math.hypot(n.x - last[i][0], n.z - last[i][1]) > 6.0 * last[i][2] + 0.1 and not n._exit and not now[i][3] and not last[i][3]:          # a passenger goes as fast as his tram
                 jumps.append((i, n.act_name, k, round(math.hypot(n.x - last[i][0], n.z - last[i][1]), 2), round(last[i][2], 1)))
             if n.near_player and not n.seated and not n._exit and not PH.can_stand(n.x, n.z, n.y, 0.1) and all(math.hypot(n.x - a, n.z - b) > 1.2 for a, b in DOORS):   # a leaf that swings
                 walls.append((i, n.act_name, round(n.x, 1), round(n.z, 1)))

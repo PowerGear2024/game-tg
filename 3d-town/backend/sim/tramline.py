@@ -20,7 +20,9 @@ SWITCH = 18.0                     # length of a change of rails
 GAP = 1.5                         # from a standing car to the change of rails
 VMAX, ACC, BRAKE, LATERAL, VMIN = 14.0, 1.7, 1.8, 2.0, 3.6
 DWELL, START, TERMINUS = 8.5, 16.0, 13.0   # s at a stop, at the first one, at least at the last one
+LONGEST = 60.0                    # s a car may rest at an end of the line
 HEADWAY = 120.0                   # s between cars of one line
+SHIFT = {"tb2": 92.0}             # s its cars are ahead: the trolleybus shares a street and a last stop with tram 20 (see nearest_pass); the other lines are spread evenly
 STEP = 0.5                        # s between the entries of the run table
 TIGHT, WIDE = 9.0, 20.0           # radius of street corners, of slight bends
 
@@ -146,6 +148,7 @@ class Call:
 class Line:
     def __init__(self, data: dict) -> None:
         self.id, self.name = data["id"], data["name"]
+        self.kind = data.get("kind") or "tram"
         self.number = self.name.rsplit(" ", 1)[-1]
         self.color = data.get("color") or "#c8402f"
         self.track = t = Track(data["path"])
@@ -269,7 +272,7 @@ class Line:
         """A car that waits for the light at its stop keeps the doors open."""
         return Call(call.arr, max(q for q, s in way if s == way[0][1]), call.stop, call.dir, call.side, call.s)
 
-    def schedule(self, start_dwell: float = START, early: float = 0.0) -> None:
+    def schedule(self, start_dwell: float = START, early: float = 0.0, dwell: float = DWELL) -> None:
         """`early`: seconds the cars leave the last stop before they have to."""
         n, first = len(self.stops), self.stops[0]
         at = [q["s"] for q in self.stops]
@@ -282,8 +285,8 @@ class Line:
             knots += way
             t = way[-1][0]
             if i < n - 1:
-                calls.append(Call(t, t + DWELL, i, 0, 1, at[i]))
-                t += DWELL
+                calls.append(Call(t, t + dwell, i, 0, 1, at[i]))
+                t += dwell
                 knots.append((t, at[i]))
         end, lim = t, self._limits(1)
 
@@ -296,8 +299,8 @@ class Line:
                 ways += way
                 t = way[-1][0]
                 if i:
-                    stands.append(Call(t, t + DWELL, i, 1, -1, at[i]))
-                    t += DWELL
+                    stands.append(Call(t, t + dwell, i, 1, -1, at[i]))
+                    t += dwell
                     ways.append((t, at[i]))
             return ways, stands, t
         self.period = HEADWAY * math.ceil((back(end + TERMINUS)[2] - 0.01) / HEADWAY)
@@ -306,6 +309,8 @@ class Line:
             t -= 0.25
         t = max(end + TERMINUS, t - early)
         ways, stands, _ = back(t)
+        if t - end > LONGEST and dwell == DWELL and n > 2:    # else the next car comes before this one has left: a part of the rest is taken at the stops on the way
+            return self.schedule(start_dwell, early, DWELL + (t - end - LONGEST) / (2 * (n - 2)))
         calls += [Call(end, t, n - 1, 0, 1, at[-1]), *stands]
         knots += [(t, at[-1]), *ways]
         self.turn = t
@@ -355,10 +360,11 @@ def signal(rot: float, t: float) -> str:
 
 
 def lines_of(world: dict, ground: Any = None) -> list[Line]:
-    """All tram lines; `ground(x, z)` gives the height of the street."""
-    out = [Line(t) for t in world.get("transit") or () if t.get("kind") == "tram" and len(t.get("path") or ()) > 2]
+    """All surface transit lines (trams + trolleybuses); `ground(x, z)` gives the height of the street."""
+    out = [Line(t) for t in world.get("transit") or () if t.get("kind") in ("tram", "trolley") and len(t.get("path") or ()) > 2]
     lamps = [(float(q["x"]), float(q["z"]), float(q.get("rotY", 0.0))) for q in world.get("props") or () if q.get("kind") == "traffic_light"]
-    for k, ln in enumerate(out):
+    trams = [ln for ln in out if ln.id not in SHIFT]
+    for ln in out:
         t = ln.track
         if ground is not None:
             raw, last = [], 0.0
@@ -367,7 +373,7 @@ def lines_of(world: dict, ground: Any = None) -> list[Line]:
                 last = last if g is None else g
                 raw.append(last)
             t.y = [sum(raw[max(0, i - 2):i + 3]) / len(raw[max(0, i - 2):i + 3]) for i in range(t.n + 1)]
-        ln.see(lamps, k * HEADWAY / len(out))
+        ln.see(lamps, SHIFT[ln.id] if ln.id in SHIFT else trams.index(ln) * HEADWAY / len(trams))
         ln.schedule()
     return out
 

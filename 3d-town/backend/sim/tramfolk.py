@@ -20,6 +20,7 @@ ABOARD = 9                        # residents in one car
 AT_STOP = 16.0
 LIVE = 6                          # bodies made for one car
 CHANCE = 0.75
+CROWD = 40                        # bodies around one player from which on no passengers are added (PER_PLAYER of townsfolk.py)
 
 
 class Passengers:
@@ -84,10 +85,10 @@ class Passengers:
                 if near:
                     if m.day == -999:
                         self.folk._follow(m)
-                    p = c.world(0.0, 0.0)
+                    p = c.world(0.0, t.CAB * self._end(c))
                     self.folk._enter(m, (p[0], p[1], p[2], 0.0), near)
                     n = m.body
-                    n.act = self._ride(n, "Ведёт трамвай", "work")
+                    n.act = self._ride(n, "Ведёт троллейбус" if c.line.kind == "trolley" else "Ведёт трамвай", "work")
                     r = t.take_in(n, c, (0.0, t.CAB * self._end(c), 0.0))
                     self.drivers[c.no] = r.who
             return
@@ -140,12 +141,14 @@ class Passengers:
             if to is None:
                 continue
             near = self.folk._near(c.x, c.z, 130.0)
-            if near is None:
-                return
+            if near is None or self.folk.crowd[near[1]] >= CROWD:
+                return                                     # there are enough people around this player
             p = c.world(0.0, 0.0)
             self.folk._enter(m, (p[0], p[1], p[2], 0.0), near)
             n = m.body
-            n.act = self._ride(n)
+            n.near_pid = near[1]
+            self.folk.crowd[near[1]] += 1
+            n.act = self._ride(n, self._going(c))
             if self._in(n, c, to):
                 room -= 1
 
@@ -167,13 +170,17 @@ class Passengers:
                 room -= 1
 
     # -- acts
+    @staticmethod
+    def _going(c: Any) -> str:
+        return "Едет на троллейбусе" if c.line.kind == "trolley" else "Едет на трамвае"
+
     def _ride(self, n: Any, label: str = "Едет на трамвае", kind: str = "go") -> Iterator[None]:
         n.act_name, n.label, n.kind_out, n.prop = "ride", label, kind, None
         while getattr(n, "tramcar", None) is not None:
             yield
 
     def _board(self, n: Any, c: Any, stop: int, to: int) -> Iterator[None]:
-        n.act_name, n.label, n.kind_out = "ride", "Спешит на трамвай", "go"
+        n.act_name, n.label, n.kind_out = "ride", "Спешит на троллейбус" if c.line.kind == "trolley" else "Спешит на трамвай", "go"
         side = c.open_side()
         doors = [p for p in (self.t._exit(c, side, d) for d in self.t.DOORS) if p]
         if not doors:
@@ -184,7 +191,7 @@ class Passengers:
             m = n.person
             if m.dep is None:                               # he has waited for it
                 m.dep = self.sim.clock.abs_hours
-            yield from self._ride(n)
+            yield from self._ride(n, self._going(c))
 
     def _in(self, n: Any, c: Any, to: int) -> bool:
         r = self.t.take_in(n, c)
