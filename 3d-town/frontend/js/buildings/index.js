@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import { G, rng, clamp } from '../lib/shared.js';
 import { buildTextures } from './textures.js';
+import { take } from '../perf/bake.js';
 import { makeState, makeMaterial, makeDepth, makeGlass, plantSeason, MAXG, MAXL } from './material.js';
 import { Mesher } from './mesher.js';
 import { makePlan, STUB, inPoly } from './plan.js';
@@ -37,7 +38,7 @@ const shadowOnly = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: 
 export class Buildings {
   constructor(ctx) {
     this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'buildings'; this.q = Q[ctx.quality] || Q.medium; this.quality = ctx.quality || 'medium';
-    const it = buildTextures(this.q.tex, Math.min(8, ctx.renderer?.capabilities.getMaxAnisotropy() || 4)); let s = it.next(); while (!s.done) s = it.next(); this.tex = s.value;
+    const how = [this.q.tex, Math.min(8, ctx.renderer?.capabilities.getMaxAnisotropy() || 4)]; this.tex = take('buildings/textures.js', 'buildTextures', how); if (!this.tex) { const it = buildTextures(...how); let s = it.next(); while (!s.done) s = it.next(); this.tex = s.value; }
     this.signs = new Signs(this.quality === 'low', ctx.renderer); this.tex.sign = this.signs.texture; this.signs.inUse = (id) => { const h = this.houses.get(id); return !!h && (!!h.shell || h.q_shell); };
     this.houses = new Map(); this.list = []; this.doors = new Map(); this.rooms = new Map(); this.jobs = []; this.focus = null; this.cam = new THREE.Vector3(); this.furniture = null; this.pending = []; this._lod = 0; this.mem = { door: new Map(), light: new Map(), state: new Map() }; this.cells = new Map(); this.tick = 0; this.count = 0; this.keys = new Map(); this.blocks = new Blocks(this);
     this.loadNames(ctx.world.buildings || []); for (const b of ctx.world.buildings || []) this.addHouse(b); this.warmUp(); this.ready = this.loadFurniture();
@@ -57,7 +58,7 @@ export class Buildings {
   addBuildings(key, list) {
     if (Array.isArray(key)) list = key; else { if (this.keys.has(key)) this.removeBuildings(key); this.keys.set(key, list.map((b) => b.id)); } const isBlock = (b) => (b.compact || b).arch === 'block';
     for (const b of list) if (isBlock(b)) this.blocks.add(b); list = list.filter((b) => !isBlock(b)).map((b) => this.ground(b)); this.loadNames(list); const f = this.ctx.focus, self = this;
-    for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) this.job({ b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }, 'make', (function* () { yield 'heavy'; if (!self.houses.has(b.id)) { self.addHouse(b); self._lod = 0; } })());
+    for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) { const u = { b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }; this.job(u, 'make', (function* () { yield 'heavy'; if (!self.houses.has(b.id)) { self.addHouse(u.b); self._lod = 0; } })()); }
   }
   removeBuildings(ids) {
     if (!Array.isArray(ids)) { const k = ids; ids = this.keys.get(k) || []; this.keys.delete(k); }
@@ -76,7 +77,7 @@ export class Buildings {
   setStorey(id, rec) { void id; if (rec?.parts && !this.parts) this.setParts(rec.parts); }
   /** A house on a hill is built at height 0 and its group is lifted by rec.y. */
   ground(b) {
-    const c = b.compact || b, parts = b.parts || this.parts; if (c.arch) return Object.assign(expand({ ...c, y: 0 }, parts), { y: c.y || 0 }); if (!b.y || Math.abs(b.levels[0].y - b.y) > 0.5) return b; // plain records with absolute heights
+    const c = b.compact || b, parts = b.parts || this.parts; if (c.arch && !b.levels) return Object.assign(expand({ ...c, y: 0 }, parts), { y: c.y || 0 }); if (!b.y || Math.abs(b.levels[0].y - b.y) > 0.5) return b; // full records, as their owners made them: absolute heights
     const o = JSON.parse(JSON.stringify(b)), dn = (e, ...ks) => { for (const k of ks) if (typeof e[k] === 'number') e[k] -= b.y; }; for (const l of o.levels) dn(l, 'y'); for (const k of ['doors', 'furniture', 'lights', 'supports', 'colliders', 'interact']) for (const e of o[k] || []) { dn(e, 'y', 'y0', 'y1'); for (const q of e.slots || []) dn(q, 'y'); } for (const q of o.stairs || []) for (const e of [...q.parts, ...q.rails]) dn(e, 'y', 'y1', 'ay', 'by'); for (const e of o.features || []) dn(e, 'y', 'y0', 'y1', 'roofY'); return o;
   }
 
@@ -137,7 +138,7 @@ export class Buildings {
   // ---- homes changed by their owners ----
   setRecord(b, what) {
     const id = (b.compact || b).id; if (this.blocks.has(id)) return this.blocks.setRecord(b); // flats: blocks.js
-    const h = this.houses.get(id); if (!h) return false;
+    const h = this.houses.get(id); b = this.ground(b); if (!h) { const j = this.jobs.find((q) => q.kind === 'make' && q.h.b.id === id); if (j) j.h.b = b; return !!j; } // still waiting to be made
     if (what === 'shape') { const q = this.mem.state.get(b.id); if (q) q.style = {}; this.draft(h, b, true); return true; }
     for (const q of [h, h.next]) if (q) {
       const was = q.b; q.b = { ...q.b, furniture: b.furniture, lights: b.lights, levels: b.levels };

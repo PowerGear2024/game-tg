@@ -66,7 +66,7 @@ const title = (x) => `${(KIND[x.kind] || KIND.house)[0]}${x.address ? `, ${x.add
 // ── the market and my property ─────────────────────────────────────────────
 function estate(ui, w, tab) {
   const P = ui.prop; w.tab ||= tab || 'sale'; if (!w.asked) { w.asked = true; P.list(); if (!P.districts) ui.send('city', { cmd: 'report' }); if (!P.apps) ui.send('city', { cmd: 'my' }); }
-  w.fill({ title: 'Жильё', extra: coins(ui.money), tabs: [['sale', 'Продаётся', 'home'], ['mine', 'Моё', 'goldhome', P.mine?.length || null]], body: w.tab === 'mine' ? mine(ui, P) : sale(ui, w, P) });
+  w.fill({ title: 'Жильё', extra: coins(ui.money, 'coins--own'), tabs: [['sale', 'Продаётся', 'home'], ['mine', 'Моё', 'goldhome', P.mine?.length || null]], body: w.tab === 'mine' ? mine(ui, P) : sale(ui, w, P) });
 }
 /** Picture of a home: its own house, a block with one lit flat, or a measured plot. */
 const LAND = { winter: ['#eef5fb', '#d5e2ec', '#dfeaf2'], autumn: ['#c2b04f', '#a89742', '#e08a3c'], spring: ['#9ccb6c', '#80b155', '#f3a9c4'], summer: ['#8fbe62', '#76a64e', '#5f9b46'] };
@@ -120,7 +120,7 @@ function lot(ui, w) {
   if (own) ({ extra, foot } = manage(ui, w, P, own, again));
   else foot = w.sure ? null : h('div.row', forSale ? btn(lack > 0 ? `Не хватает ${fmt(lack)}` : `Купить за ${fmt(d.price)}`, () => { w.sure = 'buy'; w.op = opId(); again(); w.body.scrollTop = 1e5; }, { ic: lack > 0 ? null : 'coin', disabled: lack > 0 }) : null, place);
   const status = d.status === 'held' ? (own ? 'Продажа ждёт ответа губернатора' : P.waiting.some((q) => q.kind === 'property' && d.address && q.title.includes(d.address)) ? 'Вашу покупку рассматривает губернатор' : 'Покупку уже рассматривает губернатор') : !own && !forSale ? (d.status === 'works' ? 'Здесь идёт стройка' : 'Этот дом не продаётся') : own?.lived ? 'Вы живёте здесь' : null;
-  w.fill({ title: K[0], extra: own ? null : coins(ui.money), foot, body: [
+  w.fill({ title: K[0], extra: own ? null : coins(ui.money, 'coins--own'), foot, body: [
     h('div.house-hero.tall', artOf(ui, d, Boolean(own?.lived)), forSale || own?.listing ? h('span.ribbon', 'Продаётся') : null),
     h('h3.lot__a', d.address || K[0]), h('p.muted.small', d.district),
     h('div.lot__price', coins(own?.listing ? own.listing.price : d.price), h('small', own ? (own.listing ? `оценка города ${fmt(d.value)}` : 'оценка города') : forSale ? (lack > 0 ? `у вас ${fmt(ui.money)}` : `после покупки останется ${fmt(left)}`) : null)),

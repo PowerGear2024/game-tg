@@ -553,8 +553,8 @@ class Mayor:
     def apps_msg(self, pid: Any) -> Dict[str, Any]:
         me, eco = _pid(pid), self.sim.economy
         mine = sorted((a for a in self.apps.values() if a["pid"] == me), key=lambda a: -a["id"])[:12]
-        items = sorted({i for c in COSTS.values() for i in c["items"]})
-        return {"type": "application", "list": [self._app_view(a) for a in mine], "lots": self._lots(pid), "buildings": [{k: v for k, v in b.items() if k != "type"} for b in self.building_msgs()],
+        items, lots = sorted({i for c in COSTS.values() for i in c["items"]}), self._lots(pid)
+        return {"type": "application", "list": [self._app_view(a) for a in mine], "lots": lots, "buildings": [{k: v for k, v in b.items() if k != "type"} for b in self.building_msgs() if b["state"] != "plot" or b["id"] in lots],
                 "rules": {"costs": COSTS, "prices": {i: int(eco.items[i].get("price", 0)) for i in items}, "markup": MARKUP, "names": {i: eco.items[i]["name"] for i in items},
                           "palette": {k: [{"c": c, "n": n} for c, n in v] for k, v in PALETTE.items()}, "titleMax": TITLE_MAX, "textMax": TEXT_MAX, "linesMax": LINES_MAX,
                           "commentMax": COMMENT_MAX}}
@@ -572,11 +572,15 @@ class Mayor:
 
     def _lots(self, pid: Any) -> Dict[str, Any]:
         """Участки: мой, свободный с ценой или занятый кем-то."""
-        est, out = self._estate, {}
+        est, out, me = self._estate, {}, self.sim.players.get(_pid(pid))
         for bid, s in self.states.items():
             if s["state"] == "plot" and est is not None and bid in est.units:
+                b = self.buildings[bid]
+                if b.get("plot") and self._owner(bid) != f"p:{_pid(pid)}" and (me is None or math.hypot(me.x - b["x"], me.z - b["z"]) > 60):
+                    continue                                     # участков в городе сотни: чужие и свободные видны на карте и у таблички
                 st = est.status(bid)
-                out[bid] = {"own": self._owner(bid) == f"p:{_pid(pid)}", "sale": st in ("free", "listed"), "wait": st == "held", "price": est.price(bid)}
+                out[bid] = {"own": self._owner(bid) == f"p:{_pid(pid)}", "sale": st in ("free", "listed"), "wait": st == "held", "price": est.price(bid),
+                            "address": b.get("address", ""), "x": b["x"], "z": b["z"]}
         return out
 
     def send_apps(self, pid: Any) -> None:
@@ -755,11 +759,16 @@ class Mayor:
             return True
         if on:
             x0, z0, x1, z1 = self.bounds(bid)
-            q = {"t": "b", "x": (x0 + x1) / 2, "z": (z0 + z1) / 2, "hw": (x1 - x0) / 2 + FENCE, "hd": (z1 - z0) / 2 + FENCE, "rotY": 0.0, "y0": -0.5, "y1": 1.6}
+            q = {"t": "b", "x": (x0 + x1) / 2, "z": (z0 + z1) / 2, "hw": (x1 - x0) / 2 + FENCE, "hd": (z1 - z0) / 2 + FENCE, "rotY": 0.0, "y0": (b.get("y") or 0.0) - 0.5, "y1": (b.get("y") or 0.0) + 1.6}
             ph._add_collider(q, b["x"], b["z"], math.cos(b["rotY"]), math.sin(b["rotY"]), b["rotY"], key)
             return True
         ph.set_building(key, False)
         return True
+
+    def _land(self, x: float, z: float) -> float:
+        """Высота земли: в большом городе участки бывают на склоне."""
+        ph = self.sim.physics
+        return ph.height(x, z) if getattr(ph, "relief", None) else 0.0
 
     def _spot(self, bid: str) -> Tuple[float, float, float]:
         """Где стоять перед табличкой участка, лицом к ней."""
@@ -768,10 +777,10 @@ class Mayor:
         for lx in (x1 * 0.45, x0 * 0.45, 0.0, x1 * 0.8, x0 * 0.8):
             for dz in (0.75, 0.6, 1.0):
                 x, z = self._world(bid, lx, z1 + FENCE + dz)
-                if self.sim.physics.can_stand(x, z, 0.0, 0.3):
+                if self.sim.physics.can_stand(x, z, self._land(x, z), 0.3):
                     return x, z, rot
         x, z = self._world(bid, x1 * 0.45, z1 + FENCE + 0.75)
-        p = self.sim.nav.nearest_free(x, 0.0, z, 4.0)
+        p = self.sim.nav.nearest_free(x, self._land(x, z), z, 4.0)
         return (p[0], p[2], rot) if p else (x, z, rot)
 
     def _place(self, bid: str) -> None:
@@ -787,6 +796,8 @@ class Mayor:
             for d in self.buildings[bid].get("doors", ()):
                 doors._st.pop(d["id"], None)
             doors.guests = {k: g for k, g in doors.guests.items() if k[1] != bid}
+        if here and self.builder is not None:
+            self.builder.enter(bid)
         if not sim.nav.set_building(bid, here) and changed:      # тот же пустырь, но с забором или уже без него
             sim.nav.set_building(bid, not here)
             sim.nav.set_building(bid, here)
@@ -802,7 +813,7 @@ class Mayor:
         if st != "built" or bid in self.jobs:
             x, z, rot = self._spots[bid] = self._spots.get(bid) or self._spot(bid)
             label = "Подать заявку на участок" if st == "plot" else "Поработать на площадке"
-            sim.slots._add({"id": sid, "kind": "site", "label": label, "x": x, "y": 0.0, "z": z, "rotY": rot, "ref": sid, "tags": ["site"], "slots": []}, None)
+            sim.slots._add({"id": sid, "kind": "site", "label": label, "x": x, "y": self._land(x, z), "z": z, "rotY": rot, "ref": sid, "tags": ["site"], "slots": []}, None)
         self._sync_houses()
         if changed and self._walls.get(bid):
             self._free_yard(bid)
@@ -813,11 +824,11 @@ class Mayor:
         x, z, _ = self._spots[bid]
         street = la.comp[la.cell(x, z)]
         for who, o in self._everybody():
-            if o.y > 3 or (o.x - b["x"]) ** 2 + (o.z - b["z"]) ** 2 > 400 or self.sim.physics.locate(o.x, o.y, o.z)[0] is not None:
+            if o.y > (b.get("y") or 0.0) + 3 or (o.x - b["x"]) ** 2 + (o.z - b["z"]) ** 2 > 400 or self.sim.physics.locate(o.x, o.y, o.z)[0] is not None:
                 continue
             p = self.sim.nav.nearest_free(o.x, o.y, o.z, 1.5)
             if p is None or la.comp[la.cell(p[0], p[2])] != street:
-                self._carry(who, o, (x, 0.0, z), bid)
+                self._carry(who, o, (x, self._land(x, z), z), bid)
 
     def _sync_houses(self) -> None:
         """Новичкам раздают только построенные дома, где не живут жители."""
@@ -962,9 +973,10 @@ class Mayor:
         ph, nav = self.sim.physics, self.sim.nav
         _, _, _, z1 = self.bounds(bid)
         ox, oz = self._world(bid, 0.0, z1 + FENCE + 1.1)
-        out = nav.nearest_free(ox, 0.0, oz, 5.0) or (ox, 0.0, oz)
+        oy = self._land(ox, oz)
+        out = nav.nearest_free(ox, oy, oz, 5.0) or (ox, oy, oz)
         for who, b in self._everybody():
-            if ph.locate(b.x, b.y, b.z)[0] != bid and not (b.y < 4 and self._on_lot(bid, b.x, b.z, FENCE + 0.35)):
+            if ph.locate(b.x, b.y, b.z)[0] != bid and not (b.y < (self.buildings[bid].get("y") or 0.0) + 4 and self._on_lot(bid, b.x, b.z, FENCE + 0.35)):
                 continue
             if who.startswith("p:") and not self._online(who) and self.sim.homes.home_of(who) and self.sim.homes.home_of(who)["building"] != bid:
                 self.sim.homes._lay(str(_pid(who)))

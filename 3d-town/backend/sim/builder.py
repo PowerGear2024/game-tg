@@ -132,6 +132,7 @@ class Builder:
         self._t = 0.0
         ph = {b["id"]: b for b in (getattr(self.sim.physics, "world", None) or {}).get("buildings", ()) if b.get("arch") == "block"}
         self.blocks = {i: (b, ph.get(i)) for i, b in self.buildings.items() if hasattr(b, "flat")}
+        self._many = False                                      # many homes at once: navigation works their inside out while the town already runs
         self._now: dict[str, dict] = {}                         # records of changed flats as they are
         for t in ("walls", "floors"):
             setattr(self, "_" + t, {r["id"]: r for r in self.cat[t]})
@@ -228,10 +229,12 @@ class Builder:
             with open(os.path.join(SHARED, "plans", pid + ".json"), encoding="utf8") as f:
                 self._plan[pid] = f.read()
         p = json.loads(self._plan[pid].replace('"@/', f'"{bid}/').replace('"@"', f'"{bid}"'))
+        for k, v in p["porches"][d["porch"]].items():
+            p[k] = p[k] + v
+        if rec.get("y"):                                        # on a hill every height of the plan moves with the ground of the lot
+            p = arch.copy_of({"id": bid, "arch": bid, "y": rec["y"]}, {k: p[k] for k in (*OWN, "features")})
         for k in OWN:
             rec[k] = p[k]
-        for k, v in p["porches"][d["porch"]].items():
-            rec[k] = rec[k] + v
         rec["style"].update(d["style"])
         rec["x"], rec["z"] = round(rec["x"] + d["dx"], 3), round(rec["z"] + d["dz"], 3)
         return rec
@@ -358,6 +361,8 @@ class Builder:
 
     def restore(self) -> None:
         """After a start, before anybody is put to bed: the houses of the players stand as they were left."""
+        self._old_plots()
+        self._many = True
         for bid in list(self.s.t["homes"]):
             if self.known(bid):
                 try:
@@ -365,6 +370,25 @@ class Builder:
                 except Exception:
                     log.exception("home %s cannot be restored", bid)
                     self._have[bid] = self.row(bid).get("v", 0)
+        self._many = False
+
+    def _old_plots(self) -> None:
+        """Saves from before plots were houses still to be built: a plot bought then is called plot_NNN, now it has the name of its house."""
+        est = getattr(self.sim, "estate", None)
+        now = {b["plot"]: b["id"] for b in self.sim.world["buildings"] if b.get("plot")}
+        if est is None or not now:
+            return
+        for table in ("props", "held"):
+            for r in est.s.rows(table):
+                new = now.get(r["id"])
+                if new:
+                    if not est.s.get(table, new):
+                        est.s.put(table, new, {**r, "id": new})
+                    est.s.drop(table, r["id"])
+        for a in self.sim.economy.city.s.rows("apps"):
+            new = now.get((a.get("data") or {}).get("unit"))
+            if new and a["status"] == "wait":
+                self.sim.economy.city.s.edit("apps", a["id"], data={**a["data"], "unit": new, "building": new})
 
     def _apply(self, bid: str) -> None:
         base = self.base(bid)
@@ -383,7 +407,8 @@ class Builder:
         """Puts another record of a building into everything that knows its contents."""
         sim, b, m = self.sim, self.buildings[bid], self.mayor
         moved = (b["x"], b["z"], len(b["doors"]), b["w"], b["d"]) != (rec["x"], rec["z"], len(rec["doors"]), rec["w"], rec["d"]) or [d["id"] for d in b["doors"]] != [d["id"] for d in rec["doors"]]
-        solid = moved or b["colliders"] != rec["colliders"]
+        known = bid in self.sim.nav.ph.b_index                  # a plot nobody has built on has no walls anywhere yet (world/lots.py)
+        solid = moved or not known or b["colliders"] != rec["colliders"]
         self._raw(bid)
         b.clear()
         b.update(rec)
@@ -395,8 +420,10 @@ class Builder:
                 sim.physics.absent.discard("site:" + bid)
                 m._walls.pop(bid, None)
             nav = sim.nav
-            nav.drop_area(bid)
-            sim.nav.add_area({"id": bid, "buildings": [{**b, "initial": "built" if here else "plot"}]}, now=moved)
+            if known:
+                nav.drop_area(bid)
+            if here:                                            # a house that is only planned or under construction comes with enter()
+                nav.add_area({"id": bid, "buildings": [{**b, "initial": "built"}]}, now=moved and not self._many)
         from .objects import to_world
         if moved:
             for i in [i for i, d in sim.doors.doors.items() if d["building"] == bid]:
@@ -420,10 +447,24 @@ class Builder:
         u = (getattr(sim, "estate", None) and sim.estate.units.get(bid)) or None
         if u and moved:
             u["m2"], u["rooms"], u["floors"] = round(b["w"] * b["d"] * int(b["floors_count"])), int(b["rooms_count"]), int(b["floors_count"])
-        v = getattr(sim, "vitals", None)
-        if v is not None and hasattr(v, "_collect_fires"):
-            v._fires = v._collect_fires()
+        self._fires(bid, rec)
         self.bus.emit("home_changed", id=bid, plan=moved)
+
+    def enter(self, bid: str) -> None:
+        """The house stands from now on (mayor.py): its walls and floors, unless they are known already."""
+        if bid not in self.sim.nav.ph.b_index:
+            self.sim.nav.add_area({"id": bid, "buildings": [{**self.buildings[bid], "initial": "built"}]}, now=not self._many)
+
+    def _fires(self, bid: str, rec: dict) -> None:
+        """Warm places of one home (vitals.py keeps a list for the whole town)."""
+        v = getattr(self.sim, "vitals", None)
+        if v is None or not hasattr(v, "_fires"):
+            return
+        v._fires = [q for q in v._fires if not str(q[3][0]).startswith(bid + "/")]
+        for f in rec["furniture"]:
+            if f["kind"] == "fireplace":
+                x, z = loc(rec["x"], rec["z"], rec["rotY"], f["x"], f["z"])
+                v._fires.append((x, z, f.get("y", 0.0), (f["id"], *(i["id"] for i in rec["interact"] if i.get("ref") == f["id"]))))
 
     def _swap_flat(self, bid: str, rec: dict) -> None:
         head, no = bid.split("/")
@@ -444,6 +485,7 @@ class Builder:
         for who, (iid, n) in list(sl._by.items()):
             if iid.startswith(bid + "/") and (iid not in sl.items or n >= len(sl.items[iid]["slots"])):
                 sl._held.pop(sl._by.pop(who), None)
+        self._fires(bid, rec)
         self.bus.emit("home_changed", id=bid, plan=False)
 
     def _slots(self, bid: str, here: bool) -> None:
@@ -988,6 +1030,7 @@ class Builder:
         poly = next((l["poly"] for l in self.sim.world.get("lots", ()) if l.get("houseId") == bid and l.get("poly")), None)
         out: dict[str, dict[str, list[float]]] = {}
         near = [c for c in self.sim.world.get("colliders", ()) if abs(c["x"] - b["x"]) + abs(c["z"] - b["z"]) < 40 and not str(c.get("tag", "")).startswith("b:" + bid)]
+        relief = bool(getattr(self.sim.physics, "relief", None))
         shifts = sorted(((dx * 0.3, dz * 0.3) for dx in range(-8, 9) for dz in range(-10, 11)), key=lambda q: math.hypot(*q))
         for p in self.plans["plans"]:
             for porch, (x0, z0, x1, z1) in p["extent"].items():
@@ -998,15 +1041,42 @@ class Builder:
                     box = Obb(*loc(b["x"], b["z"], b["rotY"], (x0 + x1) / 2 + lx, (z0 + z1) / 2 + lz), (x1 - x0) / 2 + 0.3, (z1 - z0) / 2 + 0.1, b["rotY"], 0, 9)
                     if any(box.hits(Obb(c["x"], c["z"], c.get("r", c.get("hw")), c.get("r", c.get("hd")), c.get("rotY") or 0, 0, 9)) for c in near):
                         continue
+                    if relief and not self._level_ground(b, x0 + lx, z0 + lz, x1 + lx, z1 + lz):
+                        continue
                     wx, wz = loc(0, 0, b["rotY"], lx, lz)
                     out.setdefault(p["id"], {})[porch] = [round(wx, 3), round(wz, 3)]
                     break
         return out
 
+    def plots(self, pid: Any) -> list[list]:
+        """[house, x, z, status]: free | mine | sale (by its owner) | taken | building | built, for every building plot of the big city."""
+        est, me, out = self.eco.estate, f"p:{pid}", []
+        for b in self.sim.world.get("buildings", ()):
+            bid = b["id"]
+            if not b.get("plot") or bid not in est.units:
+                continue
+            st, r = self.mayor.state_of(bid), est.s.get("props", bid)
+            if st == "plot":
+                q = "mine" if r and r["owner"] == me else {"free": "free", "listed": "sale"}.get(est.status(bid), "taken")
+            else:
+                q = "built" if st == "built" else "building"
+            out.append([bid, round(b["x"]), round(b["z"]), q])
+        return out
+
+    def _level_ground(self, b: dict, x0: float, z0: float, x1: float, z1: float) -> bool:
+        """The ground nowhere comes up through the floor, falls away little enough for the foundation, and one can step onto the porch."""
+        y, h = b.get("y") or 0.0, self.sim.physics.height
+        at = lambda x, z: h(*loc(b["x"], b["z"], b["rotY"], x, z)) - y
+        if any(not -0.18 < at(x0 + (x1 - x0) * i / 4, z1 + 0.4) < 0.15 for i in range(5)):
+            return False
+        return all(-0.6 < at(x0 + (x1 - x0) * i / 5, z0 + (z1 - z0) * j / 5) < 0.15 for i in range(6) for j in range(6))
+
     def clean(self, bid: str, raw: Any) -> Any:
         """A design from a client: dict that may be built here, None when nothing was chosen, a text when it is not possible."""
         if raw is None:
-            return None
+            if not self.buildings[bid].get("plot"):
+                return None
+            raw = next(({"plan": p, "porch": k, "roof": "gable", "roofMat": "tile", "wall": "plaster", "colors": {}} for p, v in self.fits(bid).items() for k in v), {})
         if not isinstance(raw, dict) or not isinstance(raw.get("plan"), str) or not isinstance(raw.get("porch"), str):
             return "Такого проекта нет"
         at = self.fits(bid).get(raw["plan"], {}).get(raw["porch"])
@@ -1128,6 +1198,8 @@ class Builder:
             r = (self.move if isinstance(d.get("id"), str) else self.place)(pid, bid, d, dry=True)
             n = d.get("n")
             return self._tell(pid, "check", b=bid, n=n if is_int(n, 0, 1 << 30) else 0, text="" if r else r.get("error") or "Здесь не получится")
+        if cmd == "plots":                                       # for the map of the city (js/ui/citymap.js)
+            return self.bus.push(("player", pid), {"type": "home_build", "op": "plots", "list": self.plots(pid)})
         if cmd == "plans":
             if isinstance(bid, str) and bid in self.buildings and self.mayor.state_of(bid) == "plot":
                 self._tell(pid, "plans", b=bid, fit={k: list(v) for k, v in self.fits(bid).items()})

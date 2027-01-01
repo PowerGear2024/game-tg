@@ -1,7 +1,7 @@
 /** Ground of the big city: far mesh and rivers at once, 64 m chunks in detail around the camera, built a few ms per frame. */
 import * as THREE from 'three';
 import { G, terrainHeight } from '../lib/shared.js';
-import { gpuDone, turn } from './slice.js';
+import { gpuDone, run, turn } from './slice.js';
 import { Fields, plazaDiscs, inPoly } from './fields.js';
 import { Surfaces } from './surfaces.js';
 import { ChunkMaps, groundMaterial } from './groundmat.js';
@@ -15,7 +15,7 @@ import { buildChunk, chunkGrid } from './citychunk.js';
 
 /** near: detailed ground up to this distance (m) from the camera; detail: raised walks, kerbs, paint, rails; small: stones, wooden bridges, lilies; layers: chunks held at once. */
 const RANGE_Q = { high: { near: 224, detail: 135, small: 85, layers: 64 }, medium: { near: 176, detail: 100, small: 70, layers: 46 }, low: { near: 112, detail: 60, small: 36, layers: 26 } };
-const BUDGET = 3, _c = new THREE.Vector3();
+const BUDGET = 3, AHEAD = 340, _c = new THREE.Vector3();
 export const parseKey = (k) => { const m = /^(-?\d+):(-?\d+)$/.exec(k); return m && [+m[1], +m[2]]; };
 
 export class City {
@@ -45,18 +45,22 @@ export class City {
     for (const [geo, m] of list) { const t = new THREE.Mesh(geo, m); t.receiveShadow = m !== this.far.material; t.frustumCulled = false; jobs.push(warmUp(ctx, t)); yield gpuDone(renderer); }
     for (const j of jobs) yield j.done; this.pool = {}; this.up = true; return this;
   }
-  /** The old quarter keeps its living water (lilies, reeds); the city rivers are ribbons that stop where it begins. */
+  /** The old quarter keeps its living water (lilies, reeds); the city rivers are ribbons that stop where it begins. Far from it the ribbons go on, until somebody comes near. */
   *_water(quarter) {
-    const { ctx, city, uni } = this, { world, quality } = ctx, level = world.water.level; let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const [x, z] of quarter) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    const near = (b) => b.x > x0 && b.x < x1 && b.z > z0 && b.z < z1; this.water = new Water();
-    if (quarter.length) {
-      x0 = Math.floor(x0 / 2) * 2 - 2; z0 = Math.floor(z0 / 2) * 2 - 2; const step = quality === 'high' ? 0.4 : 0.5, w = Math.ceil((x1 + 2 - x0) / step) + 1, h = Math.ceil((z1 + 2 - z0) / step) + 1, bodies = city.bodies.filter((b) => b.poly.some(([x, z]) => x > x0 - 8 && x < x1 + 8 && z > z0 - 8 && z < z1 + 8));
-      const W = { edge: [], roads: [...city.roadOf.values()].filter((r) => r.pts.some(([x, z]) => near({ x, z }))), plazas: [], zones: (world.zones || []).filter((z) => z.type === 'beach'), forbid: [], water: { level, bodies, falls: [] }, bridges: world.bridges.filter(near), piers: (world.piers || []).filter(near), buildings: [], hills: [], reliefAt: city.reliefAt };
-      const F = new Fields(W, quality, { x0, z0, w, h, step }); yield* F.steps(); const u = { ...uni, uRect: { value: new THREE.Vector4(x0 - step / 2, z0 - step / 2, 1 / F.sx, 1 / F.sz) } };
-      yield* this.water.steps({ ...ctx, world: W }, F, this.surfaces, u); this.hole = new THREE.Vector4(x0 + F.sx / 2, z0 + F.sz / 2, F.sx / 2 - 0.5, F.sz / 2 - 0.5); this.group.add(this.water.group);
-    } else this.hole = new THREE.Vector4(0, 0, -1, -1);
+    const { ctx, city, uni } = this, { world, quality } = ctx, level = world.water.level; this.water = new Water(); this.hole = new THREE.Vector4(0, 0, -1, -1);
+    if (quarter.length) { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const [x, z] of quarter) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); } this.oldBox = [x0, z0, x1, z1]; }
+    if (this.oldBox && this._toOld(ctx.focus || _c.set(0, 0, 0)) < AHEAD) yield* this._oldWater(); else yield* this.water.ripples(ctx.renderer);
     const g = yield* riverStrips(city, level, quality === 'low' ? 2 : 1), m = this.riverMat = waterMaterial({ ...uni, uRect: { value: null }, uHole: { value: this.hole } }, this.surfaces, this.water.waves, null, true);
     const mesh = this.rivers = new THREE.Mesh(g, m); mesh.name = 'rivers'; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; this.group.add(mesh);
+  }
+  _toOld(p) { const b = this.oldBox; return Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.z, 0, p.z - b[3])); }
+  *_oldWater() {
+    const { ctx, city, uni } = this, { world, quality } = ctx, level = world.water.level; let [x0, z0, x1, z1] = this.oldBox; this.oldBox = null;
+    const near = (b) => b.x > x0 && b.x < x1 && b.z > z0 && b.z < z1;
+    x0 = Math.floor(x0 / 2) * 2 - 2; z0 = Math.floor(z0 / 2) * 2 - 2; const step = quality === 'high' ? 0.4 : 0.5, w = Math.ceil((x1 + 2 - x0) / step) + 1, h = Math.ceil((z1 + 2 - z0) / step) + 1, bodies = city.bodies.filter((b) => b.poly.some(([x, z]) => x > x0 - 8 && x < x1 + 8 && z > z0 - 8 && z < z1 + 8));
+    const W = { edge: [], roads: [...city.roadOf.values()].filter((r) => r.pts.some(([x, z]) => near({ x, z }))), plazas: [], zones: (world.zones || []).filter((z) => z.type === 'beach'), forbid: [], water: { level, bodies, falls: [] }, bridges: world.bridges.filter(near), piers: (world.piers || []).filter(near), buildings: [], hills: [], reliefAt: city.reliefAt };
+    const F = new Fields(W, quality, { x0, z0, w, h, step }); yield* F.steps(); const u = { ...uni, uRect: { value: new THREE.Vector4(x0 - step / 2, z0 - step / 2, 1 / F.sx, 1 / F.sz) } };
+    yield* this.water.steps({ ...ctx, world: W }, F, this.surfaces, u); this.hole.set(x0 + F.sx / 2, z0 + F.sz / 2, F.sx / 2 - 0.5, F.sz / 2 - 0.5); this.group.add(this.water.group);
   }
 
   // ---- weather shaders, shared by all chunks
@@ -112,7 +116,7 @@ export class City {
   update(dt = 0) {
     if (!this.up) return; const c = this.ctx; c.camera ? _c.setFromMatrixPosition(c.camera.matrixWorld) : _c.set(0, 0, 0); if (c.focus) _c.lerp(c.focus, 0.35);
     this.glowMat.emissiveIntensity = 0.12 + 3.2 * G.lamps.value; this.water.update(this.uni.uSeason.value); this._swap();
-    if ((this.lodT -= dt) <= 0) { this.lodT = 0.25; for (const [key, o] of this.live) { if (this._dist(o.ix, o.iz) > this.q.near + 48) this.drop(key); else this._lod(o); } if (this.water.plants) { const h = this.hole; this.water.plants.visible = Math.hypot(Math.max(Math.abs(_c.x - h.x) - h.z, 0), Math.max(Math.abs(_c.z - h.y) - h.w, 0)) < this.q.small; } this._rush(); }
+    if ((this.lodT -= dt) <= 0) { this.lodT = 0.25; for (const [key, o] of this.live) { if (this._dist(o.ix, o.iz) > this.q.near + 48) this.drop(key); else this._lod(o); } if (this.water.plants) { const h = this.hole; this.water.plants.visible = Math.hypot(Math.max(Math.abs(_c.x - h.x) - h.z, 0), Math.max(Math.abs(_c.z - h.y) - h.w, 0)) < this.q.small; } this._rush(); if (this.oldBox && this._toOld(c.focus || _c) < AHEAD) run(this._oldWater(), { alive: () => !this.gone }).catch((e) => console.error('terrain water', e)); }
     this._pump(dt);
   }
   /** Up to a fifth of the frame time, cut into short slices with room for the browser in between. */

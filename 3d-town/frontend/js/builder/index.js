@@ -12,6 +12,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const head = (id) => id.split('#')[0];
 
 import { flatOf } from './flat.js';
+import { expand } from '../buildings/expand.js';
 
 export const shared = (() => { const c = {}; return (k) => (c[k] ||= json(`/shared/${k}.json`).catch((e) => { delete c[k]; throw e; })); })();
 
@@ -19,8 +20,8 @@ export const shared = (() => { const c = {}; return (k) => (c[k] ||= json(`/shar
 export function baseOf(raw, id, design, plan) {
   const b = JSON.parse(raw); if (!design) return b;
   const p = JSON.parse(JSON.stringify(plan).replaceAll('"@/', `"${id}/`).replaceAll('"@"', `"${id}"`));
-  for (const k of OWN) b[k] = p[k];
-  for (const k in p.porches[design.porch]) b[k] = b[k].concat(p.porches[design.porch][k]);
+  for (const k in p.porches[design.porch]) p[k] = p[k].concat(p.porches[design.porch][k]);
+  const q = b.y ? expand({ id, y: b.y, arch: id }, { arch: { [id]: p } }) : p; for (const k of OWN) b[k] = q[k]; // on a hill every height moves with the ground of the lot
   Object.assign(b.style, design.style); b.x = Math.round((b.x + design.dx) * 1e3) / 1e3; b.z = Math.round((b.z + design.dz) * 1e3) / 1e3;
   return b;
 }
@@ -44,9 +45,12 @@ export class Homes {
   _want(b, v) { this.want.set(b, v); if (b.includes('/')) { const k = b.split('/')[0]; if (!this.flats.has(k)) this.flats.set(k, new Set()); this.flats.get(k).add(b); } }
   /** The home I am in: a house or a flat. */
   place() { const { me } = this.app; return flatOf(me.room) || me.building || null; }
+  /** Record of a house that is loaded around the player, else undefined. */
+  house(id) { return this.app.inter?.buildings.get(id); }
   send(cmd, o = {}) { this.app.net.send('home_build', { cmd, ...o }); }
 
   msg(m) {
+    if (m.op === 'home' && !m.b.includes('/')) this.ready.then(() => this.app.mod.buildings.setFarHome?.(m)); // the town from afar, loaded or not
     if (m.op === 'list') { for (const b in m.v) this._want(b, m.v[b]); this.ready.then(() => this._fetch(Object.keys(m.v).filter((b) => !b.includes('/')))); }
     else if (m.op === 'changed') { this._want(m.b, m.v); this.ready.then(() => (m.b.includes('/') ? this._blocks() : this._fetch([m.b]))); }
     else if (m.op === 'home' && m.b.includes('/')) { this.over.set(m.b, m); this.have.set(m.b, m.v); this.ready.then(() => this._blocks()); }
@@ -56,6 +60,7 @@ export class Homes {
     else if (m.op === 'edit' && !this.edit) { if (this.opening) this._open(m); }
     else if (m.op === 'refuse' && !this.edit) { this.opening = false; this.app.ui.toast(m.text, 'warn'); }
     else if (m.op === 'plans') this.onPlans?.(m);
+    else if (m.op === 'plots') this.app.ui.plots?.(m.list);
     else this.edit?.msg(m);
   }
   /** Flats: the overlay hangs on the compact record of the block, where renderer, physics and Interactions find it. Blocks come and go with their chunks. */

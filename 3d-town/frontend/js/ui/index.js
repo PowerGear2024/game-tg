@@ -5,7 +5,7 @@
 import { mountSprite } from './icons.js';
 import { mountArt } from './art.js';
 import { splashProgress, hideSplash } from './splash.js';
-import { setText, h } from './dom.js';
+import { setText, h, fmt } from './dom.js';
 import { loadItems, loadResidents, leftText, resident, townNo } from './data.js';
 import { normalizeLook } from './look.js';
 import { Hud } from './hud.js';
@@ -109,7 +109,7 @@ export class UI {
   setWeather(w) { this.hud.setWeather(w); }
   setVitals(v) { this.hud.setVitals(v); if (v.dead === undefined ? v.health > 0 : !v.dead) this._alive(); }
   _alive() { if (this.death_) { this.death_.remove(); this.death_ = null; this.syncOpen(); this.win.flush(); } }
-  setMoney(n) { this.money = Number(n) || 0; this.hud.setMoney(this.money); this.win.refresh('shop'); this.prop._soft(); }
+  setMoney(n) { this.money = Number(n) || 0; this.hud.setMoney(this.money); for (const n of ['shop', 'bizshop', 'premise']) this.win.refresh(n); this.prop._soft(); const p = this.win.cur?.extra?.querySelector('.coins--own b'); if (p) setText(p, fmt(this.money)); }
   setPrompt(p) { this.hud.setPrompt(p); }
   setSitting(b) { this.hud.setSitting(b); }
   setPlace(n) { this.hud.setPlace(n); }
@@ -134,7 +134,7 @@ export class UI {
 
   // ── quests and story ──
   quests(q) {
-    const was = this.q; this.q = { active: q.active || [], available: q.available || [], done: q.done ?? was.done, stories: q.stories || was.stories };
+    const was = this.q; this.q = { active: q.active || [], available: q.available || [], done: q.done ?? was.done, stories: q.stories || was.stories, pay: 'pay' in q ? q.pay : was.pay };
     if (this.pinned && !this.q.active.some((x) => x.id === this.pinned)) this.pinned = null;
     const n = this.q.active.length; this.hud.qdot.hidden = !n; setText(this.hud.qdot, n); this._track(); this.win.refresh('journal'); if (q.open) this.open('journal', 'offers');
   }

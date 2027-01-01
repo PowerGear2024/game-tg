@@ -1,0 +1,36 @@
+/** Academic drama theatre, Chernyshevska 11: the printers' club of 1927, reopened after rebuilding in 2003. A compact light front of two high storeys between two stair towers, tall arched foyer windows with paired columns, a stepped attic. Front +z. */
+import { balustrade, lantern, roofBits, steps, mix } from './parts.js';
+import { archTrim, archWin } from './classic.js';
+import { front, band, windows, pilaster, dentils, cornice, archRow, archFace, hip, rect, vase, TAU } from './house.js';
+import { text } from './letters.js';
+const C = '#e7d3a6', W = '#f8f1e0', B = '#cfb585', ST = '#786d65', RF = '#5f6a66', PL = 0.6, Y1 = 4.5, Y2 = 10.4, F = 8.0, BK = -8.8, HW = 8.7, TX = 6.7, TW = 3.9;
+export function* build(P) {
+  const { shell: k, core: c, fine: f } = P; k.g0 = c.g0 = f.g0 = 0.56; const zc = (F + BK) / 2, d = F - BK, sh = { f: 'plain', b: 'st', l: 'st', r: 'st' };
+  k.box(0, zc, 2 * HW + 0.2, d + 0.2, 0, PL, ST, { s: 'granite', top: false }); k.box(0, zc, 2 * HW, d, PL, Y1, B, { s: { f: 'blocks', b: 'rust', l: 'rust', r: 'rust' }, nf: 6, ns: 6, m: 1, top: false, glow: [1, 0.85] }); k.box(0, zc, 2 * HW, d, Y1, Y2, C, { s: sh, nf: 6, ns: 6, m: 2, top: false, glow: [0.85, 0.6] }); cornice(P, 0, zc, 2 * HW, d, Y2, 0.5, W, { h: 0.5, roof: RF, glow: [0.6, 0.6] });
+  // the stage house rises behind
+  k.box(0, -4.2, 11, 8.4, Y2 + 0.5, Y2 + 2.6, C, { s: 'plain', top: false, glow: [0.35, 0.3] }); c.box(0, -4.2, 11.4, 8.8, Y2 + 2.6, Y2 + 2.8, W, { bot: true, top: false }); hip(k, 0, -4.2, 11.3, 8.7, Y2 + 2.7, 1.2, RF, 5, 1); roofBits(P, 0, 3, 8, 5, Y2 + 0.5, 6); yield;
+  front(P, 0, F, 0, () => {
+    const cw = 2.9; for (let i = -1; i <= 1; i++) { const x = i * cw; archWin(P, x, 0, PL, 1.8, 3.1, W, { s: 'archOne', wall: B, leaf: true, glow: [1, 1], t: 0.24, d: 0.2 });
+      // foyer window with a slightly closed horseshoe head
+      k.wall(x - 0.98, 0.04, x + 0.98, 0.04, Y1 + 0.85, Y2 - 1.05, C, { s: 'archOne', n: 1, m: 1, glow: [0.95, 0.75] }); const r = 0.98, cy = Y2 - 2.05, n = k._n(12); for (let j = 0; j < n; j++) { const A = (t) => Math.PI + 0.42 - t / n * (Math.PI + 0.84), a = A(j), b = A(j + 1), p = (t, q) => [x + Math.cos(t) * q, cy + Math.sin(t) * q], R = r + 0.34; c.quad([[...p(a, r - 0.06), 0.18], [...p(b, r - 0.06), 0.18], [...p(b, R), 0.18], [...p(a, R), 0.18]], j % 2 ? W : B, { glow: [0.8, 0.8] }); c.quad([[...p(a, R), 0.18], [...p(b, R), 0.18], [...p(b, R), 0], [...p(a, R), 0]], W); }
+      c.box(x, 0.16, 2.5, 0.32, Y1 + 0.62, Y1 + 0.85, W, { bot: true, glow: [1, 1] }); balustrade({ shell: k, core: f, fine: f }, x - 1.1, x + 1.1, 0.3, Y1 + 0.85, 0.72, W, 0.3); }
+    for (const q of [-1.5, -0.5, 0.5, 1.5]) for (const e of [-0.2, 0.2]) { c.cyl(q * cw + e, 0.24, 0.13, 0.115, Y1 + 0.95, Y2 - 2.5, 7, W, { top: false, glow: [0.95, 0.75] }); } for (const q of [-1.5, -0.5, 0.5, 1.5]) { c.box(q * cw, 0.22, 0.8, 0.44, Y2 - 2.5, Y2 - 2.22, W, { bot: true, glow: [0.75, 0.75] }); c.box(q * cw, 0.22, 0.8, 0.44, Y1 + 0.6, Y1 + 0.95, W, { glow: [1, 1] }); }
+    band(c, 0, 2 * TX - TW + 0.1, 0.3, Y1 - 0.16, Y1 + 0.16, W, { glow: [1, 1] }); dentils(f, 2 * TX - TW, Y2 - 0.18, Y2 + 0.12, 0, 0.42, W, 0.44);
+    // stepped attic with the name
+    k.box(0, -0.4, 9.2, 0.9, Y2 + 0.5, Y2 + 1.75, C, { top: W, glow: [0.6, 0.5] }); k.box(0, -0.4, 5.2, 0.9, Y2 + 1.75, Y2 + 2.45, C, { top: W, glow: [0.5, 0.4] }); c.box(0, -0.4, 9.5, 1.2, Y2 + 1.7, Y2 + 1.88, W, { bot: true }); c.box(0, -0.4, 5.5, 1.2, Y2 + 2.45, Y2 + 2.63, W, { bot: true }); text(c, 0, Y2 + 0.78, 0.05, 'ДРАМАТИЧНИЙ ТЕАТР', 0.56, '#8c3b32', { depth: 0.08, t: 0.18, gap: 0.24, glow: [1, 1] }); lyre(c, 0, Y2 + 2.63, -0.3, 1.15);
+  }); yield;
+  // stair towers, one step forward
+  for (const s of [-1, 1]) { const x = s * TX; k.box(x, F - 0.8, TW + 0.16, 2.6, 0, PL, ST, { s: 'granite', top: false }); k.box(x, F - 0.8, TW, 2.5, PL, Y1, B, { s: { f: 'blocks', b: false, l: 'blocks', r: 'blocks' }, top: false, glow: [1, 0.9] }); k.box(x, F - 0.8, TW, 2.5, Y1, Y2 + 1.3, C, { top: false, glow: [0.9, 0.55] }); k.box(x, F - 0.8, TW + 0.9, 3.4, Y2 + 1.3, Y2 + 1.75, W, { bot: mix(W, '#40342a', 0.4), glow: [0.55, 0.55] }); k.taper(rect(x, F - 0.8, TW + 0.5, 3.0), Y2 + 1.75, rect(x, F - 0.8, 0.5, 0.3), Y2 + 3.3, RF, { s: 'copper' }); c.lathe(x, F - 0.8, [[0.2, Y2 + 3.2], [0.24, Y2 + 3.45], [0.06, Y2 + 3.65], [0.03, Y2 + 4.3]], 7, '#e7bd57', { s: 'gold', glow: 0.7 });
+    front(P, x, F + 0.45, 0, () => { archRow(P, TW, 1, PL + 0.75, 1.3, 2.6, W, { wall: B, glow: [1, 0.9], t: 0.22 }); archRow(P, TW, 2, Y1 + 0.9, 0.95, 2.2, W, { wall: C, glow: [0.9, 0.8] }); archRow(P, TW, 3, Y2 - 1.35, 0.72, 1.75, W, { wall: C, glow: [0.7, 0.6], t: 0.12, key: false }); band(c, 0, TW + 0.2, 0.26, Y1 - 0.16, Y1 + 0.16, W, { glow: [1, 1] }); band(c, 0, TW + 0.1, 0.16, Y2 - 2.0, Y2 - 1.8, W, { glow: [0.75, 0.75] }); for (const q of [-1, 1]) pilaster(c, q * (TW / 2 - 0.26), 0.44, 0.18, Y1 + 0.2, Y2 + 1.2, W, { glow: [0.9, 0.55] }); });
+    // playbill cases without text
+    front(P, x, F + 0.45, 0, () => { for (const q of [-1, 1]) { c.box(q * 1.42, 0.08, 0.78, 0.14, 1.1, 2.5, '#4a3a30', { bot: true }); f.box(q * 1.42, 0.16, 0.62, 0.03, 1.2, 2.4, q * s > 0 ? '#b5483a' : '#2f6c74', { bot: true }); f.cyl(q * 1.42, 0.17, 0.17, 0.17, 1.9, 1.901, 8, '#f0d088', { top: false }); } }); yield; }
+  for (const s of [-1, 1]) front(P, s * HW, zc, s * Math.PI / 2, () => { windows(P, d, 6, Y1, Y2, 2, W, { key: (i, j) => j === 1 }); band(c, 0, d, 0.2, Y1 - 0.14, Y1 + 0.14, W); for (let i = 0; i <= 6; i++) pilaster(f, -d / 2 + 0.3 + i * (d - 0.6) / 6, 0.44, 0.16, Y1 + 0.14, Y2 - 0.08, W, { caps: false }); }); front(P, 0, BK, Math.PI, () => { windows(P, 2 * HW, 6, Y1, Y2, 2, W, { jamb: false }); k.box(0, 0.06, 2.4, 0.12, 0.05, 3.1, '#5d4331'); });
+  k.box(0, F + 0.5, 9.3, 1.0, 0, PL, '#a59d97', { s: 'granite', topS: 'granite' }); steps(k, 0, F + 1.0, 9.3, 4, PL); for (const x of [-4.35, -1.45, 1.45, 4.35]) lantern(P, x, 2.7, F + 0.02, 1.15);
+}
+/** Gilded lyre on the attic. */
+function lyre(k, x, y, z, h) { const g = { s: 'gold', glow: [0.8, 0.8] }, G = '#e7bd57'; k.box(x, z, h * 0.5, 0.2, y, y + h * 0.14, G, g); for (const s of [-1, 1]) { const p = [[0.1, 0.14], [0.34, 0.32], [0.36, 0.56], [0.24, 0.78], [0.36, 1.0]].map(([a, b]) => [x + s * a * h, y + b * h, z]); for (let i = 0; i < p.length - 1; i++) k.limb(p[i], p[i + 1], 0.055 * h, 0.05 * h, 5, G, { ...g, cap: true }); } k.bar([x - 0.28 * h, y + 0.8 * h, z], [x + 0.28 * h, y + 0.8 * h, z], 0.07 * h, G, g); for (const q of [-0.1, 0, 0.1]) k.bar([x + q * h, y + 0.16 * h, z], [x + q * h, y + 0.8 * h, z], 0.022 * h, G, g); }
+export const solids = () => [[0, (F + BK) / 2, HW, (F - BK) / 2, 0, 0, Y2 + 2.5], ...[-1, 1].map((s) => [s * TX, F - 0.8, TW / 2, 1.25, 0, 0, Y2 + 2])];
+export const supports = () => [{ kind: 'flat', x: 0, z: F + 0.5, hw: 4.65, hd: 0.5, y: PL }, { kind: 'ramp', x: 0, z: F + 1.68, hw: 4.65, hd: 0.68, y: PL, y1: 0 }];
+export const doors = [-1, 0, 1].map((i) => ({ id: i ? (i < 0 ? 'left' : 'right') : 'main', x: i * 2.9, y: PL, z: F + 0.02, rotY: 0, w: 1.7, h: 2.2, kind: 'double' }));
+export const lamps = [{ pos: [0, 3.4, F + 2.4], color: '#ffd9a4', intensity: 36, range: 14 }];
+export const light = { by: 'stage', flood: [1.0, 0.82, 0.54], power: 1.0 };

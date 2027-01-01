@@ -22,7 +22,7 @@ export class Edit {
   get rec() { return this.b.includes('/') ? (this._last = flatRec(this.app, this.b, this.homes.over.get(this.b)) || this._last) : this.app.inter.buildings.get(this.b); }
   get house() { return this.b.split('/')[0]; }
   get floor() { return this.rec.levels.find((l) => l.level === this.level) || this.rec.levels[0]; }
-  _place() { const b = this.rec, h = this.app.mod.buildings.houses?.get(this.b); this.root.position.set(b.x, h?.g.position.y || 0, b.z); this.root.rotation.y = b.rotY || 0; this.root.updateMatrixWorld(true); }
+  _place() { const b = this.rec, h = this.app.mod.buildings.houses?.get(this.b); this.root.position.set(b.x, h ? h.g.position.y - (b.y || 0) : 0, b.z) /* heights in the record are absolute */; this.root.rotation.y = b.rotY || 0; this.root.updateMatrixWorld(true); }
 
   // ── view and hands ──
   _view() {
@@ -108,11 +108,11 @@ export class Edit {
   }
   /** Look for a spot around the middle of the view where it stands well: cupboards, beds, sofas with their back to a wall. */
   _free() {
-    const g = this.ghost, { x, z } = g.raw, k = this.cat.kinds[g.f.kind]; let best = null;
+    const g = this.ghost, { x, z } = g.raw, k = this.cat.kinds[g.f.kind], out = [];
     if (k.on === 'floor' && !/table|chair|rug|stool|island|toys|pet_/.test(g.f.kind)) { const L = this._walls(x, z); if (L.length) { g.auto = L; return this._put(L.shift()); } }
     if (!this._why(x, z)) return;
-    for (let r = 0.3; r < 7 && !best; r += 0.3) for (let i = 0, n = Math.max(6, Math.round(r * 7)); i < n && !best; i++) for (const a of [0, 90, 180, 270]) { const X = x + Math.cos(i / n * 6.283) * r, Z = z + Math.sin(i / n * 6.283) * r, f = { ...g.f, rotY: a * DEG }; f.x = X; f.z = Z; this._snap(f); if (!this._ask(f)) { best = f; break; } }
-    if (best) { g.f.rotY = best.rotY; this._set(best.x, best.z, true); this.lookAt(best.x, best.z); }
+    for (let r = 0.3; r < 7 && out.length < 8; r += 0.3) for (let i = 0, n = Math.max(6, Math.round(r * 7)); i < n && out.length < 8; i++) for (const a of [0, 90, 180, 270]) { const X = x + Math.cos(i / n * 6.283) * r, Z = z + Math.sin(i / n * 6.283) * r, f = { ...g.f, rotY: a * DEG }; f.x = X; f.z = Z; this._snap(f); if (out.every((p) => Math.hypot(p.x - f.x, p.z - f.z) > 0.55) && !this._ask(f)) { out.push(f); break; } }
+    if (out.length) { g.auto = out; this._put(out.shift()); }
   }
   /** Good places along the walls of this room, the nearest first, room to walk in front preferred. */
   _walls(x, z) {

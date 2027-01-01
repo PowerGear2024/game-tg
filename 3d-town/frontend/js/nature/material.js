@@ -1,5 +1,6 @@
 /** Foliage materials: one Standard material (through weatherize) + depth material, seasonal palettes, coherent wind. */
 import * as THREE from 'three';
+import { take } from '../perf/bake.js';
 import { G, weatherize } from '../lib/shared.js';
 import { foliageAtlas } from './atlas.js';
 import { PAL } from './geo.js';
@@ -89,7 +90,7 @@ export function lean(sh) {
   sh.fragmentShader = '#undef SHADOWMAP_TYPE_PCF_SOFT\n#undef SHADOWMAP_TYPE_PCF\n' + sh.fragmentShader.replace('float wzS = smoothstep(', 'float wzS = 0.0; if (gSnow > 0.002) wzS = smoothstep(');
 }
 export function foliageMaterial(quality) {
-  U.natAtlas.value = foliageAtlas(quality === 'low' ? 1024 : 2048); U.uSize.value = U.natAtlas.value.userData.size;
+  const size = quality === 'low' ? 1024 : 2048; U.natAtlas.value = take('nature/atlas.js', 'foliageAtlas', [size]) || foliageAtlas(size); U.uSize.value = U.natAtlas.value.userData.size;
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide, ...COVERAGE });
   const extra = (sh) => {
     Object.assign(sh.uniforms, U);

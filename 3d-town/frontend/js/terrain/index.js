@@ -72,7 +72,7 @@ export class Terrain {
 
   async _build() {
     const id = this._id = (this._id || 0) + 1, q = this.quality, b = this.big ? new City({ ...this.ctx, quality: q }, this.uni, this.parts) : new Build({ ...this.ctx, quality: q }, this.uni), stat = {}, t0 = performance.now(); this.update(0);
-    let ok; try { ok = await run(b.steps(), { alive: () => this._id === id, stat }); } catch (e) { b.dispose(); throw e; }
+    let ok; try { ok = await run(b.steps(), { budget: () => this.ctx.haste || 4, alive: () => this._id === id, stat }); } catch (e) { b.dispose(); throw e; }
     if (!ok || this._id !== id) { b.dispose(); return; }
     const old = this.now; this.now = b; this.group.add(b.group); old?.dispose();
     if (this.big) this.city = b;

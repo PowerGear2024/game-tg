@@ -47,10 +47,10 @@ class Painter {
       for (const t of p.trees || []) { const r = 1.7 * (t.scale || 1), pine = /pine|spruce/.test(t.species); g.fillStyle = pine ? COL.pine : COL.tree; g.beginPath(); g.arc(t.x, t.z, r, 0, 7); g.fill(); if (!pine) { g.fillStyle = COL.tree2; g.globalAlpha = 0.75; g.beginPath(); g.arc(t.x - r * 0.25, t.z - r * 0.3, r * 0.55, 0, 7); g.fill(); g.globalAlpha = 1; } }
     }
   }
-  /** cut: [x, z, r] = only what lies around this point. */
+  /** cut: [x, z, r] = only what reaches into the square of half side r around this point; Госпром is 200 m long. */
   roofs(g, homeId, cut = null) {
     for (const b of this.w.buildings || []) {
-      if (cut && (Math.abs(b.x - cut[0]) > cut[2] || Math.abs(b.z - cut[1]) > cut[2])) continue;
+      if (cut) { const far = cut[2] + 2 + Math.hypot(b.w || 9, b.d || 8) / 2; if (Math.abs(b.x - cut[0]) > far || Math.abs(b.z - cut[1]) > far) continue; }
       const own = b.id === homeId, col = own ? '#ffc53d' : b.style?.roofColor || '#c9472f', o = footprint(b), W = b.w || 9, D = b.d || 8, alongX = (b.style?.roofRidge || (W >= D ? 'x' : 'z')) === 'x';
       g.save(); rot(g, b); const p = poly(new Path2D(), o);
       g.save(); g.translate(0.5, 0.8); g.fillStyle = 'rgba(40,30,20,.28)'; g.fill(p); g.restore();
@@ -85,7 +85,7 @@ export class TownMap {
   _around(v) {
     let c = this.near; if (c && c.P === this.P && c.home === this.ui.homeId && Math.hypot(v.x - c.x - 75, v.z - c.z - 75) < 35 && (c.n === this.P.w.version?.() || performance.now() - c.t < 4000)) return c;
     if (!c) { c = this.near = document.createElement('canvas'); c.width = c.height = 480; }
-    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); this.P.roofs(g, c.home, [v.x, v.z, 110]); this.P.green(g); return c;
+    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); this.P.roofs(g, c.home, [v.x, v.z, 76]); this.P.green(g); return c;
   }
   drawMini(force) {
     if (!this.P) return; const v = this.ui.view(), el = this.mini; if (!v) return;

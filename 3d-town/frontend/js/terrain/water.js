@@ -1,27 +1,11 @@
 /** Lakes, rivers, waterfalls, water lilies and reeds. */
 import * as THREE from 'three';
 import { G, rng, clamp, toWorld, weatherize } from '../lib/shared.js';
+import { waveTexture } from './waves.js';
+import { take } from '../perf/bake.js';
 import { SHORE_RANGE, inPoly, noise2, smooth, walkLine, smoothLine } from './fields.js';
 import { L } from './surfaces.js';
 import { Bag, COLOR_SCALE, tube } from './rocks.js';
-
-/** Tileable wave normal (rg), foam noise (b), height (a). */
-function* waveTexture() {
-  const S = 256, R = rng('waves'), H = new Float32Array(S * S), W = [];
-  for (let i = 0; i < 26; i++) { const k = R.range(2, 13), a = R() * 6.283; W.push([Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), R() * 6.283, 1 / (1.5 + k)]); }
-  const sin = new Float32Array(4096); for (let i = 0; i < 4096; i++) sin[i] = Math.sin(i / 4096 * 6.2831853);
-  for (const [kx, ky, ph, a] of W) { yield; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) H[y * S + x] += a * sin[(((kx * x + ky * y) * 16 + ph * 652) | 0) & 4095]; }
-  yield; let lo = 1e9, hi = -1e9; for (const h of H) { lo = Math.min(lo, h); hi = Math.max(hi, h); }
-  for (let i = 0; i < H.length; i++) { const t = (H[i] - lo) / (hi - lo); H[i] = 1 - Math.abs(t * 2 - 1) * 0.85 * (t > 0.5 ? 1 : 0.6); }
-  const pts = Array.from({ length: 180 }, () => [R() * S, R() * S]), cells = {}, d = new Uint8Array(S * S * 4), at = (x, y) => H[((y + S) % S) * S + (x + S) % S];
-  pts.forEach((p) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { const q = [p[0] + ox, p[1] + oy], k = `${q[0] >> 5},${q[1] >> 5}`; (cells[k] ||= []).push(q); } });
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    if (x === 0 && y % 6 === 0) yield; const nx = (at(x - 1, y) - at(x + 1, y)) * 7, ny = (at(x, y - 1) - at(x, y + 1)) * 7, l = 1 / Math.hypot(nx, ny, 1), i = (y * S + x) * 4;
-    let a = 1e9, b = 1e9; for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (const q of cells[`${(x >> 5) + u},${(y >> 5) + v}`] || []) { const e = Math.hypot(q[0] - x, q[1] - y); if (e < a) { b = a; a = e; } else if (e < b) b = e; }
-    d[i] = nx * l * 127 + 128; d[i + 1] = ny * l * 127 + 128; d[i + 2] = clamp(255 * (1 - (b - a) / 9), 0, 255); d[i + 3] = H[y * S + x] * 255;
-  }
-  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
-}
 
 /** Flow vectors on a 2 m grid: downstream along the geodesic distance to each river's outlet. */
 function* flowField(F, world) {
@@ -85,6 +69,7 @@ export function waterMaterial(uni, surf, waves, map, city = false) {
 
 export class Water {
   constructor() { this.group = new THREE.Group(); this.dead = { value: 0 }; }
+  *ripples(renderer) { this.waves = take('terrain/waves.js', 'waveTexture') || (yield* waveTexture()); renderer.initTexture(this.waves); yield; }
   *steps(ctx, F, surf, uni) {
     const { world } = ctx, level = world.water?.level ?? -0.45, q = ctx.quality;
     const obst = []; for (const b of world.bridges || []) { if (b.material !== 'stone') for (const f of b.length > 7.5 ? [-0.27, 0.27] : [0]) for (const s of [-1, 1]) obst.push([...toWorld(b, s * (b.width / 2 - 0.2) * 1.08, f * b.length * 1.04), 0.12]); }
@@ -95,7 +80,7 @@ export class Water {
     const st = 1, w = Math.ceil(F.w / st), h = Math.ceil(F.h / st), d = new Uint8Array(w * h * 2);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { if (i === 0 && j % 8 === 0) yield; const k = (j * w + i) * 2, s = F.shore[j * st * F.w + i * st]; if (s < 0.6) d[k] = clamp((level - F.height(F.x0 + i * st * F.step, F.z0 + j * st * F.step) + 0.5) / 2.5, 0, 1) * 255; }
     for (const [x, z, r] of obst) { const R = 1.1, i0 = Math.floor((x - R - F.x0) / F.step), i1 = Math.ceil((x + R - F.x0) / F.step), j0 = Math.floor((z - R - F.z0) / F.step), j1 = Math.ceil((z + R - F.z0) / F.step); for (let j = Math.max(0, j0); j <= Math.min(h - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(w - 1, i1); i++) { const e = Math.hypot(F.x0 + i * F.step - x, F.z0 + j * F.step - z) - r, k = (j * w + i) * 2 + 1; d[k] = Math.max(d[k], clamp(1 - e / 0.8, 0, 1) * 255); } }
-    const map = this.map = new THREE.DataTexture(d, w, h, THREE.RGFormat); map.minFilter = map.magFilter = THREE.LinearFilter; map.unpackAlignment = 1; map.needsUpdate = true; this.waves = yield* waveTexture(); ctx.renderer.initTexture(map); ctx.renderer.initTexture(this.waves); yield;
+    const map = this.map = new THREE.DataTexture(d, w, h, THREE.RGFormat); map.minFilter = map.magFilter = THREE.LinearFilter; map.unpackAlignment = 1; map.needsUpdate = true; if (!this.waves) yield* this.ripples(ctx.renderer); ctx.renderer.initTexture(map); yield;
 
     // surface: 1.5 m cells clipped by shoreline and rim
     const cell = 1.5, nx = Math.ceil(F.sx / cell), nz = Math.ceil(F.sz / cell), W = nx + 1, v = new Float32Array(W * (nz + 1)), pos = [], fl = [], idx = [], ids = new Map();

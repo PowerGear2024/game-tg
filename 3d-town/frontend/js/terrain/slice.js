@@ -7,13 +7,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Runs a generator. `yield` = a good place to stop, `yield fn` = go on when fn() is true (at most 4 s).
+ * budget: ms per slice, a number or a function.
  * alive() false abandons the work and returns undefined. stat collects { ms, longest, slices, waited }.
  */
 export async function run(gen, { budget = 4, alive = () => true, stat = {} } = {}) {
   stat.ms = stat.longest = stat.slices = stat.waited = 0;
   for (;;) {
-    const t0 = performance.now(); let st;
-    do st = gen.next(); while (!st.done && !st.value && performance.now() - t0 < budget);
+    const t0 = performance.now(), b = typeof budget === 'function' ? budget() : budget; let st;
+    do st = gen.next(); while (!st.done && !st.value && performance.now() - t0 < b);
     const d = performance.now() - t0; stat.ms += d; stat.slices++; if (d > stat.longest) stat.longest = d;
     if (st.done) return st.value;
     if (typeof st.value === 'function') { const t = performance.now(); while (!st.value() && performance.now() - t < 4000) await wait(3); stat.waited += performance.now() - t; } else await turn();

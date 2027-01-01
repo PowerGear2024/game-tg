@@ -4,6 +4,7 @@
  * Two rings: `view` = ground, landmarks, plants, houses (what is seen); `solid` = collisions, things to use, small objects (what is touched).
  * One generator at a time, a few ms per frame; nearest first, the piece under the player before everything else.
  */
+import { addPlots } from './builder/lots.js';
 import { expand, unitAt } from './buildings/expand.js';
 import { Blanks } from './blanks.js';
 
@@ -20,11 +21,13 @@ function mend(W) {
   const inside = (p, x, z) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
   const on = ([ax, az], [bx, bz], x, z) => { const l = (bx - ax) ** 2 + (bz - az) ** 2, t = l ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l)) : 0; return [ax + (bx - ax) * t, az + (bz - az) * t]; };
   const areas = (W.plazas || []).filter((p) => p.poly), REACH = 12; let n = 0;
+  const box = (P, r) => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [x, z] of P) { a = Math.min(a, x); b = Math.min(b, z); c = Math.max(c, x); d = Math.max(d, z); } return [a - r, b - r, c + r, d + r]; }, hit = (b, e) => e[0] > b[0] && e[0] < b[2] && e[1] > b[1] && e[1] < b[3];
+  const ab = areas.map((p) => box(p.poly, REACH)), rb = (W.roads || []).map((o) => box(o.points, REACH + 1 + o.width / 2 + (o.sidewalk || 0)));
   for (const r of W.roads || []) if (r.kind === 'path' && !r.closed && r.points.length > 1) for (const end of [0, 1]) {
-    const P = r.points, e = P[end ? P.length - 1 : 0]; let best = null, bd = REACH; if (areas.some((p) => inside(p.poly, e[0], e[1])) || (W.quarter && inside(W.quarter, e[0], e[1]))) continue;
+    const P = r.points, e = P[end ? P.length - 1 : 0]; let best = null, bd = REACH; if (areas.some((p, k) => hit(ab[k], e) && inside(p.poly, e[0], e[1])) || (W.quarter && inside(W.quarter, e[0], e[1]))) continue;
     const take = (q, d) => { if (d < bd) { bd = d; best = q; } };
-    for (const p of areas) for (let i = 0; i < p.poly.length; i++) { const q = on(p.poly[i], p.poly[(i + 1) % p.poly.length], ...e); take(q, Math.hypot(q[0] - e[0], q[1] - e[1])); }
-    for (const o of W.roads) if (o !== r) for (let i = 0; i + 1 < o.points.length; i++) { const q = on(o.points[i], o.points[i + 1], ...e); take(q, Math.hypot(q[0] - e[0], q[1] - e[1]) - o.width / 2 - (o.sidewalk || 0)); }
+    for (const [k, p] of areas.entries()) if (hit(ab[k], e)) for (let i = 0; i < p.poly.length; i++) { const q = on(p.poly[i], p.poly[(i + 1) % p.poly.length], ...e); take(q, Math.hypot(q[0] - e[0], q[1] - e[1])); }
+    for (const [k, o] of W.roads.entries()) if (o !== r && hit(rb[k], e)) for (let i = 0; i + 1 < o.points.length; i++) { const q = on(o.points[i], o.points[i + 1], ...e); take(q, Math.hypot(q[0] - e[0], q[1] - e[1]) - o.width / 2 - (o.sidewalk || 0)); }
     if (best && bd > 0.2) { const l = Math.hypot(best[0] - e[0], best[1] - e[1]), q = [best[0] + (best[0] - e[0]) / l * 0.8, best[1] + (best[1] - e[1]) / l * 0.8]; if (end) P.push(q); else P.unshift(q); n++; }
   }
   return (W.mended = n);
@@ -53,7 +56,7 @@ export class CityStream {
     return (c.get ||= (async () => {
       this.busy++;
       try {
-        const raw = await this._json(`c_${c.ix}_${c.iz}.json`), need = new Set((raw.buildings || []).map((b) => b.arch).filter((a) => a && a !== 'block'));
+        const raw = await this._json(`c_${c.ix}_${c.iz}.json`); await addPlots(raw, this.arch); const need = new Set((raw.buildings || []).map((b) => b.arch).filter((a) => a && a !== 'block'));
         await Promise.all([this.templates, ...[...need].map((a) => this._arch(a))]);
         c.raw = raw; this.t = 0;
       } catch (e) { console.error('[stream]', c.key, e.message); c.get = null; c.pause = performance.now() + 5000; } finally { this.busy--; }
@@ -104,7 +107,7 @@ export class CityStream {
   }
 
   /** Once, when the modules exist: the parts of compact houses and the far view of the whole city. */
-  introduce() { this.app._safe('buildings', (m) => { m.setParts?.({ templates: this.tpl, arch: this.archO }); if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.(this.index.blocks); }); }
+  introduce() { this.app._safe('buildings', (m) => { m.setParts?.({ templates: this.tpl, arch: this.archO }); if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.(this.index.blocks); m.setFarHouses?.((this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9]))); }); }
 
   /** What the painted map needs: all houses and landmarks of the city, loaded or not. */
   map() {

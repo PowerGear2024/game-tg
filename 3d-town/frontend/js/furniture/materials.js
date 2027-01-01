@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { G } from '../lib/shared.js';
 import { buildTextures, L } from './textures.js';
+import { take } from '../perf/bake.js';
 
 const BUMP = Object.entries({ wood: .0011, weave: .0022, knit: .005, quilt: .008, check: .0018, leather: .0016, stone: .0045, wicker: .005, straw: .006, paint: .0004 });
 
@@ -144,7 +145,7 @@ void main(){
 }`;
 
 export function createMaterials(quality = 'medium', anisotropy = 4) {
-  const low = quality === 'low', tex = buildTextures(low ? 256 : 512, anisotropy);
+  const low = quality === 'low', how = [low ? 256 : 512, anisotropy], tex = take('furniture/textures.js', 'buildTextures', how) || buildTextures(...how);
   const o = uber(tex, {}, !low), d = uber(tex, { side: THREE.DoubleSide }, !low);
   const g = uber(tex, { transparent: true, depthWrite: false, side: THREE.DoubleSide }, false); g.envMapIntensity = 1;
   const shadow = new THREE.ShaderMaterial({

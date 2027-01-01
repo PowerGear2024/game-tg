@@ -42,7 +42,7 @@ const pips = (n, of, label) => h('span.pips', { role: 'img', 'aria-label': label
 function living(ui, w, tab) {
   const L = ui.life; w.tab ||= tab || 'work'; if (!w.asked) { w.asked = true; L.ask(true); }
   const s = L.s;
-  w.fill({ title: 'Работа и расходы', extra: coins(ui.money), tabs: [['work', 'Работа рядом', 'briefcase'], ['cost', 'Расходы', 'coin']],
+  w.fill({ title: 'Работа и расходы', extra: coins(ui.money, 'coins--own'), tabs: [['work', 'Работа рядом', 'briefcase'], ['cost', 'Расходы', 'coin']],
     body: [s ? h('div.days', { cls: tone(s.days) }, h('b', lasts(s.days)), pips(Math.min(7, Math.floor(s.days)), 7, `${Math.floor(s.days)}`), h('small', s.days < 1.5 ? 'Одна смена всё поправит. Жильё у вас никто не отнимет.' : s.days < 3.5 ? 'Пора выйти на смену.' : `Если тратить как обычно, ${money(s.perDay)} в день.`)) : null, w.tab === 'cost' ? cost(ui, w, L) : work(ui, w, L)] });
 }
 

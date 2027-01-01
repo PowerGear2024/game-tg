@@ -9,6 +9,8 @@ const DEG = Math.PI / 180;
 const EYE = 1.05;                         // focus height above the feet
 const FOLLOW = { min: 3, max: 40, pMin: 14 * DEG, pMax: 80 * DEG };
 const FREE = { min: 4, max: 75, pMin: 24 * DEG, pMax: 85 * DEG };
+// Looking up: dragging on past the lowest angle raises the gaze. rest = drag swallowed before it starts, top = highest gaze above the horizon.
+const UP = { rest: 11 * DEG, give: 0.12, gain: 1.15, top: { follow: 50 * DEG, observe: 50 * DEG, free: 30 * DEG }, eye: { follow: 0.45, observe: 0.45, free: 1.7 }, near: 1.9 };
 const INDOOR_MAX_DIST = 10.5;
 const INDOOR_PITCH = 42 * DEG;
 const LIFTS = [0, 6, 12, 18, 25, 32, 40, 50, 60].map((d) => d * DEG);
@@ -55,6 +57,7 @@ export class CameraRig {
     this.place = null;                      // {buildingId, level} the view is looking into
     this._place = { buildingId: '', level: 0 };
     this.levelOverride = null;
+    this.pull = 0; this.up = 0; this.reach = 1e3; this._gaze0 = -10 * DEG; this.walls = null; this.floor = null; // looking up: drag past the limit, damped angle it gives, free room behind the person; walls(x0,y0,z0,x1,y1,z1) → clear?, floor(x,z,y) → height
     this.held = false;                      // a finger or button is on the view right now
     this.chase = true; this.chaseTurn = 0; this._hand = 0; this._walkT = 0; this._om = 0; this._chasing = false; this._covered = 0; this._hx = 0; this._hz = 0;
     this.effPitch = this.pitch;
@@ -76,7 +79,22 @@ export class CameraRig {
   orbit(dx, dy) {
     this._idle = 0; this._hand = CHASE.hold;
     this.tYaw -= dx; this.vYaw = 0; this.vPitch = 0;
-    this._setPitch((this.mode === 'free' ? this.tPitch : this._pitchBase()) + dy);
+    this._tilt((this.mode === 'free' ? this.tPitch : this._pitchBase()) + dy, dy);
+  }
+  /** Angle first, then the gaze; on the way back the other way round. */
+  _tilt(p, dy, fling = false) {
+    if (this.pull > 0) { this.pull = clamp(this.pull - dy, 0, this._pullMax()); return; }
+    const lo = (this.mode === 'free' ? FREE : FOLLOW).pMin; this._setPitch(p);
+    if (p < lo && !fling && this._canLookUp()) this.pull = Math.min(lo - p, this._pullMax());
+  }
+  _canLookUp() { return this.mode === 'free' ? !this.place : this.indoor01 < 0.5 && !this.place; }
+  _pullMax() { return UP.rest + (UP.top[this.mode] - this._gaze0) / UP.gain; }
+  /** Drag past the limit → angle the gaze is raised by; the first part is a soft stop. */
+  _rise() { const q = this.pull; return q < UP.rest ? q * UP.give : Math.min(UP.rest * UP.give + (q - UP.rest) * UP.gain, UP.top[this.mode] - this._gaze0); }
+  /** Angle of the camera above what it looks at; negative = gaze above the horizon. Used from outside (tests, pictures). */
+  setPitch(p) {
+    const lo = (this.mode === 'free' ? FREE : FOLLOW).pMin; this.pull = 0; if (p >= lo) { this.pitch = this.tPitch = p; this.up = 0; return; }
+    this.pitch = this.tPitch = lo; const g = this._gaze0, to = p <= 0 ? -p - g : -g * (1 - p / lo); this.pull = clamp((to - UP.rest * UP.give) / UP.gain + UP.rest, 0, this._pullMax()); this.up = this._rise(); this._pin = true;
   }
   /** Indoors the shown pitch may be above the asked one; dragging must start from what is seen. */
   _pitchBase() { return this.indoor01 > 0.5 ? Math.max(this.tPitch, this._indoorPitch(this.dist) * this.indoor01) : this.tPitch; }
@@ -164,7 +182,7 @@ export class CameraRig {
       if (this.mode !== 'free') this.freeDist = clamp(Math.max(this.dist * 1.5, 18), FREE.min, FREE.max);
       if (this.mode !== 'free') { this._savedPitch = this.tPitch; this.tPitch = Math.max(this.tPitch, 45 * DEG); }
     } else if (this.mode === 'free' && this._savedPitch) this.tPitch = this._savedPitch;
-    this.mode = mode;
+    this.mode = mode; this.pull = 0; this._pin = false;
     this.levelOverride = null;
     this.vx = this.vz = this.vYaw = this.vPitch = 0;
     this.settle = 0;
@@ -174,13 +192,13 @@ export class CameraRig {
   snap(x, y, z, { yaw = null, intro = false } = {}) {
     this.focus.set(x, y + EYE, z);
     if (yaw !== null) this.yaw = this.tYaw = yaw;
-    this.chaseTurn = 0; this._om = 0; this._hand = 0;
+    this.chaseTurn = 0; this._om = 0; this._hand = 0; this.pull = this.up = 0; this._pin = false;
     this.pitch = this.tPitch; this.lift = this.tLift = 0; this.squeeze = this.tSqueeze = 1;
     this.dist = intro && !this.reduced ? 30 : this.userDist;
     this.settle = intro ? 0 : 1;
   }
 
-  sane() { const p = this.camera.position, f = this.focus; return Number.isFinite(p.x + p.y + p.z + f.x + f.y + f.z + this.yaw + this.tYaw + this.pitch + this.tPitch + this.dist + this.tDist + this.freeDist + this.lift + this.squeeze + this.indoor01 + this.settle + this.chaseTurn + this._om + this._hx + this._hz + this.freeTarget.x + this.freeTarget.z + this.vYaw + this.vPitch); }
+  sane() { const p = this.camera.position, f = this.focus; return Number.isFinite(p.x + p.y + p.z + f.x + f.y + f.z + this.yaw + this.tYaw + this.pitch + this.tPitch + this.dist + this.tDist + this.freeDist + this.lift + this.squeeze + this.indoor01 + this.settle + this.chaseTurn + this._om + this._hx + this._hz + this.pull + this.up + this.freeTarget.x + this.freeTarget.z + this.vYaw + this.vPitch); }
   /** Forget every damped value. */
   reset(x, y, z, yaw) {
     this.yaw = this.tYaw = Number.isFinite(yaw) ? yaw : 0; this.tPitch = 27 * DEG; this.tDist = 6.8; this.freeDist = 26; this.observeDist = 9;
@@ -218,14 +236,39 @@ export class CameraRig {
     return null;
   }
 
+  // ---- looking up ----
+  /** Distance and height of the camera for the present gaze: [metres behind the person, height above the floor, gaze]. */
+  _stand(d0) {
+    const g = this._gaze0 + this.up, free = this.mode === 'free', k = 1 - fade(g, this._gaze0, 14 * DEG), eye = UP.eye[this.mode];
+    if (free) return [d0, eye, g, k];
+    const below = g - 0.27 * this.camera.fov * DEG, head = Math.max(0.85, 0.62 + EYE - eye - (this._slope || 0)); // the head a good quarter of the picture under its middle
+    return [Math.min(d0, below > 0.02 ? Math.max(UP.near * clamp(0.6 / this.camera.aspect, 1, 1.35), head / Math.tan(below)) : 1e3), eye, g, k];
+  }
+  _under(x, z, y) { const t = terrainHeight(this.world, x, z), g = this.floor ? this.floor(x, z, y + 0.6) : null; return g != null && g > t && g < y + 1.2 ? g : t; }
+  /** How far back the camera may go at its low height before a wall. */
+  _room() {
+    const [d, eye, , k] = this._stand(this.dist * Math.cos(this.pitch)), f = this.focus, feet = f.y - EYE, sx = Math.sin(this.yaw), sz = Math.cos(this.yaw), y0 = f.y + 0.3;
+    const ok = (l) => { const x = f.x + sx * l, z = f.z + sz * l, y = (this._under(x, z, feet) + eye) * k + (f.y + Math.sin(this.pitch) * l) * (1 - k); if (this.walls && !this.walls(f.x, y0, f.z, x, y, z)) return false; for (const v of this._near) if (v.id !== this.place?.buildingId && this._inside(v, x, y, z)) return false; return true; };
+    let a = 0.3, b = d + 0.3; if (ok(b)) { this.reach = 1e3; return; } for (let i = 0; i < 6; i++) { const m = (a + b) / 2; if (ok(m)) a = m; else b = m; } this.reach = Math.max(0.3, a - 0.3);
+  }
+  /** Places the camera low behind the person and raises the gaze; continuous with the ordinary view at up = 0. */
+  _lookUp(d0) {
+    const f = this.focus, pos = this.camera.position, h0 = Math.hypot(pos.x - f.x, pos.z - f.z), [want, eye, g, k] = this._stand(h0); this._reach = damp(this._reach ?? want, Math.min(want, this.reach), this.reach < (this._reach ?? 0) ? 30 : 4, this._dt || 0.016);
+    const h = Math.min(want, this._reach), x = f.x + Math.sin(this.yaw) * h, z = f.z + Math.cos(this.yaw) * h, feet = f.y - EYE, under = this._under(x, z, feet); this._slope = damp(this._slope || 0, clamp(under - feet, -0.3, 1), 5, this._dt || 0.016); // ground rising behind the person
+    let y = pos.y + (under + eye - pos.y) * k; if (this.mode !== 'free') y += (feet + 1.95 - y) * fade(h / want, 0.45, 0.85) * k; // no room behind the person: over his head
+    pos.set(x, Math.max(y, under + 0.3), z); const r = 10; this._look.set(x - Math.sin(this.yaw) * Math.cos(g) * r, pos.y + Math.sin(g) * r, z - Math.cos(this.yaw) * Math.cos(g) * r);
+    return this.mode === 'free' ? d0 : Math.max(1.5, h);
+  }
+
   // ---- per frame ----
   /** subject {x,y,z, buildingId|null, level, onStairs} — whom we look at in follow/observe mode. */
   update(dt, subject) {
+    this._dt = dt; if (!this.up) { this._reach = undefined; this._slope = 0; }
     this.settle = Math.min(1, this.settle + dt / 1.1);
     this._idle += dt;
     const ease = this.settle * this.settle;
     if (this.vYaw || this.vPitch) {
-      this.tYaw += this.vYaw * dt; this._setPitch(this.tPitch + this.vPitch * dt);
+      this.tYaw += this.vYaw * dt; this._tilt(this.tPitch + this.vPitch * dt, this.vPitch * dt, true);
       const k = Math.exp(-4.5 * dt); this.vYaw *= k; this.vPitch *= k;
       if (Math.abs(this.vYaw) + Math.abs(this.vPitch) < 0.01) this.vYaw = this.vPitch = 0;
     }
@@ -246,7 +289,7 @@ export class CameraRig {
         for (let i = 0; i < n; i++) if (this.freeDist < 14 + i * step + (cur >= 0 && cur <= i ? h : -h)) { L = i; break; }
         this._freeL = L;
         if (L >= 0) { bid = v.id; level = this.levelOverride ?? L; }
-        ty = L >= 0 ? v.b.levels[level].y : 0;
+        ty = L >= 0 ? v.b.levels[level].y : v.b.y || 0;
       } else { this._freeB = null; ty = terrainHeight(this.world, tx, tz); }
       lamXZ = 4 + 10 * ease; lamY = 4;
     } else {
@@ -277,14 +320,24 @@ export class CameraRig {
     p += Math.max(0, this._indoorPitch(this.dist) - p) * i01;
     this.pitch = damp(this.pitch, p, 12, dt);
 
+    // A short pull springs back by itself, a raised gaze comes down when the person walks on or goes inside.
+    if (this.pull) {
+      if (this.held) this._pin = false;
+      const walks = this.mode !== 'free' && this._walkT > 0.35 && !this.held && !this._pin;
+      if (!this._canLookUp()) this.pull = damp(this.pull, 0, 7, dt); else if (walks) this.pull = damp(this.pull, 0, 2.6, dt); else if (this.pull < UP.rest && !this.held) this.pull = damp(this.pull, 0, 6, dt);
+      if (this.pull < 0.002) this.pull = 0;
+    }
+    this.up = damp(this.up, this._rise(), this.held ? 14 : 7, dt); if (this.up < 0.0005) this.up = 0;
+
     // Neighbouring houses must never cover the subject or swallow the camera: raise first, then come closer.
     if ((this._probe -= dt) <= 0) {
       this._probe = 0.08;
       this._near = this._near || []; this._near.length = 0;
+      if (this.up > 0) this._room();
       for (const v of this.volumes) if (Math.hypot(v.b.x - this.focus.x, v.b.z - this.focus.z) < v.r + this.dist + 1) this._near.push(v);
       const skip = this.place?.buildingId || (this.mode === 'free' ? this._freeB : null), { x, y, z } = this.focus;
       let best = -1, bl = 0, bs = 1, by = 0;
-      if (this._near.length) for (const yo of (this._idle > 1.5 && this.mode !== 'free' && (!(this.chase && this.mode === 'follow') || this._covered > 1) ? SWINGS : SWINGS0)) {
+      if (this._near.length && this.up < 0.05) for (const yo of (this._idle > 1.5 && this.mode !== 'free' && (!(this.chase && this.mode === 'follow') || this._covered > 1) ? SWINGS : SWINGS0)) {
         for (const l of LIFTS) {
           const pp = Math.min(this.pitch + l, 82 * DEG), c = this._clear(x, y, z, this.tYaw + yo, pp, this.dist + 0.8, skip) - 0.8;
           const s = clamp(c / this.dist, 0, 1), score = s - l * 0.5 - (yo ? 0.12 + Math.abs(yo) * 0.2 : 0);
@@ -306,13 +359,14 @@ export class CameraRig {
     this.lift = damp(this.lift, this.tLift, this.tLift > this.lift ? 4.5 : 1.8, dt);
     this.squeeze = damp(this.squeeze, this.tSqueeze, this.tSqueeze < this.squeeze ? 4.5 : 1.6, dt);
 
-    const pitch = Math.min(this.pitch + this.lift, 84 * DEG), d = this.dist * this.squeeze;
-    const cp = Math.cos(pitch), pos = this.camera.position;
-    pos.set(this.focus.x + Math.sin(this.yaw) * cp * d, this.focus.y + Math.sin(pitch) * d, this.focus.z + Math.cos(this.yaw) * cp * d);
+    const pitch = Math.min(this.pitch + this.lift, 84 * DEG); let d = this.dist * this.squeeze;
+    const cp = Math.cos(pitch), pos = this.camera.position, f = this.focus;
+    pos.set(f.x + Math.sin(this.yaw) * cp * d, f.y + Math.sin(pitch) * d, f.z + Math.cos(this.yaw) * cp * d);
     const ground = terrainHeight(this.world, pos.x, pos.z) + 0.9;
     if (pos.y < ground) pos.y = ground;
     // Look a little above the subject: more street ahead, the figure sits in the lower half as on a stage.
-    this._look.copy(this.focus); if (this.mode !== 'free') this._look.y += d * 0.075 * (1 - i01 * 0.6);
+    this._look.copy(f); if (this.mode !== 'free') this._look.y += d * 0.075 * (1 - i01 * 0.6);
+    if (this.up > 0) d = this._lookUp(d); else this._gaze0 = Math.max(-35 * DEG, Math.atan2(this._look.y - pos.y, Math.hypot(pos.x - f.x, pos.z - f.z) || 1));
     this.camera.lookAt(this._look);
     this.effPitch = pitch; this.effDist = d;
     const near = clamp(d * 0.06, 0.15, 1.2);

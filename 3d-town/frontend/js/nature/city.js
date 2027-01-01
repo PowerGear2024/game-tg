@@ -4,8 +4,9 @@
  */
 import * as THREE from 'three';
 import { rng, terrainHeight } from '../lib/shared.js';
-import { VARIANTS, makePlant } from './trees.js';
-import { hedge, rock, fern, mushrooms } from './plants.js';
+import { shapes, geometry } from './library.js';
+import { take } from '../perf/bake.js';
+import { fern, mushrooms } from './plants.js';
 import { PlantBatch } from './batch.js';
 import { Mask, FOREST } from './ground.js';
 import { PAL, SHOW } from './geo.js';
@@ -18,9 +19,7 @@ const cross = (p, q) => p[0] < q[2] && p[2] > q[0] && p[1] < q[3] && p[3] > q[1]
 export class CityPlants {
   constructor(nature) {
     this.n = nature; this.ctx = nature.ctx; this.parts = new Map(); this.job = null; this.lib = new Map(); this.t = 0; const W = this.ctx.world, geoms = [];
-    const reg = (key, make) => { this.lib.set(key, make().map((g) => geoms.push(g) - 1)); };
-    for (const k in VARIANTS) for (let v = 0; v < VARIANTS[k]; v++) reg(k + v, () => makePlant(k, v));
-    for (let v = 0; v < 2; v++) reg('hedge' + v, () => hedge(v)); for (let v = 0; v < 6; v++) reg('rock' + v, () => rock(v));
+    for (const [key, list] of take('nature/library.js', 'shapes') || shapes()) this.lib.set(key, list.map((g) => geoms.push(geometry(g)) - 1));
     let verts = 0, index = 0; for (const g of geoms) { verts += g.attributes.position.count; index += g.index.count; }
     this.batch = new PlantBatch(geoms, [], nature.material, { inst: CAP[nature.quality] || CAP.high, verts, index, geoms: geoms.length }); geoms.forEach((g) => g.dispose());
     // everything of the index that paints the mask, with its box

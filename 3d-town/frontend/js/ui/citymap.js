@@ -105,7 +105,7 @@ export class CityMap {
   _tile(L, i, j, make) {
     const key = `${L}:${i}:${j}`, home = this.ui.homeId; let t = this.tiles.get(key); if (t && t.home === home) { this.tiles.delete(key); this.tiles.set(key, t); return t; } if (!make) return t || null;
     if (!t) { if (this.tiles.size >= KEEP) { const [k, old] = this.tiles.entries().next().value; this.tiles.delete(k); t = old; } else { t = document.createElement('canvas'); t.width = t.height = TILE; } }
-    const k = LEVELS[L], m = TILE / k, g = t.getContext('2d'), x = i * m, z = j * m; t.home = home; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, TILE, TILE); g.setTransform(k, 0, 0, k, -x * k, -z * k); this.P.land(g); this.P.roofs(g, home, [x + m / 2, z + m / 2, m / 2 + 45]); this.tiles.set(key, t); return t;
+    const k = LEVELS[L], m = TILE / k, g = t.getContext('2d'), x = i * m, z = j * m; t.home = home; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, TILE, TILE); g.setTransform(k, 0, 0, k, -x * k, -z * k); this.P.land(g); this.P.roofs(g, home, [x + m / 2, z + m / 2, m / 2 + 1]); this.tiles.set(key, t); return t;
   }
   _paint() {
     let more = this._step(); const ui = this.ui, g = this.cv.getContext('2d'), { x, z, s } = this.v, { W, H, D } = this, M = ui.mapUI, X = (a) => (a - x) * s + W / 2, Y = (a) => (a - z) * s + H / 2, b = this.P.box;

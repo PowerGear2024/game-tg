@@ -3,7 +3,7 @@ import { h, icon, btn, clear, plural, fmt } from './dom.js';
 import { mood, resident, loadResidents } from './data.js';
 import { normalizeLook, outfitOf } from './look.js';
 import { putFace } from './studio.js';
-import { faceEl, taskEl, rewardRow, relationEl } from './screens.js';
+import { faceEl, taskEl, rewardRow, payNote, relationEl } from './screens.js';
 
 export function showDialog(ui, d) {
   const id = String(d.npc || d.id || '').replace('n:', ''), fresh = !ui.talk || ui.talk.id !== id;
@@ -42,7 +42,7 @@ export function showDay(ui, prev) {
   const page = (c, live) => h('div.cal__page', h('div.cal__top', h('div.cal__num', c.day), h('div.cal__of', h('b', c.chapterTitle || 'История города'), `День ${c.day} из ${c.total || 60}`), live ? h('button.x', { click: () => w.close(), 'aria-label': 'Закрыть' }, icon('close')) : h('span.x')),
     h('div.cal__body.scroll', fin(c) ? [h('h2', c.finale.title), h('p.cal__story', finalePages(c.finale)[at(c)]), P(c) > 1 ? h('div.cal__dots', { role: 'img', 'aria-label': `Страница ${at(c) + 1} из ${P(c)}` }, finalePages(c.finale).map((_, i) => h('i', { cls: i === at(c) ? 'on' : '' }))) : null, more(c) ? null : h('dl.cal__sum', h('div', h('dt', 'Друзей в городе'), h('dd', c.finale.friends ?? 0)), h('div', h('dt', 'Добрых дел'), h('dd', c.finale.side ?? 0)))]
       : [h('h2', c.title), h('p.cal__story', c.story), (c.tasks || []).map((t) => taskEl(ui, t, { locate: false })), c.canSleep ? h('p.own', { style: { marginTop: '12px' } }, icon('bed'), 'Главное сделано, можно ложиться спать') : null], !fin(c) && c.unlocks?.length ? h('p.small.muted', { style: { marginTop: '10px' } }, `Откроется: ${c.unlocks.join('; ')}`) : null),
-    h('div.cal__foot', more(c) ? null : rewardRow(fin(c) ? c.finale.reward : c.reward), more(c) ? btn('Читать дальше', () => { w.leaf = at(c) + 1; w.render(w, w.arg); }, { ic: 'book' }) : btn(fin(c) ? 'Жить дальше' : c.canSleep ? 'Домой, спать' : 'За дело', () => { w.close(); if (fin(c)) return; if (c.canSleep) { ui.goHome(); return; } const t = (c.tasks || []).find((x) => !x.done && x.target); if (t) ui.locate(t.target); }, { ic: 'check' })));
+    h('div.cal__foot', more(c) ? null : rewardRow(fin(c) ? c.finale.reward : c.reward), fin(c) ? null : payNote(c.pay, c.reward), more(c) ? btn('Читать дальше', () => { w.leaf = at(c) + 1; w.render(w, w.arg); }, { ic: 'book' }) : btn(fin(c) ? 'Жить дальше' : c.canSleep ? 'Домой, спать' : 'За дело', () => { w.close(); if (fin(c)) return; if (c.canSleep) { ui.goHome(); return; } const t = (c.tasks || []).find((x) => !x.done && x.target); if (t) ui.locate(t.target); }, { ic: 'check' })));
   w = ui.win.open('day', (win) => {
     w = win;
     clear(win.shade, h('div.cal', { role: 'dialog', 'aria-label': `День ${ui.camp.day}`, tabindex: '-1' }, h('div.cal__bind'), page(ui.camp, true), prev && !win.torn ? (() => { win.torn = true; const p = page(prev, false); p.classList.add('torn'); p.addEventListener('animationend', () => p.remove()); p.setAttribute('aria-hidden', 'true'); return p; })() : null));

@@ -74,7 +74,7 @@ export function mountJobs(ui) {
     const T = { all: () => true, open: (j) => j.open, city: (j) => j.service, mine: (j) => j.shifts > 0 };
     let L = B.jobs.filter((j) => (B.place ? j.place === B.place : T[J.tab](j))); L = L.sort((a, b) => b.open - a.open || dist(a) - dist(b));
     w.fill({
-      title: B.place ? L[0]?.placeName || 'Работа' : 'Работа в городе', extra: ui.money == null ? null : coins(ui.money),
+      title: B.place ? L[0]?.placeName || 'Работа' : 'Работа в городе', extra: ui.money == null ? null : coins(ui.money, 'coins--own'),
       body: [
         h('div.jobs__top', h('span', B.today >= B.max ? 'На сегодня норма выполнена, приходите завтра' : `Сегодня отработано ${Math.floor(B.today / 60)} из ${B.max / 60} ч`), B.place ? btn('Все работы', () => { B.place = null; w.render(w); }, { kind: 'quiet', cls: 'btn--sm' }) : null),
         B.place ? null : seg([['all', 'Все'], ['open', 'Открыты'], ['city', 'Службы'], ['mine', 'Мои']], J.tab, (v) => { J.tab = v; w.render(w); }, 'Какие работы показать'),

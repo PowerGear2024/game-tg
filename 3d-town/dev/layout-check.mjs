@@ -18,7 +18,7 @@ let winSizes = [[320, 480], [320, 568], [360, 640], [390, 844], [390, 420], [384
 if (one) { const s = one.split('x').map(Number); sizes = [s]; winSizes = [s]; }
 const SAFE = [[0, 0, 0, 0], [59, 0, 34, 0], [0, 47, 21, 47], [92, 0, 20, 0]]; // top right bottom left: none, notch, notch on its side, Telegram fullscreen buttons
 const STATES = ['calm', 'busy', 'shift', 'chat', 'notes', 'knock', 'pop', 'font'];
-const WINS = ['biz', 'bizmine', 'premise', 'premisebuy', 'premisepoor', 'till', 'tillbad', 'stockroom', 'staff', 'bizshop', 'city', 'citycafe', 'citytap', 'cityfind', 'living', 'cost', 'lowcost', 'owncost', 'cabinet', 'crew', 'trades', 'posts', 'queue', 'me', 'online', 'journal', 'active', 'd37', 'bag', 'chest', 'buy', 'cook', 'card', 'player', 'myhouse', 'houses', 'family', 'nofamily', 'settings', 'menu', 'rename', 'jobs', 'day', 'estate', 'property', 'lot', 'lotbuy', 'lotmine', 'lotoffer', 'flat', 'money', 'apps', 'bank', 'goods', 'kitchen', 'yard', 'wheels', 'pets', 'named', 'events', 'fashion', 'buy', 'works', 'projects', 'nogoods', 'finale', 'finale2', 'friends', 'asks', 'friend', 'gift', 'giftcoins', 'story', 'finale', 'map', 'dialog', 'death', 'mcard', 'look', 'face', 'top', 'nick', 'nickbusy', 'first', 'enter'];
+const WINS = ['laterday', 'laterstory', 'laterquest', 'biz', 'bizmine', 'premise', 'premisebuy', 'premisepoor', 'till', 'tillbad', 'stockroom', 'staff', 'bizshop', 'city', 'citycafe', 'citytap', 'cityfind', 'living', 'cost', 'lowcost', 'owncost', 'cabinet', 'crew', 'trades', 'posts', 'queue', 'me', 'online', 'journal', 'active', 'd37', 'bag', 'chest', 'buy', 'cook', 'card', 'player', 'myhouse', 'houses', 'family', 'nofamily', 'settings', 'menu', 'rename', 'jobs', 'day', 'estate', 'property', 'lot', 'lotbuy', 'lotmine', 'lotoffer', 'flat', 'money', 'apps', 'bank', 'goods', 'kitchen', 'yard', 'wheels', 'pets', 'named', 'events', 'fashion', 'buy', 'works', 'projects', 'nogoods', 'finale', 'finale2', 'friends', 'asks', 'friend', 'gift', 'giftcoins', 'story', 'finale', 'map', 'dialog', 'death', 'mcard', 'look', 'face', 'top', 'nick', 'nickbusy', 'first', 'enter'];
 
 // ── page side ──
 const PROBE = `(() => {
@@ -127,6 +127,9 @@ try {
   jobs.push((async () => { const p = await page('blank&touch'), r = await p.ev(TRUTH); checks++; if (r.length) problems.push(['truth', ...r]); })());
   await Promise.all(jobs);
 } catch (e) { problems.push(['runner', e.stack]); }
+// every decision of the story has its words in the journal
+{ const { readFile } = await import('node:fs/promises'), root = new URL('../', import.meta.url), C = JSON.parse(await readFile(new URL('shared/campaign.json', root), 'utf8')), src = await readFile(new URL('frontend/js/ui/data.js', root), 'utf8'), L = new Function(`return ${src.match(/export const CHOICES = (\{[\s\S]*?\n\});/)[1]}`)(), miss = [];
+  const walk = (o) => { if (!o || typeof o !== 'object') return; if (o.key && Array.isArray(o.options)) for (const x of o.options) if (!L[o.key]?.[1][x.id]) miss.push(`no words for ${o.key}/${x.id}`); Object.values(o).forEach(walk); }; walk(C); checks++; if (miss.length) problems.push(['story decisions', ...miss]); }
 const N = +opt('show', 40), kinds = {}; for (const [, ...r] of problems) for (const x of r) { const k = x.replace(/[\d,x«>-]+.*$/, '').trim(); kinds[k] = (kinds[k] || 0) + 1; }
 if (problems.length) { console.log(Object.entries(kinds).sort((x, y) => y[1] - x[1]).slice(0, 25).map(([k, n]) => `${n}× ${k}`).join('\n')); for (const [w, ...r] of problems.slice(0, N)) console.log(`\n${w}\n  ${r.slice(0, 5).join('\n  ')}`); }
 console.log(`\n${problems.length ? 'FAIL' : 'OK'}: ${checks} checks, ${problems.length} bad, ${((Date.now() - T0) / 1000).toFixed(1)} s`);

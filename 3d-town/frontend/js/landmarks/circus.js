@@ -1,0 +1,33 @@
+/** Kharkiv circus (1970-74): a cylinder 60 m across in life, four floors high, under a saddle-shaped roof hung on a net of cables. Lobby on the first floor, above it the round foyer with a panoramic view. Concrete frame. Front +z. */
+import { lantern, steps, mix } from './parts.js';
+import { ball, flowers } from './classic.js';
+import { front, TAU } from './house.js';
+import { text } from './letters.js';
+const C = '#d9d3c7', W = '#f1ede4', R = 11.3, N = 36, ST = '#8b8580', RD = '#b8483c', YL = '#e2a93f', BL = '#2f6f9a', PL = 0.6, Y1 = 4.3, Y2 = 8.4;
+const roofY = (x, z) => 13.0 + 2.5 * (z * z - x * x) / (R * R);
+const pt = (i, r) => { const a = i / N * TAU; return [Math.sin(a) * r, Math.cos(a) * r]; };
+export function* build(P) {
+  const { shell: k, core: c, fine: f } = P; k.g0 = c.g0 = f.g0 = 0.52; const step = k.q < 1 ? 2 : 1;
+  k.cyl(0, 0, 12.6, 12.6, 0, PL, 32, ST, { s: 'granite', top: '#a59d97' }); k.cyl(0, 0, R - 1.0, R - 1.0, PL, Y1, 32, W, { s: 'curtain', cell: [1.9, 3.7], top: false, glow: [1, 0.9] }); k.cyl(0, 0, R + 0.9, R + 0.9, Y1, Y1 + 0.55, 36, W, { top: '#a8a39a', glow: [0.9, 0.9] }); k.disc(0, 0, R + 0.9, Y1, 36, '#d6cfc0', { down: true, glow: [0.9, 0.9] }); k.cyl(0, 0, R - 0.1, R - 0.1, Y1 + 0.55, Y2, 36, W, { s: 'curtain', cell: [1.96, 3.3], top: false, glow: [0.9, 0.7] }); k.cyl(0, 0, R + 0.55, R + 0.55, Y2, Y2 + 0.45, 36, W, { top: W, glow: [0.7, 0.7] }); c.disc(0, 0, R + 0.55, Y2, 36, '#c9c2b4', { down: true, glow: [0.9, 0.9] }); yield;
+  // columns of the lobby, slender fins of the foyer
+  for (let i = 0; i < N; i += 2) { const [x, z] = pt(i + 1, R + 0.15); c.cyl(x, z, 0.2, 0.2, PL, Y1, 6, W, { top: false, glow: [1, 0.95] }); } for (let i = 0; i < N; i++) { const a = i / N * TAU; front(P, ...pt(i, R), a, () => { c.box(0, 0.1, 0.16, 0.5, Y1 + 0.5, Y2, W, { top: false, glow: [0.9, 0.7] }); }); } yield;
+  // blind upper wall of leaning concrete leaves up to the saddle edge
+  for (let i = 0; i < N; i += step) { const a = pt(i, R + 0.3), b = pt(i + step, R + 0.3), m = pt(i + step / 2, R + 0.05), A = pt(i, R + 1.0), B = pt(i + step, R + 1.0), M = pt(i + step / 2, R + 0.5), ya = roofY(...pt(i, R)) - 0.1, yb = roofY(...pt(i + step, R)) - 0.1, ym = (ya + yb) / 2, y = Y2 + 0.45; k.quad([[a[0], y, a[1]], [m[0], y, m[1]], [M[0], ym, M[1]], [A[0], ya, A[1]]], C, { glow: [0.75, 0.5] }); k.quad([[m[0], y, m[1]], [b[0], y, b[1]], [B[0], yb, B[1]], [M[0], ym, M[1]]], mix(C, '#8f867a', 0.14), { glow: [0.75, 0.5] }); c.bar([a[0], y, a[1]], [A[0], ya, A[1]], 0.14, W, { glow: [0.75, 0.5] }); } yield;
+  // saddle roof with its thick edge; coloured lamps along it
+  const Re = R + 1.3, T = 0.35, rr = [0, 0.38, 0.72, 1]; for (let j = 0; j < 3; j++) { for (let i = 0; i < N; i += 2) { const p = (q, r) => { const [x, z] = pt(q, Re * r); return [x, roofY(x, z) + T, z]; }; k.quad(j ? [p(i, rr[j + 1]), p(i + 2, rr[j + 1]), p(i + 2, rr[j]), p(i, rr[j])] : [p(i, rr[1]), p(i + 2, rr[1]), [0, 13 + T, 0], [0, 13 + T, 0]], '#9ba3a8', { s: 'copper' }); } yield; }
+  for (let i = 0; i < N; i += step) { const E = (q, r, dy) => { const [x, z] = pt(q, r); return [x, roofY(x, z) + dy, z]; }; k.quad([E(i, Re, -0.35), E(i + step, Re, -0.35), E(i + step, Re, T + 0.05), E(i, Re, T + 0.05)], W, { glow: [0.9, 0.9] }); c.quad([E(i, Re, -0.35), E(i, R + 0.9, -0.1), E(i + step, R + 0.9, -0.1), E(i + step, Re, -0.35)], '#c9c2b4', { glow: [0.7, 0.7] }); const q = E(i + 0.5, Re + 0.08, -0.14); ball(f, ...q, 0.13, 5, [RD, YL, BL, '#4f9a5a'][i % 4], { s: 'lampN', m: 3 }); } yield;
+  c.cyl(0, 0, 1.0, 0.8, 13.1, 14.2, 10, W, { top: '#9ba3a8' });
+  // entrance: wide canopy, doors, name over the foyer, a ring of stars
+  front(P, 0, R - 1.0, 0, () => { k.wall(-4.2, 0.12, 4.2, 0.12, PL, PL + 2.9, W, { s: 'door', n: 5, m: 1, glow: [1, 1] }); k.box(0, 2.1, 10, 4.1, PL + 3.0, PL + 3.35, RD, { bot: W, top: '#a8a39a', glow: [1, 1] }); for (let i = 0; i < 12; i++) ball(f, -4.6 + i * 0.836, PL + 3.17, 4.2, 0.12, 5, '#ffe9b8', { s: 'lampN', m: 3 }); for (const x of [-4.6, 4.6]) k.cyl(x, 3.8, 0.12, 0.12, PL, PL + 3.0, 8, '#6d7277', { s: 'metal', top: false }); });
+  text(c, 0, Y2 + 1.35, R + 1.02, 'ЦИРК', 2.1, RD, { depth: 0.32, t: 0.2, gap: 0.3, glow: [1, 1] }); c.box(0, R + 0.85, 7.4, 0.14, Y2 + 1.16, Y2 + 1.3, '#5b6066', { s: 'metal', bot: true }); for (const s of [-1, 1]) for (const [x, y, r, col] of [[5.1, Y2 + 2.4, 0.55, YL], [6.6, Y2 + 1.6, 0.36, BL]]) star(c, s * x, y, Math.sqrt((R + 0.95) ** 2 - x * x) + 0.02, Math.atan(s * x / R), r, col);
+  // clown with balls in front, flower tubs, steps all across the entrance
+  steps(k, 0, 12.15, 10.4, 4, PL); k.box(0, 11.6, 10.4, 1.2, 0, PL, '#a59d97', { s: 'granite', topS: 'granite' }); for (const s of [-1, 1]) { lantern(P, s * 4.95, 2.6, 10.1, 1.1); k.cyl(s * 6.1, 10.55, 0.55, 0.65, PL, PL + 0.6, 10, '#8d8480', { s: 'granite' }); flowers(f, s * 6.1, 10.55, 0.8, 0.8, PL + 0.6, 0.3, ['#d8456a', '#f4e6d6', '#f0b63c'], 2 + s); }
+  for (let i = 0; i < 5; i++) { const a = 0.75 + i * 1.19; front(P, Math.sin(a) * (R - 0.98), Math.cos(a) * (R - 0.98), a, () => { c.box(0, 0.1, 1.3, 0.12, PL + 0.6, PL + 2.5, '#45484d', { bot: true }); f.box(0, 0.17, 1.14, 0.03, PL + 0.68, PL + 2.42, [RD, BL, YL, '#4f8a5a', '#8a4f86'][i], { bot: true }); }); }
+}
+/** Five-pointed star of relief on the curved wall. */
+function star(k, x, y, z, rot, r, col) { k.push(x, y, z, rot); const p = (i) => { const a = i / 10 * TAU, q = i % 2 ? r * 0.42 : r; return [Math.sin(a) * q, Math.cos(a) * q, 0.1]; }; for (let i = 0; i < 10; i += 2) { const a = p(i - 1), b = p(i), d = p(i + 1); k.quad([[0, 0, 0.2], d, b, a], col, { glow: [0.9, 0.9] }); } k.pop(); }
+export const solids = () => { const L = [], n = 8; for (let i = 0; i < n; i++) L.push([0, 0, (R - 1.0) * Math.cos(Math.PI / 16), (R - 1.0) * Math.sin(Math.PI / 16), i * Math.PI / n, 0, Y1]); for (let i = 0; i < 4; i++) L.push([0, 0, (R + 0.6) * Math.cos(Math.PI / 8), (R + 0.6) * Math.sin(Math.PI / 8), i * Math.PI / 4, Y1, 13]); for (const s of [-1, 1]) L.push([s * 6.1, 10.55, 0.55, 0.55, 0, 0, 1.4], [s * 4.6, 14.1 - 0.0, 0.12, 0.12, 0, 0, 3.6]); return L; };
+export const supports = () => { const L = [{ kind: 'flat', x: 0, z: 11.45, hw: 5.2, hd: 0.72, y: PL }, { kind: 'ramp', x: 0, z: 12.15 + 0.68, hw: 5.2, hd: 0.68, y: PL, y1: 0 }]; for (let i = 0; i < 4; i++) L.push({ kind: 'flat', x: 0, z: 0, hw: 12.55 * Math.cos(Math.PI / 8), hd: 12.55 * Math.sin(Math.PI / 8), y: PL, rot: i * Math.PI / 4 }); return L; };
+export const doors = [{ id: 'main', x: 0, y: PL, z: R - 0.86, rotY: 0, w: 3.3, h: 2.6, kind: 'double' }];
+export const lamps = [{ pos: [0, 3.2, 12.6], color: '#ffd9a4', intensity: 40, range: 16 }];
+export const light = { by: 'stage', flood: [1.0, 0.84, 0.64], power: 0.95 };

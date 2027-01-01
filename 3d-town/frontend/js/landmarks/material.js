@@ -65,7 +65,7 @@ STYLE.windows = new Set(NAMES.filter((k) => [1, 2, 5, 6, 7].includes(S[k][1][3])
 const FLAT = new Float32Array(N * 16); NAMES.forEach((k, i) => S[k].forEach((v, j) => FLAT.set(v, i * 16 + j * 4)));
 
 /** Lighting of each landmark: x = share of lit windows 0..1, y = flood light, z = holiday line, w = unused. Row = Kit id. */
-export const MAXL = 48;
+export const MAXL = 64;
 const LD = new Float32Array(MAXL * 8), tex = (d, w, h) => { const t = new THREE.DataTexture(d, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
 let tStyle = null, tLight = null;
 /** Lighting of one landmark: lit windows, holiday line 0..1, flood colour and power. */
