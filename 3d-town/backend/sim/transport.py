@@ -859,7 +859,7 @@ class Transport:
             return "Сначала встаньте"
         lx, lz = c.local(b.x, b.z)
         k = door if isinstance(door, int) and not isinstance(door, bool) and 0 <= door < len(DOORS) else min(range(len(DOORS)), key=lambda i: abs(DOORS[i] - lz))
-        if not (-side * lx > WIDTH - 0.3 and math.hypot(lz - DOORS[k], -side * lx - WIDTH) < 2.4 and abs(b.y - c.y) < 1.2):
+        if not (-side * lx > WIDTH - 0.35 and math.hypot(lz - DOORS[k], -side * lx - WIDTH) < 3.4 and abs(b.y - c.y) < 1.6):
             return "Подойдите к открытой двери"
         if len(c.riders) >= 46:
             return "В вагоне нет места, подождите следующий"

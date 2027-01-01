@@ -658,7 +658,7 @@ class Metro:
         if d.get("do") == "down":                           # he walks himself, this only says where the vestibule is
             b = player_body(self.sim, pid)
             s = b and min(self.stations, key=lambda q: (q.x - b.x) ** 2 + (q.z - b.z) ** 2, default=None)
-            if s and math.hypot(s.x - b.x, s.z - b.z) < 12:
+            if s and math.hypot(s.x - b.x, s.z - b.z) < 18:
                 self.bus.push(("player", b.pid), {"type": "transport", "cmd": "metro", "what": "down", "pos": [round(v, 2) for v in s.world(0.0, s.plan["V"], s.plan["gate"] + 1.1)]})
         elif d.get("do") == "gate":
             self.t._answer(pid, self.gate(pid))

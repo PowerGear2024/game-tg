@@ -368,7 +368,7 @@ export class Interactions {
     };
     const vb = view?.buildingId || null;
     for (const o of this.items) {
-      if (o.off || Math.abs(o.x - p.x) + Math.abs(o.z - p.z) > 36 || (o.building && this.absent.has(o.building))) continue;
+      if (o.off || o.kind === 'metro' || Math.abs(o.x - p.x) + Math.abs(o.z - p.z) > 36 || (o.building && this.absent.has(o.building))) continue;
       if (o.indoor && (o.building !== vb || o.level !== view.level)) continue;
       if (!o.slots.length) test(o, o.ox, o.y + 0.7, o.oz, 0);
       else for (const s of o.slots) test(o, s.x, s.y + 0.35, s.z, 0);

@@ -25,7 +25,7 @@ function ensureStyles() {
 .create .create__orn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: linear-gradient(145deg, #ffe9a8, #d89b32); box-shadow: 0 0 0 1.5px rgba(116, 72, 42, .45), inset 0 1px 0 #fff7da; }
 .create .create__orn::after { content: ""; flex: 1; max-width: 64px; height: 1.5px; border-radius: 2px; background: linear-gradient(90deg, rgba(168, 117, 42, .55), rgba(168, 117, 42, 0)); }
 .create .create__lang { flex: none; padding: 3px; border-radius: 999px; background: rgba(116, 72, 42, .12); box-shadow: inset 0 1px 2px rgba(58, 33, 18, .18), 0 1px 0 rgba(255, 248, 226, .65); }
-.create .create__lang button { min-height: 36px; min-width: 42px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 800; letter-spacing: .05em; color: var(--ink-2); transition: background .18s, color .18s, box-shadow .18s, transform .1s; }
+.create .create__lang button { min-height: 44px; min-width: 46px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 800; letter-spacing: .05em; color: var(--ink-2); transition: background .18s, color .18s, box-shadow .18s, transform .1s; }
 .create .create__lang button:hover:not(.on) { color: var(--ink); background: rgba(255, 248, 228, .45); }
 .create .create__lang button:active { transform: scale(.96); }
 .create .create__lang button.on { background: linear-gradient(180deg, #fff9e8, #fde3a4); color: var(--ink); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px rgba(124, 78, 38, .62), 0 2px 5px rgba(58, 33, 18, .18); }
@@ -57,7 +57,7 @@ function ensureStyles() {
 @keyframes cr-pulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
 .create .nick__sug { gap: 8px; }
 .create .nick__sug:not(:empty) { margin-top: 11px; }
-.create .nick__sug button { min-height: 40px; padding: 0 14px; border-radius: 999px; background: linear-gradient(180deg, #fffaf0, #f5e2ba); color: var(--ink); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #c79e5e, 0 2px 0 #a98142; font-weight: 800; font-size: 13.5px; transition: transform .1s, box-shadow .14s, background .14s; animation: cr-chip .22s cubic-bezier(.2, 1.2, .35, 1) both; }
+.create .nick__sug button { min-height: 44px; padding: 0 14px; border-radius: 999px; background: linear-gradient(180deg, #fffaf0, #f5e2ba); color: var(--ink); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #c79e5e, 0 2px 0 #a98142; font-weight: 800; font-size: 13.5px; transition: transform .1s, box-shadow .14s, background .14s; animation: cr-chip .22s cubic-bezier(.2, 1.2, .35, 1) both; }
 .create .nick__sug button:nth-child(2) { animation-delay: 45ms; }
 .create .nick__sug button:nth-child(3) { animation-delay: 90ms; }
 @keyframes cr-chip { from { opacity: 0; transform: translateY(4px) scale(.94); } to { opacity: 1; transform: none; } }
@@ -72,7 +72,7 @@ function ensureStyles() {
 @container ui (max-height: 480px) {
   .create .create__body { padding: 14px 14px 10px; }
   .create .create__bar { padding-bottom: 8px; margin-bottom: 10px; }
-  .create .create__lang button { min-height: 32px; padding: 0 9px; font-size: 12px; }
+  .create .create__lang button { padding: 0 9px; font-size: 12px; }
   .create .create__hi { margin-bottom: 10px; }
   .create .plate { padding: 6px 28px; }
   .create .plate input { height: 42px; font-size: 21px; }

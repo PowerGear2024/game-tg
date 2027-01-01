@@ -4,14 +4,14 @@ import { mood, resident, loadResidents } from './data.js';
 import { normalizeLook, outfitOf } from './look.js';
 import { putFace } from './studio.js';
 import { faceEl, taskList, rewardRow, payNote, relationEl } from './screens.js';
-import { t } from '../i18n.js';
+import { t as tr } from '../i18n.js';
 
 export function showDialog(ui, d) {
   const id = String(d.npc || d.id || '').replace('n:', ''), fresh = !ui.talk || ui.talk.id !== id;
   if (fresh) {
     closeDialog(ui, true); ui.win.close();
     const t = ui.talk = { id }; t.face = h('div.pane', { style: { width: '92px', height: '108px' } }); t.name = h('h2'); t.sub = h('div.talk__sub'); t.rel = h('div'); t.text = h('p.talk__text.scroll'); t.opts = h('div.talk__opts.scroll');
-    t.el = h('section.talk', { role: 'dialog', 'aria-label': t('talk.aria'), tabindex: '-1' }, h('div.talk__box', h('button.x', { click: () => ui.closeDialog(), 'aria-label': t('talk.end') }, icon('close')), h('div.talk__who', h('div.sill', t.face), h('div.talk__meta', t.name, t.sub, t.rel)), t.text, t.opts));
+    t.el = h('section.talk', { role: 'dialog', 'aria-label': tr('talk.aria'), tabindex: '-1' }, h('div.talk__box', h('button.x', { click: () => ui.closeDialog(), 'aria-label': tr('talk.end') }, icon('close')), h('div.talk__who', h('div.sill', t.face), h('div.talk__meta', t.name, t.sub, t.rel)), t.text, t.opts));
     ui.el.append(t.el); ui.syncOpen(); ui.h.onPanel?.('talk'); t.el.focus({ preventScroll: true });
     t.key = (e) => { if (ui.win.cur) return; if (e.key === 'Escape') { e.stopImmediatePropagation(); ui.closeDialog(); } else if (/^[1-9]$/.test(e.key)) t.opts.children[e.key - 1]?.click(); };
     window.addEventListener('keydown', t.key, true);
@@ -25,7 +25,7 @@ export function showDialog(ui, d) {
   const O = d.options || [], bye = O.some((o) => /^(bye|leave|end|close)/.test(o.id));
   t.opts.classList.toggle('many', O.length > 5);
   clear(t.opts, O.map((o) => h('button.opt', { cls: `${/^(bye|leave|end|close)/.test(o.id) ? 'bye' : ''} ${/^q:/.test(o.id) || o.label.length > 21 ? 'full' : ''}`, click: () => { t.opts.classList.add('wait'); clearTimeout(t.w); t.w = setTimeout(() => t.opts.classList.remove('wait'), 2500); ui.send('say', { npc: d.npc || id, option: o.id }); if (/^(bye|leave|end|close)$/.test(o.id)) ui.closeDialog(); } }, icon(o.icon ? o.icon : /^q:/.test(o.id) ? 'scroll' : 'chat'), h('span', o.label))),
-    bye ? null : h('button.opt.bye', { click: () => ui.closeDialog() }, icon('exit'), h('span', t('talk.bye'))));
+    bye ? null : h('button.opt.bye', { click: () => ui.closeDialog() }, icon('exit'), h('span', tr('talk.bye'))));
 }
 export function closeDialog(ui, silent) {
   const t = ui.talk; if (!t) return false; ui.talk = null; clearTimeout(t.w); window.removeEventListener('keydown', t.key, true); t.el.remove();
@@ -42,13 +42,13 @@ const paid = (c) => !c.finished && (c.tasks || []).some((t) => t.main && t.done)
 export function showDay(ui, prev) {
   let w = null;
   const P = (c) => finalePages(c.finale).length, at = (c) => Math.min(w?.leaf || 0, P(c) - 1), more = (c) => fin(c) && at(c) < P(c) - 1;
-  const page = (c, live) => h('div.cal__page', h('div.cal__top', h('div.cal__num', c.day), h('div.cal__of', h('b', c.chapterTitle || t('cal.storyFallback')), t('cal.dayOf', { d: c.day, t: c.total || 60 })), live ? h('button.x', { click: () => w.close(), 'aria-label': t('ui.close') }, icon('close')) : h('span.x')),
-    h('div.cal__body.scroll', fin(c) ? [h('h2', c.finale.title), h('p.cal__story', finalePages(c.finale)[at(c)]), P(c) > 1 ? h('div.cal__dots', { role: 'img', 'aria-label': t('cal.pageOf', { p: at(c) + 1, t: P(c) }) }, finalePages(c.finale).map((_, i) => h('i', { cls: i === at(c) ? 'on' : '' }))) : null, more(c) ? null : h('dl.cal__sum', h('div', h('dt', t('cal.friends')), h('dd', c.finale.friends ?? 0)), h('div', h('dt', t('cal.goodDeeds')), h('dd', c.finale.side ?? 0)))]
-      : [h('h2', c.title), h('p.cal__story', c.story), taskList(ui, c, { locate: false }), c.canSleep ? h('p.own', { style: { marginTop: '12px' } }, icon('bed'), t('cal.canSleep')) : null], !fin(c) && c.unlocks?.length ? h('p.small.muted', { style: { marginTop: '10px' } }, t('cal.unlocks', { list: c.unlocks.join('; ') })) : null),
-    h('div.cal__foot', more(c) || paid(c) ? null : rewardRow(fin(c) ? c.finale.reward : c.reward, fin(c) ? null : c.pay), fin(c) || paid(c) ? null : payNote(c.pay, c.reward), more(c) ? btn(t('cal.readMore'), () => { w.leaf = at(c) + 1; w.render(w, w.arg); }, { ic: 'book' }) : btn(fin(c) ? t('cal.liveOn') : c.canSleep ? t('cal.homeSleep') : t('cal.toWork'), () => { w.close(); if (fin(c)) return; if (c.canSleep) { ui.goHome(); return; } const t_ = (c.tasks || []).find((x) => x.main && !x.done); if (t_?.open) ui.open(t_.open); /* the task line leads the player */ }, { ic: 'check' })));
+  const page = (c, live) => h('div.cal__page', h('div.cal__top', h('div.cal__num', c.day), h('div.cal__of', h('b', c.chapterTitle || tr('cal.storyFallback')), tr('cal.dayOf', { d: c.day, t: c.total || 60 })), live ? h('button.x', { click: () => w.close(), 'aria-label': tr('ui.close') }, icon('close')) : h('span.x')),
+    h('div.cal__body.scroll', fin(c) ? [h('h2', c.finale.title), h('p.cal__story', finalePages(c.finale)[at(c)]), P(c) > 1 ? h('div.cal__dots', { role: 'img', 'aria-label': tr('cal.pageOf', { p: at(c) + 1, t: P(c) }) }, finalePages(c.finale).map((_, i) => h('i', { cls: i === at(c) ? 'on' : '' }))) : null, more(c) ? null : h('dl.cal__sum', h('div', h('dt', tr('cal.friends')), h('dd', c.finale.friends ?? 0)), h('div', h('dt', tr('cal.goodDeeds')), h('dd', c.finale.side ?? 0)))]
+      : [h('h2', c.title), h('p.cal__story', c.story), taskList(ui, c, { locate: false }), c.canSleep ? h('p.own', { style: { marginTop: '12px' } }, icon('bed'), tr('cal.canSleep')) : null], !fin(c) && c.unlocks?.length ? h('p.small.muted', { style: { marginTop: '10px' } }, tr('cal.unlocks', { list: c.unlocks.join('; ') })) : null),
+    h('div.cal__foot', more(c) || paid(c) ? null : rewardRow(fin(c) ? c.finale.reward : c.reward, fin(c) ? null : c.pay), fin(c) || paid(c) ? null : payNote(c.pay, c.reward), more(c) ? btn(tr('cal.readMore'), () => { w.leaf = at(c) + 1; w.render(w, w.arg); }, { ic: 'book' }) : btn(fin(c) ? tr('cal.liveOn') : c.canSleep ? tr('cal.homeSleep') : tr('cal.toWork'), () => { w.close(); if (fin(c)) return; if (c.canSleep) { ui.goHome(); return; } const t_ = (c.tasks || []).find((x) => x.main && !x.done); if (t_?.open) ui.open(t_.open); /* the task line leads the player */ }, { ic: 'check' })));
   w = ui.win.open('day', (win) => {
     w = win;
-    clear(win.shade, h('div.cal', { role: 'dialog', 'aria-label': t('hud.day', { n: ui.camp.day }), tabindex: '-1' }, h('div.cal__bind'), page(ui.camp, true), prev && !win.torn ? (() => { win.torn = true; const p = page(prev, false); p.classList.add('torn'); p.addEventListener('animationend', () => p.remove()); p.setAttribute('aria-hidden', 'true'); return p; })() : null));
+    clear(win.shade, h('div.cal', { role: 'dialog', 'aria-label': tr('hud.day', { n: ui.camp.day }), tabindex: '-1' }, h('div.cal__bind'), page(ui.camp, true), prev && !win.torn ? (() => { win.torn = true; const p = page(prev, false); p.classList.add('torn'); p.addEventListener('animationend', () => p.remove()); p.setAttribute('aria-hidden', 'true'); return p; })() : null));
   }, null, { bare: true });
 }
 
@@ -62,7 +62,7 @@ export function showKnock(ui, { title, text, look, ic = 'knock', sec = 25, calm,
 }
 
 export function showEvent(ui, e) {
-  ui.eventEnd(e.id); const el = h('div.event', { data: { id: e.id } }, icon(e.icon || 'cheer'), h('div.grow', h('h4', e.title || e.name), h('p', e.text || e.desc || '')), e.x != null ? round2('pin', t('ui.showPath'), () => { ui.locate({ x: e.x, z: e.z, label: e.place || e.title }); el.remove(); }) : null, round2('close', t('ui.hide'), () => el.remove()));
+  ui.eventEnd(e.id); const el = h('div.event', { data: { id: e.id } }, icon(e.icon || 'cheer'), h('div.grow', h('h4', e.title || e.name), h('p', e.text || e.desc || '')), e.x != null ? round2('pin', tr('ui.showPath'), () => { ui.locate({ x: e.x, z: e.z, label: e.place || e.title }); el.remove(); }) : null, round2('close', tr('ui.hide'), () => el.remove()));
   ui.el.querySelector('.event')?.remove(); ui.el.append(el); ui.events.set(e.id, e); { const off = ui.lay.dock(el, { want: 420, min: 200, prio: 2 }), rm = el.remove.bind(el); el.remove = () => { off(); rm(); }; } let left = 28, all = 240; const tm = setInterval(() => { if (!el.isConnected || --all < 0 || (!el.classList.contains('off') && !ui.el.dataset.open && (left -= ui.hud.track.classList.contains('veil') ? 2.4 : 1) < 0)) { clearInterval(tm); el.remove(); ui.lay?.request(); } else if (all % 4 === 0 && el.classList.contains('off')) ui.lay?.request(); }, 500); // 14 seconds in sight: while it waits behind another banner the time stands still
 }
 const round2 = (ic, label, click) => h('button.round', { click, 'aria-label': label }, icon(ic));

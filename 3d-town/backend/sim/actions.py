@@ -1053,6 +1053,9 @@ class Actions:
             return self.toast(s.pid, "Здесь сейчас нет дома", "warn")
         if self._hands_off(s, b, it, it["kind"]):
             return
+        if it.get("kind") == "metro" and getattr(getattr(self.sim, "transport", None), "metro", None) is not None:
+            self.sim.transport.metro.handle(s.pid, {"do": "down"})
+            return
         slot = d.get("slot")
         slot = slot if isinstance(slot, int) and not isinstance(slot, bool) and 0 <= slot < len(it["slots"]) else None
         if b.slot and b.slot[0] == iid and slot in (None, b.slot[1]):

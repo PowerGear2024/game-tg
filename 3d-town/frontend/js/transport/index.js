@@ -228,12 +228,64 @@ export class Transport {
       return null;
     }
     if (this.metro) { const q = this.metro.prompt(me, p); if (q || this.below) return q; }
+    let fallback = undefined;
     for (const c of this.cars) {
-      if (!c.side || Math.abs(c.x - me.x) > 9 || Math.abs(c.z - me.z) > 9) continue; const q = c.local(me.x, me.z, this._b), out = -c.side * q.x; if (out < W - 0.2 || out > W + 1.9) continue; const i = DOORS.findIndex((d) => Math.abs(d - q.z) < 1.5); if (i < 0) continue;
-      const L = c.line.stops, to = c.hand ? L[c.dir ? 0 : L.length - 1].name : c.line.goal(c.show);
-      return p(`tram${c.no}:${i}`, 'door', `Войти в трамвай ${c.line.n}`, `До «${to}», ${this.ticket > performance.now() ? 'билет действует' : this.fare ? coins(this.fare) : 'первая поездка бесплатно'}`, { cmd: 'board', car: c.no, door: i }, c);
+      if (Math.abs(c.x - me.x) > 11 || Math.abs(c.z - me.z) > 11) continue;
+      const q = c.local(me.x, me.z, this._b);
+      if (Math.abs(q.z) > 6.2) continue;
+      const i = DOORS.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(DOORS[b] - q.z) ? k : b), 0);
+      if (c.side) {
+        const out = -c.side * q.x;
+        if (out >= W - 0.35 && out <= W + 3.0) {
+          const L = c.line.stops, to = c.hand ? L[c.dir ? 0 : L.length - 1].name : c.line.goal(c.show);
+          return p(`tram${c.no}:${i}`, 'door', `Войти в трамвай ${c.line.n}`, `До «${to}», ${this.ticket > performance.now() ? 'билет действует' : this.fare ? coins(this.fare) : 'первая поездка бесплатно'}`, { cmd: 'board', car: c.no, door: i }, c);
+        }
+        if (!fallback && -out >= W - 0.35 && -out <= W + 2.2) {
+          const pos = this.aside(c, i, 0.6);
+          fallback = { id: `tram_side${c.no}`, icon: 'door', label: 'Обойти к дверям', hint: `Трамвай ${c.line.n} · вход с другой стороны`, allowed: true, local: 'tram_walk', target: { type: 'tram', x: pos.x, z: pos.z, car: c.no, door: i } };
+        }
+      } else if (!fallback && c.v < 1.2 && Math.abs(q.x) <= W + 2.2) {
+        fallback = { id: `tram_shut${c.no}`, icon: 'door', label: `Трамвай ${c.line.n}`, hint: 'Двери закрыты', allowed: false, why: 'Двери откроются на остановке', target: { type: 'tram', x: c.x, z: c.z } };
+      }
     }
-    return undefined;
+    return fallback;
+  }
+  _pickTram(px, py, w, h, cam, v, me, radius = 44) {
+    let best = null, bs = Infinity;
+    const rad = Math.max(radius, 52);
+    for (const c of this.cars) {
+      if (Math.abs(c.x - me.x) > 28 || Math.abs(c.z - me.z) > 28) continue;
+      for (const f of c.frames || []) {
+        v.set(f.x, (f.y0 + f.y1) / 2 + 1.35, f.z).project(cam);
+        if (v.z > 1) continue;
+        const d = Math.hypot((v.x * 0.5 + 0.5) * w - px, (0.5 - v.y * 0.5) * h - py);
+        if (d <= rad && d < bs) { bs = d; best = c; }
+      }
+    }
+    return best;
+  }
+  pickHover(px, py, w, h, cam, v, me, radius = 24) {
+    if (!this.cars.length || this.ride) return null;
+    const m = this.metro?.pick?.(px, py, w, h, cam, v, me, radius);
+    if (m) return m;
+    if (this.below) return null;
+    return this._pickTram(px, py, w, h, cam, v, me, radius);
+  }
+  tap(px, py, w, h, cam, v, me, radius = 30) {
+    if (!this.cars.length || this.ride) return false;
+    if (this.metro?.tap?.(px, py, w, h, cam, v, me, radius)) return true;
+    if (this.below) return false;
+    const c = this._pickTram(px, py, w, h, cam, v, me, radius);
+    if (!c) return false;
+    if (!c.side) { this.app.ui.toast('Двери откроются на остановке', 'info'); return true; }
+    const q = c.local(me.x, me.z, this._b);
+    const door = DOORS.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(DOORS[b] - q.z) ? k : b), 0);
+    const out = -c.side * q.x;
+    if (out >= W - 0.35 && Math.hypot(q.z - DOORS[door], out - W) < 3.1) { this.say('board', { car: c.no, door }); return true; }
+    const pos = this.aside(c, door, 0.55);
+    const gy = this.app.physics.ground(pos.x, pos.z, pos.y + 0.5) ?? pos.y;
+    this.app.walkTo({ x: pos.x, y: gy, z: pos.z }, true, { type: 'board', car: c.no, door });
+    return true;
   }
   /** The tram the task waits for stands at the stop with open doors: {car, x, z} of its nearest door, or null. */
   called(t, me) {
