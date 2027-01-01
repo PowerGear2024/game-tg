@@ -11,6 +11,9 @@ import { Sound } from './sound.js';
 import { Taxi } from './taxi.js';
 import { Metro } from './metro.js';
 import { Guard } from './guard.js';
+import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
+
+const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
 
 const WALK = 2.2, RUN = 3.3, FLOOR = 0.36, W = 1.2, DOORS = [-4.35, 0, 4.35], AISLE = 0.42, BAY = 0.85, END = 5.2, OPEN_IN = 0.5, SHUT_IN = 1.3, SEND = 90;
 const CUSHION = 0.47, SEATS = []; for (const z of [-3.3, -2.65, -1.55, -0.95, 0.95, 1.55, 2.65, 3.3]) for (const x of [-1, 1]) SEATS.push([x * 0.82, z, x < 0 ? 0 : Math.PI]);
@@ -102,7 +105,7 @@ export class Transport {
     else if (m.cmd === 'riders') this.riders(m.taxi ? this.taxi.map.get(m.taxi) : this.car(m.car), m.r);
     else if (m.cmd === 'metro') this.metro?.msg(m);
     else if (m.cmd === 'ride') this.board(m);
-    else if (m.cmd === 'off') { const r = this.ride; this.leave(); if (m.why !== 'moved') { app._shift(...m.pos); app.me.rot = m.rot; app.me.vx = app.me.vz = 0; if (r) app.audio.play('door'); if (m.why === 'end') app.ui.toast('Конечная станция, поезд дальше не идёт', 'info'); } } else if (m.cmd === 'bell') this.sound.bell(this.cars[m.car]);
+    else if (m.cmd === 'off') { const r = this.ride; this.leave(); if (m.why !== 'moved') { app._shift(...m.pos); app.me.rot = m.rot; app.me.vx = app.me.vz = 0; if (r) app.audio.play('door'); if (m.why === 'end') app.ui.toast('Кінцева станція, поїзд далі не йде', 'info'); } } else if (m.cmd === 'bell') this.sound.bell(this.cars[m.car]);
     else if (m.cmd === 'aside') { if (!app.move?.mag && !app.me.seat && !app.dead) app.walkTo({ x: m.pos[0], y: m.pos[1], z: m.pos[2] }, false, null); }
     else if (m.cmd === 'drive') this.panel.drive(m);
     else if (m.cmd === 'shift_end') this.panel.done(m);
@@ -123,8 +126,8 @@ export class Transport {
     if (fresh) {
       r = this.ride = { car, x: m.p[0], z: m.p[1], r: m.r, seat: null, vx: 0, vz: 0, send: 0, sx: 0, sz: 0, sr: 0, driver: false, t: 0, gx: 0, gz: 0, go: 0 };
       app.walk = null; app._shift(...Object.values(this.at(r)).slice(0, 3)); const e = m.from; if (e) { r.gx = e[0] - r.x; r.gz = e[1] - r.z; } app.me.ox = app.me.oz = app.me.oy = 0; app.hop.reset();
-      if (m.fare != null) this.fare = m.fare; if (m.gift) app.ui.toast('Первая поездка бесплатно, добро пожаловать!', 'success');
-      if (m.paid) { app.audio.play('coin'); app.ui.toast(`Билет на трамвай: ${coins(m.paid)}. Действует 5 минут, и на пересадку тоже`, 'money'); }
+      if (m.fare != null) this.fare = m.fare; if (m.gift) app.ui.toast('Перша поїздка безкоштовно, ласкаво просимо!', 'success');
+      if (m.paid) { app.audio.play('coin'); app.ui.toast(`Квиток на проїзд: ${coins(m.paid)}. Діє 5 хвилин, і на пересадку теж`, 'money'); }
     }
     const drove = r.driver, sat = r.seat; r.car = car; r.x = m.p[0]; r.z = m.p[1]; r.seat = m.seat; r.driver = m.driver; r.vx = r.vz = 0; if (fresh || m.seat !== null || m.driver || drove) r.r = m.r;
     if (sat !== m.seat) app.ui.setSitting(m.seat !== null); if (drove && !m.driver) this.panel.drive(null); me.act = null; app._psig = null;
@@ -214,9 +217,9 @@ export class Transport {
   ahead() { const r = this.ride, me = this.app.me; if (r?.car.metro) return this.metro.ahead() || me; if (!r || r.car.v < 2) return me; if (r.car.cab) { const f = r.car.frames[0], k = Math.min(42, r.car.v * 3.2); this._ah.x = f.x + f.ux * k; this._ah.z = f.z + f.uz * k; return this._ah; } const c = r.car, d = Math.min(42, c.v * 3.2) * (c.dir ? -1 : 1), q = c.line.point(c.dir, clamp(c.s + d, 0, c.line.len), this._p || (this._p = [0, 0, 0])); this._ah.x = q[0]; this._ah.z = q[2]; return this._ah; }
 
   // ---- words
-  stopName(c) { const L = c.line; if (c.metro) return L.stops[c.call[2]].name; if (c.hand) return L.stops.reduce((a, s) => { const d = (s.s - c.s) * (c.dir ? -1 : 1); return d > -2 && d < a[0] ? [d, s.name] : a; }, [1e9, ''])[1]; return L.stops[L.callAt(c.show)[0][2]].name; }
-  _veh(c) { return c.line?.kind === 'trolley' ? 'Троллейбус' : 'Трамвай'; }
-  place() { const r = this.ride; if (!r || r.car.metro) return this.metro?.place() ?? null; if (r.car.cab) return this.taxi.place(r); const c = r.car; return `${this._veh(c)} ${c.line.n} · ${c.side ? 'остановка' : 'следующая'}: ${this.stopName(c)}`; }
+  stopName(c) { const L = c.line; if (c.metro) return uk(L.stops[c.call[2]].name); if (c.hand) return uk(L.stops.reduce((a, s) => { const d = (s.s - c.s) * (c.dir ? -1 : 1); return d > -2 && d < a[0] ? [d, s.name] : a; }, [1e9, ''])[1]); return uk(L.stops[L.callAt(c.show)[0][2]].name); }
+  _veh(c) { return c.line?.kind === 'trolley' ? 'Тролейбус' : 'Трамвай'; }
+  place() { const r = this.ride; if (!r || r.car.metro) return this.metro?.place() ?? null; if (r.car.cab) return this.taxi.place(r); const c = r.car; return `${this._veh(c)} ${c.line.n} · ${c.side ? 'зупинка' : 'наступна'}: ${this.stopName(c)}`; }
   /** What the button offers; undefined = nothing of ours. */
   prompt(me) {
     const p = (id, icon, label, hint, d, at = me) => ({ id, icon, label, hint, allowed: true, send: 'transport', payload: d, target: { type: 'tram', x: at.x, z: at.z } });
@@ -224,32 +227,36 @@ export class Transport {
     if (r) {
       const c = r.car; if (r.driver) return null;
       const near = DOORS.reduce((b, d, i) => (Math.abs(d - r.z) < Math.abs(DOORS[b] - r.z) ? i : b), 0), dist = Math.abs(DOORS[near] - r.z);
-      if (!c.metro && c.side && r.seat === null && Math.abs(r.z) > 4.95 && !c.hand && Math.sign(r.z) === this.head(c)) return p('drive', 'briefcase', c.line?.kind === 'trolley' ? 'Вести троллейбус' : 'Вести трамвай', 'Смена водителя', { cmd: 'drive' });
-      if (c.side && (dist < 1.1 || r.seat !== null)) return p(`off${near}`, 'door', 'Выйти', this.stopName(c), { cmd: 'off', door: near }, this.aside(c, near, 1.4));
-      if (r.seat !== null) return p('stand', 'stand', 'Встать', '', { cmd: 'stand' });
-      let s = -1, bd = 0.95; SEATS.forEach((q, i) => { const d = Math.hypot(q[0] - r.x, q[1] - r.z); if (d < bd && !c.taken.has(i)) { bd = d; s = i; } }); if (s >= 0) return p(`seat${s}`, 'hand', 'Сесть', '', { cmd: 'sit', seat: s });
+      if (!c.metro && c.side && r.seat === null && Math.abs(r.z) > 4.95 && !c.hand && Math.sign(r.z) === this.head(c)) return p('drive', 'briefcase', c.line?.kind === 'trolley' ? 'Вести тролейбус' : 'Вести трамвай', 'Зміна водія', { cmd: 'drive' });
+      if (c.side && (dist < 1.1 || r.seat !== null)) return p(`off${near}`, 'door', 'Вийти', this.stopName(c), { cmd: 'off', door: near }, this.aside(c, near, 1.4));
+      if (r.seat !== null) return p('stand', 'stand', 'Встати', '', { cmd: 'stand' });
+      let s = -1, bd = 0.95; SEATS.forEach((q, i) => { const d = Math.hypot(q[0] - r.x, q[1] - r.z); if (d < bd && !c.taken.has(i)) { bd = d; s = i; } }); if (s >= 0) return p(`seat${s}`, 'hand', 'Сісти', '', { cmd: 'sit', seat: s });
       return null;
     }
     if (this.metro) { const q = this.metro.prompt(me, p); if (q || this.below) return q; }
     let fallback = undefined;
     for (const c of this.cars) {
-      if (Math.abs(c.x - me.x) > 11 || Math.abs(c.z - me.z) > 11) continue;
+      if (Math.abs(c.x - me.x) > 11 || Math.abs(c.z - me.z) > 11 || Math.abs(c.y - me.y) >= 1.6) continue;
       const q = c.local(me.x, me.z, this._b);
       if (Math.abs(q.z) > 6.2) continue;
       const i = DOORS.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(DOORS[b] - q.z) ? k : b), 0);
-      const vName = this._veh(c), vAcc = c.line?.kind === 'trolley' ? 'троллейбус' : 'трамвай';
+      const vName = this._veh(c), vAcc = c.line?.kind === 'trolley' ? 'тролейбус' : 'трамвай';
       if (c.side) {
         const out = -c.side * q.x;
         if (out >= W - 0.35 && out <= W + 3.0) {
-          const L = c.line.stops, to = c.hand ? L[c.dir ? 0 : L.length - 1].name : c.line.goal(c.show);
-          return p(`tram${c.no}:${i}`, 'door', `Войти в ${vAcc} ${c.line.n}`, `До «${to}», ${this.ticket > performance.now() ? 'билет действует' : this.fare ? coins(this.fare) : 'первая поездка бесплатно'}`, { cmd: 'board', car: c.no, door: i }, c);
+          if (Math.hypot(q.z - DOORS[i], out - W) >= 3.1) {
+            const pos = this.aside(c, i, 0.6);
+            return { id: `tram_walk${c.no}:${i}`, icon: 'door', label: `Увійти в ${vAcc} ${c.line.n}`, hint: 'Підійти до відчинених дверей', allowed: true, local: 'tram_walk', target: { type: 'tram', x: pos.x, z: pos.z, car: c.no, door: i } };
+          }
+          const L = c.line.stops, to = uk(c.hand ? L[c.dir ? 0 : L.length - 1].name : c.line.goal(c.show));
+          return p(`tram${c.no}:${i}`, 'door', `Увійти в ${vAcc} ${c.line.n}`, `До «${to}», ${this.ticket > performance.now() ? 'квиток діє' : this.fare ? coins(this.fare) : 'перша поїздка безкоштовно'}`, { cmd: 'board', car: c.no, door: i }, c);
         }
         if (!fallback && -out >= W - 0.35 && -out <= W + 2.2) {
           const pos = this.aside(c, i, 0.6);
-          fallback = { id: `tram_side${c.no}`, icon: 'door', label: 'Обойти к дверям', hint: `${vName} ${c.line.n} · вход с другой стороны`, allowed: true, local: 'tram_walk', target: { type: 'tram', x: pos.x, z: pos.z, car: c.no, door: i } };
+          fallback = { id: `tram_side${c.no}`, icon: 'door', label: 'Обійти до дверей', hint: `${vName} ${c.line.n} · вхід з іншого боку`, allowed: true, local: 'tram_walk', target: { type: 'tram', x: pos.x, z: pos.z, car: c.no, door: i } };
         }
       } else if (!fallback && c.v < 1.2 && Math.abs(q.x) <= W + 2.2) {
-        fallback = { id: `tram_shut${c.no}`, icon: 'door', label: `${vName} ${c.line.n}`, hint: 'Двери закрыты', allowed: false, why: 'Двери откроются на остановке', target: { type: 'tram', x: c.x, z: c.z } };
+        fallback = { id: `tram_shut${c.no}`, icon: 'door', label: `${vName} ${c.line.n}`, hint: 'Двері зачинено', allowed: false, why: 'Двері відчиняться на зупинці', target: { type: 'tram', x: c.x, z: c.z } };
       }
     }
     return fallback;

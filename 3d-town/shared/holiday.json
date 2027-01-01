@@ -7,39 +7,39 @@
   "z": -92.0,
   "scale": 1.55,
   "place": "poi_sq_svobody",
-  "where": "Площадь Свободы",
+  "where": "Майдан Свободи",
   "r": 11.5,
   "props": [
-   { "id": "fair_1", "kind": "kiosk_city", "x": 515.68, "z": -76.43, "rotY": -2.909, "y": 6.0, "params": { "goods": "coffee", "text": "ГОРЯЧИЙ ЧАЙ", "color": "#8e2430" } },
-   { "id": "fair_2", "kind": "market_stall", "x": 504.31, "z": -77.97, "rotY": 2.64, "y": 6.0, "params": { "goods": "bread", "text": "КАЛАЧИ", "color": "#c4202a", "color2": "#f8efdc" } },
-   { "id": "fair_3", "kind": "market_stall", "x": 496.9, "z": -86.71, "rotY": 1.908, "y": 6.0, "params": { "goods": "fruit", "text": "МАНДАРИНЫ", "color": "#1f6b3c", "color2": "#f8efdc" } },
-   { "id": "fair_4", "kind": "kiosk_city", "x": 527.1, "z": -97.29, "rotY": -1.234, "y": 6.0, "params": { "goods": "bakery", "text": "ВЫПЕЧКА", "color": "#1f5b3c" } },
-   { "id": "fair_5", "kind": "market_stall", "x": 519.69, "z": -106.03, "rotY": -0.501, "y": 6.0, "params": { "goods": "fruit", "text": "ИГРУШКИ", "color": "#1f6b3c", "color2": "#f8efdc" } },
+   { "id": "fair_1", "kind": "kiosk_city", "x": 515.68, "z": -76.43, "rotY": -2.909, "y": 6.0, "params": { "goods": "coffee", "text": "ГАРЯЧИЙ ЧАЙ", "color": "#8e2430" } },
+   { "id": "fair_2", "kind": "market_stall", "x": 504.31, "z": -77.97, "rotY": 2.64, "y": 6.0, "params": { "goods": "bread", "text": "КАЛАЧІ", "color": "#c4202a", "color2": "#f8efdc" } },
+   { "id": "fair_3", "kind": "market_stall", "x": 496.9, "z": -86.71, "rotY": 1.908, "y": 6.0, "params": { "goods": "fruit", "text": "МАНДАРИНИ", "color": "#1f6b3c", "color2": "#f8efdc" } },
+   { "id": "fair_4", "kind": "kiosk_city", "x": 527.1, "z": -97.29, "rotY": -1.234, "y": 6.0, "params": { "goods": "bakery", "text": "ВИПІЧКА", "color": "#1f5b3c" } },
+   { "id": "fair_5", "kind": "market_stall", "x": 519.69, "z": -106.03, "rotY": -0.501, "y": 6.0, "params": { "goods": "fruit", "text": "ІГРАШКИ", "color": "#1f6b3c", "color2": "#f8efdc" } },
    { "id": "fair_6", "kind": "market_stall", "x": 508.32, "z": -107.57, "rotY": 0.232, "y": 6.0, "params": { "goods": "bread", "text": "ПРЯНИКИ", "color": "#c4202a", "color2": "#f8efdc" } }
   ],
   "fair": {
    "open": [9, 23],
    "places": [
-    {"id": "fair_1", "name": "Ярмарка: горячий чай", "x": 513.57, "y": 6.0, "z": -76.65, "r": 0.5, "rotY": -2.909, "assort": {"tea": 40, "cocoa": 24, "gingerbread": 20}},
-    {"id": "fair_2", "name": "Ярмарка: калачи", "x": 503.61, "y": 6.0, "z": -76.7, "r": 0.5, "rotY": 2.64, "assort": {"kalach": 30, "gingerbread": 20, "bun": 20, "honey": 10}},
-    {"id": "fair_3", "name": "Ярмарка: мандарины", "x": 495.53, "y": 6.0, "z": -86.23, "r": 0.5, "rotY": 1.908, "assort": {"mandarin": 50, "sparkler": 30, "candy_box": 10}},
-    {"id": "fair_4", "name": "Ярмарка: выпечка", "x": 527.1, "y": 6.0, "z": -95.17, "r": 0.5, "rotY": -1.234, "assort": {"pie_apple": 12, "cookies": 20, "gingerbread": 20, "cocoa": 20}},
-    {"id": "fair_5", "name": "Ярмарка: игрушки", "x": 520.39, "y": 6.0, "z": -107.3, "r": 0.5, "rotY": -0.501, "assort": {"glass_ball": 24, "toy_bear": 10, "sparkler": 30, "postcard": 20}},
-    {"id": "fair_6", "name": "Ярмарка: пряники", "x": 507.99, "y": 6.0, "z": -108.98, "r": 0.5, "rotY": 0.232, "assort": {"gingerbread": 40, "candy_box": 10, "chocolate": 16, "sparkler": 20}}
+    {"id": "fair_1", "name": "Ярмарок: гарячий чай", "x": 513.57, "y": 6.0, "z": -76.65, "r": 0.5, "rotY": -2.909, "assort": {"tea": 40, "cocoa": 24, "gingerbread": 20}},
+    {"id": "fair_2", "name": "Ярмарок: калачі", "x": 503.61, "y": 6.0, "z": -76.7, "r": 0.5, "rotY": 2.64, "assort": {"kalach": 30, "gingerbread": 20, "bun": 20, "honey": 10}},
+    {"id": "fair_3", "name": "Ярмарок: мандарини", "x": 495.53, "y": 6.0, "z": -86.23, "r": 0.5, "rotY": 1.908, "assort": {"mandarin": 50, "sparkler": 30, "candy_box": 10}},
+    {"id": "fair_4", "name": "Ярмарок: випічка", "x": 527.1, "y": 6.0, "z": -95.17, "r": 0.5, "rotY": -1.234, "assort": {"pie_apple": 12, "cookies": 20, "gingerbread": 20, "cocoa": 20}},
+    {"id": "fair_5", "name": "Ярмарок: іграшки", "x": 520.39, "y": 6.0, "z": -107.3, "r": 0.5, "rotY": -0.501, "assort": {"glass_ball": 24, "toy_bear": 10, "sparkler": 30, "postcard": 20}},
+    {"id": "fair_6", "name": "Ярмарок: пряники", "x": 507.99, "y": 6.0, "z": -108.98, "r": 0.5, "rotY": 0.232, "assort": {"gingerbread": 40, "candy_box": 10, "chocolate": 16, "sparkler": 20}}
    ],
    "interact": [
-    {"id": "w/fair_1", "kind": "stall", "label": "Купить горячий чай", "shop": "fair_1", "x": 515.24, "y": 6.0, "z": -78.28, "rotY": 0.233},
-    {"id": "w/fair_till_1", "post": "fair_1", "kind": "work", "label": "Место продавца", "tags": ["work", "job:fair_seller"], "x": 513.57, "y": 6.0, "z": -76.65, "rotY": -2.909},
-    {"id": "w/fair_2", "kind": "stall", "label": "Купить калачи", "shop": "fair_2", "x": 505.22, "y": 6.0, "z": -79.64, "rotY": -0.502},
-    {"id": "w/fair_till_2", "post": "fair_2", "kind": "work", "label": "Место продавца", "tags": ["work", "job:fair_seller"], "x": 503.61, "y": 6.0, "z": -76.7, "rotY": 2.64},
-    {"id": "w/fair_3", "kind": "stall", "label": "Купить мандарины", "shop": "fair_3", "x": 498.69, "y": 6.0, "z": -87.34, "rotY": -1.234},
-    {"id": "w/fair_till_3", "post": "fair_3", "kind": "work", "label": "Место продавца", "tags": ["work", "job:fair_seller"], "x": 495.53, "y": 6.0, "z": -86.23, "rotY": 1.908},
-    {"id": "w/fair_4", "kind": "stall", "label": "Купить выпечку", "shop": "fair_4", "x": 525.31, "y": 6.0, "z": -96.66, "rotY": 1.908},
-    {"id": "w/fair_till_4", "post": "fair_4", "kind": "work", "label": "Место продавца", "tags": ["work", "job:fair_seller"], "x": 527.1, "y": 6.0, "z": -95.17, "rotY": -1.234},
-    {"id": "w/fair_5", "kind": "stall", "label": "Купить игрушки", "shop": "fair_5", "x": 518.78, "y": 6.0, "z": -104.36, "rotY": 2.641},
-    {"id": "w/fair_till_5", "post": "fair_5", "kind": "work", "label": "Место продавца", "tags": ["work", "job:fair_seller"], "x": 520.39, "y": 6.0, "z": -107.3, "rotY": -0.501},
-    {"id": "w/fair_6", "kind": "stall", "label": "Купить пряники", "shop": "fair_6", "x": 508.76, "y": 6.0, "z": -105.72, "rotY": -2.91},
-    {"id": "w/fair_till_6", "post": "fair_6", "kind": "work", "label": "Место продавца", "tags": ["work", "job:fair_seller"], "x": 507.99, "y": 6.0, "z": -108.98, "rotY": 0.232}
+    {"id": "w/fair_1", "kind": "stall", "label": "Купити гарячий чай", "shop": "fair_1", "x": 515.24, "y": 6.0, "z": -78.28, "rotY": 0.233},
+    {"id": "w/fair_till_1", "post": "fair_1", "kind": "work", "label": "Місце продавця", "tags": ["work", "job:fair_seller"], "x": 513.57, "y": 6.0, "z": -76.65, "rotY": -2.909},
+    {"id": "w/fair_2", "kind": "stall", "label": "Купити калачі", "shop": "fair_2", "x": 505.22, "y": 6.0, "z": -79.64, "rotY": -0.502},
+    {"id": "w/fair_till_2", "post": "fair_2", "kind": "work", "label": "Місце продавця", "tags": ["work", "job:fair_seller"], "x": 503.61, "y": 6.0, "z": -76.7, "rotY": 2.64},
+    {"id": "w/fair_3", "kind": "stall", "label": "Купити мандарини", "shop": "fair_3", "x": 498.69, "y": 6.0, "z": -87.34, "rotY": -1.234},
+    {"id": "w/fair_till_3", "post": "fair_3", "kind": "work", "label": "Місце продавця", "tags": ["work", "job:fair_seller"], "x": 495.53, "y": 6.0, "z": -86.23, "rotY": 1.908},
+    {"id": "w/fair_4", "kind": "stall", "label": "Купити випічку", "shop": "fair_4", "x": 525.31, "y": 6.0, "z": -96.66, "rotY": 1.908},
+    {"id": "w/fair_till_4", "post": "fair_4", "kind": "work", "label": "Місце продавця", "tags": ["work", "job:fair_seller"], "x": 527.1, "y": 6.0, "z": -95.17, "rotY": -1.234},
+    {"id": "w/fair_5", "kind": "stall", "label": "Купити іграшки", "shop": "fair_5", "x": 518.78, "y": 6.0, "z": -104.36, "rotY": 2.641},
+    {"id": "w/fair_till_5", "post": "fair_5", "kind": "work", "label": "Місце продавця", "tags": ["work", "job:fair_seller"], "x": 520.39, "y": 6.0, "z": -107.3, "rotY": -0.501},
+    {"id": "w/fair_6", "kind": "stall", "label": "Купити пряники", "shop": "fair_6", "x": 508.76, "y": 6.0, "z": -105.72, "rotY": -2.91},
+    {"id": "w/fair_till_6", "post": "fair_6", "kind": "work", "label": "Місце продавця", "tags": ["work", "job:fair_seller"], "x": 507.99, "y": 6.0, "z": -108.98, "rotY": 0.232}
    ]
   },
   "colliders": [

@@ -1,6 +1,6 @@
 /** Names, bubbles and markers over heads. Pooled DOM, transform-only updates, no layout reads. */
 import { h, icon, setText, setIcon } from './dom.js';
-import { mayorTitle } from './data.js';
+import { guestName, mayorTitle } from './data.js';
 
 const MAX = 28, NAME_FAR = 24, BUBBLE_FAR = 45, MARK_FAR = 80, HOUSE_FAR = 34;
 /** Heading of the last camera used for labels: ground direction it looks at, as rotY. Read by the compass. */
@@ -41,7 +41,7 @@ export class Labels {
     const vis = (e, on) => { if (e._on !== on) { e._on = on; e.style.display = on ? '' : 'none'; } };
     vis(n.home, Boolean(it.own)); vis(n.mark, Boolean(it.quest)); vis(n.emo, Boolean(it.emo)); if (it.emo) setIcon(n.emo.firstChild, it.emo);
     const say = it.text && it.dist < BUBBLE_FAR; vis(n.say, Boolean(say)); if (say && n.say._t !== it.text) { setText(n.say, it.text); n.say.style.animation = 'none'; requestAnimationFrame(() => { n.say.style.animation = ''; }); }
-    vis(n.name, Boolean(it.name) && near && !it.clash); setText(n.nm, it.name || ''); vis(n.title, Boolean(it.rank)); setText(n.rk, it.rank || ''); vis(n.job, Boolean(it.job) && it.dist < 9); setText(n.job, it.job || '');
+    const nm = guestName(it.name); vis(n.name, Boolean(nm) && near && !it.clash); setText(n.nm, nm || ''); vis(n.title, Boolean(it.rank)); setText(n.rk, it.rank || ''); vis(n.job, Boolean(it.job) && it.dist < 9); setText(n.job, it.job || '');
   }
   /**
    * posOf(id, out) writes the point above the head into out ({x,y,z}) and returns falsy to hide, or returns a vector itself.

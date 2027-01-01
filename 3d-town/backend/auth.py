@@ -148,7 +148,7 @@ def make_dev_identity(dev_key: Optional[str] = None) -> Dict[str, Any]:
     return {
         "telegram_id": numeric_id,
         "username": f"guest_{short_tag.lower()}",
-        "first_name": f"Гость {short_tag}",
+        "first_name": f"Гість {short_tag}",
         "last_name": "",
         "photo_url": "",
         "start_param": "",

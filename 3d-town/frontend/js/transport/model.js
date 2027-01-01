@@ -9,8 +9,8 @@ import { G, weatherize } from '../lib/shared.js';
 export const PART = { body: 0, roof: 1, left: 2, right: 3, front: 4, door: 5, head: 6, tail: 7, inner: 8, pane: 9, cabin: 10, leaf: 11 };
 export const FLOOR = 0.36;
 const P = PART, DARK = '#2b2f35', GREY = '#8f959b';
-/** Three dresses of one body: street tram, Kharkiv emerald-green trolleybus (twin poles), and metro train (flat face, no collector). */
-const DRESS = { tram: ['#b8342a', '#f0e4cb', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false, false], trolley: ['#257a44', '#f2ebd8', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false, true], metro: ['#2a6a9c', '#dfe6ea', '#e9e4d6', '#7b6a5c', '#8c4a34', '#c3c8cc', true, false] };
+/** Three dresses of one body: street tram, Kharkiv emerald-green low-floor trolleybus (boxy bus silhouette, rubber tires, mirrors, twin poles), and metro train (flat face, no collector). */
+const DRESS = { tram: ['#b8342a', '#f0e4cb', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false, false], trolley: ['#1f7a44', '#f4f6f7', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false, true], metro: ['#2a6a9c', '#dfe6ea', '#e9e4d6', '#7b6a5c', '#8c4a34', '#c3c8cc', true, false] };
 let [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO, TROLLEY] = DRESS.tram;
 export function dress(name, make) { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO, TROLLEY] = DRESS[name] || DRESS.tram; try { return make(); } finally { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO, TROLLEY] = DRESS.tram; } }
 const SIDE = [[0.24, 1.15], [0.42, 1.2], [1.05, 1.2], [2.15, 1.175], [2.44, 1.1]], ROOF = [[2.44, 1.1], [2.6, 0.93], [2.7, 0.62], [2.75, 0]];
@@ -41,6 +41,7 @@ class Bag {
     for (let i = 0; i < k; i++) for (const q of [o, at(i), at(i + 1)]) this.v(q, [N.x, N.y, N.z], col, part);
   }
   wheel(x, z) { const s = Math.sign(x); this.disc([x + s * 0.07, 0.31, z], [s, 0, 0], 0.31, '#4a4e54', 0, 14); this.disc([x + s * 0.08, 0.31, z], [s, 0, 0], 0.12, '#7b8087', 0, 8); }
+  busWheel(x, z) { const s = Math.sign(x), r = 0.45, w = 0.24, xIn = x - s * w * 0.5, xOut = x + s * w * 0.5; this.rod([xIn, r, z], [xOut, r, z], r, '#1d2024', 0, 16); this.disc([xOut + s * 0.004, r, z], [s, 0, 0], r * 0.98, '#202429', 0, 16); this.disc([xOut + s * 0.009, r, z], [s, 0, 0], r * 0.56, '#cfd6dc', 0, 14); this.disc([xOut + s * 0.013, r, z], [s, 0, 0], r * 0.22, '#5e656d', 0, 10); this.box(Math.min(xIn - s * 0.02, xOut + s * 0.03), Math.max(xIn - s * 0.02, xOut + s * 0.03), r + 0.36, r + 0.47, z - 0.52, z + 0.52, '#22262b', 0); }
   geometry() {
     const g = new THREE.BufferGeometry(), set = (k, a, n) => g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(a), n));
     set('position', this.p, 3); set('normal', this.n, 3); set('color', this.c, 3); set('aP', this.a, 2); g.computeBoundingSphere(); return g;
@@ -106,16 +107,40 @@ function room(B, z0, z1) {
 
 const NOSE = 1.05, seg = (low) => (low ? 4 : 12);
 /** Point of the nose: a = 0 (left) .. 1 (right) round the front, at height y; flat = how far forward at this height. */
-const nose = (a, y, half, front) => { const t = a * Math.PI, c = Math.cos(t), s = Math.sin(t); return METRO ? [Math.sign(c) * half * Math.abs(c) ** 0.32, y, NOSE + (Math.min(front, 2.5) - NOSE) * s ** 0.16] : [Math.sign(c) * half * Math.sqrt(Math.abs(c)), y, NOSE + (front - NOSE) * s ** 0.72]; };
+const nose = (a, y, half, front) => { const t = a * Math.PI, c = Math.cos(t), s = Math.sin(t); if (TROLLEY) return [Math.sign(c) * half * Math.abs(c) ** 0.22, y, NOSE + (front - NOSE) * s ** 0.12]; return METRO ? [Math.sign(c) * half * Math.abs(c) ** 0.32, y, NOSE + (Math.min(front, 2.5) - NOSE) * s ** 0.16] : [Math.sign(c) * half * Math.sqrt(Math.abs(c)), y, NOSE + (front - NOSE) * s ** 0.72]; };
 const FLAT = [[0.24, 1.15, 2.46], [0.42, 1.2, 2.5], [1.02, 1.2, 2.5], [1.12, 1.2, 2.5], [2.1, 1.177, 2.46], [2.44, 1.1, 2.4], [2.6, 0.93, 2.32], [2.7, 0.62, 2.2], [2.75, 0.02, 2.0]];
+const BUSFACE = [[0.26, 1.18, 2.46], [0.48, 1.22, 2.5], [1.0, 1.22, 2.5], [1.12, 1.22, 2.49], [2.18, 1.19, 2.44], [2.5, 1.13, 2.38], [2.66, 0.98, 2.28], [2.73, 0.66, 2.16], [2.76, 0.02, 2.02]];
 const LEVELS = [[0.24, 1.15, 2.42], [0.42, 1.2, 2.56], [1.02, 1.2, 2.6], [1.12, 1.2, 2.58], [2.1, 1.177, 2.24], [2.44, 1.1, 2.06], [2.6, 0.93, 1.86], [2.7, 0.62, 1.6], [2.75, 0.02, 1.1]];
 function front(B, W, low) {
-  const col = [DARK, RED, CREAM, 'glass', CREAM, '#d9d2c2', '#d9d2c2', '#d9d2c2'], n = seg(low), Q = METRO ? FLAT : LEVELS, L = low ? [Q[0], Q[2], Q[4], Q[5], Q[7]] : Q, C = low ? [RED, '#39434f', CREAM, '#d9d2c2'] : col;
+  const roofCol = TROLLEY ? '#eef1f3' : '#d9d2c2';
+  const col = [DARK, RED, CREAM, 'glass', CREAM, roofCol, roofCol, roofCol], n = seg(low), Q = TROLLEY ? BUSFACE : METRO ? FLAT : LEVELS, L = low ? [Q[0], Q[2], Q[4], Q[5], Q[7]] : Q, C = low ? [RED, '#39434f', CREAM, roofCol] : col;
   const grid = L.map(([y, h, f]) => Array.from({ length: n + 1 }, (_, i) => nose(i / n, y, h, f)));
   const N = grid.map((row, j) => row.map((_, i) => { const a = row[Math.max(0, i - 1)], b = row[Math.min(n, i + 1)], d = grid[Math.max(0, j - 1)][i], u = grid[Math.min(L.length - 1, j + 1)][i], t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [u[0] - d[0], u[1] - d[1], u[2] - d[2]], q = [w[1] * t[2] - w[2] * t[1], w[2] * t[0] - w[0] * t[2], w[0] * t[1] - w[1] * t[0]], l = Math.hypot(...q) || 1; return q.map((v) => v / l); }));
   for (let j = 0; j + 1 < L.length; j++) for (let i = 0; i < n; i++) {
     const V = [grid[j][i + 1], grid[j][i], grid[j + 1][i], grid[j + 1][i + 1]], M = [N[j][i + 1], N[j][i], N[j + 1][i], N[j + 1][i + 1]], lv = L[j][0], part = low ? (C[j] === '#39434f' ? P.pane : 0) : lv >= 2.44 ? P.roof : lv >= 1.1 ? P.front : 0;
-    if (C[j] === 'glass') { if (i === 0 || i === n - 1) B.quad(...V, CREAM, part, 0, M); else W.quad(...V, '#6f8490', part, 0, M); } else B.quad(...V, C[j], part, 0, M);
+    if (C[j] === 'glass') { if (i === 0 || i === n - 1) B.quad(...V, TROLLEY ? '#24282e' : CREAM, part, 0, M); else W.quad(...V, '#6f8490', part, 0, M); } else B.quad(...V, C[j], part, 0, M);
+  }
+  if (TROLLEY) {
+    B.box(-1.16, 1.16, 0.24, 0.48, 2.44, 2.55, '#22262b', 0); // rubber bus bumper
+    if (low) {
+      for (const s of [-1, 1]) { B.box(s > 0 ? 0.68 : -1.04, s > 0 ? 1.04 : -0.68, 0.56, 0.72, 2.49, 2.53, '#fff6dd', P.head); B.box(s > 0 ? 0.76 : -1.04, s > 0 ? 1.04 : -0.76, 0.76, 0.9, 2.49, 2.53, '#c41f1a', P.tail); }
+      return;
+    }
+    B.box(-0.56, 0.56, 0.56, 0.84, 2.48, 2.52, '#1f2328', 0); // front service grille
+    B.box(-0.14, 0.14, 0.68, 0.74, 2.52, 2.538, '#e3e8ec', 0); // front emblem
+    for (const s of [-1, 1]) {
+      const x0 = s > 0 ? 0.66 : -1.04, x1 = s > 0 ? 1.04 : -0.66;
+      B.box(x0 - 0.02, x1 + 0.02, 0.54, 0.74, 2.48, 2.515, '#1d2126', 0);
+      B.box(x0, x1, 0.57, 0.71, 2.51, 2.53, '#fff6dd', P.head); // rectangular LED bus headlight
+      B.box(s > 0 ? 0.98 : -1.1, s > 0 ? 1.1 : -0.98, 0.57, 0.71, 2.49, 2.525, '#f2a424', 0); // amber turn indicator
+      B.box(s > 0 ? 0.76 : -1.04, s > 0 ? 1.04 : -0.76, 0.78, 0.9, 2.49, 2.525, '#c41f1a', P.tail); // rear tail light
+      // external bus side mirrors on stalks
+      B.rod([s * 1.18, 2.12, 2.34], [s * 1.44, 2.04, 2.44], 0.018, '#1e2227', P.front, 5);
+      B.box(s > 0 ? 1.38 : -1.5, s > 0 ? 1.5 : -1.38, 1.62, 2.06, 2.38, 2.5, '#1e2227', P.front);
+    }
+    B.rod([-0.14, 1.16, 2.51], [-0.58, 1.62, 2.49], 0.012, '#1d2024', P.front, 4);
+    B.rod([0.14, 1.16, 2.51], [0.58, 1.62, 2.49], 0.012, '#1d2024', P.front, 4);
+    return;
   }
   const on = (a, y, h, f, out) => { const p = nose(a, y, h, f), q = nose(a + 0.01, y, h, f), r = nose(a - 0.01, y, h, f), nx = -(q[2] - r[2]), nz = q[0] - r[0], l = Math.hypot(nx, nz) || 1, s = nz < 0 ? -1 : 1; const k = [(nx / l) * s, 0, (nz / l) * s]; return [[p[0] + k[0] * out, y, p[2] + k[2] * out], k]; };
   if (low) { for (const a of [0.34, 0.66]) { const [p, k] = on(a, 0.74, 1.2, 2.5, 0.03); B.disc(p, k, 0.13, '#fff6dd', P.head, 6); p[0] *= 1.35; p[2] -= 0.1; B.disc(p, k, 0.08, '#c41f1a', P.tail, 5); } return; }
@@ -132,8 +157,8 @@ export function cab() {
   for (const s of [-1, 1]) { wall(B, W, s, -2.1, NOSE, -0.15, [[-2.02, -0.85], [0.55, 0.98]], false); wall(F, null, s, -2.1, NOSE, -0.15, [], true); }
   for (const [b, l] of [[B, false], [F, true]]) { roof(b, -2.1, NOSE, l); front(b, W, l); }
   room(B, -2.1, NOSE); B.box(-1.0, 1.0, 0.28, FLOOR, NOSE, 2.1, '#4a4e52', P.inner); B.quad([1.05, 2.44, NOSE], [0.8, 2.44, 2.0], [-0.8, 2.44, 2.0], [-1.05, 2.44, NOSE], '#cfc8b8', P.roof, 1);
-  for (const [b, l] of [[B, 0], [F, 1]]) { b.box(-0.85, 0.85, 0.13, 0.28, -1.9, 1.9, '#22252a', 0); if (!METRO) b.box(-0.58, 0.58, 2.7, 2.93, -1.75, -0.45, '#c9c3b4', l ? 0 : P.roof, 0, 'b'); }
-  if (METRO) under(B, [-1.3, 0.7]); else for (const x of [-0.76, 0.76]) for (const z of [-1.2, 0.3]) B.wheel(x, z);
+  for (const [b, l] of [[B, 0], [F, 1]]) { b.box(-0.85, 0.85, 0.13, 0.28, -1.9, 1.9, '#22252a', 0); if (!METRO) b.box(-0.58, 0.58, 2.7, 2.93, -1.75, -0.45, TROLLEY ? '#e6ebee' : '#c9c3b4', l ? 0 : P.roof, 0, 'b'); }
+  if (METRO) under(B, [-1.3, 0.7]); else if (TROLLEY) { for (const x of [-1.14, 1.14]) { B.busWheel(x, 0.55); F.busWheel(x, 0.55); } } else for (const x of [-0.76, 0.76]) for (const z of [-1.2, 0.3]) B.wheel(x, z);
   for (const z of [-1.85, -1.2]) { seat(B, -0.82, z, -1); seat(B, 0.82, z, 1); }
   pole(B, -0.56, -0.82); pole(B, 0.56, -0.82); pole(B, -0.56, 0.52); pole(B, 0.56, 0.52);
   // the driver's place behind a half-high partition
@@ -168,7 +193,8 @@ export function middle() {
   if (METRO) { for (const s of [-1, 1]) B.box(s * 0.8 - 0.25, s * 0.8 + 0.25, -0.35, 0.13, -1.5, 1.5, '#262a2f', 0); return { near: B.geometry(), glass: W.geometry(), far: F.geometry() }; }
   // current collector up to the wire: twin trolley poles or tram pantograph
   if (TROLLEY) {
-    for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.42, 0.42, 2.74, 2.92, -0.7, 0.5, '#b6b1a4', r, 0, 'b'); for (const x of [-0.28, 0.28]) { b.rod([x, 2.92, 0.2], [x, 5.68, -2.35], 0.026, '#2b2f35', r, n); b.box(x - 0.05, x + 0.05, 5.62, 5.74, -2.45, -2.25, '#d08a1f', r); } }
+    for (const x of [-1.14, 1.14]) { B.busWheel(x, 0); F.busWheel(x, 0); }
+    for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.56, 0.56, 2.74, 2.95, -0.95, 0.75, '#e6ebee', r, 0, 'b'); b.box(-0.34, 0.34, 2.95, 3.04, -0.1, 0.42, '#495057', r, 0, 'b'); for (const x of [-0.28, 0.28]) { b.rod([x, 3.02, 0.2], [x, 5.68, -2.35], 0.026, '#2b2f35', r, n); b.box(x - 0.05, x + 0.05, 5.62, 5.74, -2.45, -2.25, '#d08a1f', r); } }
   } else {
     for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.45, 0.45, 2.74, 2.9, -1.1, 0.2, '#b6b1a4', r, 0, 'b'); for (const x of [-0.2, 0.2]) { b.rod([x, 2.9, -0.9], [x * 0.5, 4.25, 0.75], 0.03, '#a9332a', r, n); b.rod([x * 0.5, 4.25, 0.75], [x * 1.2, 5.68, -0.35], 0.022, '#a9332a', r, n); } b.rod([-0.62, 5.7, -0.35], [0.62, 5.7, -0.35], 0.03, '#2b2f35', r, n); }
   }

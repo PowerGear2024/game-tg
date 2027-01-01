@@ -106,10 +106,13 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.1
 .me__cash.bump { animation: bump .4s var(--pop); }
 @keyframes bump { 40% { transform: scale(1.18); } }
 
+.sky__temp { font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: .95; }
+.sky__civil, .sky__day { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
+.sky__date, .sky__game { font-size: 10px; font-weight: 600; opacity: .86; margin-top: 2px; white-space: nowrap; }
 .sky__sep { width: 1px; height: 16px; background: rgba(255, 255, 255, .28); }
 .sky__day { color: #ffe3a0; }
-.sky[data-v="brief"] :is(.sky__season, .sky__of), .sky[data-v="bare"] :is(.sky__season, .sky__of, .ic) { display: none; } .sky[data-v="bare"] { gap: 7px; padding: 0 11px; } .sky[data-v="brief"] { gap: 6px; padding: 0 10px; }
-.sky[data-v="short"] .sky__season, .sky[data-v="day"] :is(.sky__season, .sky__sep, .ic) { display: none; } .sky[data-v="day"] { gap: 6px; padding: 0 11px; }
+.sky[data-v="brief"] :is(.sky__season, .sky__of), .sky[data-v="bare"] :is(.sky__season, .sky__of, .sky__temp, .ic) { display: none; } .sky[data-v="bare"] { gap: 7px; padding: 0 11px; } .sky[data-v="brief"] { gap: 6px; padding: 0 10px; }
+.sky[data-v="short"] .sky__season, .sky[data-v="day"] :is(.sky__season, .sky__temp, .sky__sep, .ic) { display: none; } .sky[data-v="day"] { gap: 6px; padding: 0 11px; }
 .sky__place { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .corner { display: flex; gap: 6px; } .corner .pill { padding: 0 13px; }

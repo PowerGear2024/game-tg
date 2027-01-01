@@ -237,6 +237,8 @@ export default {
   'hud.stand': 'Встати',
   'hud.emotes': 'Емоції',
   'hud.offline': 'Зв’язок зник, підключаємося',
+  'hud.storyDay': 'Історія {n}',
+  'hud.gameClock': 'Гра',
   'hud.day': 'День {n}',
   'hud.goingHere': 'Йдемо сюди',
   'hud.sleeping': 'Ви спите, скоро ранок',

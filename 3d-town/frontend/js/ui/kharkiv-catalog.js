@@ -8,7 +8,8 @@ const WORDS = {
   market: 'ринок ринки рынок рынки базар market', mall: 'трц тц торговий торговый центр mall',
   grocery: 'продукти продукты супермаркет магазин крамниця grocery supermarket shop', cafe: 'кафе кавярня кофейня кава кофе cafe coffee',
   tram: 'трамвай трамваї трамваи tram транспорт', trolley: 'тролейбус троллейбус тролейбуси trolleybus транспорт',
-  bus: 'автобус автобуси автобусы маршрутка bus транспорт', metro: 'метро станція станция metro subway транспорт',
+  bus: 'автобус автобуси автобусы bus транспорт', marshrutka: 'маршрутка маршрутки маршрутне таксі маршрутное такси marshrutka minibus транспорт',
+  metro: 'метро станція станция metro subway транспорт',
 };
 const ALIASES = { khv_nikolsky: 'никольский нікольський nikolsky', khv_dafi: 'дафи дафі dafi', khv_klass_salt: 'класс клас', khv_klass_295: 'класс клас', khv_silpo: 'сильпо сільпо silpo', khv_tavria: 'таврия таврія', khv_sumsky_market: 'сумской сумський', khv_central_market: 'центральный благовещенский благбаз', khv_kinny_market: 'конный кінний', khv_rost: 'рост рост центральный' };
 
@@ -31,8 +32,8 @@ export function makeCityCatalogue(world) {
     return { ...p, cat: p.kind === 'grocery' ? 'food' : p.kind, catalogPlace: true, approximate: !p.game, ...(mapped ? { x: position.x, z: position.z } : {}), mapped };
   });
   const live = new Map((world.transit || []).map((r) => [r.id, r]));
-  const surface = [...transit.trams, ...transit.trolleys, ...transit.buses].map((r) => {
-    const id = r.kind === 'tram' ? `t${r.n}` : r.kind === 'trolley' ? `tb${r.n}` : `bus_${r.n}`;
+  const surface = [...transit.trams, ...transit.trolleys, ...transit.buses, ...(transit.marshrutkas || [])].map((r) => {
+    const id = r.kind === 'tram' ? `t${r.n}` : r.kind === 'trolley' ? `tb${r.n}` : r.kind === 'marshrutka' ? `marsh_${r.n}` : `bus_${r.n}`;
     const game = live.get(id), pts = r.path || [], mid = pts[Math.floor(pts.length / 2)];
     return { ...r, cat: 'ride', khRoute: true, sim3d: Boolean(game), gameRouteId: game?.id, gameTo: game?.to, ...(mid ? { x: mid[0], z: mid[1] } : {}), mapped: pts.length >= 2 };
   });

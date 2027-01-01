@@ -87,9 +87,26 @@ export const mood = (m, gender) => {
   const g = gender === 'f' ? 'f' : gender === 'm' ? 'm' : 'a';
   return { text: t(`mood.${g}.${key}`), icon: MOOD_ICON[key] };
 };
-export const nick = (p) => p?.name || p?.nickname || t('ui.citizen');
+export const guestName = (nm) => {
+  const s = String(nm || '');
+  if (!/^(Гость|Гість|Guest)(\s+[0-9A-F]{4})$/i.test(s)) return s;
+  const l = getLang();
+  return s.replace(/^(Гость|Гість|Guest)/i, l === 'uk' ? 'Гість' : l === 'en' ? 'Guest' : 'Гость');
+};
+export const nick = (p) => guestName(p?.name || p?.nickname) || t('ui.citizen');
 export const xpLevel = (p) => ({ level: p?.level || 1 + Math.floor((p?.xp || 0) / 100), frac: p?.xpNext ? (p.xp || 0) / p.xpNext : ((p?.xp || 0) % 100) / 100, left: 100 - ((p?.xp || 0) % 100) });
 export const clockText = (c) => { const t_ = (((c.hour ?? 0) % 24) + 24) % 24, hh = Math.floor(t_), mm = Math.floor((t_ - hh) * 60 / 5) * 5; return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; };
+/** Civil date/time of the city. Game deadlines continue to use absHours. */
+const cityClockFormats = new Map();
+export function cityClock(now = Date.now(), timeZone = 'Europe/Kyiv') {
+  let format = cityClockFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-GB', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    cityClockFormats.set(timeZone, format);
+  }
+  const p = Object.fromEntries(format.formatToParts(new Date(now)).map((part) => [part.type, part.value]));
+  return { time: `${p.hour}:${p.minute}`, date: `${p.day}.${p.month}.${p.year}`, hour: Number(p.hour) + Number(p.minute) / 60 };
+}
 /** Town ID from {no}, «p:27» or 27; null for residents and strangers. */
 export const townNo = (p) => { const v = p?.no ?? (typeof p === 'object' ? (/^p:\d+$/.test(p?.id) ? p.id.slice(2) : p?.telegramId) : p), n = Number(String(v ?? '').replace(/^p:/, '')); return Number.isInteger(n) && n > 0 ? n : null; };
 /** Game hours left as text */

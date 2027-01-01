@@ -9,9 +9,11 @@ import { Way } from './ways.js';
 import { Trams } from './trams.js';
 import { station, hall, tunnel, materials, COLORS } from './hall.js';
 import { cutHole } from './hole.js';
+import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
 
+const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
 const LOW = 2.7, UP = 0.9, W_ST = 1.7, HALF_P = 4.3, WALL = 7.1, SEG = 6, SHOW = 34;
-const coins = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'монета' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'монеты' : 'монет'}`;
+const coins = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'монета' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'монети' : 'монет'}`;
 const _m = new THREE.Matrix4(), _q = [0, 0, 0], _r = [0, 0, 0], _v = new THREE.Vector3();
 
 export class Metro {
@@ -221,8 +223,8 @@ export class Metro {
     }
     if (pick.kind === 'metro_train') {
       const c = pick.car;
-      if (!c.side) { this.app.ui.toast('Двери откроются на остановке', 'info'); return true; }
-      if (c.call[2] === c.line.stops.length - 1) { this.app.ui.toast('Конечная станция, поезд дальше не идёт', 'info'); return true; }
+      if (!c.side) { this.app.ui.toast('Двері відчиняться на зупинці', 'info'); return true; }
+      if (c.call[2] === c.line.stops.length - 1) { this.app.ui.toast('Кінцева станція, поїзд далі не йде', 'info'); return true; }
       const doors = [-4.35, 0, 4.35], q = c.local(me.x, me.z, this._b ||= {});
       const door = doors.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(doors[b] - q.z) ? k : b), 0), out = -c.side * q.x;
       if (out >= 0.85 && Math.hypot(q.z - doors[door], out - 1.2) < 3.1) this.T.say('board', { car: c.no, door });
@@ -233,11 +235,11 @@ export class Metro {
   }
   msg(m) {
     const { app } = this; if (m.what === 'down') { app.walkTo({ x: m.pos[0], y: m.pos[1], z: m.pos[2] }, false, null); return; } if (m.what !== 'gate') return; app._shift(...m.pos); app.me.rot = m.rot; app.me.vx = app.me.vz = 0; app.walk = null; app._psig = null;
-    if (m.paid) { app.audio.play('coin'); app.ui.toast(`Проезд в метро: ${coins(m.paid)}. Пересадки внутри бесплатно`, 'money'); } else app.audio.play('door');
+    if (m.paid) { app.audio.play('coin'); app.ui.toast(`Проїзд у метро: ${coins(m.paid)}. Пересадки всередині безкоштовно`, 'money'); } else app.audio.play('door');
   }
-  nearStop() { const h = this.hallOf(); return h ? { id: h.id, name: h.name } : null; }
+  nearStop() { const h = this.hallOf(); return h ? { id: h.id, name: uk(h.name) } : null; }
   arrivals(id, max) {
-    const out = [], now = this.app.net.serverNow() / 1000; for (const w of this.ways) { const i = w.stops.findIndex((s) => s.id === id); if (i < 0 || i === w.stops.length - 1) continue; const [arr, dep] = w.calls[i]; for (let j = 0; j < w.count; j++) { let s = arr - w.wrap(now + w.phase + j * this.net.headway); if (s < 0 && s > arr - dep + 1.3) s = 0; else if (s < 0) s += w.period; out.push({ n: w.n, color: w.color, to: `${w.stops[w.stops.length - 1].name}, путь ${this.edge(w, w.stops[i].hall)}`, sec: s }); } }
+    const out = [], now = this.app.net.serverNow() / 1000; for (const w of this.ways) { const i = w.stops.findIndex((s) => s.id === id); if (i < 0 || i === w.stops.length - 1) continue; const [arr, dep] = w.calls[i]; for (let j = 0; j < w.count; j++) { let s = arr - w.wrap(now + w.phase + j * this.net.headway); if (s < 0 && s > arr - dep + 1.3) s = 0; else if (s < 0) s += w.period; out.push({ n: w.n, color: w.color, to: `${uk(w.stops[w.stops.length - 1].name)}, колія ${this.edge(w, w.stops[i].hall)}`, sec: s }); } }
     return out.sort((a, b) => a.sec - b.sec).slice(0, max);
   }
 }

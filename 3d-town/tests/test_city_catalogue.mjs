@@ -8,11 +8,11 @@ const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), '
 const world = read('../shared/world/index.json');
 const catalogue = makeCityCatalogue(world);
 assert.equal(catalogue.places.length, 39);
-assert.equal(catalogue.routes.length, 83);
+assert.equal(catalogue.routes.length, 114);
 assert.equal(catalogue.stations.length, 30);
 for (const entries of Object.values(catalogue)) assert.equal(new Set(entries.map((p) => p.id)).size, entries.length);
 assert.equal(new Set(catalogue.places.map((p) => p.source)).size, 39);
-assert.deepEqual(Object.fromEntries(['tram', 'trolley', 'bus', 'metro'].map((k) => [k, catalogue.routes.filter((r) => r.kind === k).length])), { tram: 13, trolley: 29, bus: 38, metro: 3 });
+assert.deepEqual(Object.fromEntries(['tram', 'trolley', 'bus', 'marshrutka', 'metro'].map((k) => [k, catalogue.routes.filter((r) => r.kind === k).length])), { tram: 13, trolley: 30, bus: 54, marshrutka: 14, metro: 3 });
 assert.equal(catalogue.routes.filter((r) => r.sim3d).length, 5);
 assert.equal(catalogue.stations.filter((r) => r.sim3d).length, 15);
 for (const route of catalogue.routes.filter((r) => !r.path?.length)) {
@@ -45,7 +45,9 @@ for (const query of ['никольский', 'ТРЦ нікольський']) a
 assert.equal(filterCatalogue(catalogue.places, 'базар').length, 11);
 assert.equal(filterCatalogue(catalogue.places, 'кав’ярня').length, 10);
 assert.equal(filterCatalogue(catalogue.routes, 'автобус №228')[0].id, 'bus_228');
+assert.equal(filterCatalogue(catalogue.routes, 'маршрутка 270е')[0].id, 'marsh_270е');
+assert.equal(filterCatalogue(catalogue.routes, '58(5)', 'trolley')[0].id, 'trolley_58_5');
 assert.ok(!filterCatalogue(catalogue.routes, 'трамвай 2').some((p) => p.n === '27'));
 assert.deepEqual(makeCityCatalogue({ transit: [] }), { places: [], routes: [], stations: [] });
 assert.deepEqual(KHARKIV_TRANSIT, read('../shared/kharkiv_transit.json'));
-console.log('OK: 39 sourced places, 83 routes, 30 stations; search, live bindings and off-map entries checked.');
+console.log('OK: 39 sourced places, 114 routes, 30 stations; search, live bindings and off-map entries checked.');

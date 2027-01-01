@@ -146,9 +146,9 @@ export class Banner {
   }
   /** `left` seconds to the midnight of `event` (≤ 0: it has come). */
   set(event, year, left, happy) {
-    const old = event === 'oldnewyear', day = 86400; this.row(0, old && left < 2 * day ? 'Со Старым Новым годом!' : 'С Новым годом!');
-    const n = Math.max(0, Math.ceil(left)), h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), s = n % 60, d = Math.ceil(n / day), what = old ? 'До Старого Нового года' : 'До Нового года';
-    this.row(1, left <= 0 ? happy || (old ? 'Со Старым Новым годом!' : `С Новым ${year} годом!`) : old && left > 2 * day ? `С Новым ${year} годом!` : left > 2 * day ? `${what} ${d} ${PLUR(d, 'день', 'дня', 'дней')}` : h > 0 ? `${what} ${h} ч ${pad(m)} мин` : m > 0 ? `${what} ${pad(m)}:${pad(s)}` : `${what} ${s}`);
+    const old = event === 'oldnewyear', day = 86400; this.row(0, old && left < 2 * day ? 'Зі Старим Новим роком!' : 'З Новим роком!');
+    const n = Math.max(0, Math.ceil(left)), h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), s = n % 60, d = Math.ceil(n / day), what = old ? 'До Старого Нового року' : 'До Нового року';
+    this.row(1, left <= 0 ? happy || (old ? 'Зі Старим Новим роком!' : `З Новим ${year} роком!`) : old && left > 2 * day ? `З Новим ${year} роком!` : left > 2 * day ? `${what} ${d} ${PLUR(d, 'день', 'дні', 'днів')}` : h > 0 ? `${what} ${h} год ${pad(m)} хв` : m > 0 ? `${what} ${pad(m)}:${pad(s)}` : `${what} ${s}`);
   }
   dispose() { if (!this.twin) this.tex.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
 }

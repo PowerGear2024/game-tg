@@ -11,6 +11,7 @@ import { TownAudio } from './audio.js';
 import { CameraRig } from './camera.js';
 import { Controls } from './controls.js';
 import { Interactions, pathSteps, doorAhead } from './interact.js';
+import { DoorEntry } from './door-entry.js';
 import { WayOut } from './wayout.js';
 import { Perf } from './perf/index.js';
 import { CityStream } from './stream.js';
@@ -906,7 +907,22 @@ export class TownApp {
 
   /** While the New Year tree stands it is winter with snow, whatever the game calendar says. */
   _winter() { return Boolean(this.holiday?.active); }
-  _clockView(c) { return c && this._winter() && c.season !== 'winter' ? { ...c, season: 'winter' } : c; }
+  _clockView(c) {
+    if (!c) return c;
+    let out = c;
+    if (c.realClock && c.realHour != null) {
+      const elapsed = c.at ? Math.max(0, (performance.now() - c.at) / 1000) : 0;
+      out = {
+        ...c,
+        gameHour: c.hour,
+        gameHourSeconds: c.hourSeconds,
+        hour: (c.realHour + elapsed / 3600) % 24,
+        hourSeconds: 3600,
+        season: c.realSeason || c.season,
+      };
+    }
+    return this._winter() && out.season !== 'winter' ? { ...out, season: 'winter' } : out;
+  }
   _weatherView(w) {
     if (!w || !this._winter()) return w;
     const kind = w.kind === 'rain' || w.kind === 'storm' ? 'snow' : w.kind;
@@ -965,6 +981,12 @@ export class TownApp {
       a.v = a.to > a.v ? Math.min(a.to, a.v + dt / DOOR_TIME) : Math.max(a.to, a.v - dt / DOOR_TIME);
       if (a.v === a.to) a.live = false;
       this._setDoor(id, a.v);
+    }
+    const entry = this.doorEntry;
+    if (entry) {
+      const goal = entry.update(performance.now(), this.doorSt.get(entry.id), this.doorAnim.get(entry.id)?.v || 0, this.me, this.physics);
+      if (!entry.active) this.doorEntry = null;
+      if (goal) this.walkTo(goal, false, null);
     }
   }
 
@@ -1283,8 +1305,10 @@ export class TownApp {
     if (this.prompt) this.act(this.prompt);
   }
   act(r) {
+    if (!this.net.connected) { this.ui.toast(t('hud.offline'), 'warn'); return; }
     const o = r.target;
     this.walk = null;
+    this.doorEntry = null;
     if (!r.allowed) { this.ui.toast(r.why, 'warn'); this.audio.play('error'); this.tg.haptic('warning'); return; }
     this.tg.haptic('light');
     this._faceTo(o.type === 'use' ? { x: o.ox, z: o.oz } : o);
@@ -1293,6 +1317,7 @@ export class TownApp {
     if (r.local === 'job') return this.ui.openJobs(o.id);
     if (r.local === 'tram_walk') return this.walkTo({ x: o.x, y: this.physics.ground(o.x, o.z, this.me.y + 0.5) ?? this.me.y, z: o.z }, true, { type: 'board', car: o.car, door: o.door });
     if (r.local === 'meal') { this.net.send('living', { cmd: 'meal' }); if (this.goals.way?.meal) this.ui.unguide(); return; }
+    if (r.crossDoor) this.doorEntry = new DoorEntry(o, this.me, performance.now());
     this.net.send(r.send, r.payload);
   }
   buildPreview() { const m = this.mod.characters; return this._buildPreview || (this._buildPreview = m?.buildPreview ? m.buildPreview.bind(m) : null); }
@@ -1454,6 +1479,7 @@ export class TownApp {
   // ---- player ----
   _updateSelf(dt) {
     const me = this.me, e = this.ents.get(this.selfId), rig = this.rig, m = this.controls.readMove(this.move);
+    if (!this.net.connected) { m.mag = 0; this.walk = null; this.doorEntry = null; }
     if (this.creating || this.arrival || (this.stream && !this.stream.ground(me.x, me.z))) m.mag = 0;
     this._doorCool -= dt;
     if (rig.mode === 'free') { if (m.mag) rig.fly(m.x * m.mag, m.y * m.mag, dt, m.run); m.mag = 0; }

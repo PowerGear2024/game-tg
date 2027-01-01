@@ -1,8 +1,9 @@
 /** Everything that floats over the world: identity, clock, vitals, tracker, actions, joystick, toasts, streamers. */
 import { h, icon, setIcon, setText, clear, round, bar, fmt, clamp } from './dom.js';
 import { glyph } from './icons.js';
-import { SEASON, VITALS, EMOTES, clockText, distText, nick, xpLevel } from './data.js';
+import { SEASON, WEATHER, VITALS, EMOTES, clockText, cityClock, distText, guestName, nick, xpLevel } from './data.js';
 import { t, tText } from '../i18n.js';
+import { localizeKharkiv } from './citymap-kharkiv.js';
 import { putFace } from './studio.js';
 import { normalizeLook, outfitOf } from './look.js';
 
@@ -24,9 +25,9 @@ export class Hud {
     this.me = h('button.me', { hidden: true, click: () => ui.open('me'), 'aria-label': t('hud.me') }, h('span.me__pic', this.xp, this.face, this.lvl), h('span', h('span.me__name', { cls: 'nm' }), this.cashRow));
     this.name = this.me.querySelector('.nm'); this.name.style.display = 'block';
     // sky
-    this.wIcon = icon('sunny', 'none'); this.clock = h('span'); this.season = h('span.sky__season'); this.day = h('span'); this.daySep = h('span.sky__sep', { hidden: true }); this.dayOf = h('span.sky__of'); this.dayBox = h('span.sky__day', { hidden: true }, this.day, this.dayOf);
+    this.wIcon = icon('sunny', 'none'); this.temp = h('span.sky__temp', { hidden: true }); this.clock = h('span'); this.realDate = h('small.sky__date'); this.season = h('span.sky__season'); this.day = h('span'); this.daySep = h('span.sky__sep', { hidden: true }); this.dayOf = h('span.sky__of'); this.gameClock = h('small.sky__game'); this.dayBox = h('span.sky__day', { hidden: true }, h('span', this.day, this.dayOf), this.gameClock);
     this.place = h('span.sky__place'); this.placePill = h('div.pill.pill--place', { hidden: true }, icon('home'), this.place);
-    this.sky = h('button.pill.sky', { hidden: true, click: () => ui.open('journal'), 'aria-label': t('hud.sky') }, this.wIcon, this.season, this.clock, this.daySep, this.dayBox);
+    this.sky = h('button.pill.sky', { hidden: true, click: () => ui.open('journal'), 'aria-label': t('hud.sky') }, this.wIcon, this.temp, this.season, h('span.sky__civil', this.clock, this.realDate), this.daySep, this.dayBox);
     // corner
     this.online = h('span', { hidden: true });
     this.onlineBtn = h('button.pill', { click: () => ui.open('online'), 'aria-label': t('hud.online') }, icon('users'), this.online);
@@ -79,16 +80,44 @@ export class Hud {
   }
 
   setSelf(p) {
-    const nm = p.name || p.nickname; this.me.hidden = !nm; setText(this.name, nm || ''); const x = xpLevel(p); this.lvl.hidden = p.level == null && p.xp == null; if (!this.lvl.hidden) { setText(this.lvl, x.level); this.xp.set(x.frac); }
+    this._lastSelf = p; const nm = guestName(p.name || p.nickname); this.me.hidden = !nm; setText(this.name, nm || ''); const x = xpLevel(p); this.lvl.hidden = p.level == null && p.xp == null; if (!this.lvl.hidden) { setText(this.lvl, x.level); this.xp.set(x.frac); }
     const L = this.ui.look; putFace(this.face, L, outfitOf(L, this.ui.season));
     if (p.money != null) this.setMoney(p.money);
   }
   setMoney(n) { const t = fmt(n); if (this.cash._t !== undefined && this.cash._t !== t) { this.cashRow.classList.remove('bump'); void this.cashRow.offsetWidth; this.cashRow.classList.add('bump'); } this.cashRow.hidden = false; setText(this.cash, t); }
-  setClock(c) { if (c.hour == null) return; setText(this.clock, clockText(c)); this.season.hidden = !SEASON[c.season]; setText(this.season, SEASON[c.season] || ''); this.sky.hidden = false; this._sky(c.hour); }
-  setWeather(w) { this.w = w?.kind || (typeof w === 'string' ? w : null); this._sky(this.hour); }
+  setClock(c) { if (c.hour == null) return; this._gameClockState = c; const gh = c.gameHour ?? c.hour; setText(this.gameClock, `${t('hud.gameClock')} ${clockText({ hour: gh })}`); this.season.hidden = !SEASON[c.season]; setText(this.season, SEASON[c.season] || ''); this.sky.hidden = false; this.realTime(); }
+  realTime(now = Date.now()) {
+    const zone = this.ui.city?.timeZone || this._gameClockState?.timeZone || 'Europe/Kyiv', key = `${Math.floor(now / 60000)}:${zone}`;
+    if (this._realMinute === key) return;
+    this._realMinute = key; const c = cityClock(now, zone); this._lastReal = { ...c, zone };
+    setText(this.clock, c.time); setText(this.realDate, c.date); this._sky(c.hour);
+    this._updateSkyTitle();
+  }
+  setWeather(w) {
+    this._weatherState = w && typeof w === 'object' ? w : null;
+    this.w = w?.kind || (typeof w === 'string' ? w : null);
+    const hasTemp = w && typeof w === 'object' && typeof w.temp === 'number' && Number.isFinite(w.temp);
+    this.temp.hidden = !hasTemp;
+    if (hasTemp) { const n = Math.round(w.temp); setText(this.temp, `${n > 0 ? '+' : ''}${n}°`); }
+    this._sky(this.hour);
+    this._updateSkyTitle();
+  }
+  _updateSkyTitle() {
+    const r = this._lastReal; if (!r) return;
+    const lines = [`${r.date} ${r.time} · ${r.zone}`];
+    const w = this._weatherState;
+    if (w?.kind) {
+      const parts = [WEATHER[w.kind] || w.kind];
+      if (typeof w.temp === 'number' && Number.isFinite(w.temp)) { const n = Math.round(w.temp); parts.push(`${n > 0 ? '+' : ''}${n}°C`); }
+      if (typeof w.windKmh === 'number' && Number.isFinite(w.windKmh)) parts.push(`${Math.round(w.windKmh)} km/h`);
+      lines.push(parts.join(' · '));
+    }
+    if (this._gameClockState) lines.push(`${t('hud.gameClock')}: ${clockText({ hour: this._gameClockState.gameHour ?? this._gameClockState.hour })}`);
+    this.sky.title = lines.join('\n');
+  }
   _sky(hour) { this.hour = hour; const night = hour < 6 || hour >= 21; this.wIcon.classList.toggle('none', !this.w); if (this.w) setIcon(this.wIcon, night && this.w === 'sunny' ? 'night' : this.w); }
   /** On a phone the name stays for a few seconds after every change; layout.js hides the pill then. */
-  setPlace(n) { this.placePill.hidden = !n; if (n) { this.placeNew = true; clearTimeout(this._pt2); this._pt2 = setTimeout(() => { this.placeNew = false; this.ui.lay?.request(); }, 5000); } if (n && innerWidth < 600) n = n.replace(/^Площадь /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^Станция метро /, 'м. '); if (this.place.textContent !== (n || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, n || ''); } // free size again → layout.js measures it anew
+  setPlace(n) { this._rawPlace = n || ''; const loc = n ? localizeKharkiv(null, n) : ''; this.placePill.hidden = !loc; if (loc) { this.placeNew = true; clearTimeout(this._pt2); this._pt2 = setTimeout(() => { this.placeNew = false; this.ui.lay?.request(); }, 5000); } let show = loc; if (show && innerWidth < 600) show = show.replace(/^(Площадь|Майдан) /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/^Вулиця /, 'вул. ').replace(/ улица$/, ' ул.').replace(/^(Станция|Станція) метро /, 'м. '); if (this.place.textContent !== (show || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, show || ''); } // free size again → layout.js measures it anew
   relabel() {
     this.me.setAttribute('aria-label', t('hud.me'));
     this.sky.setAttribute('aria-label', t('hud.sky'));
@@ -111,11 +140,15 @@ export class Hud {
     for (const [k, name] of VITALS) if (this.vit[k]) this.vit[k].el.title = name;
     if (this.ui.season) setText(this.season, SEASON[this.ui.season] || '');
     if (this._dayNum) this.setDay(this._dayNum, this._dayTotal);
+    if (this._gameClockState) this.setClock(this._gameClockState);
+    if (this._lastSelf) this.setSelf(this._lastSelf);
+    if (this._rawPlace) this.setPlace(this._rawPlace);
+    this._realMinute = null; this.realTime();
     if (this.card) this._card();
     if (this.emoBox) { this.toggleEmotes(false); this.toggleEmotes(true); }
     this.compass();
   }
-  setDay(d, total) { this._dayNum = d; this._dayTotal = total; this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? t('hud.day', { n: d }) : ''); setText(this.dayOf, d && total ? `/${total}` : ''); }
+  setDay(d, total) { this._dayNum = d; this._dayTotal = total; this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? t('hud.storyDay', { n: d }) : ''); setText(this.dayOf, d && total ? `/${total}` : ''); }
   setOnline(n) { this.online.hidden = n == null; setText(this.online, n ?? ''); }
 
   setVitals(v) {

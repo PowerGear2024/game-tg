@@ -1,5 +1,7 @@
 /** Small panels: the next trams at a stop, the line on the way, the desk of the driver. Owner: TRANSPORT. */
 import { getLang } from '../i18n.js';
+import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
+const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
 const trl = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 const CSS = `.tram{position:fixed;left:50%;bottom:calc(var(--b) + 118px);transform:translateX(-50%);z-index:4;display:flex;flex-direction:column;gap:7px;min-width:230px;max-width:min(92vw,380px);padding:10px 13px;border-radius:16px;background:var(--night-2);box-shadow:inset 0 0 0 1px var(--night-line);font:600 14px/1.25 var(--text);color:#fff;pointer-events:none}
 .tram--stop{bottom:auto;top:calc(var(--t) + 54px);min-width:0;width:max-content;max-width:min(70vw,290px);padding:9px 12px}
@@ -40,7 +42,7 @@ export class Panel {
     }
     if ((this.t -= dt) > 0) return; this.t = 0.5;
     const s = !T.ride && !app.creating && !app.arrival && !app.me.building && app.rig.mode === 'follow' ? T.nearStop(app.me.x, app.me.z, 9) : null, L = s ? T.arrivals(s.id, 4) : []; this.stop.hidden = !L.length; if (!L.length) return;
-    text(this.stopH, s.name); while (this.list.children.length > L.length) this.list.lastChild.remove(); while (this.list.children.length < L.length) { const li = el('li'); li.append(el('b'), el('span'), el('i')); this.list.append(li); }
-    L.forEach((a, i) => { const [n, to, w] = this.list.children[i].children; text(n, a.n); n.style.background = a.color; text(to, a.to); text(w, a.sec < 3 ? trl('стоїть', 'стоит', 'now') : a.sec < 60 ? `${Math.round(a.sec / 5) * 5} ${trl('с', 'с', 's')}` : `${Math.round(a.sec / 60)} ${trl('хв', 'мин', 'min')}`); });
+    text(this.stopH, uk(s.name)); while (this.list.children.length > L.length) this.list.lastChild.remove(); while (this.list.children.length < L.length) { const li = el('li'); li.append(el('b'), el('span'), el('i')); this.list.append(li); }
+    L.forEach((a, i) => { const [n, to, w] = this.list.children[i].children; text(n, a.n); n.style.background = a.color; text(to, uk(a.to)); text(w, a.sec < 3 ? trl('стоїть', 'стоит', 'now') : a.sec < 60 ? `${Math.round(a.sec / 5) * 5} ${trl('с', 'с', 's')}` : `${Math.round(a.sec / 60)} ${trl('хв', 'мин', 'min')}`); });
   }
 }

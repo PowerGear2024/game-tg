@@ -4,6 +4,7 @@ import { def, KINDS } from '../registry.js';
 import { stone, iron, paint, plain, glow, glass, cloth, mat } from '../kit.js';
 import { T, planks } from '../parts.js';
 import { awning } from './street.js';
+import { localizeKharkiv } from '../../ui/citymap-kharkiv.js';
 
 const PI = Math.PI;
 const GRAPH = iron('#3b4149', { m: 0.3, r: 0.45 }), GRAN = stone('#8d8a88'), GRANL = stone('#bdb9b2'), GRAND = stone('#5f5d60'), GLASS = glass('#b9d6dc'), OPAL = glow('#ffe3b4', 0.7), OPALOFF = plain('#d8d4c8', { r: 0.3 }), BLUE = paint('#1f5fa8'), WHITE = paint('#f1efe8');
@@ -50,10 +51,10 @@ def('wire_tram', (k, p) => span(k, 0, p.s), { internal: true, bake: true });
 def('wire_trolley', (k, p) => { for (const z of [-0.3, 0.3]) span(k, z, p.s); }, { internal: true, bake: true });
 
 // ---------------------------------------------------------------- transport
-const VEH = { tram: 'Трамвай', trolley: 'Троллейбус', bus: 'Автобус' };
+const VEH = { tram: 'Трамвай', trolley: 'Тролейбус', bus: 'Автобус' };
 /** Glass shelter of the city lines; W × D like its collider. */
 export function transitStop(k, p, W, D) {
-  const t = /trolley/.test(p.kind || '') ? 'trolley' : /bus/.test(p.kind || '') ? 'bus' : 'tram', C = { tram: '#c8402f', trolley: '#1f7a8c', bus: '#1c5fb8' }[t], H = 2.42, zb = -D / 2 + 0.08, X = W / 2 - 0.06, name = p.text || p.name || 'Остановка';
+  const t = /trolley/.test(p.kind || '') ? 'trolley' : /bus/.test(p.kind || '') ? 'bus' : 'tram', C = { tram: '#c8402f', trolley: '#1f7a8c', bus: '#1c5fb8' }[t], H = 2.42, zb = -D / 2 + 0.08, X = W / 2 - 0.06, rawName = p.text || p.name, name = (rawName && (localizeKharkiv(null, rawName, 'uk') || rawName)) || 'Зупинка';
   k.box(W, 0.07, D, GRANL, { b: 0.015 });
   for (const x of [-X, 0, X]) k.box(0.07, H, 0.07, GRAPH, { at: [x, 0.05, zb], keep: true }); for (const s of [-1, 1]) k.box(0.06, H, 0.06, GRAPH, { at: [s * X, 0.05, 0.16], keep: true });
   for (const s of [-1, 1]) k.box(W / 2 - 0.16, 1.85, 0.018, GLASS, { at: [s * W / 4, 0.32, zb], b: 0, keep: true }).box(0.018, 1.85, D * 0.5, GLASS, { at: [s * X, 0.32, (zb + 0.16) / 2], b: 0, keep: true }); if (k.lod < 2) k.box(W - 0.2, 0.05, 0.03, plain('#ffffff', { j: 0 }), { at: [0, 1.3, zb + 0.014], b: 0 });
@@ -75,9 +76,9 @@ def('metro_entrance', (k, p) => { // street pavilion, open towards +z: a porch z
   // roof: a low vault with a lit rim
   k.sheet((u, v) => { const a = (u - 0.5) * 2; return [a * (W / 2 + 0.22), H + 0.62 - 0.42 * a * a, (v - 0.5) * (D + 0.5)]; }, 10, 1, GRAPH, { flip: true, keep: true, minU: 5 }); k.sheet((u, v) => { const a = (u - 0.5) * 2; return [a * (W / 2 + 0.2), H + 0.55 - 0.42 * a * a, (v - 0.5) * (D + 0.46)]; }, 10, 1, WHITE, { keep: true, minU: 5 });
   for (const s of [-1, 1]) k.box(0.14, 0.16, D + 0.5, GRAPH, { at: [s * (W / 2 + 0.17), H + 0.08, 0], b: 0.02, keep: true }); for (const s of [-1, 1]) for (const e of [D / 2 + 0.2, -D / 2 - 0.2]) if (s > 0) k.slab(Array.from({ length: 9 }, (_, i) => { const a = 1 - i / 4; return [a * (W / 2 + 0.2), H + 0.6 - 0.42 * a * a]; }).concat([[-W / 2 - 0.2, H + 0.06], [W / 2 + 0.2, H + 0.06]]), 0.06, e > 0 ? paint(C) : GRAND, { at: [0, 0, e], keep: true });
-  k.text(p.text || p.name || 'Метро', 2.9, 0.3, { at: [0.3, H + 0.27, D / 2 + 0.2315], bg: C, fg: '#ffffff', style: 'flat', res: 104 }); k.text('М', 0.34, 0.34, { at: [-1.42, H + 0.27, D / 2 + 0.232], style: 'metro', bg: C, res: 128 });
+  const mName = p.text || p.name; k.text((mName && (localizeKharkiv(null, mName, 'uk') || mName)) || 'Метро', 2.9, 0.3, { at: [0.3, H + 0.27, D / 2 + 0.2315], bg: C, fg: '#ffffff', style: 'flat', res: 104 }); k.text('М', 0.34, 0.34, { at: [-1.42, H + 0.27, D / 2 + 0.232], style: 'metro', bg: C, res: 128 });
   // the way in: frame, leaves folded to the sides
-  const z = 3.4; for (const x of [-1.86, 1.86]) k.box(0.08, 2.3, 0.1, GRAPH, { at: [x, 0.1, z], keep: true }); k.box(3.8, 0.6, 0.1, GRAPH, { at: [0, 2.4, z], keep: true }).text('ВХОД', 1.2, 0.3, { at: [0, 2.7, z + 0.052], bg: '#3b4149', fg: '#ffe9bd', style: 'flat', res: 72 });
+  const z = 3.4; for (const x of [-1.86, 1.86]) k.box(0.08, 2.3, 0.1, GRAPH, { at: [x, 0.1, z], keep: true }); k.box(3.8, 0.6, 0.1, GRAPH, { at: [0, 2.4, z], keep: true }).text('ВХІД', 1.2, 0.3, { at: [0, 2.7, z + 0.052], bg: '#3b4149', fg: '#ffe9bd', style: 'flat', res: 72 });
   for (const s of [-1, 1]) { k.box(0.02, 2.22, 0.8, GLASS, { at: [s * 1.78, 0.14, 2.95], b: 0, keep: true }); if (k.lod < 2) k.box(0.06, 0.5, 0.035, T.brass, { at: [s * 1.74, 0.95, 3.2] }); } k.box(3.7, 0.03, 0.5, STRIP, { at: [0, H - 0.12, -0.3], b: 0, keep: true });
   // the letter on the roof
   k.box(0.1, 0.5, 0.1, GRAPH, { at: [0, H + 0.55, D / 2 - 0.5], keep: true }).box(0.86, 0.86, 0.2, WHITE, { at: [0, H + 1.0, D / 2 - 0.5], b: 0.03, keep: true }); for (const s of [1, -1]) k.text('М', 0.8, 0.8, { at: [0, H + 1.43, D / 2 - 0.5 + s * 0.102], rot: [0, s > 0 ? 0 : PI, 0], style: 'metro', bg: C, res: 128, e: 0.35 });
@@ -99,7 +100,7 @@ def('bollard', (k, p) => {
 }, { variants: 3 });
 
 // ---------------------------------------------------------------- print
-const ADS = ['Мой Харьков\nгород, где рады всем', 'Берегите воду\nона общая', 'Посадите дерево\nво дворе станет тише', 'Чистый двор\nначинается с нас', 'Пешком полезно\nгород рядом', 'Уступите место\nстаршим приятно'];
+const ADS = ['Мій Харків\nмісто, де раді всім', 'Бережіть воду\nвона спільна', 'Посадіть дерево\nу дворі стане тихіше', 'Чистий двір\nпочинається з нас', 'Пішки корисно\nмісто поруч', 'Поступіться місцем\nстаршим приємно'];
 def('billboard', (k, p) => {
   const W = 3.6, H = 1.9, y = 2.5; k.box(0.8, 0.12, 0.8, T.concrete, { b: 0.03 }).cyl(0.16, 0.13, y + 0.2, GRAPH, { seg: 12, keep: true }).box(W + 0.16, H + 0.16, 0.3, GRAPH, { at: [0, y, 0], b: 0.03, keep: true });
   for (const s of [1, -1]) k.g([0, 0, 0], [0, s > 0 ? 0 : PI, 0], () => { k.text(p.text || ADS[(p.v + (s < 0 ? 3 : 0)) % 6], W, H, { at: [0, y + 0.08 + H / 2, 0.1515], style: 'city', res: 200, r: 0.5, e: 0.1 }); if (k.lod < 2) for (const x of [-1.1, 0, 1.1]) k.bar([x, y - 0.02, 0.12], [x, y - 0.12, 0.55], 0.025, 0.025, GRAPH).box(0.3, 0.05, 0.1, GRAPH, { at: [x, y - 0.13, 0.58] }).box(0.24, 0.012, 0.07, STRIP, { at: [x, y - 0.078, 0.58], b: 0 }); });
@@ -111,11 +112,12 @@ def('citylight', (k, p) => {
   k.light([0, 1.4, 0.7], { range: 4.5, intensity: 0.45, halo: 0 });
 }, { variants: 6 });
 def('street_plate', (k, p) => { // enamel plate on a wall, wall behind (−z), origin bottom centre
-  k.box(1.15, 0.3, 0.02, paint('#1c4f94', { r: 0.25 }), { at: [0, 0, 0.012], b: 0.006, keep: true }).text(p.text || p.name || 'Улица Сумская', 1.11, 0.26, { at: [0, 0.15, 0.0235], bg: '#1c4f94', fg: '#ffffff', border: '#ffffff', style: 'flat', res: 80, r: 0.3 });
+  const stName = p.text || p.name;
+  k.box(1.15, 0.3, 0.02, paint('#1c4f94', { r: 0.25 }), { at: [0, 0, 0.012], b: 0.006, keep: true }).text((stName && (localizeKharkiv(null, stName, 'uk') || stName)) || 'Вулиця Сумська', 1.11, 0.26, { at: [0, 0.15, 0.0235], bg: '#1c4f94', fg: '#ffffff', border: '#ffffff', style: 'flat', res: 80, r: 0.3 });
 });
 def('city_sign', (k, p) => { // stele with the city's name
   k.box(2.1, 0.16, 0.6, GRAN, { b: 0.03, keep: true }).box(1.9, 2.3, 0.22, GRANL, { at: [0, 0.14, 0], b: 0.02, tx: 0.98, keep: true }).box(1.96, 0.1, 0.27, BLUE, { at: [0, 2.44, 0], b: 0.015, keep: true });
-  for (const s of [1, -1]) { k.text(p.text || 'ХАРЬКОВ', 1.7, 0.42, { at: [0, 1.9, s * 0.1115], rot: [0, s > 0 ? 0 : PI, 0], bg: '#1c4f94', fg: '#ffffff', style: 'flat', res: 128 }); k.text('', 1.7, 1.2, { at: [0, 1.0, s * 0.1115], rot: [0, s > 0 ? 0 : PI, 0], style: 'skyline', res: 190 }); }
+  for (const s of [1, -1]) { k.text((p.text && (localizeKharkiv(null, p.text, 'uk') || p.text)) || 'ХАРКІВ', 1.7, 0.42, { at: [0, 1.9, s * 0.1115], rot: [0, s > 0 ? 0 : PI, 0], bg: '#1c4f94', fg: '#ffffff', style: 'flat', res: 128 }); k.text('', 1.7, 1.2, { at: [0, 1.0, s * 0.1115], rot: [0, s > 0 ? 0 : PI, 0], style: 'skyline', res: 190 }); }
 });
 
 // ---------------------------------------------------------------- things to use
@@ -125,12 +127,13 @@ def('bench_city', (k, p) => { // long park bench: cast sides, curved slats
   pr.forEach(([z, y], i) => { const a = i < 3 ? 0.03 : i === 3 ? 0.5 : 1.25; k.box(L, 0.032, 0.115, W, { at: [0, y, z], rot: [a, 0, 0], irr: 0.004, keep: true }); });
 }, { variants: 2 });
 def('bin_city', (k) => { k.cyl(0.23, 0.23, 0.05, GRAPH, { seg: 14 }).lathe([[0.2, 0.05], [0.235, 0.12], [0.235, 0.66], [0.215, 0.68], [0.2, 0.6]], GRAPH, { seg: 18, crease: 0.5, keep: true }); for (const s of [-1, 1]) k.box(0.03, 0.2, 0.1, GRAPH, { at: [s * 0.2, 0.66, 0], keep: k.lod < 2 }); k.lathe([[0.25, 0.84], [0.255, 0.87], [0.18, 0.93], [0, 0.96]], GRAPH, { seg: 18, crease: 0.5, keep: true }).lathe([[0.25, 0.84], [0, 0.84]].reverse(), T.black, { seg: 14 }); k.hoop(0.234, 0.24, 0.05, T.steel, { at: [0, 0.52, 0], seg: 18 }); });
-const GOODS = { coffee: ['КОФЕ', '#6a4632', '#f3e3c8'], bakery: ['ВЫПЕЧКА', '#b7772f', '#fff1d6'], press: ['ПРЕССА', '#2f5f95', '#eef3f8'], flowers: ['ЦВЕТЫ', '#4f7f5a', '#f6f0e2'] }, GK = Object.keys(GOODS);
+const GOODS = { coffee: ['КАВА', '#6a4632', '#f3e3c8'], bakery: ['ВИПІЧКА', '#b7772f', '#fff1d6'], press: ['ПРЕСА', '#2f5f95', '#eef3f8'], flowers: ['КВІТИ', '#4f7f5a', '#f6f0e2'] }, GK = Object.keys(GOODS);
 def('kiosk_city', (k, p) => { // glass street kiosk, window towards +z
   const g = GOODS[p.goods] ? p.goods : GK[p.v % 4], [name, c, c2] = GOODS[g], C = paint(p.color || c), W = 2.8, D = 2.2, H = 2.5, z = D / 2 - 0.06;
   k.box(W, 0.12, D, GRAN, { b: 0.02, keep: true }).box(W - 0.1, 0.86, D - 0.1, C, { at: [0, 0.12, 0], b: 0.03, keep: true }).box(W - 0.1, H - 0.96, 0.08, C, { at: [0, 0.96, -D / 2 + 0.09], keep: true }); for (const x of [-1, 1]) for (const s of [-1, 1]) k.box(0.09, H - 0.96, 0.09, GRAPH, { at: [x * (W / 2 - 0.1), 0.96, s * (z - 0.04)], keep: true });
   for (const s of [-1, 1]) k.box(0.018, H - 1.0, D - 0.3, GLASS, { at: [s * (W / 2 - 0.08), 0.98, 0], b: 0, keep: true }); for (const s of [-1, 1]) k.box(0.72, H - 1.0, 0.018, GLASS, { at: [s * 0.92, 0.98, z - 0.03], b: 0, keep: true }); k.box(1.16, 0.05, 0.42, T.honey, { at: [0, 0.97, z + 0.06], b: 0.01, keep: true });
-  k.box(W + 0.24, 0.12, D + 0.24, GRAPH, { at: [0, H, 0], b: 0.04, keep: true }).box(W + 0.02, 0.4, D + 0.02, C, { at: [0, H + 0.12, 0], b: 0.05, keep: true }).box(W - 0.3, 0.03, 0.7, STRIP, { at: [0, H - 0.04, 0.2], b: 0, keep: true }); for (const s of [1, -1]) k.text(p.text && p.text !== 'Киоск' ? p.text : name, 1.9, 0.31, { at: [0, H + 0.32, s * (D / 2 + 0.0115)], rot: [0, s > 0 ? 0 : PI, 0], bg: p.color || c, fg: '#fff6e0', style: 'flat', res: 112 });
+  const kLabel = p.text && p.text !== 'Киоск' && p.text !== 'Кіоск' ? (localizeKharkiv(null, p.text, 'uk') || p.text) : name;
+  k.box(W + 0.24, 0.12, D + 0.24, GRAPH, { at: [0, H, 0], b: 0.04, keep: true }).box(W + 0.02, 0.4, D + 0.02, C, { at: [0, H + 0.12, 0], b: 0.05, keep: true }).box(W - 0.3, 0.03, 0.7, STRIP, { at: [0, H - 0.04, 0.2], b: 0, keep: true }); for (const s of [1, -1]) k.text(kLabel, 1.9, 0.31, { at: [0, H + 0.32, s * (D / 2 + 0.0115)], rot: [0, s > 0 ? 0 : PI, 0], bg: p.color || c, fg: '#fff6e0', style: 'flat', res: 112 });
   awning(k, W - 0.3, H - 0.04, D / 2 + 0.1, H - 0.34, D / 2 + 0.8, c, c2, 8);
   k.box(W - 0.5, 1.3, 0.03, plain(c2, { e: 0.14 }), { at: [0, 1.0, -D / 2 + 0.16], b: 0, keep: true });
   if (k.lod < 2) {

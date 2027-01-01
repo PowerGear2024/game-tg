@@ -1,7 +1,8 @@
 /** Painted town: the painter of ground and roofs, the mini-map disc, drawn houses for cards. The full-screen map is citymap.js. */
 import { h, clamp } from './dom.js';
+import { KHARKIV_EXTRA_RIVERS, KHARKIV_RAILWAYS } from './citymap-kharkiv.js';
 
-export const COL = { sea: '#6aaed0', cliff: '#827164', land: '#93c067', land2: '#b0d67d', road: '#f0dec0', roadEdge: '#b08a58', asphalt: '#9b9891', asphaltE: '#68645e', slab: '#e7decb', dirt: '#cda672', water: '#529dc8', waterE: '#326c92', wood: '#aa713b', woodE: '#5e3819', tree: '#48823c', tree2: '#74b158', pine: '#336846', ink: '#351e10' };
+export const COL = { sea: '#6aaed0', region: '#d7e3c6', ringRoad: '#e8b948', ringEdge: '#8f6b24', arterial: '#f5d27a', arterialE: '#a98134', cliff: '#827164', land: '#93c067', land2: '#b0d67d', road: '#f0dec0', roadEdge: '#b08a58', asphalt: '#9b9891', asphaltE: '#68645e', slab: '#e7decb', dirt: '#cda672', water: '#529dc8', waterE: '#326c92', wood: '#aa713b', woodE: '#5e3819', tree: '#48823c', tree2: '#74b158', pine: '#336846', ink: '#351e10' };
 const poly = (P, p, close = true) => { p.forEach(([x, z], i) => (i ? P.lineTo(x, z) : P.moveTo(x, z))); if (close) P.closePath(); return P; };
 const shade = (hex, k) => { if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return hex || '#c9472f'; const n = parseInt(hex.slice(1), 16), f = (v) => clamp(Math.round(v * k), 0, 255); return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; };
 const footprint = (b) => { const o = b.levels?.[0]?.outline; if (o?.length > 2) return o; const w = (b.w || 9) / 2, d = (b.d || 8) / 2; return [[-w, -d], [w, -d], [w, d], [-w, d]]; };
@@ -93,11 +94,13 @@ const dome = (g, W, D) => {
 
 class Painter {
   constructor(world) {
-    this.w = world; const E = world.edge?.length ? world.edge : [[-60, -60], [60, -60], [60, 60], [-60, 60]], xs = E.map((p) => p[0]), zs = E.map((p) => p[1]);
+    this.w = world; this.inland = (world.transit || []).some((r) => r.id === 'metro'); const E = world.edge?.length ? world.edge : [[-60, -60], [60, -60], [60, 60], [-60, 60]], xs = E.map((p) => p[0]), zs = E.map((p) => p[1]);
     this.box = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
     this.edge = poly(new Path2D(), E);
     this.zones = (world.zones || []).filter((z) => z.poly).map((z) => [{ forest: '#6ea04c', farm: '#c9be64', park: '#94c868', garden: '#9fd071', beach: '#f2e0ad', site: '#ccb286', playground: '#edd092', parking: '#aba79f' }[z.type], poly(new Path2D(), z.poly)]).filter((z) => z[0]);
     this.water = (world.water?.bodies || []).map((b) => poly(new Path2D(), b.poly));
+    this.extraRivers = this.inland ? KHARKIV_EXTRA_RIVERS.map((r) => [r.width, poly(new Path2D(), r.pts, false)]) : [];
+    this.railways = this.inland ? KHARKIV_RAILWAYS.map((pts) => poly(new Path2D(), pts, false)) : [];
     const T = this.trees = { a: new Path2D(), b: new Path2D(), p: new Path2D() };
     for (const t of world.trees || []) { const r = 1.7 * (t.scale || 1), pine = /pine|spruce/.test(t.species), P = pine ? T.p : T.a; P.moveTo(t.x + r, t.z); P.arc(t.x, t.z, r, 0, 7); T.b.moveTo(t.x - r * 0.25 + r * 0.55, t.z - r * 0.3); T.b.arc(t.x - r * 0.25, t.z - r * 0.3, r * 0.55, 0, 7); }
     this.fence = new Path2D(); for (const f of world.fences || []) { this.fence.moveTo(f.ax, f.az); this.fence.lineTo(f.bx, f.bz); }
@@ -105,18 +108,30 @@ class Painter {
   }
   land(g) {
     const w = this.w; g.lineJoin = g.lineCap = 'round';
-    g.save(); g.translate(0.6, 3.2); g.fillStyle = COL.cliff; g.fill(this.edge); g.restore();
-    g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 3; g.stroke(this.edge); g.fillStyle = COL.land; g.fill(this.edge);
+    if (this.inland) {
+      g.fillStyle = '#aacd7b'; g.fill(this.edge);
+      g.strokeStyle = COL.ringEdge; g.lineWidth = 10; g.stroke(this.edge);
+      g.strokeStyle = COL.ringRoad; g.lineWidth = 5.5; g.stroke(this.edge);
+    } else {
+      g.save(); g.translate(0.6, 3.2); g.fillStyle = COL.cliff; g.fill(this.edge); g.restore();
+      g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 3; g.stroke(this.edge); g.fillStyle = COL.land; g.fill(this.edge);
+    }
     g.save(); g.clip(this.edge);
     for (const [c, p] of this.zones) { g.fillStyle = c; g.fill(p); }
     for (const hl of w.hills || []) { const r = g.createRadialGradient(hl.x - hl.r * 0.2, hl.z - hl.r * 0.2, 0, hl.x, hl.z, hl.r); r.addColorStop(0, 'rgba(222,238,158,.78)'); r.addColorStop(1, 'rgba(222,238,158,0)'); g.fillStyle = r; g.beginPath(); g.arc(hl.x, hl.z, hl.r, 0, 7); g.fill(); }
     for (const p of this.water) { g.strokeStyle = 'rgba(218,200,158,.48)'; g.lineWidth = 4.2; g.stroke(p); g.strokeStyle = COL.waterE; g.lineWidth = 2.1; g.stroke(p); g.fillStyle = COL.water; g.fill(p); g.save(); g.clip(p); g.strokeStyle = 'rgba(202,236,252,.42)'; g.lineWidth = 1.6; g.stroke(p); g.restore(); }
+    for (const [rw, p] of this.extraRivers) { g.strokeStyle = 'rgba(218,200,158,.45)'; g.lineWidth = rw + 3; g.stroke(p); g.strokeStyle = COL.waterE; g.lineWidth = rw + 1.4; g.stroke(p); g.strokeStyle = COL.water; g.lineWidth = rw; g.stroke(p); }
     g.restore();
     const line = (r) => { const p = new Path2D(); poly(p, r.points, r.closed); return p; }, R = (w.roads || []).map((r) => [r, r._mp ||= line(r)]);
-    for (const [r, p] of R) { g.strokeStyle = r.surface === 'asphalt' ? COL.asphaltE : COL.roadEdge; g.lineWidth = r.width + 2 * (r.sidewalk || 0) + 1; g.stroke(p); }
+    for (const [r, p] of R) { const art = this.inland && r.width >= 9; g.strokeStyle = art ? COL.arterialE : r.surface === 'asphalt' ? COL.asphaltE : COL.roadEdge; g.lineWidth = r.width + 2 * (r.sidewalk || 0) + 1; g.stroke(p); }
     const pl = (w.plazas || []).map((p) => { if (!p._mp) { p._mp = new Path2D(); if (p.shape === 'circle' || !p.poly) p._mp.arc(p.x, p.z, p.r || 8, 0, 7); else poly(p._mp, p.poly); } return p._mp; });
     g.strokeStyle = COL.roadEdge; g.lineWidth = 1.2; for (const p of pl) g.stroke(p);
-    for (const [r, p] of R) { if (r.sidewalk) { g.strokeStyle = COL.slab; g.lineWidth = r.width + 2 * r.sidewalk; g.stroke(p); } g.strokeStyle = r.surface === 'asphalt' ? COL.asphalt : r.surface === 'dirt' || r.surface === 'gravel' ? COL.dirt : COL.road; g.lineWidth = r.width; g.stroke(p); }
+    for (const [r, p] of R) { const art = this.inland && r.width >= 9; if (r.sidewalk) { g.strokeStyle = COL.slab; g.lineWidth = r.width + 2 * r.sidewalk; g.stroke(p); } g.strokeStyle = art ? COL.arterial : r.surface === 'asphalt' ? COL.asphalt : r.surface === 'dirt' || r.surface === 'gravel' ? COL.dirt : COL.road; g.lineWidth = r.width; g.stroke(p); }
+    if (this.railways.length) {
+      g.save(); g.lineCap = 'butt';
+      for (const p of this.railways) { g.setLineDash([]); g.strokeStyle = 'rgba(255,250,236,.75)'; g.lineWidth = 4.6; g.stroke(p); g.strokeStyle = '#534e49'; g.lineWidth = 2.8; g.stroke(p); g.setLineDash([7, 7]); g.strokeStyle = '#f5f0e6'; g.lineWidth = 1.6; g.stroke(p); }
+      g.setLineDash([]); g.restore();
+    }
     (w.plazas || []).forEach((q, i) => { g.fillStyle = (w.parts && FLOOR[q.surface]) || COL.road; g.fill(pl[i]); });
     g.fillStyle = '#94c868'; g.strokeStyle = COL.roadEdge; g.lineWidth = 0.5; for (const f of w.forbid || []) if (f.poly && String(f.id).startsWith('lm_')) { const p = f._mp ||= poly(new Path2D(), f.poly); g.fill(p); g.stroke(p); } // lawns of a landmark
     for (const b of [...(w.bridges || []), ...(w.piers || [])]) { g.save(); rot(g, b); g.fillStyle = COL.wood; g.strokeStyle = COL.woodE; g.lineWidth = 0.5; g.fillRect(-b.width / 2, -b.length / 2, b.width, b.length); g.beginPath(); for (let z = -b.length / 2 + 1.2; z < b.length / 2; z += 1.2) { g.moveTo(-b.width / 2, z); g.lineTo(b.width / 2, z); } g.globalAlpha = 0.5; g.stroke(); g.globalAlpha = 1; g.strokeRect(-b.width / 2, -b.length / 2, b.width, b.length); g.restore(); }
@@ -190,19 +205,19 @@ export class TownMap {
   setWorld(w) {
     this.P = new Painter(w); const b = this.P.box, S = this.S = Math.min(4, 1700 / Math.max(b.x1 - b.x0, b.z1 - b.z0)), M = 40; this.M = M;
     const c = this.base = document.createElement('canvas'); c.width = (b.x1 - b.x0 + M * 2) * S; c.height = (b.z1 - b.z0 + M * 2) * S;
-    const g = c.getContext('2d'); g.fillStyle = COL.sea; g.fillRect(0, 0, c.width, c.height); g.setTransform(S, 0, 0, S, (M - b.x0) * S, (M - b.z0) * S); this.P.land(g); this.P.roofs(g, this.ui.homeId); this.drawMini(true);
+    const g = c.getContext('2d'); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, c.width, c.height); g.setTransform(S, 0, 0, S, (M - b.x0) * S, (M - b.z0) * S); this.P.land(g); this.P.roofs(g, this.ui.homeId); this.drawMini(true);
   }
   setHome() { if (this.P) this.setWorld(this.P.w); }
   /** The picture of the whole city is too coarse for the little map: a sharp square of 150 m around the player, drawn anew every 35 m. */
   _around(v) {
     let c = this.near; if (c && c.P === this.P && c.home === this.ui.homeId && Math.hypot(v.x - c.x - 75, v.z - c.z - 75) < 35 && (c.n === this.P.w.version?.() || performance.now() - c.t < 4000)) return c;
     if (!c) { c = this.near = document.createElement('canvas'); c.width = c.height = 480; }
-    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); const cut = [v.x, v.z, 76]; if (this.P.w.parts) this.P.paving(g, cut); this.P.roofs(g, c.home, cut); this.P.green(g); this.P.feast(g); return c;
+    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); const cut = [v.x, v.z, 76]; if (this.P.w.parts) this.P.paving(g, cut); this.P.roofs(g, c.home, cut); this.P.green(g); this.P.feast(g); return c;
   }
   drawMini(force) {
     if (!this.P) return; const v = this.ui.view(), el = this.mini; if (!v) return;
     if (!this.mw || force) { this.mw = this.ui.hud.miniBtn.clientWidth || 92; const d = Math.min(2, devicePixelRatio || 1); el.width = el.height = this.mw * d; this.md = d; }
-    const n = this.mw, sc = n / 62, g = el.getContext('2d'), k = sc / this.S; g.setTransform(this.md, 0, 0, this.md, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, n, n);
+    const n = this.mw, sc = n / 62, g = el.getContext('2d'), k = sc / this.S; g.setTransform(this.md, 0, 0, this.md, 0, 0); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, n, n);
     const b = this.P.box, near = this.S < 2.5 && this._around(v); if (near) g.drawImage(near, n / 2 + (near.x - v.x) * sc, n / 2 + (near.z - v.z) * sc, 150 * sc, 150 * sc); else g.drawImage(this.base, n / 2 - (v.x - b.x0 + this.M) * sc, n / 2 - (v.z - b.z0 + this.M) * sc, this.base.width * k, this.base.height * k);
     const put = (x, z, f, edge) => { let dx = (x - v.x) * sc, dy = (z - v.z) * sc; const d = Math.hypot(dx, dy), R = n / 2 - 11; if (d > R) { if (!edge) return; dx *= R / d; dy *= R / d; } f(n / 2 + dx, n / 2 + dy); };
     for (const e of this.ui.ents()) { if (e.self || e.kind === 'pet' || e.kind === 'car') continue; if (e.kind === 'npc') put(e.x, e.z, (x, y) => MK.npc(g, x, y, 0.55)); else if (e.kind === 'player') put(e.x, e.z, (x, y) => MK.player(g, x, y, 0.65)); }

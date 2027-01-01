@@ -2,7 +2,10 @@
 
 import { doorAccess, flatOf, premiseOf } from './access.js';
 import { getLang } from './i18n.js';
+import { localizeKharkiv } from './ui/citymap-kharkiv.js';
+import { guestName } from './ui/data.js';
 const _il = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
+const _loc = (s) => (s ? localizeKharkiv(null, s) : '');
 
 const REACH = 1.55;          // client limit; the server allows 1.8 m
 const TALK_REACH = 2.3;
@@ -12,57 +15,58 @@ const key2 = (o) => key(Math.floor(o.x / CELL), Math.floor(o.z / CELL));
 
 /** kind → [icon, label, sound]. The first matching rule wins; Interact.label is the fallback. */
 const KINDS = [
-  [/^quest_/, 'hand', 'Взять', 'open'],
-  [/^bed$|^bunk|crib|sleep/, 'bed', 'Лечь спать', 'sit'],
-  [/patient|hospital|exam/, 'health', 'Прилечь', 'sit'],
-  [/chess/, 'star', 'Сыграть в шахматы', 'sit'],
-  [/^swing/, 'smile', 'Качаться', 'sit'],
-  [/^slide/, 'smile', 'Скатиться с горки', 'jump'],
-  [/seesaw|carousel|spring_horse|climber|trampoline|sandbox|toys/, 'smile', 'Играть', 'jump'],
-  [/^(sit|log|picnic|cafe|busstop|garden_set)$|sofa|chair|stool|bench|seat/, 'sit', 'Сесть', 'sit'],
-  [/fridge/, 'basket', 'Открыть холодильник', 'fridge'],
-  [/stove|oven|grill|cook|bbq/, 'pot', 'Готовить', 'cook'],
-  [/coffee/, 'pot', 'Сварить кофе', 'cook'],
-  [/^sink|^drink|vending/, 'thirst', 'Попить', 'water'],
-  [/wash_hands|washface/, 'hygiene', 'Умыться', 'water'],
-  [/shower|^bath/, 'hygiene', 'Помыться', 'water'],
-  [/toilet/, 'hygiene', 'Туалет', 'water'],
-  [/washing|laundry/, 'hygiene', 'Постирать', 'water'],
-  [/^well/, 'thirst', 'Попить воды', 'water'],
-  [/fountain/, 'thirst', 'Освежиться у фонтана', 'water'],
-  [/^tv/, 'tv', 'Телевизор', 'switch'],
-  [/computer/, 'tv', 'Компьютер', 'switch'],
-  [/^(light|lamp|switch)/, 'light', 'Включить свет', 'switch'],
-  [/fire/, 'fire', 'Огонь', 'switch'],
-  [/wardrobe|dresser|mirror|vanity/, 'hanger', 'Переодеться', 'open'],
-  [/^chest|storage/, 'chest', 'Открыть сундук', 'open'],
-  [/book|library|read/, 'book', 'Почитать', 'open'],
-  [/piano|guitar|music|stage/, 'music', 'Сыграть музыку', 'open'],
-  [/easel|paint/, 'hand', 'Рисовать', 'open'],
-  [/telescope|viewpoint|scope|statue/, 'eye', 'Посмотреть', 'open'],
-  [/treadmill|weights/, 'energy', 'Потренироваться', 'open'],
-  [/^fish|rod/, 'fish', 'Ловить рыбу', 'water'],
-  [/^garden|crop|water_|planter|greenhouse|^flowers/, 'leaf', 'Ухаживать за растениями', 'water'],
-  [/berry|bush|apple|gather|pick|mushroom|^wood|coop|herb/, 'basket', 'Собрать', 'open'],
-  [/shop|cash|counter|stall|kiosk|buy|display/, 'bag', 'Купить', 'open'],
-  [/reception|clinic|doctor/, 'health', 'Обратиться за помощью', 'open'],
-  [/notice|board/, 'scroll', 'Доска объявлений', 'open'],
-  [/mail|post|parcel/, 'mail', 'Почта', 'open'],
-  [/^bus/, 'clock', 'Ждать автобус', 'open'],
-  [/memorial/, 'heart', 'Почтить память', 'open'],
-  [/^work|^field|repair|bench$|tool|hammer|site|scaffold|mixer|anvil/, 'hammer', 'Поработать', 'hammer'],
-  [/aquarium|bird_cage|pet_bowl|feed/, 'heart', 'Покормить', 'open'],
-  [/dance|bandstand/, 'dance', 'Танцевать', 'open'],
+  [/^quest_/, 'hand', ['Взяти', 'Взять', 'Take'], 'open'],
+  [/^bed$|^bunk|crib|sleep/, 'bed', ['Лягти спати', 'Лечь спать', 'Sleep'], 'sit'],
+  [/patient|hospital|exam/, 'health', ['Прилягти', 'Прилечь', 'Lie down'], 'sit'],
+  [/chess/, 'star', ['Зіграти в шахи', 'Сыграть в шахматы', 'Play chess'], 'sit'],
+  [/^swing/, 'smile', ['Гойдатися', 'Качаться', 'Swing'], 'sit'],
+  [/^slide/, 'smile', ['З’їхати з гірки', 'Скатиться с горки', 'Slide'], 'jump'],
+  [/seesaw|carousel|spring_horse|climber|trampoline|sandbox|toys/, 'smile', ['Гратися', 'Играть', 'Play'], 'jump'],
+  [/^(sit|log|picnic|cafe|busstop|garden_set)$|sofa|chair|stool|bench|seat/, 'sit', ['Сісти', 'Сесть', 'Sit'], 'sit'],
+  [/fridge/, 'basket', ['Відкрити холодильник', 'Открыть холодильник', 'Open fridge'], 'fridge'],
+  [/stove|oven|grill|cook|bbq/, 'pot', ['Готувати', 'Готовить', 'Cook'], 'cook'],
+  [/coffee/, 'pot', ['Зварити каву', 'Сварить кофе', 'Brew coffee'], 'cook'],
+  [/^sink|^drink|vending/, 'thirst', ['Попити', 'Попить', 'Drink'], 'water'],
+  [/wash_hands|washface/, 'hygiene', ['Умитися', 'Умыться', 'Wash up'], 'water'],
+  [/shower|^bath/, 'hygiene', ['Помитися', 'Помыться', 'Shower'], 'water'],
+  [/toilet/, 'hygiene', ['Туалет', 'Туалет', 'Toilet'], 'water'],
+  [/washing|laundry/, 'hygiene', ['Попрати', 'Постирать', 'Laundry'], 'water'],
+  [/^well/, 'thirst', ['Попити води', 'Попить воды', 'Drink water'], 'water'],
+  [/fountain/, 'thirst', ['Освіжитися біля фонтану', 'Освежиться у фонтана', 'Refresh at fountain'], 'water'],
+  [/^tv/, 'tv', ['Телевізор', 'Телевизор', 'TV'], 'switch'],
+  [/computer/, 'tv', ['Комп’ютер', 'Компьютер', 'Computer'], 'switch'],
+  [/^(light|lamp|switch)/, 'light', ['Увімкнути світло', 'Включить свет', 'Turn on light'], 'switch'],
+  [/fire/, 'fire', ['Вогонь', 'Огонь', 'Fire'], 'switch'],
+  [/wardrobe|dresser|mirror|vanity/, 'hanger', ['Перевдягтися', 'Переодеться', 'Change clothes'], 'open'],
+  [/^chest|storage/, 'chest', ['Відкрити скриню', 'Открыть сундук', 'Open chest'], 'open'],
+  [/book|library|read/, 'book', ['Почитати', 'Почитать', 'Read'], 'open'],
+  [/piano|guitar|music|stage/, 'music', ['Зіграти музику', 'Сыграть музыку', 'Play music'], 'open'],
+  [/easel|paint/, 'hand', ['Малювати', 'Рисовать', 'Paint'], 'open'],
+  [/telescope|viewpoint|scope|statue/, 'eye', ['Подивитися', 'Посмотреть', 'Look'], 'open'],
+  [/treadmill|weights/, 'energy', ['Потренуватися', 'Потренироваться', 'Work out'], 'open'],
+  [/^fish|rod/, 'fish', ['Ловити рибу', 'Ловить рыбу', 'Fish'], 'water'],
+  [/^garden|crop|water_|planter|greenhouse|^flowers/, 'leaf', ['Доглядати за рослинами', 'Ухаживать за растениями', 'Tend plants'], 'water'],
+  [/berry|bush|apple|gather|pick|mushroom|^wood|coop|herb/, 'basket', ['Зібрати', 'Собрать', 'Gather'], 'open'],
+  [/shop|cash|counter|stall|kiosk|buy|display/, 'bag', ['Купити', 'Купить', 'Buy'], 'open'],
+  [/reception|clinic|doctor/, 'health', ['Звернутися по допомогу', 'Обратиться за помощью', 'Ask for help'], 'open'],
+  [/notice|board/, 'scroll', ['Дошка оголошень', 'Доска объявлений', 'Notice board'], 'open'],
+  [/mail|post|parcel/, 'mail', ['Пошта', 'Почта', 'Post'], 'open'],
+  [/^bus/, 'clock', ['Чекати автобус', 'Ждать автобус', 'Wait for bus'], 'open'],
+  [/memorial/, 'heart', ['Вшанувати пам’ять', 'Почтить память', 'Pay respects'], 'open'],
+  [/^work|^field|repair|bench$|tool|hammer|site|scaffold|mixer|anvil/, 'hammer', ['Попрацювати', 'Поработать', 'Work'], 'hammer'],
+  [/aquarium|bird_cage|pet_bowl|feed/, 'heart', ['Погодувати', 'Покормить', 'Feed'], 'open'],
+  [/dance|bandstand/, 'dance', ['Танцювати', 'Танцевать', 'Dance'], 'open'],
 ];
+const _kLbl = (v) => (Array.isArray(v) ? _il(v[0], v[1], v[2]) : v);
 const style = (kind) => KINDS.find((k) => k[0].test(kind)) || [null, 'hand', null, 'open'];
 const isLight = (k) => /^(light|lamp|switch|light_switch)$/.test(k);
 
 const OWN_WHY = [
-  [/bed|sleep|bunk/, 'Спать можно только в своём доме'],
-  [/shower|bath/, 'Мыться можно только в своём доме'],
-  [/wardrobe|dresser|vanity/, 'Переодеваться можно только в своём доме'],
-  [/fridge|chest/, 'Чужое брать нельзя'],
-  [/stove/, 'Готовить можно на своей кухне или у костра'],
+  [/bed|sleep|bunk/, ['Спати можна лише у власному домі', 'Спать можно только в своём доме', 'You can only sleep at home']],
+  [/shower|bath/, ['Митися можна лише у власному домі', 'Мыться можно только в своём доме', 'You can only wash at home']],
+  [/wardrobe|dresser|vanity/, ['Перевдягатися можна лише у власному домі', 'Переодеваться можно только в своём доме', 'You can only change clothes at home']],
+  [/fridge|chest/, ['Чуже брати не можна', 'Чужое брать нельзя', 'You cannot take others’ things']],
+  [/stove/, ['Готувати можна на власній кухні або біля багаття', 'Готовить можно на своей кухне или у костра', 'You can only cook in your kitchen or at a campfire']],
 ];
 
 export class Interactions {
@@ -243,30 +247,30 @@ export class Interactions {
   houseTitle(bid) {
     const b = this.buildings.get(bid);
     if (!b) return '';
-    if (this.home()?.buildingId === bid) return 'Ваш дом';
-    if (b.access === 'public') return b.name || b.address || '';
-    const n = this.ownerNames(bid);
-    return n.length ? `Хозяева: ${n.join(', ')}` : b.address || b.name || '';
+    if (this.home()?.buildingId === bid) return _il('Ваш дім', 'Ваш дом', 'Your home');
+    if (b.access === 'public') return _loc(b.name || b.address || '');
+    const n = this.ownerNames(bid).map(guestName);
+    return n.length ? `${_il('Господарі', 'Хозяева', 'Owners')}: ${n.join(', ')}` : _loc(b.address || b.name || '');
   }
 
   /** Reuses one object: {icon,label,hint,allowed,why,action:{...}} */
   describe(o, p) {
     if (!o) return null;
     const r = this._prompt;
-    r.allowed = true; r.why = ''; r.hint = ''; r.sound = 'open'; r.target = o; r.send = null; r.payload = null; r.local = null; r.id = o.id;
+    r.allowed = true; r.why = ''; r.hint = ''; r.sound = 'open'; r.target = o; r.send = null; r.payload = null; r.local = null; r.crossDoor = false; r.id = o.id;
     if (o.type === 'door') return this._door(o, p, r);
     if (o.type === 'use') return this._use(o, p, r);
     r.sound = 'click';
     if (o.kind === 'npc') {
       const asleep = o.anim === 'sleep';
-      r.icon = asleep ? 'sleepy' : 'chat'; r.label = asleep ? `${o.name} спит` : `Поговорить: ${o.name}`; r.hint = o.job || '';
+      r.icon = asleep ? 'sleepy' : 'chat'; r.label = asleep ? `${o.name} ${_il('спить', 'спит', 'is asleep')}` : `${_il('Поговорити', 'Поговорить', 'Talk')}: ${o.name}`; r.hint = o.job || '';
       r.send = 'talk'; r.payload = { npc: o.id.replace(/^n:/, '') };
-      if (asleep) { r.allowed = false; r.why = `${o.name} спит. Приходите утром`; }
+      if (asleep) { r.allowed = false; r.why = `${o.name} ${_il('спить. Приходьте вранці', 'спит. Приходите утром', 'is asleep. Come back in the morning')}`; }
     } else if (o.kind === 'pet') {
       r.icon = 'heart';
-      r.label = `Погладить: ${o.name}`; r.sound = /cat/.test(o.species || '') ? 'meow' : /parrot|bird/.test(o.species || '') ? 'parrot' : 'bark';
+      r.label = `${_il('Погладити', 'Погладить', 'Pet')}: ${o.name}`; r.sound = /cat/.test(o.species || '') ? 'meow' : /parrot|bird/.test(o.species || '') ? 'parrot' : 'bark';
       r.send = 'use'; r.payload = { id: o.id };
-    } else { r.icon = 'users'; r.label = o.name || 'Игрок'; r.hint = 'Карточка игрока'; r.local = 'player'; }
+    } else { r.icon = 'users'; r.label = guestName(o.name) || _il('Гравець', 'Игрок', 'Player'); r.hint = _il('Картка гравця', 'Карточка игрока', 'Player card'); r.local = 'player'; }
     return r;
   }
 
@@ -275,18 +279,19 @@ export class Interactions {
     r.icon = 'door'; r.sound = null; r.send = 'door'; r.payload = { id: o.id };
     if ((leaves || (outer && inside)) && !st.open) r.icon = 'exit';
     r.hint = (flat && !leaves) || (outer && !inside) ? this.placeTitle(o, a) : '';
-    r.label = st.open ? 'Закрыть дверь' : leaves ? 'Выйти в подъезд' : outer && inside ? 'Выйти на улицу' : outer || flat ? 'Войти' : 'Открыть дверь';
+    r.label = st.open ? _il('Зачинити двері', 'Закрыть дверь', 'Close door') : leaves ? _il('Вийти в під’їзд', 'Выйти в подъезд', 'Exit to hallway') : outer && inside ? _il('Вийти на вулицю', 'Выйти на улицу', 'Go outside') : outer || flat ? _il('Увійти', 'Войти', 'Enter') : _il('Відчинити двері', 'Открыть дверь', 'Open door');
     if (st.open) return r;
     if (a.why === 'hours' || (a.zone === 'public' && st.locked)) {
-      r.icon = 'lock'; r.label = 'Закрыто'; r.allowed = false; r.hint = a.hours ? `Работает с ${a.hours[0]}:00 до ${a.hours[1]}:00` : r.hint;
-      r.why = `${this.placeTitle(o, a) || 'Здание'}: сейчас закрыто.${a.hours ? ` Откроется в ${a.hours[0]}:00` : ' Приходите в рабочие часы'}`;
+      r.icon = 'lock'; r.label = _il('Зачинено', 'Закрыто', 'Closed'); r.allowed = false; r.hint = a.hours ? _il(`Працює з ${a.hours[0]}:00 до ${a.hours[1]}:00`, `Работает с ${a.hours[0]}:00 до ${a.hours[1]}:00`, `Open ${a.hours[0]}:00–${a.hours[1]}:00`) : r.hint;
+      r.why = `${this.placeTitle(o, a) || _il('Будівля', 'Здание', 'Building')}: ${_il('зараз зачинено', 'сейчас закрыто', 'closed now')}.${a.hours ? _il(` Відкриється о ${a.hours[0]}:00`, ` Откроется в ${a.hours[0]}:00`, ` Opens at ${a.hours[0]}:00`) : _il(' Приходьте в робочі години', ' Приходите в рабочие часы', ' Come back during open hours')}`;
     } else if (a.why === 'view') {
-      r.icon = 'lock'; r.label = 'Закрыто'; r.allowed = false; r.why = `${flat ? 'Квартира свободна' : 'Дом свободен'}. Осмотр с ${a.hours[0]} до ${a.hours[1]} часов`;
+      r.icon = 'lock'; r.label = _il('Зачинено', 'Закрыто', 'Closed'); r.allowed = false; r.why = `${flat ? _il('Квартира вільна', 'Квартира свободна', 'Flat is free') : _il('Будинок вільний', 'Дом свободен', 'House is free')}. ${_il(`Огляд з ${a.hours[0]} до ${a.hours[1]} год`, `Осмотр с ${a.hours[0]} до ${a.hours[1]} часов`, `Viewing ${a.hours[0]}:00–${a.hours[1]}:00`)}`;
     } else if (a.why === 'knock') {
-      const names = this.ownerNames(a.place);
-      r.icon = 'knock'; r.label = 'Постучать'; r.sound = 'knock'; r.send = 'knock'; r.payload = { buildingId: a.place };
-      r.hint = names.length ? `${flat ? `Кв. ${a.place.split('/')[1]}` : 'Дом'}: ${names.join(', ')}` : o.b.address || 'Чужой дом';
-    } else if (a.zone === 'home' && this.isFree(a.place)) r.hint = flat ? `Свободная квартира ${a.place.split('/')[1]}, можно осмотреть` : 'Свободный дом, можно осмотреть';
+      const names = this.ownerNames(a.place).map(guestName);
+      r.icon = 'knock'; r.label = _il('Постукати', 'Постучать', 'Knock'); r.sound = 'knock'; r.send = 'knock'; r.payload = { buildingId: a.place };
+      r.hint = names.length ? `${flat ? `${_il('Кв.', 'Кв.', 'Apt.')} ${a.place.split('/')[1]}` : _il('Дім', 'Дом', 'House')}: ${names.join(', ')}` : _loc(o.b.address) || _il('Чужий дім', 'Чужой дом', 'Someone’s home');
+    } else if (a.zone === 'home' && this.isFree(a.place)) r.hint = flat ? _il(`Вільна квартира ${a.place.split('/')[1]}, можна оглянути`, `Свободная квартира ${a.place.split('/')[1]}, можно осмотреть`, `Free flat ${a.place.split('/')[1]}, open for viewing`) : _il('Вільний дім, можна оглянути', 'Свободный дом, можно осмотреть', 'Free house, open for viewing');
+    r.crossDoor = r.allowed && outer && r.send === 'door' && ['shop', 'public', 'home', 'stairs'].includes(a.zone);
     return r;
   }
   /** The rule of access.js for one door and the person p {building, room}. */
@@ -295,9 +300,9 @@ export class Interactions {
     return doorAccess({ id: o.id, kind: o.d.kind, building: o.b, at: p, home: h?.unit || h?.buildingId, keys: this.keys?.(), guest: this.guests?.(), hour: this.hour?.(), hours: this.hours?.(), free: (place) => this.isFree(place) });
   }
   placeTitle(o, a) {
-    if (a.zone === 'shop') return premiseOf(o.id, o.b)?.name || o.b.address || '';
-    if (a.zone === 'stairs') { const n = /~e(\d+)/.exec(o.id); return `${o.b.address || ''}${n && o.b.entrances > 1 ? `, подъезд ${n[1]}` : ''}`; }
-    if (a.zone === 'home' && o.b.access === 'flats') { const no = a.place.split('/')[1], n = this.ownerNames(a.place); return this.home()?.unit === a.place ? 'Ваша квартира' : `Квартира ${no}${n.length ? `: ${n.join(', ')}` : ''}`; }
+    if (a.zone === 'shop') return _loc(premiseOf(o.id, o.b)?.name || o.b.address || '');
+    if (a.zone === 'stairs') { const n = /~e(\d+)/.exec(o.id); return `${_loc(o.b.address || '')}${n && o.b.entrances > 1 ? `, ${_il('під’їзд', 'подъезд', 'entrance')} ${n[1]}` : ''}`; }
+    if (a.zone === 'home' && o.b.access === 'flats') { const no = a.place.split('/')[1], n = this.ownerNames(a.place).map(guestName); return this.home()?.unit === a.place ? _il('Ваша квартира', 'Ваша квартира', 'Your flat') : `${_il('Квартира', 'Квартира', 'Flat')} ${no}${n.length ? `: ${n.join(', ')}` : ''}`; }
     return this.houseTitle(o.building);
   }
   /** The home a thing, room or door belongs to: a flat of a block, else the house itself. */
@@ -316,41 +321,41 @@ export class Interactions {
   }
 
   _use(o, p, r) {
-    const [, icon, label, sound] = style(o.act), st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
-    r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
-    if (o.quest) { r.hint = 'Задание'; return r; }
-    if (o.kind === 'well') r.label = 'Попить воды'; else if (o.kind === 'busstop' && !/tram/.test(o.id)) r.label = 'Посидеть на остановке'; else if (o.kind === 'stall' && r.label === 'Торговый прилавок') r.label = 'Посмотреть прилавок'; // what the button really does
-    if (o.kind === 'pick' && this.season?.() === 'winter') { r.allowed = false; r.icon = 'lock'; r.hint = 'Зимой здесь пусто'; r.why = 'Зимой здесь ничего не растёт. Приходите весной'; return r; }
-    if (label === 'Купить' && /^pub_inn/.test(o.building || '')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
-    else if (label === 'Купить' && /^pub_post/.test(o.building || '')) { r.icon = 'mail'; r.label = 'Письма'; r.hint = 'Написать другому игроку'; }
-    else if (r.label === 'Заказать ремонт') r.label = 'Купить инструменты'; // that is what a workshop sells
-    const trade = o.building && premiseOf(o.id, this.buildings.get(o.building))?.use; if (label === 'Купить' && trade === 'salon') r.icon = 'it-scissors'; else if (label === 'Купить' && trade === 'cinema') r.icon = 'it-ticket'; // ui/leisure.js
-    if (o.kind === 'tv' && o.tags.includes('cinema')) { r.icon = 'it-ticket'; r.label = 'Афиша'; r.hint = 'Что и когда показывают'; return r; }
-    if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || o.label || 'Участок'; r.hint = own?.hint || o.hint || 'Участок под дом'; return r; }
-    if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
-    if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления в мэрию'; r.hint = 'Стройка, снос, покраска'; return r; }
+    const [, icon, rawLabel, sound] = style(o.act), label = _kLbl(rawLabel), isBuy = Array.isArray(rawLabel) && rawLabel[1] === 'Купить', st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
+    r.icon = icon; r.label = (bed ? label : _loc(o.label) || label) || _il('Використати', 'Использовать', 'Use'); r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
+    if (o.quest) { r.hint = _il('Завдання', 'Задание', 'Quest'); return r; }
+    if (o.kind === 'well') r.label = _il('Попити води', 'Попить воды', 'Drink water'); else if (o.kind === 'busstop' && !/tram/.test(o.id)) r.label = _il('Посидіти на зупинці', 'Посидеть на остановке', 'Sit at stop'); else if (o.kind === 'stall' && (o.label === 'Торговый прилавок' || r.label === 'Торговый прилавок')) r.label = _il('Подивитися прилавок', 'Посмотреть прилавок', 'Browse stall'); // what the button really does
+    if (o.kind === 'pick' && this.season?.() === 'winter') { r.allowed = false; r.icon = 'lock'; r.hint = _il('Узимку тут порожньо', 'Зимой здесь пусто', 'Empty in winter'); r.why = _il('Узимку тут нічого не росте. Приходьте навесні', 'Зимой здесь ничего не растёт. Приходите весной', 'Nothing grows here in winter. Come back in spring'); return r; }
+    if (isBuy && /^pub_inn/.test(o.building || '')) { r.icon = 'eye'; r.label = _il('Оглянути', 'Осмотреть', 'Inspect'); } // a desk, nothing is sold here
+    else if (isBuy && /^pub_post/.test(o.building || '')) { r.icon = 'mail'; r.label = _il('Листи', 'Письма', 'Mail'); r.hint = _il('Написати іншому гравцю', 'Написать другому игроку', 'Write to another player'); }
+    else if (o.label === 'Заказать ремонт' || r.label === 'Заказать ремонт') r.label = _il('Купити інструменти', 'Купить инструменты', 'Buy tools'); // that is what a workshop sells
+    const trade = o.building && premiseOf(o.id, this.buildings.get(o.building))?.use; if (isBuy && trade === 'salon') r.icon = 'it-scissors'; else if (isBuy && trade === 'cinema') r.icon = 'it-ticket'; // ui/leisure.js
+    if (o.kind === 'tv' && o.tags.includes('cinema')) { r.icon = 'it-ticket'; r.label = _il('Афіша', 'Афиша', 'Showtimes'); r.hint = _il('Що й коли показують', 'Что и когда показывают', 'What is showing'); return r; }
+    if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || _loc(o.label) || _il('Ділянка', 'Участок', 'Plot'); r.hint = own?.hint || _loc(o.hint) || _il('Ділянка під будинок', 'Участок под дом', 'Building plot'); return r; }
+    if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = _il('Дошка оголошень', 'Доска объявлений', 'Notice board'); r.hint = _il('Прочитати', 'Прочитать', 'Read'); return r; }
+    if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = _il('Заяви до мерії', 'Заявления в мэрию', 'City hall applications'); r.hint = _il('Будівництво, знесення, фарбування', 'Стройка, снос, покраска', 'Build, demolish, paint'); return r; }
     const place = o.building ? this.placeOf(o.building, o.id) : null;
     if (place && o.indoor && this.isFree(place)) {
       const flat = place !== o.building;
-      r.allowed = false; r.icon = 'lock'; r.label = flat ? 'Свободная квартира' : 'Свободный дом'; r.hint = 'Можно только осмотреть'; r.why = `${flat ? 'Квартира свободна' : 'Дом свободен'}. Можно осмотреть, пользоваться можно после покупки`;
+      r.allowed = false; r.icon = 'lock'; r.label = flat ? _il('Вільна квартира', 'Свободная квартира', 'Free flat') : _il('Вільний дім', 'Свободный дом', 'Free house'); r.hint = _il('Можна лише оглянути', 'Можно только осмотреть', 'Viewing only'); r.why = `${flat ? _il('Квартира вільна', 'Квартира свободна', 'Flat is free') : _il('Будинок вільний', 'Дом свободен', 'House is free')}. ${_il('Можна оглянути, користуватися — після купівлі', 'Можно осмотреть, пользоваться можно после покупки', 'You can look around; use after purchase')}`;
       return r;
     }
     if (isLight(o.kind)) {
-      r.send = 'light'; r.payload = { roomId: o.ref }; r.label = this.object(o.ref)?.on ? 'Выключить свет' : 'Включить свет';
+      r.send = 'light'; r.payload = { roomId: o.ref }; r.label = this.object(o.ref)?.on ? _il('Вимкнути світло', 'Выключить свет', 'Turn off light') : _il('Увімкнути світло', 'Включить свет', 'Turn on light');
     } else if (/^(tv|computer|fireplace)$/.test(o.kind)) {
-      const thing = { tv: 'телевизор', computer: 'компьютер', fireplace: 'камин' }[o.kind];
-      r.label = st.on ? `Выключить ${thing}` : `Включить ${thing}`;
+      const thing = { tv: _il('телевізор', 'телевизор', 'TV'), computer: _il('комп’ютер', 'компьютер', 'computer'), fireplace: _il('камін', 'камин', 'fireplace') }[o.kind];
+      r.label = st.on ? `${_il('Вимкнути', 'Выключить', 'Turn off')} ${thing}` : `${_il('Увімкнути', 'Включить', 'Turn on')} ${thing}`;
     }
-    if (st.broken) { r.icon = 'hammer'; r.sound = 'hammer'; r.label = `Починить: ${(o.label || 'поломка').toLowerCase()}`; r.hint = 'Сломано'; }
+    if (st.broken) { r.icon = 'hammer'; r.sound = 'hammer'; r.label = `${_il('Полагодити', 'Починить', 'Repair')}: ${(_loc(o.label) || _il('поломка', 'поломка', 'broken item')).toLowerCase()}`; r.hint = _il('Зламано', 'Сломано', 'Broken'); }
     if ((o.own || bed || /^(fridge|stove)$/.test(o.kind) && o.indoor && !this.working?.()) && !this.mine(place)) {
-      const names = place ? this.ownerNames(place) : [], why = (OWN_WHY.find((w) => w[0].test(o.act)) || [0, 'Этим пользуются только хозяева'])[1];
-      r.allowed = false; r.icon = 'lock'; r.hint = 'Только для хозяев';
-      r.why = bed && names.length ? `Здесь спят: ${names.join(', ')}. ${why}` : why;
+      const names = place ? this.ownerNames(place).map(guestName) : [], why = _kLbl((OWN_WHY.find((w) => w[0].test(o.act)) || [0, ['Цим користуються лише господарі', 'Этим пользуются только хозяева', 'Owners only']])[1]);
+      r.allowed = false; r.icon = 'lock'; r.hint = _il('Лише для господарів', 'Только для хозяев', 'Owners only');
+      r.why = bed && names.length ? `${_il('Тут сплять', 'Здесь спят', 'Occupied by')}: ${names.join(', ')}. ${why}` : why;
     }
     if (o.slots.length) {
       const i = this._nearSlot(o, p.x, p.z);
-      if (i < 0 && label === 'Купить') r.payload.slot = 0; // who works at a till does not shut it
-      else if (i < 0) { r.allowed = false; r.why = 'Здесь уже занято'; r.hint = 'Занято'; }
+      if (i < 0 && isBuy) r.payload.slot = 0; // who works at a till does not shut it
+      else if (i < 0) { r.allowed = false; r.why = _il('Тут уже зайнято', 'Здесь уже занято', 'Already occupied'); r.hint = _il('Зайнято', 'Занято', 'Occupied'); }
       else if (o.slots.length > 1) r.payload.slot = i;
     }
     return r;

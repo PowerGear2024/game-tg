@@ -20,7 +20,7 @@ export function openCityDirectory(map, initial = 'places', initialKind = '') {
   const tabs = h('div.citydir__tabs', { role: 'tablist' }), filters = h('div.citydir__filters'), count = h('p.citydir__count', { role: 'status', 'aria-live': 'polite' }), list = h('div.citydir__list.scroll');
   const kinds = {
     places: [['', ml('Усі заклади', 'Все заведения', 'All places')], ['market', ml('Ринки', 'Рынки', 'Markets')], ['cafe', ml('Кафе', 'Кафе', 'Cafes')], ['grocery', ml('Магазини', 'Магазины', 'Shops')], ['mall', ml('ТРЦ', 'ТРЦ', 'Malls')]],
-    routes: [['', ml('Увесь транспорт', 'Весь транспорт', 'All transit')], ['metro', ml('Метро', 'Метро', 'Metro')], ['tram', ml('Трамваї', 'Трамваи', 'Trams')], ['trolley', ml('Тролейбуси', 'Троллейбусы', 'Trolleybuses')], ['bus', ml('Автобуси', 'Автобусы', 'Buses')]],
+    routes: [['', ml('Увесь транспорт', 'Весь транспорт', 'All transit')], ['metro', ml('Метро', 'Метро', 'Metro')], ['tram', ml('Трамваї', 'Трамваи', 'Trams')], ['trolley', ml('Тролейбуси', 'Троллейбусы', 'Trolleybuses')], ['bus', ml('Автобуси', 'Автобусы', 'Buses')], ['marshrutka', ml('Маршрутки', 'Маршрутки', 'Marshrutkas')]],
     stations: [['', ml('Усі лінії', 'Все линии', 'All lines')], ...map.catalogue.routes.filter((r) => r.metroLine).map((r) => [r.id, r.name])],
   };
   const render = () => {

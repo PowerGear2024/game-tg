@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { G, clamp } from '../lib/shared.js';
 import { cab, middle, dress, solidMaterial, glassMaterial } from './model.js';
+import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
 
 const NEAR = { low: 34, medium: 52, high: 75 }, FAR = { low: 150, medium: 220, high: 300 };
 const _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _f = new THREE.Frustum(), _v = new THREE.Vector3();
@@ -10,17 +11,22 @@ const _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _f = new THREE.Frustum(
 function signs(lines) {
   const rows = lines.length * 2, W = 512, H = 64, c = document.createElement('canvas'); c.width = W; c.height = H * rows; const g = c.getContext('2d');
   lines.forEach((ln, i) => [0, 1].forEach((d) => {
-    const y = (i * 2 + d) * H, name = ln.stops[d ? 0 : ln.stops.length - 1].name; g.fillStyle = '#14171b'; g.fillRect(0, y, W, H);
+    const raw = ln.stops[d ? 0 : ln.stops.length - 1].name, y = (i * 2 + d) * H, name = localizeKharkiv(null, raw, 'uk') || raw; g.fillStyle = '#14171b'; g.fillRect(0, y, W, H);
     g.fillStyle = ln.color; g.fillRect(6, y + 6, 86, H - 12); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 44px "Trebuchet MS", sans-serif'; g.fillText(ln.n, 49, y + H / 2 + 2);
     g.fillStyle = '#ffb52e'; g.textAlign = 'left'; let px = 40; do { g.font = `700 ${px}px "Trebuchet MS", sans-serif`; px -= 2; } while (g.measureText(name).width > W - 116 && px > 18); g.fillText(name, 106, y + H / 2 + 2);
   }));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return { t, rows };
 }
 /** Boards of a cab section: over the windscreen and on both sides over the windows. */
-function boards() {
+function boards(kind = 'tram') {
   const p = [], u = [], n = [], k = [], q = (a, b, c, d, N, side) => { const V = [a, b, c, d], T = [[0, 0], [1, 0], [1, 1], [0, 1]]; for (const i of [0, 1, 2, 0, 2, 3]) { p.push(...V[i]); u.push(...T[i]); n.push(...N); k.push(side); } };
-  q([-0.56, 2.2, 2.24], [0.56, 2.2, 2.24], [0.56, 2.4, 2.17], [-0.56, 2.4, 2.17], [0, 0.3, 0.95], 4);
-  q([1.19, 2.2, 0.98], [1.19, 2.2, -0.5], [1.155, 2.38, -0.5], [1.155, 2.38, 0.98], [1, 0.2, 0], 2); q([-1.19, 2.2, -0.5], [-1.19, 2.2, 0.98], [-1.155, 2.38, 0.98], [-1.155, 2.38, -0.5], [-1, 0.2, 0], 3);
+  if (kind === 'trolley') {
+    q([-0.68, 2.24, 2.455], [0.68, 2.24, 2.455], [0.68, 2.46, 2.415], [-0.68, 2.46, 2.415], [0, 0.16, 0.99], 4);
+    q([1.225, 2.22, 0.95], [1.225, 2.22, -0.52], [1.205, 2.4, -0.52], [1.205, 2.4, 0.95], [1, 0.1, 0], 2); q([-1.225, 2.22, -0.52], [-1.225, 2.22, 0.95], [-1.205, 2.4, 0.95], [-1.205, 2.4, -0.52], [-1, 0.1, 0], 3);
+  } else {
+    q([-0.56, 2.2, 2.24], [0.56, 2.2, 2.24], [0.56, 2.4, 2.17], [-0.56, 2.4, 2.17], [0, 0.3, 0.95], 4);
+    q([1.19, 2.2, 0.98], [1.19, 2.2, -0.5], [1.155, 2.38, -0.5], [1.155, 2.38, 0.98], [1, 0.2, 0], 2); q([-1.19, 2.2, -0.5], [-1.19, 2.2, 0.98], [-1.155, 2.38, 0.98], [-1.155, 2.38, -0.5], [-1, 0.2, 0], 3);
+  }
   const g = new THREE.BufferGeometry(), set = (a, b, c) => g.setAttribute(a, new THREE.Float32BufferAttribute(b, c)); set('position', p, 3); set('uv', u, 2); set('normal', n, 3); set('aK', k, 1); return g;
 }
 
@@ -37,7 +43,7 @@ export class Trams {
       sh.vertexShader = 'attribute float aK; attribute vec4 aCar;\n' + sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>\n vMapUv.y = 1.0 - (aCar.y + 1.0 - uv.y) / ${rows.toFixed(1)};`)
         .replace('#include <project_vertex>', '{ int c = int(aCar.x + 0.5), b = c - 1, k = int(aK + 0.5); if (c > 0 && ((k == 2 && (b & 2) != 0) || (k == 3 && (b & 4) != 0) || (k == 4 && (b & 8) != 0))) transformed = vec3(0.0, 1.0, 0.0); }\n#include <project_vertex>');
     };
-    mat.customProgramCacheKey = () => `tramsign${rows}`; this.sign = make(boards(), mat, n * 2, 'tram signs', false); this.signMat = mat;
+    mat.customProgramCacheKey = () => `tramsign${rows}`; this.sign = make(boards(kind), mat, n * 2, 'tram signs', false); this.signMat = mat;
     this.tris = Object.fromEntries([['near', this.near], ['panes', this.panes], ['far', this.far]].map(([k, [a, b]]) => [k, (a.geometry.attributes.position.count * 2 + b.geometry.attributes.position.count) / 3]));
   }
   /** cars: [{x,y,z,frames:[{x,z,ux,uz,y0,y1}x3],open:[left,right],lead,row,cut}] ; cut = null or [cut of every section] */

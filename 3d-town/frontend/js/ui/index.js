@@ -43,7 +43,7 @@ export class UI {
     this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.bigMap = new CityMap(this); this.lay = new Layout(this); this.first = new Creation(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this.plate = document.getElementById('boot-splash')?.cloneNode(true); // for «Выйти»: the same picture without loading
-    this._timer = setInterval(() => { if (document.hidden) return; this._follow(); { const s = this.h.transport?.()?.panel?.stop; if (s && s !== this._board) { this._board = s; s.style.transform = 'none'; s.style.bottom = 'auto'; this.lay.dock(s, { want: 290, min: 170, prio: 4 }); } if (s && !s.hidden) { const f = this.h.hero?.(), k = f ? [f.x, f.y, f.h].map((q) => Math.round(q / 20)).join() : ''; if (k !== this._heroAt) { this._heroAt = k; this.lay.request(); } } } if (this.goal && !this.goal.who) { const v = this.view(); if (v && (this.h.arrived ? this.h.arrived(this.goal) : Math.hypot(v.x - this.goal.x, v.z - this.goal.z) < 3)) { this.goal = null; this._track(); } } this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
+    this._timer = setInterval(() => { if (document.hidden) return; this.hud.realTime(); this._follow(); { const s = this.h.transport?.()?.panel?.stop; if (s && s !== this._board) { this._board = s; s.style.transform = 'none'; s.style.bottom = 'auto'; this.lay.dock(s, { want: 290, min: 170, prio: 4 }); } if (s && !s.hidden) { const f = this.h.hero?.(), k = f ? [f.x, f.y, f.h].map((q) => Math.round(q / 20)).join() : ''; if (k !== this._heroAt) { this._heroAt = k; this.lay.request(); } } } if (this.goal && !this.goal.who) { const v = this.view(); if (v && (this.h.arrived ? this.h.arrived(this.goal) : Math.hypot(v.x - this.goal.x, v.z - this.goal.z) < 3)) { this.goal = null; this._track(); } } this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
     addEventListener('resize', () => { this.mapUI.mw = 0; });
     document.addEventListener('pointerdown', () => {}, { passive: true }); // iOS :active
   }
@@ -127,7 +127,7 @@ export class UI {
     this.hud.setSelf(this.self); this.win.refresh('me'); if (this.self.mayor && !this._officeP) this._office('ready'); this._roleUI();
   }
   /** c.season is the value that also makes the snow (app.js puts the holiday into it): the only source of the season here. */
-  setClock(c) { if (!c) return; if (c.absHours != null) this.abs = { h: c.absHours, t: performance.now(), sec: c.hourSeconds || 0 }; const s = c.season || this.season; if (s && s !== this.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); this.studio?.follow?.(s); } this.hud.setClock(c); }
+  setClock(c) { if (!c) return; if (c.absHours != null) this.abs = { h: c.absHours, t: performance.now(), sec: c.gameHourSeconds || c.hourSeconds || 0 }; const s = c.season || this.season; if (s && s !== this.season) { this.season = s; document.documentElement.dataset.season = s; this.hud.setSelf(this.self); this.studio?.follow?.(s); } this.hud.setClock(c); }
   /** Game hours until an absolute game hour, running on between the clock messages; null while the clock is unknown. */
   hoursTo(until) { const a = this.abs; return a && until != null ? until - a.h - (a.sec ? (performance.now() - a.t) / 1000 / a.sec : 0) : null; }
   left(until) { const v = this.hoursTo(until); return v == null ? '' : leftText(v); }
