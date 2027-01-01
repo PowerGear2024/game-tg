@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .ledger import quest_reward
 from .nearby import VERBS as NEAR_VERBS, Nearby
 from .vitals import (abs_hours, add_money, balance, listen, load_items, pget, pid_str, player_of, pset, push, shared_json, toast, who_of)
+from i18n import normalize_lang, t_sys
 
 log = logging.getLogger("campaign")
 
@@ -104,6 +105,15 @@ class Campaign:
         self._places = self._index_places()
         self.near = Nearby(sim)
         self._to_town()
+        self.lang_of: Callable[[str], str] = lambda _pid: "ru"
+        self.i18n: Dict[str, Dict[str, Any]] = {}
+        for _code in ("uk", "en"):
+            try:
+                _ov = shared_json(f"i18n/campaign_{_code}.json")
+                if isinstance(_ov, dict):
+                    self.i18n[_code] = _ov
+            except Exception:
+                pass
         b = sim.bus
         on: Dict[str, Callable[[Dict[str, Any]], Any]] = {
             "talked": lambda d: self._feed(d, "talk", npc=_bare(d.get("npc") or d.get("b") or d.get("with"))),
@@ -154,9 +164,49 @@ class Campaign:
         self._pay_owed(pid_str(pid) or str(pid), st)
         return self.payload(pid)
 
-    def arrive(self, pid: Any, name: Optional[str] = None) -> Dict[str, Any]:
+    def _lang(self, pid: Any, lang: Optional[str] = None) -> str:
+        if lang is not None:
+            return normalize_lang(lang, "ru")
+        return normalize_lang(self.lang_of(pid_str(pid) or str(pid)), "ru")
+
+    def _ov(self, lang: str) -> Dict[str, Any]:
+        return self.i18n.get(lang) or {}
+
+    def _tr(self, ov: Dict[str, Any], text: str) -> str:
+        if not text or not ov:
+            return text
+        return (ov.get("strings") or {}).get(text, text)
+
+    def _day_ov(self, ov: Dict[str, Any], day_num: int) -> Dict[str, Any]:
+        d = (ov.get("days") or {}).get(str(day_num)) or {}
+        if self.near.on and isinstance(d.get("city"), dict):
+            c = d["city"]
+            return {
+                **d,
+                **{k: v for k, v in c.items() if k not in ("tasks", "lines", "thanks")},
+                "tasks": {**(d.get("tasks") or {}), **(c.get("tasks") or {})},
+                "lines": {**(d.get("lines") or {}), **(c.get("lines") or {})},
+                "thanks": {**(d.get("thanks") or {}), **(c.get("thanks") or {})},
+            }
+        return d
+
+    def _task_ov(self, ov: Dict[str, Any], day_num: int, task_id: str) -> Dict[str, Any]:
+        if not ov:
+            return {}
+        d = self._day_ov(ov, day_num)
+        t = (d.get("tasks") or {}).get(task_id)
+        if t:
+            return t
+        if task_id.startswith(HOLIDAY_PREFIX):
+            return ((ov.get("holiday") or {}).get("tasks") or {}).get(task_id) or {}
+        return {}
+
+    def arrive(self, pid: Any, name: Optional[str] = None, lang: Optional[str] = None) -> Dict[str, Any]:
         """Персонаж создан: дать дом, поставить у своей кровати, начать день 1. Повторный вызов — то же место без сцены (`first`: False)."""
         p, homes, vit = pid_str(pid) or str(pid), self.sim.homes, self.sim.vitals
+        L = self._lang(p, lang)
+        ov = self._ov(L)
+        arr_ov = ov.get("arrival") or []
         home = homes.assign(p, name)
         st = self.ensure(p)
         first = not st["arrived"] and st["day"] == 1 and not st["done"]
@@ -169,11 +219,16 @@ class Campaign:
         b = homes.buildings.get(home["building"]) or {}
         out = {"type": "arrival", "first": first, "day": st["day"], "pos": at["pos"], "rot": at["rot"], "scene": [],
                "home": {"buildingId": home["building"], "bed": home["bed"], "address": homes.address_of(p), "x": b.get("x", 0.0), "z": b.get("z", 0.0)}}
-        for s in self.data.get("arrival", []) if first else []:
+        for idx, s in enumerate(self.data.get("arrival", []) if first else []):
             place = s["place"] if s["place"] in self._places else s.get("else", s["place"])
             x, z, _ = self._places.get(home["building"] if place == "home" else place, (out["home"]["x"], out["home"]["z"], 0.0))
+            sov = arr_ov[idx] if idx < len(arr_ov) and isinstance(arr_ov[idx], dict) else {}
+            tpl = (sov.get("city") if self.near.on and "city" in sov else sov.get("text")) or (
+                s.get("city") if self.near.on and "city" in s else s["text"]
+            )
+            tpl = self._tr(ov, tpl)
             out["scene"].append({"place": place, "x": round(x, 2), "z": round(z, 2), "sec": s["sec"],
-                                 "text": (s.get("city") if self.near.on and "city" in s else s["text"]).format(name=homes.name_of(p), address=out["home"]["address"])})
+                                 "text": tpl.format(name=homes.name_of(p), address=out["home"]["address"])})
         return out
 
     def day_data(self, st: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -280,7 +335,7 @@ class Campaign:
             if left <= 0:
                 self._next_day(p, st)
             else:
-                toast(self.sim, p, f"Вы выспались. Новый день сюжета откроется через {max(1, round(left * 2))} мин", "info")
+                toast(self.sim, p, t_sys("sleep_wait", self._lang(p), mins=max(1, round(left * 2))), "info")
                 self.send(p)
 
     def _hours_left(self, st: Dict[str, Any]) -> float:
@@ -302,24 +357,32 @@ class Campaign:
         if page in st["pages"] or page not in self.pages:
             return
         x = self.pages[page]
+        L = self._lang(pid)
+        ov = self._ov(L)
+        pov = (ov.get("pages") or {}).get(page) or {}
+        ptitle = pov.get("title") or self._tr(ov, x["title"])
+        ptext = pov.get("text") or self._tr(ov, x["text"])
         st["pages"] = sorted([*st["pages"], page])
         self._reward(pid, self.page_reward, "page:" + page)
-        push(self.sim, pid, {"type": "event", "event": {"id": f"{page}:{pid}", "icon": "book", "title": f"Страница дневника {x['n']} из {len(self.pages)}. {x['title']}", "text": x["text"]}})
+        push(self.sim, pid, {"type": "event", "event": {"id": f"{page}:{pid}", "icon": "book", "title": t_sys("diary_page_title", L, n=x["n"], total=len(self.pages), title=ptitle), "text": ptext}})
         self.sim.bus.emit("page_found", who=who_of(pid), page=page, count=len(st["pages"]))
         if len(st["pages"]) == len(self.pages):
             self._reward(pid, self.diary_reward, "diary")
-            toast(self.sim, pid, "Дневник Арины собран целиком!", "good")
+            toast(self.sim, pid, t_sys("diary_complete", L), "good")
         self._settle(pid, st)
 
-    def _read_page(self, st: Dict[str, Any]) -> str:
+    def _read_page(self, st: Dict[str, Any], lang: str = "ru") -> str:
         """Цветана перечитывает найденное по кругу, в конце подсказывает, где искать дальше."""
+        ov = self._ov(lang)
         rest = [x for x in self._hidden_pages(st)]
         i = st["read"] % (len(st["pages"]) + bool(rest))
         st["read"] += 1
         if i == len(st["pages"]):
-            return "Дальше страницы нет. Но в каталоге есть подсказка. " + rest[0]["hint"]
+            hint = ((ov.get("pages") or {}).get(rest[0]["id"]) or {}).get("hint") or self._tr(ov, rest[0]["hint"])
+            return t_sys("diary_next_hint", lang, hint=hint)
         x = self.pages[st["pages"][i]]
-        return f"Страница {x['n']}, «{x['title']}». {x['text']}"
+        pov = (ov.get("pages") or {}).get(x["id"]) or {}
+        return t_sys("diary_page_read", lang, n=x["n"], title=pov.get("title") or self._tr(ov, x["title"]), text=pov.get("text") or self._tr(ov, x["text"]))
 
     def _feed(self, d: Dict[str, Any], verb: str, amount: Any = 1, **fields: Any) -> None:
         """Засчитать событие всем открытым задачам игрока."""
@@ -567,7 +630,12 @@ class Campaign:
                 self._effect(pid, e)
             if not main:
                 st["side_total"] += 1
-                toast(self.sim, pid, "Готово: " + task["text"], "good")
+                L = self._lang(pid)
+                ov = self._ov(L)
+                day_num = self.by_id.get(task["id"], (st["day"], task))[0]
+                tov = self._task_ov(ov, day_num, task["id"])
+                ttxt = tov.get("text") or self._tr(ov, task["text"])
+                toast(self.sim, pid, t_sys("task_done", L, text=ttxt), "good")
                 continue
             for u in day.get("unlocks", []):
                 self._unlock(pid, st, u)
@@ -577,7 +645,7 @@ class Campaign:
                 self._finish(pid, st)
                 return
             if not any(c["do"] == "sleep_own" for c in self._parts(task)):      # этот сон уже и есть конец дня
-                toast(self.sim, pid, "Главное дело дня готово! Выспитесь дома, и начнётся новый день.", "good")
+                toast(self.sim, pid, t_sys("main_task_done", self._lang(pid)), "good")
         if notify:
             self.send(pid)
 
@@ -606,7 +674,10 @@ class Campaign:
         q = getattr(self.sim, "quests", None)
         if q is not None and hasattr(q, "unlock"):
             q.unlock(who_of(pid), u["id"])
-        toast(self.sim, pid, "Открыто: " + u["text"], "good")
+        L = self._lang(pid)
+        ov = self._ov(L)
+        utext = ((ov.get("unlocks") or {}).get(u["id"])) or self._tr(ov, u["text"])
+        toast(self.sim, pid, t_sys("unlocked", L, text=utext), "good")
 
     def _effect(self, pid: str, e: Dict[str, Any]) -> None:
         try:                                    # сбой события в мире не должен останавливать сюжет
@@ -679,7 +750,11 @@ class Campaign:
             self._reward(pid, {"items": day["gift"]}, f"gift:{st['day']}")
         self.sim.bus.emit("campaign_day", who=who_of(pid), day=st["day"], chapter=day["chapter"], title=day["title"])
         if not first:
-            toast(self.sim, pid, f"День {st['day']}. {day['title']}", "good")
+            L = self._lang(pid)
+            ov = self._ov(L)
+            dov = self._day_ov(ov, st["day"])
+            dtitle = dov.get("title") or self._tr(ov, day["title"])
+            toast(self.sim, pid, t_sys("day_started", L, day=st["day"], title=dtitle), "good")
         self._settle(pid, st)
 
     def _next_day(self, pid: str, st: Dict[str, Any]) -> None:
@@ -702,16 +777,29 @@ class Campaign:
         f = self.festival_for(pid)
         st["festival"] = f["id"]
         self._reward(pid, f.get("reward", {}), "festival")
-        push(self.sim, pid, {"type": "event", "event": {"id": f"festival:{pid}", "icon": "cheer", "title": f["title"], "text": f["text"]}})
+        ov = self._ov(self._lang(pid))
+        fov = (ov.get("festival") or {}).get(f["id"]) or {}
+        ftitle = fov.get("title") or self._tr(ov, f["title"])
+        ftext = fov.get("text") or self._tr(ov, f["text"])
+        push(self.sim, pid, {"type": "event", "event": {"id": f"festival:{pid}", "icon": "cheer", "title": ftitle, "text": ftext}})
 
-    def finale_for(self, pid: Any) -> Dict[str, Any]:
+    def finale_for(self, pid: Any, lang: Optional[str] = None) -> Dict[str, Any]:
         """Финал дня 60: первый подходящий по выборам и по числу друзей и добрых дел."""
         p, st = pid_str(pid) or str(pid), self.ensure(pid)
+        L = self._lang(p, lang)
+        ov = self._ov(L)
         score = self._score(p, st)
         f = next(x for x in self.data["finales"] if score >= x["min"] and self._chosen(st, x["if"]))
-        tail = {k: v.get(st["choices"].get(k), "") for k, v in self.data["epilogue"].items()}
-        pages = [f["text"].split(" {")[0], " ".join(tail[k] for k in ("truth", "fund", "path") if "{%s}" % k in f["text"] and tail[k])]     # по экрану телефона на страницу
-        return {"id": f["id"], "title": f["title"], "text": f["text"].format(**tail).strip(), "pages": [x for x in pages if x], "reward": f["reward"], "friends": self._friends(p), "side": st["side_total"]}
+        fov = (ov.get("finales") or {}).get(f["id"]) or {}
+        ftitle = fov.get("title") or self._tr(ov, f["title"])
+        ftext = fov.get("text") or self._tr(ov, f["text"])
+        ep_ov = ov.get("epilogue") or {}
+        tail = {
+            k: ((ep_ov.get(k) or {}).get(st["choices"].get(k)) or self._tr(ov, v.get(st["choices"].get(k), "")))
+            for k, v in self.data["epilogue"].items()
+        }
+        pages = [ftext.split(" {")[0], " ".join(tail[k] for k in ("truth", "fund", "path") if "{%s}" % k in ftext and tail[k])]     # по экрану телефона на страницу
+        return {"id": f["id"], "title": ftitle, "text": ftext.format(**tail).strip(), "pages": [x for x in pages if x], "reward": f["reward"], "friends": self._friends(p), "side": st["side_total"]}
 
     def _finish(self, pid: str, st: Dict[str, Any]) -> None:
         f = self.finale_for(pid)
@@ -751,63 +839,84 @@ class Campaign:
             self.send(pid)
 
     def _pay_owed(self, pid: str, st: Dict[str, Any]) -> None:
+        L = self._lang(pid)
+        ov = self._ov(L)
         while st["owed"]:
             key, text = st["owed"].pop(0)
             self._reward(pid, self.data["weekly"]["reward"], str(key))
-            toast(self.sim, pid, "Город справился: " + text, "good")
+            toast(self.sim, pid, t_sys("week_goal_done", L, text=self._tr(ov, text)), "good")
 
     # ---- разговоры
-    def dialog(self, pid: Any, npc: Any) -> Optional[Dict[str, Any]]:
+    def dialog(self, pid: Any, npc: Any, lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Сюжетная часть разговора с жителем; None — говорить по сюжету не о чем."""
         p, st, n = pid_str(pid) or str(pid), self.ensure(pid), _bare(npc)
+        L = self._lang(p, lang)
+        ov = self._ov(L)
         day, options = ({} if st["finished"] else self.day_data(st) or {}), []
         text = day.get("lines", {}).get(n)
+        if text:
+            dov = self._day_ov(ov, st["day"])
+            text = (dov.get("lines") or {}).get(n) or self._tr(ov, text)
         if not text:                            # дело осталось от прошлого дня, и собеседник помнит, о чём речь
-            text = next((x for t in self._tail_tasks(st) if any("npc" in c and n in _ids(c["npc"]) for c in self._parts(t)) if (x := self._day_for(st, t).get("lines", {}).get(n))), None)
+            for t in self._tail_tasks(st):
+                if any("npc" in c and n in _ids(c["npc"]) for c in self._parts(t)):
+                    x = self._day_for(st, t).get("lines", {}).get(n)
+                    if x:
+                        tday = self.by_id.get(t["id"], (st["day"], t))[0]
+                        text = (self._day_ov(ov, tday).get("lines") or {}).get(n) or self._tr(ov, x)
+                        break
         extra = (self._holiday() or {}).get("lines", {}).get(n)
         if extra and any(t["id"].startswith(HOLIDAY_PREFIX) and any("npc" in c and n in _ids(c["npc"]) for c in self._parts(t)) for t in self._open(st)):
+            extra = ((ov.get("holiday") or {}).get("lines") or {}).get(n) or self._tr(ov, extra)
             text = f"{text} {extra}" if text else extra
         body = player_of(self.sim, p)
         items = pget(body, "items") or {}
         for task in self._open(st):
+            tday = self.by_id.get(task["id"], (st["day"], task))[0]
+            tov = self._task_ov(ov, tday, task["id"])
             for i, c in enumerate(self._parts(task)):
                 seen = st["prog"].get(f"{task['id']}#{i}", 0)
                 if st["prog"].get(f"{task['id']}#{i}!") or ("npc" in c and n not in _ids(c["npc"])) or (isinstance(seen, list) and n in seen):
                     continue
                 if c["do"] == "choose":
-                    options += [{"id": f"camp:{task['id']}:{i}:{o['id']}", "label": o["label"], "icon": VERB_ICON["choose"]} for o in c["options"]]
+                    oov = tov.get("options") or {}
+                    options += [{"id": f"camp:{task['id']}:{i}:{o['id']}", "label": (oov.get(o["id"]) or {}).get("label") or self._tr(ov, o["label"]), "icon": VERB_ICON["choose"]} for o in c["options"]]
                 elif c["do"] == "give":
                     for it in self._givable(c, items):
-                        options.append({"id": f"camp:{task['id']}:{i}:{it}", "label": f"Отдать: {self.items.get(it, {}).get('name', it)}", "icon": VERB_ICON["give"]})
+                        options.append({"id": f"camp:{task['id']}:{i}:{it}", "label": t_sys("give_opt", L, name=self.items.get(it, {}).get("name", it)), "icon": VERB_ICON["give"]})
                 elif c["do"] == "donate" and balance(self.sim, p) > 0:
                     left = self._need(c) - self._count(st["prog"].get(f"{task['id']}#{i}", 0))
-                    options.append({"id": f"camp:{task['id']}:{i}:money", "label": f"Внести {min(left, balance(self.sim, p))} монет", "icon": VERB_ICON["donate"]})
+                    options.append({"id": f"camp:{task['id']}:{i}:money", "label": t_sys("donate_opt", L, amount=min(left, balance(self.sim, p))), "icon": VERB_ICON["donate"]})
         if n == LIBRARIAN and st["pages"]:
-            options.append({"id": "camp:pages:0:read", "label": "Перечитать дневник Арины", "icon": "book"})
+            options.append({"id": "camp:pages:0:read", "label": t_sys("diary_reread_opt", L), "icon": "book"})
         return {"text": text, "options": options} if text or options else None
 
     def _givable(self, c: Dict[str, Any], items: Dict[str, int], limit: int = 5) -> List[str]:
         fit = [i for i, k in items.items() if k > 0 and self._fits({x: c[x] for x in ("item", "cat") if x in c}, {"item": i})]
         return sorted(fit, key=lambda i: self.items.get(i, {}).get("price", 0))[:limit]
 
-    def choose(self, pid: Any, npc: Any, option: str) -> Optional[Dict[str, Any]]:
+    def choose(self, pid: Any, npc: Any, option: str, lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Выполнить вариант 'camp:…'. Возвращает {ok, text} или None, если вариант чужой."""
         bits = str(option).split(":")
         if len(bits) != 4 or bits[0] != "camp":
             return None
         p, st, n = pid_str(pid) or str(pid), self.ensure(pid), _bare(npc)
+        L = self._lang(p, lang)
+        ov = self._ov(L)
         if bits[1] == "pages":
-            return {"ok": True, "text": self._read_page(st)} if n == LIBRARIAN and st["pages"] else {"ok": False, "text": "Страниц пока нет"}
+            return {"ok": True, "text": self._read_page(st, L)} if n == LIBRARIAN and st["pages"] else {"ok": False, "text": t_sys("diary_empty", L)}
         task = next((t for t in self._open(st) if t["id"] == bits[1]), None)
         parts = self._parts(task) if task else []
         i = int(bits[2]) if bits[2].isdecimal() else -1
         if not 0 <= i < len(parts) or ("npc" in parts[i] and n not in _ids(parts[i]["npc"])):
-            return {"ok": False, "text": "Это уже сделано"}
+            return {"ok": False, "text": t_sys("already_done", L)}
         c, body = parts[i], player_of(self.sim, p)
+        tday = self.by_id.get(task["id"], (st["day"], task))[0]
+        tov = self._task_ov(ov, tday, task["id"])
         if c["do"] == "choose":
             o = next((o for o in c["options"] if o["id"] == bits[3]), None)
             if o is None or c["key"] in st["choices"]:
-                return {"ok": False, "text": "Это уже решено"}
+                return {"ok": False, "text": t_sys("already_decided", L)}
             st["choices"][c["key"]] = o["id"]
             for e in o.get("then", []):
                 self._effect(p, e)
@@ -815,21 +924,32 @@ class Campaign:
                 self._unlock(p, st, o["unlock"])
             self.sim.bus.emit("campaign_choice", who=who_of(p), key=c["key"], option=o["id"])
             self._feed({"who": who_of(p)}, "choose", npc=n)
-            return {"ok": True, "text": o["text"]}
+            otxt = ((tov.get("options") or {}).get(o["id"]) or {}).get("text") or self._tr(ov, o["text"])
+            return {"ok": True, "text": otxt}
         festive = task["id"].startswith(HOLIDAY_PREFIX)
         thanks = ((self._holiday() or {}) if festive else self._day_for(st, task)).get("thanks", {})
-        thanks = thanks.get(n) or thanks.get("*") or "Спасибо вам!"
+        th_ov = ((ov.get("holiday") or {}).get("thanks") if festive else self._day_ov(ov, tday).get("thanks")) or {}
+        if n in th_ov:
+            thanks_txt = th_ov[n]
+        elif n in thanks:
+            thanks_txt = self._tr(ov, thanks[n])
+        elif "*" in th_ov:
+            thanks_txt = th_ov["*"]
+        elif "*" in thanks:
+            thanks_txt = self._tr(ov, thanks["*"])
+        else:
+            thanks_txt = t_sys("thanks_default", L)
         if c["do"] == "donate":
             left = self._need(c) - self._count(st["prog"].get(f"{task['id']}#{i}", 0))
             sum_ = min(left, balance(self.sim, p))
             if sum_ <= 0:
-                return {"ok": False, "text": "У вас с собой нет денег"}
+                return {"ok": False, "text": t_sys("no_money", L)}
             add_money(self.sim, p, -sum_, "пожертвование")
             self._feed({"who": who_of(p)}, "donate", sum_, npc=n)
-            return {"ok": True, "text": thanks}
+            return {"ok": True, "text": thanks_txt}
         items = pget(body, "items") or {}
         if bits[3] not in self._givable(c, items, 99):
-            return {"ok": False, "text": "Этой вещи у вас нет"}
+            return {"ok": False, "text": t_sys("no_item", L)}
         eco = getattr(self.sim, "economy", None)
         if eco is not None and hasattr(eco, "take"):
             eco.take(who_of(p), bits[3], 1, "подарок")
@@ -842,7 +962,7 @@ class Campaign:
         if rel is not None:
             rel.change(who_of(p), "n:" + n, 4, "помощь")
         self.sim.bus.emit("gave", who=who_of(p), npc=n, item=bits[3], qty=1)
-        return {"ok": True, "text": thanks}
+        return {"ok": True, "text": thanks_txt}
 
     # ---- что показать
     AT_HOME = {"eat": ("fridge", "Холодильник"), "cook": ("cook", "Плита"), "drink": ("drink", "Кран"), "saved": ("chest", "Сундук"), "sleep_own": ("bed", "Ваша кровать")}
@@ -864,14 +984,16 @@ class Campaign:
         q = vit.aid.nearest(pid, "hunger") if getattr(vit, "aid", None) is not None else None
         return {k: q[k] for k in ("x", "y", "z", "label")} if q and q.get("x") is not None else None
 
-    def _own(self, pid: str, do: str) -> Optional[Dict[str, Any]]:
+    def _own(self, pid: str, do: str, lang: str = "ru") -> Optional[Dict[str, Any]]:
         """Дома — сама вещь на своём этаже, снаружи — дверь своего подъезда."""
         from .actions import classify
+        _label_keys = {"eat": "home_fridge", "cook": "home_stove", "drink": "home_tap", "saved": "home_chest", "sleep_own": "home_bed"}
         homes, b, slots = getattr(self.sim, "homes", None), player_of(self.sim, pid), getattr(self.sim, "slots", None)
         h = homes.home_of(pid) if homes is not None else None
         if not h or b is None:
             return None
-        bid, place, want, label = h["building"], homes.place_of(pid), *self.AT_HOME.get(do, ("bed", "Ваша кровать"))
+        bid, place, want, _ = h["building"], homes.place_of(pid), *self.AT_HOME.get(do, ("bed", "Ваша кровать"))
+        label = t_sys(_label_keys.get(do, "home_bed"), lang)
         at = self.sim.physics.locate(b.x, b.y, b.z)[0] == bid if getattr(self.sim, "physics", None) is not None else False
         lift = lambda y: {"near": True, **({"lift": 1 if y > b.y else -1} if abs(y - b.y) > 2 else {})}       # на другом этаже
         if at and slots is not None:
@@ -884,11 +1006,11 @@ class Campaign:
             bed = homes.bed_place(str(h["bed"]))
             if bed is not None:
                 x, y, z = bed["stand"][:3]
-                return {"x": round(x, 1), "y": round(y, 1), "z": round(z, 1), "label": "Ваша кровать", **lift(y)}
+                return {"x": round(x, 1), "y": round(y, 1), "z": round(z, 1), "label": t_sys("home_bed", lang), **lift(y)}
         eco, est = getattr(self.sim, "economy", None), getattr(self.sim, "estate", None)
         u = est.units.get(h.get("unit")) if est is not None else None
         q = eco.entrance(bid, f"door_entry~e{u['entrance']}f0" if u and u.get("entrance") else "") if eco is not None and hasattr(eco, "entrance") else {}
-        return {"x": q["x"], "y": 0.0, "z": q["z"], "label": "Ваш дом", "door": True} if q.get("x") is not None else None
+        return {"x": q["x"], "y": 0.0, "z": q["z"], "label": t_sys("home_house", lang), "door": True} if q.get("x") is not None else None
 
     def place_target(self, place: str) -> Optional[Dict[str, Any]]:
         if place not in self._places:
@@ -896,11 +1018,11 @@ class Campaign:
         x, z, _ = self._places[place]
         return {"x": round(x, 1), "y": 0.0, "z": round(z, 1), "label": self._label(place)}
 
-    def _target(self, pid: str, task: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _target(self, pid: str, task: Dict[str, Any], lang: str = "ru") -> Optional[Dict[str, Any]]:
         """Куда идти сейчас. Вместо места бывает {wait: когда откроется} или {bag: что съесть из сумки}."""
-        return self.near.by_tram(pid, self._aim(pid, self._form(task)))
+        return self.near.by_tram(pid, self._aim(pid, self._form(task), lang))
 
-    def _aim(self, pid: str, task: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _aim(self, pid: str, task: Dict[str, Any], lang: str = "ru") -> Optional[Dict[str, Any]]:
         st = self.state[pid]
         for i, c in enumerate(self._parts(task)):
             if st["prog"].get(f"{task['id']}#{i}!"):
@@ -914,7 +1036,7 @@ class Campaign:
                     return {"bag": self._food(pid, c["do"])}
                 if c["do"] == "eat" and self._food(pid):
                     continue
-                own = self._meal(pid) if c["do"] == "eat" else self._own(pid, c["do"])
+                own = self._meal(pid) if c["do"] == "eat" else self._own(pid, c["do"], lang)
                 if own:
                     return own
             if self.near.on and (c.get("near") or c["do"] in NEAR_VERBS and not any(k in c for k in ("npc", "shop", "building", "poi"))):
@@ -942,13 +1064,13 @@ class Campaign:
                 return self.place_target(place)
         return None
 
-    def _hint(self, text: str) -> str:
+    def _hint(self, text: str, lang: str = "ru") -> str:
         """{home:maria} → адрес дома Марии."""
         homes = getattr(self.sim, "homes", None)
 
         def address(m: Any) -> str:
             card = homes.card(homes.npc_home.get(m[1]) or "") if homes is not None else None
-            return (card or {}).get("address") or "адрес на карте"
+            return (card or {}).get("address") or t_sys("map_address", lang)
         return re.sub(r"\{home:(\w+)\}", address, text)
 
     def _label(self, place: str) -> str:
@@ -965,20 +1087,31 @@ class Campaign:
         vit = getattr(self.sim, "vitals", None)
         return bool(vit is not None and vit.ensure(pid).get("sleep_h"))
 
-    def _task_view(self, p: str, st: Dict[str, Any], t: Dict[str, Any], reward: Dict[str, Any], main: bool) -> Dict[str, Any]:
+    def _task_view(self, p: str, st: Dict[str, Any], t: Dict[str, Any], reward: Dict[str, Any], main: bool, lang: str = "ru", ov: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        ov = self._ov(lang) if ov is None else ov
+        is_night = t["id"] not in st["done"] and t.get("night") is not None and self._hour_ok(t["night"])
         now = t if t["id"] in st["done"] else self._form(t)
         done, parts, need = t["id"] in st["done"], self._parts(now), self._size(now)
-        out = {"id": t["id"], "text": now["text"], "done": done, "main": main, "hint": self._hint(now.get("hint", "")), "reward": reward}
+        tday = self.by_id.get(t["id"], (st["day"], t))[0]
+        tov = self._task_ov(ov, tday, t["id"])
+        nov = (tov.get("night") or {}) if is_night else tov
+        text = nov.get("text") or self._tr(ov, now["text"])
+        raw_hint = nov.get("hint") or self._tr(ov, now.get("hint", ""))
+        out = {"id": t["id"], "text": text, "done": done, "main": main, "hint": self._hint(raw_hint, lang), "reward": reward}
         if need > 1:
             out["progress"] = [need if done else self.progress(p, t)[0], need]
-        target = None if done else self._target(p, t)
-        now_do = next((c["t"] for i, c in enumerate(parts) if "t" in c and not st["prog"].get(f"{now['id']}#{i}!")), "") if not done else ""
+        target = None if done else self._target(p, t, lang)
+        step_idx = next((i for i, c in enumerate(parts) if "t" in c and not st["prog"].get(f"{now['id']}#{i}!")), None) if not done else None
+        now_do = parts[step_idx]["t"] if step_idx is not None else ""
+        if now_do:
+            s_ov = (nov.get("steps") or {})
+            now_do = s_ov.get(str(step_idx)) or self._tr(ov, now_do)
         if now_do and self._asleep(p) and any(c["do"] == "sleep_own" for c in parts):
-            now_do = "Вы спите, скоро утро"
+            now_do = t_sys("sleeping_morning", lang)
         if now_do:
             out["now"] = now_do                 # что делать прямо сейчас, одной короткой фразой
         if target and "wait" in target:
-            out["step"] = target["wait"]
+            out["step"] = self._tr(ov, target["wait"])
         elif target and "bag" in target:
             out["open"] = "bag"
             if not now_do:
@@ -989,44 +1122,70 @@ class Campaign:
             out["step"] = self._food(p)
         return out
 
-    def payload(self, pid: Any) -> Dict[str, Any]:
+    def payload(self, pid: Any, lang: Optional[str] = None) -> Dict[str, Any]:
         p, st = pid_str(pid) or str(pid), self.ensure(pid)
+        L = self._lang(p, lang)
+        ov = self._ov(L)
         day = self.day_data(st)
         if day is None:
             return {"type": "campaign", "day": st["day"], "chapter": 0, "chapterTitle": "", "title": "", "story": "", "tasks": [], "reward": {}, "total": self.total}
         chapter = next((c for c in self.data["chapters"] if c["id"] == day["chapter"]), {"title": ""})
-        tasks = [self._task_view(p, st, t, day["reward"] if t["id"] == day["main"]["id"] else t.get("reward") or self.side_reward, t["id"] == day["main"]["id"])
+        ch_ov = (ov.get("chapters") or {}).get(str(day["chapter"])) or {}
+        ch_title = ch_ov.get("title") or self._tr(ov, chapter["title"])
+        dov = self._day_ov(ov, st["day"])
+        d_title = dov.get("title") or self._tr(ov, day["title"])
+        d_story = dov.get("story") or self._tr(ov, day["story"])
+        tasks = [self._task_view(p, st, t, day["reward"] if t["id"] == day["main"]["id"] else t.get("reward") or self.side_reward, t["id"] == day["main"]["id"], L, ov)
                  for t in [day["main"], *day["side"]]]
         recap = next((f["recap"] for f in self.data.get("festival", []) if f["id"] == st["festival"]), "")
-        msg = {"type": "campaign", "day": st["day"], "chapter": day["chapter"], "chapterTitle": chapter["title"], "title": day["title"],
-               "story": day["story"].replace("{festival}", recap).strip(), "tasks": tasks, "reward": day["reward"], "unlocks": [u["text"] for u in day.get("unlocks", [])],
+        if st["festival"] and recap:
+            fov = (ov.get("festival") or {}).get(st["festival"]) or {}
+            recap = fov.get("recap") or self._tr(ov, recap)
+        unlocks_out = [((ov.get("unlocks") or {}).get(u.get("id")) or self._tr(ov, u["text"])) for u in day.get("unlocks", [])]
+        msg = {"type": "campaign", "day": st["day"], "chapter": day["chapter"], "chapterTitle": ch_title, "title": d_title,
+               "story": d_story.replace("{festival}", recap).strip(), "tasks": tasks, "reward": day["reward"], "unlocks": unlocks_out,
                "total": self.total, "canSleep": st["main"] and not st["finished"] and not st["slept"], "finished": st["finished"], "choices": dict(st["choices"])}
         late = self._tail_tasks(st)
         if late:                                # дела прошлых дней: ничего не пропадает, но экран не завален
-            msg["tasks"] = tasks + [{**self._task_view(p, st, t, t.get("reward") or self.side_reward, False), "tail": self.by_id[t["id"]][0]} for t in late[:TAIL_SHOWN]]
+            msg["tasks"] = tasks + [{**self._task_view(p, st, t, t.get("reward") or self.side_reward, False, L, ov), "tail": self.by_id[t["id"]][0]} for t in late[:TAIL_SHOWN]]
             msg["tailMore"] = max(0, len(late) - TAIL_SHOWN)
         if msg["canSleep"] and self.near.on:
-            msg["bed"] = self.near.by_tram(p, self._own(p, "sleep_own"))
-            msg["asleep"], msg["care"] = self._asleep(p), self._care(p)
+            msg["bed"] = self.near.by_tram(p, self._own(p, "sleep_own", L))
+            msg["asleep"], msg["care"] = self._asleep(p), self._care(p, L)
         if st["slept"] and not st["finished"]:
             msg["nextDayIn"] = round(self._hours_left(st), 1)      # игровых часов до нового дня
         if st["finished"]:
-            msg["finale"] = st["finale"]
+            msg["finale"] = self.finale_for(p, lang=L) if ov else st["finale"]
         living = getattr(self.sim, "living", None)
         msg["pay"] = living.terms(p if p.startswith("p:") else f"p:{p}") if living is not None else None      # which part of a reward waits for a shift
         if st["endgame"]:                       # finished=False: экран показывает задачи недели вместо финала
             w = self.data["weekly"]
-            msg.update(endgame=True, finished=False, title=w["title"], story=w["story"], chapterTitle=w["title"], reward=w["reward"], unlocks=[], tasks=[
-                {"id": d["id"], "text": d["text"], "done": g["done"], "main": False, "hint": d["hint"], "reward": w["reward"], "mine": g["by"].get(p, 0),
+            wov = ov.get("weekly") or {}
+            wg_ov = wov.get("goals") or {}
+            wtitle = wov.get("title") or self._tr(ov, w["title"])
+            wstory = wov.get("story") or self._tr(ov, w["story"])
+            msg.update(endgame=True, finished=False, title=wtitle, story=wstory, chapterTitle=wtitle, reward=w["reward"], unlocks=[], tasks=[
+                {"id": d["id"], "text": (wg_ov.get(d["id"]) or {}).get("text") or self._tr(ov, d["text"]), "done": g["done"], "main": False,
+                 "hint": (wg_ov.get(d["id"]) or {}).get("hint") or self._tr(ov, d["hint"]), "reward": w["reward"], "mine": g["by"].get(p, 0),
                  "progress": [need if g["done"] else min(need, int(sum(g["by"].values()))), need]} for d, g, need in self._goals()])
         festive = self._holiday_tasks(st)
         if festive:
             h = self.data["holiday"]
-            msg["holiday"] = {"title": h["title"], "story": h["story"]}
-            msg["tasks"] = msg["tasks"] + [{**self._task_view(p, st, t, t.get("reward") or self.side_reward, False), "holiday": True} for t in festive]
+            hov = ov.get("holiday") or {}
+            msg["holiday"] = {"title": hov.get("title") or self._tr(ov, h["title"]), "story": hov.get("story") or self._tr(ov, h["story"])}
+            msg["tasks"] = msg["tasks"] + [{**self._task_view(p, st, t, t.get("reward") or self.side_reward, False, L, ov), "holiday": True} for t in festive]
         if st["day"] > 30 or st["pages"]:
-            msg["pages"] = {"total": len(self.pages), "found": [{k: self.pages[x][k] for k in ("id", "n", "title", "text")} for x in st["pages"]],
-                            "hints": [x["hint"] for x in self._hidden_pages(st)]}
+            p_ov = ov.get("pages") or {}
+            msg["pages"] = {
+                "total": len(self.pages),
+                "found": [{
+                    "id": self.pages[x]["id"],
+                    "n": self.pages[x]["n"],
+                    "title": (p_ov.get(x) or {}).get("title") or self._tr(ov, self.pages[x]["title"]),
+                    "text": (p_ov.get(x) or {}).get("text") or self._tr(ov, self.pages[x]["text"]),
+                } for x in st["pages"]],
+                "hints": [(p_ov.get(x["id"]) or {}).get("hint") or self._tr(ov, x["hint"]) for x in self._hidden_pages(st)],
+            }
         return msg
 
     def send(self, pid: Any) -> None:
@@ -1065,13 +1224,14 @@ class Campaign:
                 if new:
                     self.send(pid)
 
-    def _care(self, pid: str) -> Optional[Dict[str, Any]]:
+    def _care(self, pid: str, lang: str = "ru") -> Optional[Dict[str, Any]]:
         """Перед сном: с пустой водой или едой спать рано, сначала кран или сумка, если это рядом."""
         v = getattr(self.sim, "vitals", None)
         if v is None or not hasattr(v, "aid") or self._asleep(pid):
             return None
-        for need, text in (("thirst", "Сначала попейте"), ("hunger", "Сначала поешьте")):
+        for need, key in (("thirst", "care_thirst"), ("hunger", "care_hunger")):
             to = v.aid.nearest(pid, need) if v.ensure(pid)[need] < CARE else None
+            text = t_sys(key, lang)
             if to and to.get("item"):
                 return {"text": text, "open": "bag"}
             if to and to["dist"] <= CARE_FAR:

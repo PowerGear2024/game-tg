@@ -1,29 +1,89 @@
-/* Second thread of bake.js: runs a texture painter of the game and hands the finished arrays back. Module files are loaded as they are; only `three` is replaced by recorders, unless the painter calculates with it. */
-const blobs = new Map(); let three = null, whole = null;
-const ready = new Promise((ok) => { self.addEventListener('message', function first(e) { if (!e.data.names) return; self.removeEventListener('message', first); const { names, values } = e.data; self.__V = values; whole = e.data.three && URL.createObjectURL(new Blob([`export * from '${e.data.three}'; export const mergeGeometries = null, mergeVertices = null;`], { type: 'text/javascript' }));
-  three = URL.createObjectURL(new Blob([`const mk = (n) => class { constructor(...a) { this.__c = n; this.__a = a; } };\n` + names.map((n) => `export const ${n} = ${n in values ? `self.__V.${n}` : `mk('${n}')`};`).join('\n') + '\nexport const mergeGeometries = null, mergeVertices = null;'], { type: 'text/javascript' })); ok(); }); });
-self.document = { createElement: () => new OffscreenCanvas(1, 1) };
-/** A module and everything it imports as blob addresses. */
-function load(url, lib) {
-  const key = lib + url; if (!blobs.has(key)) blobs.set(key, (async () => {
-    const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); let s = await r.text(); const from = /(^\s*(?:import|export)\b[^'"\n;]*?(?:from\s*)?)(['"])([^'"]+)\2/gm;
-    const want = [...new Set([...s.matchAll(from)].map((m) => m[3]))], map = new Map(await Promise.all(want.map(async (w) => [w, w.startsWith('.') ? await load(new URL(w, url).href, lib) : lib])));
-    return URL.createObjectURL(new Blob([s.replace(from, (_, a, q, w) => a + q + map.get(w) + q)], { type: 'text/javascript' }));
-  })());
-  return blobs.get(key);
+/**
+ * Second thread of bake.js: Vite Module Worker with a static painter registry.
+ * Avoids runtime fetch() and Blob URL rewriting so Rollup/Vite can bundle cleanly.
+ */
+if (typeof self.document === 'undefined') {
+  self.document = { createElement: () => new OffscreenCanvas(1, 1) };
 }
+
+import * as THREE from 'three';
+import { foliageAtlas } from '../nature/atlas.js';
+import { shapes } from '../nature/library.js';
+import { buildTextures as buildBuildingTextures } from '../buildings/textures.js';
+import { buildTextures as buildFurnitureTextures } from '../furniture/textures.js';
+import { layers } from '../characters/material.js';
+import { waveTexture } from '../terrain/waves.js';
+import { detail } from '../props/detail.js';
+
+const PAINTERS = {
+  'nature/atlas.js:foliageAtlas': foliageAtlas,
+  'nature/library.js:shapes': shapes,
+  'buildings/textures.js:buildTextures': buildBuildingTextures,
+  'furniture/textures.js:buildTextures': buildFurnitureTextures,
+  'characters/material.js:layers': layers,
+  'terrain/waves.js:waveTexture': waveTexture,
+  'props/detail.js:detail': detail,
+};
+
 const move = [];
+const pushBuf = (v) => {
+  if (v && ArrayBuffer.isView(v) && !move.includes(v.buffer)) move.push(v.buffer);
+};
+
+const packTex = (kind, o) => {
+  const data = o.image?.data;
+  pushBuf(data);
+  const out = {
+    __tex: kind,
+    data,
+    w: o.image.width,
+    h: o.image.height,
+    format: o.format,
+    type: o.type,
+    colorSpace: o.colorSpace,
+    wrapS: o.wrapS,
+    wrapT: o.wrapT,
+    minFilter: o.minFilter,
+    magFilter: o.magFilter,
+    generateMipmaps: o.generateMipmaps,
+    anisotropy: o.anisotropy,
+    flipY: o.flipY,
+    userData: pack(o.userData),
+  };
+  if (kind === 'DataArrayTexture') out.d = o.image.depth;
+  return out;
+};
+
 const pack = (o) => {
   if (!o || typeof o !== 'object') return typeof o === 'function' ? undefined : o;
-  if (ArrayBuffer.isView(o)) { if (!move.includes(o.buffer)) move.push(o.buffer); return o; }
+  if (o instanceof THREE.DataArrayTexture) return packTex('DataArrayTexture', o);
+  if (o instanceof THREE.DataTexture) return packTex('DataTexture', o);
+  if (ArrayBuffer.isView(o)) {
+    pushBuf(o);
+    return o;
+  }
   if (Array.isArray(o)) return o.map(pack);
   if (typeof OffscreenCanvas !== 'undefined' && o instanceof OffscreenCanvas) return undefined;
-  const q = {}; for (const k of Object.keys(o)) q[k] = pack(o[k]); return q;
+  const q = {};
+  for (const k of Object.keys(o)) q[k] = pack(o[k]);
+  return q;
 };
-self.onmessage = async ({ data: m }) => {
-  if (!m.id) return; await ready;
+
+self.onmessage = ({ data: m }) => {
+  if (!m || !m.id) return;
   try {
-    const f = (await import(await load(m.url, m.maths ? whole : three)))[m.fn]; let r = f(...m.args); if (r && typeof r.next === 'function') { let s = r.next(); while (!s.done) s = r.next(); r = s.value; }
-    move.length = 0; const out = pack(r); self.postMessage({ id: m.id, out }, move);
-  } catch (e) { self.postMessage({ id: m.id, error: m.fn + ': ' + String(e?.stack || e).slice(0, 300) }); }
+    const fn = PAINTERS[m.key];
+    if (!fn) throw new Error(`unknown painter: ${m.key}`);
+    let r = fn(...(m.args || []));
+    if (r && typeof r.next === 'function') {
+      let s = r.next();
+      while (!s.done) s = r.next();
+      r = s.value;
+    }
+    move.length = 0;
+    const out = pack(r);
+    self.postMessage({ id: m.id, out }, move);
+  } catch (e) {
+    self.postMessage({ id: m.id, error: `${m.key}: ${String(e?.stack || e).slice(0, 300)}` });
+  }
 };

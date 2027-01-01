@@ -2,10 +2,11 @@
  * First entry (CONTRACT §17): the name goes on the plate by the door, then the wardrobe, then the town.
  * The server owns the step: every `create` message says where we are, also after a reload. Checks here only save a round trip.
  */
-import { h, icon, btn, clear } from './dom.js';
+import { h, icon, btn, clear, seg } from './dom.js';
 import { faceEl } from './screens.js';
 import { normalizeLook, surprise } from './look.js';
 import { Wardrobe } from './wardrobe.js';
+import { getLang, setLang, t, cityName } from '../i18n.js';
 
 const tidy = (s) => String(s || '').normalize('NFC').replace(/\s+/g, ' ').trim(), OK = /^[A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9 _-]+$/;
 
@@ -20,7 +21,7 @@ export class Creation {
     if (m.cmd === 'check') return this.answer(m);
     if (m.cmd === 'look') return; // our own draft, saved
     if (m.step === 'look') { this.name = m.name; return this.studio(); }
-    if (m.ok === false) { if (!this.plate) this.nick(m.name, m.suggest); this.input.value = m.name || this.input.value; return this.answer(m); }
+    if (m.ok === false) { if (!this.plate) this.nick(m.name, m.suggest); const clean = /^(Гость|Гість|Guest)\b/i.test(m.name || '') ? '' : m.name; this.input.value = clean || this.input.value; return this.answer(m); }
     // the first message, a reconnect or «back»: keep what is being typed
     if (this.plate && m.cmd !== 'back') { this.check(true); return; }
     this.nick(m.name, m.suggest);
@@ -44,29 +45,32 @@ export class Creation {
 
   // ── the plate by the door ──
   nick(name, suggest) {
-    if (/^Гость\b|^Гость /.test(name || '')) name = ''; // nobody wants to delete a name the game has made up
+    if (/^(Гость|Гість|Guest)\b/i.test(String(name || '').trim())) name = ''; // nobody wants to delete a name the game has made up
+    this.lastSuggest = suggest;
     let fresh = true;
-    this.input = h('input', { type: 'text', value: name || '', maxlength: String(this.max + 8), placeholder: 'Ваш ник', 'aria-label': 'Ваш ник', 'aria-describedby': 'nick-say', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'next', on: { focus: () => { if (fresh) setTimeout(() => { if (fresh && document.activeElement === this.input) this.input.select(); }, 80); }, input: () => { fresh = false; this.check(); }, keydown: (e) => { if (e.key !== 'Escape') e.stopPropagation(); } } });
-    this.say = h('p.nick__say', { id: 'nick-say', role: 'status', 'aria-live': 'polite' }); this.sug = h('div.nick__sug'); this.go = btn('Дальше', null, { ic: 'check' }); this.go.type = 'submit';
+    const langBar = seg([['uk', 'UK'], ['ru', 'RU'], ['en', 'EN']], getLang(), (code) => { setLang(code); }, t('settings.lang'));
+    this.input = h('input', { type: 'text', value: name || '', maxlength: String(this.max + 8), placeholder: t('create.placeholder'), 'aria-label': t('create.placeholder'), 'aria-describedby': 'nick-say', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'next', on: { focus: () => { if (fresh && this.input.value) { try { this.input.setSelectionRange(0, this.input.value.length); } catch { this.input.select(); } } }, mouseup: (e) => { if (fresh && this.input.value) { e.preventDefault(); this.input.select(); fresh = false; } }, input: () => { fresh = false; this.check(); }, keydown: (e) => { if (e.key !== 'Escape') e.stopPropagation(); } } });
+    this.say = h('p.nick__say', { id: 'nick-say', role: 'status', 'aria-live': 'polite' }); this.sug = h('div.nick__sug'); this.go = btn(t('ui.next'), null, { ic: 'check' }); this.go.type = 'submit';
     const pane = faceEl(this.ui, normalizeLook(this.look || {}), { pane: true, emo: 'happy' });
     const form = h('form.create__card', { on: { submit: (e) => { e.preventDefault(); this.next(); } } }, h('div.win__eave'),
-      h('div.create__in', h('div.create__body.scroll', h('div.create__hi', pane, h('div.grow', h('h2', 'Добро пожаловать в «Мой Харьков»!'), h('p', 'Как подписать табличку на вашей двери?'))),
+      h('div.create__in', h('div.create__body.scroll', h('div.create__hi', pane, h('div.grow', h('h2', t('create.welcome', { city: cityName(this.ui.city) })), h('p', t('create.plateAsk')))),
+        h('div.row', { style: { justifyContent: 'flex-end', marginBottom: '8px' } }, langBar),
         h('div.plate', this.input, h('i'), h('i')), this.say, this.sug), h('div.create__foot', this.go)));
-    this._screen(h('section.create', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Выбор ника' }, form)); this.plate = form;
-    this.suggest(suggest); if (name) this.check(true); else this.tell('', `От ${this.min} до ${this.max} букв, цифр, можно пробел, «_» и «-»`);
+    this._screen(h('section.create', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('create.aria') }, form)); this.plate = form;
+    this.suggest(suggest); if (name) this.check(true); else this.tell('', t('create.rules', { min: this.min, max: this.max }));
     if (this.ui.fine) { this.input.focus({ preventScroll: true }); this.input.select(); }
   }
   tell(kind, text) { this.plate?.classList.remove('is-ok', 'is-bad', 'is-wait'); if (kind) this.plate?.classList.add(`is-${kind}`); this.state = kind; clear(this.say, kind === 'ok' ? icon('check') : kind === 'bad' ? icon('alert') : null, h('span', text)); }
   suggest(list) { const cur = tidy(this.input?.value); clear(this.sug, (list || []).filter((s) => s !== cur).slice(0, 3).map((s) => h('button', { click: () => { this.input.value = s; this.check(true); } }, s))); }
-  local(name) { return name.length < this.min ? `Нужно хотя бы ${this.min} символа` : name.length > this.max ? `Не больше ${this.max} символов` : !OK.test(name) ? 'Можно буквы, цифры, пробел, «_» и «-»' : ''; }
+  local(name) { return name.length < this.min ? t('create.short', { min: this.min }) : name.length > this.max ? t('create.long', { max: this.max }) : !OK.test(name) ? t('create.chars') : ''; }
   check(now) {
     clearTimeout(this.t); clearTimeout(this.slow); const name = tidy(this.input.value), bad = this.local(name);
     if (bad) { this.suggest([]); this.tell(name.length < this.min ? '' : 'bad', bad); return; }
-    this.tell('wait', 'Смотрим, свободен ли'); this.t = setTimeout(() => { this.asked = name; this.ui.send('create', { cmd: 'check', name }); this.slow = setTimeout(() => { if (this.plate && this.state === 'wait') this.tell('wait', 'Ждём ответа города'); }, 3000); }, now ? 0 : 320);
+    this.tell('wait', t('create.checking')); this.t = setTimeout(() => { this.asked = name; this.ui.send('create', { cmd: 'check', name }); this.slow = setTimeout(() => { if (this.plate && this.state === 'wait') this.tell('wait', t('create.waiting')); }, 3000); }, now ? 0 : 320);
   }
   answer(m) {
     if (!this.plate) return; const cur = tidy(this.input.value); if (m.name !== cur && m.cmd === 'check') return; // an answer to what is no longer typed
-    clearTimeout(this.slow); this.go.disabled = false; if (m.ok === false || m.free === false) { this.tell('bad', m.error || 'Этот ник уже занят'); this.suggest(m.suggest); } else { this.tell('ok', 'Свободен'); this.suggest([]); }
+    clearTimeout(this.slow); this.go.disabled = false; if (m.ok === false || m.free === false) { this.tell('bad', m.error || t('create.taken')); this.suggest(m.suggest); } else { this.tell('ok', t('create.free')); this.suggest([]); }
   }
   next() {
     const name = tidy(this.input.value), bad = this.local(name); if (bad || this.state === 'bad') { this.tell('bad', bad || this.say.textContent); this.plate.querySelector('.plate').animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 220 }); this.input.focus(); return; }
@@ -85,7 +89,7 @@ export class Creation {
   // ── a short way to the town: until the first picture is ready ──
   enter(m) {
     if (m.name) this.name = m.name; const look = this.ui.studio?.look; if (look) this.ui.look = look;
-    this._screen(h('section.create.create--in', { role: 'status' }, h('div.create__way', faceEl(this.ui, normalizeLook(look || this.look || {}), { pane: true, emo: 'happy' }), h('h2', this.name || ''), h('p', 'Дом готов, свет в окнах горит. Идём!'))));
+    this._screen(h('section.create.create--in', { role: 'status' }, h('div.create__way', faceEl(this.ui, normalizeLook(look || this.look || {}), { pane: true, emo: 'happy' }), h('h2', this.name || ''), h('p', t('create.ready')))));
     this.wait = setTimeout(() => this.leave(), 20000);
   }
   leave() { if (!this.el) return; clearTimeout(this.wait); const el = this.el; this.el = null; this.plate = null; el.classList.add('gone'); setTimeout(() => el.remove(), 400); this.ui.el.classList.remove('creating'); this.ui.syncOpen(); this.ui.lay.request(); this.ui.win.flush(); }

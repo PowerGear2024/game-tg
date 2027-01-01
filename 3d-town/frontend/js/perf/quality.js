@@ -13,14 +13,16 @@ export class QualityManager {
   constructor(app) {
     this.app = app;
     const nav = navigator, ua = nav.userAgent || '';
-    this.mobile = /Android|iPhone|iPad|Mobile/i.test(ua) || (nav.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
+    this.ios = /iPhone|iPad|iPod/i.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+    this.mobile = this.ios || /Android|Mobile/i.test(ua) || (nav.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
     const url = new URLSearchParams(location.search).get('q'), saved = store.get(QKEY);
     this.setting = LEVELS.includes(url) ? url : LEVELS.includes(saved) ? saved : 'auto';
     this.eco = 0; this.fps = 60; this.frame = 16; this.cpu = 0; this.hold = 4; this.t = 0; this.n = 0; this.slow = 0; this.calm = 0; this.wait = 8; this.dead = 0; this.lastUp = null; this.huge = 0; this.age = 0; this.bad = 0;
     this.dts = new Float32Array(256); this.log = [];
     this._best = this._guess(); this.level = this.setting === 'auto' ? this._best : this.setting;
-    this.dpr = Math.min(this.cap(), this.mobile ? 1.5 : 1.75);
+    this.dpr = Math.min(this.cap(), this.ios ? 1.1 : this.mobile ? 1.5 : 1.75);
     if (this.setting === 'auto') this._remembered();
+    if (this.ios && this.setting === 'auto') this.level = 'low';
     // The last start never got as far as a calm minute (killed by the phone for memory, or hung): begin as light as possible.
     this.crashed = store.get(BOOT) === '1'; store.set(BOOT, '1');
     if (this.crashed && this.setting === 'auto' && this.mobile) { this.level = 'low'; this.dpr = Math.min(this.cap(), 1); }
@@ -33,16 +35,17 @@ export class QualityManager {
     this.gpu = gpu;
     if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu)) return 'low';
     // Phones start low unless the chip is known to be strong; the ladder climbs later if there is time to spare.
-    if (this.mobile) return (/Adreno \(TM\) [78]\d\d|Mali-G7[189]|Mali-G[67]1[05]|Immortalis|Xclipse/.test(gpu) && mem >= 6) || (/Apple/.test(gpu) && cores >= 6) ? 'medium' : 'low';
+    if (this.ios) return 'low'; // iOS WKWebView (Telegram) Jetsam OOM guard: keep HDR post off and atlases <=1024
+    if (this.mobile) return (/Adreno \(TM\) [78]\d\d|Mali-G7[189]|Mali-G[67]1[05]|Immortalis|Xclipse/.test(gpu) && mem >= 6) ? 'medium' : 'low';
     if (/Intel.*(HD|UHD|Iris)|Radeon\(TM\) (Vega|Graphics)|Microsoft Basic/i.test(gpu) || cores <= 4 || mem < 4) return 'medium';
     return 'high';
   }
   _remembered() {
-    try { const m = JSON.parse(store.get(SEEN) || 'null'); if (m && m.gpu === this.gpu && LEVELS.includes(m.level)) { this.level = m.level; this.eco = Math.min(ECO.length - 1, m.eco | 0); this.dpr = Math.min(this.cap(), Math.max(this.floor(), +m.dpr || 1)); } } catch { /* broken entry */ }
+    try { const m = JSON.parse(store.get(SEEN) || 'null'); if (m && m.gpu === this.gpu && LEVELS.includes(m.level)) { this.level = this.ios ? 'low' : m.level; this.eco = Math.min(ECO.length - 1, m.eco | 0); this.dpr = Math.min(this.cap(), Math.max(this.floor(), +m.dpr || 1)); } } catch { /* broken entry */ }
   }
   _remember() { if (this.setting === 'auto' && this.app.ready) store.set(SEEN, JSON.stringify({ gpu: this.gpu, level: this.level, eco: this.eco, dpr: +this.dpr.toFixed(2) })); }
 
-  cap() { return Math.min(window.devicePixelRatio || 1, { low: 1.1, medium: 1.5, high: 2 }[this.level]); }
+  cap() { return Math.min(window.devicePixelRatio || 1, this.ios ? 1.1 : { low: 1.1, medium: 1.5, high: 2 }[this.level]); }
   floor() { return { low: 0.6, medium: 0.75, high: 0.85 }[this.level] * Math.min(1.25, window.devicePixelRatio || 1); }
   set(setting) {
     this.setting = LEVELS.includes(setting) ? setting : 'auto'; store.set(QKEY, this.setting);
@@ -91,7 +94,7 @@ export class QualityManager {
     const at = performance.now(), dpr = this.dpr, eco = this.eco, level = this.level; let what = '';
     if (dpr < this.cap() - 0.02) { this._px(dpr * 1.12); what = `пиксели ${this.dpr.toFixed(2)}`; this.lastUp = { at, what, undo: () => this._px(dpr) }; }
     else if (eco > 0) { this.eco--; this.tune(); this.hold = 2; what = `экономия ${this.eco}`; this.lastUp = { at, what, undo: () => { this.eco = eco; this.tune(); this.hold = 2; } }; }
-    else if (this.setting === 'auto' && level !== 'high' && (level !== this._best || this.mobile) && this.wait < 200) { const l = LEVELS[LEVELS.indexOf(level) + 1]; if (this.mobile && l === 'high') return; this.wait = Math.max(this.wait, 40); this.apply(l); this.hold = 6; what = `уровень ${l}`; this.lastUp = { at: at + 15000, what, undo: () => this.apply(level) }; }
+    else if (this.setting === 'auto' && level !== 'high' && (level !== this._best || this.mobile) && this.wait < 200) { const l = LEVELS[LEVELS.indexOf(level) + 1]; if ((this.ios && l !== 'low') || (this.mobile && l === 'high')) return; this.wait = Math.max(this.wait, 40); this.apply(l); this.hold = 6; what = `уровень ${l}`; this.lastUp = { at: at + 15000, what, undo: () => this.apply(level) }; }
     if (what) this._note(what);
   }
   /** Memory is short: shrink for the rest of this visit. */

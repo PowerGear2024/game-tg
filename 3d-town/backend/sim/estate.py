@@ -106,13 +106,29 @@ class Estate:
                        "lot": round(p["lot"]), "address": p.get("address", "")})
 
     # -- starter flats (§19, §22) --------------------------------------------------
-    def starter_unit(self, who: Any) -> Optional[dict]:
+    def starter_unit(self, who: Any, near_building: Optional[str] = None) -> Optional[dict]:
         w = norm(who)
         r = self.s.get("starter", w)
         if r is None:
-            uid = next((u for u in self._pool if u not in self.tenants and not self.s.get("props", u) and not self.s.get("held", u)), None)
-            if uid is None:
+            free = [u for u in self._pool if u not in self.tenants and not self.s.get("props", u) and not self.s.get("held", u)]
+            if not free:
                 return None
+            uid = None
+            if near_building:
+                uid = next((u for u in free if self.units[u]["building"] == near_building), None)
+                if uid is None:
+                    blds = getattr(self.sim, "buildings", None) or {}
+                    target = blds.get(near_building)
+                    if target and target.get("x") is not None and target.get("z") is not None:
+                        tx, tz = float(target["x"]), float(target["z"])
+                        def _dist2(u: str) -> float:
+                            tb = blds.get(self.units[u]["building"])
+                            if not tb or tb.get("x") is None or tb.get("z") is None:
+                                return 1e18
+                            return (float(tb["x"]) - tx) ** 2 + (float(tb["z"]) - tz) ** 2
+                        uid = min(free, key=_dist2)
+            if uid is None:
+                uid = free[0]
             r = {"who": w, "unit": uid, "t": round(self.eco.now())}
             self.s.put("starter", w, r)
         self.tenants[r["unit"]] = w

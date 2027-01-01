@@ -20,6 +20,7 @@ from auth import DEV_MODE
 from accounts import nick_key, tidy
 from friends import Friends
 from database import OUTFIT_KEYS, clean_text, sanitize_look
+from i18n import t_sys, tr_toast
 from .homes import VIEW_HOURS
 from .objects import OPENING_HOURS, PREMISE_HOURS
 from world.physics import JUMP_COST, JUMP_G, JUMP_REST, JUMP_V
@@ -238,7 +239,9 @@ class Actions:
 
     def toast(self, pid: int, text: str, kind: str = "info") -> None:
         if text:
-            self.server.send_to(pid, {"type": "toast", "text": text, "kind": kind})
+            s = self.server.sessions.get(pid)
+            lang = getattr(s, "lang", "ru") if s is not None else "ru"
+            self.server.send_to(pid, {"type": "toast", "text": tr_toast(text, lang), "kind": kind})
 
     def _entity_body(self, who: str) -> Any:
         return self.sim.body_of(who)
@@ -388,31 +391,32 @@ class Actions:
 
     def on_rename(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         """rename {name, check?}: costs coins, once in 30 days. Answer: rename {ok, name, price, error?, suggest?}."""
+        lang = getattr(s, "lang", "ru")
         name, price = tidy(d.get("name")), self.rename_price()
-        forced = b.name == f"Горожанин {s.pid}"          # the mayor took the old name away: a new one is free
+        forced = b.name == f"Горожанин {s.pid}" or b.name == f"{t_sys('citizen_prefix', lang)} {s.pid}"  # the mayor took the old name away: a new one is free
         price = 0 if forced else price
         wait = self.db.rename_wait(s.pid, RENAME_PERIOD)
         key = nick_key(name)
-        why = self.db.names.problem(name)
+        why = self.db.names.problem(name, lang)
         if not why and self.db.nick_owner(key) not in (None, self.db.tg_of(s.pid)):
-            why = "Этот ник уже занят"
+            why = t_sys("nick_taken", lang)
         if not why and name == b.name:
-            why = "Это ваш нынешний ник"
+            why = t_sys("nick_current", lang)
         if not why and wait > 0:
-            why = f"Ник можно менять раз в 30 дней. Осталось: {math.ceil(wait / 86400)} дн."
+            why = t_sys("nick_cooldown", lang, days=math.ceil(wait / 86400))
         if not why and self.economy.balance(s.who) < price:
-            why = f"Смена ника стоит {price} монет"
+            why = t_sys("nick_price", lang, price=price)
         out = {"type": "rename", "name": name, "price": price, "ok": not why}
         if not why and not d.get("check"):
             if not self.db.rename(s.pid, name, key, RENAME_PERIOD):
-                why, out["ok"] = "Этот ник уже занят", False
+                why, out["ok"] = t_sys("nick_taken", lang), False
             else:
                 if price:
                     self.economy.transfer(s.who, "treasury", price, "смена ника")
                 self._renamed(s.pid)
-                self.toast(s.pid, f"Теперь вас зовут {name}", "good")
+                self.toast(s.pid, t_sys("nick_changed", lang, name=name), "good")
         if why:
-            out.update(error=why, suggest=self.db.names.suggest(name, lambda c: self.db.nick_owner(nick_key(c)) is None))
+            out.update(error=why, suggest=self.db.names.suggest(name, lambda c: self.db.nick_owner(nick_key(c)) is None, lang=lang))
         s.send(out)
 
     def on_jump(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
@@ -487,9 +491,16 @@ class Actions:
             ctl = self.ctl[pid] = Ctl()
         ctl.budget, ctl.budget_t = PLAYER_RUN * BUDGET_MAX, time.monotonic()
         self.offline_users.pop(pid, None)
-        self.homes.assign(pid, user["nickname"])
+        inviter_no = self.db.pending_inviter(pid) if hasattr(self.db, "pending_inviter") else None
+        inviter_home = self.homes.home_of(inviter_no) if inviter_no else None
+        near_b = inviter_home["building"] if inviter_home else None
+        try:
+            self.homes.assign(pid, user["nickname"], near_building=near_b)
+        except TypeError:
+            self.homes.assign(pid, user["nickname"])
         if not b.startPaid:
             self._start_capital(pid, b)
+        self._claim_referral(pid, s)
         if not resumed:
             self.vitals.join(pid)
             self.homes.wake_at_home(pid)
@@ -509,14 +520,16 @@ class Actions:
                 "doors": self.doors.snapshot(), "objects": self.objects.snapshot(), "slots": self.slots.snapshot(),
                 "quests": self.quests_msg(pid) if q else {"active": [], "available": [], "done": 0},
                 "events": self.events_list(ev), "recentChat": self.db.get_recent_chat(40), "online": self.server.online(),
-                "vitals": self.vitals.payload(pid), "home": self.homes.payload(pid), "keys": keys[0], "guest": keys[1], "hours": {"places": OPENING_HOURS, "uses": PREMISE_HOURS, "view": VIEW_HOURS}, "campaign": self.campaign.payload(pid),
+                "vitals": self.vitals.payload(pid), "home": self.homes.payload(pid), "keys": keys[0], "guest": keys[1], "hours": {"places": OPENING_HOURS, "uses": PREMISE_HOURS, "view": VIEW_HOURS},
+                "campaign": self.campaign.payload(pid, lang=getattr(s, "lang", "ru")),
+                "cityId": self.server.city_id, "city": self.server.city, "lang": getattr(s, "lang", "ru"),
                 **self.town_state(), "resumed": resumed, "devMode": DEV_MODE}
 
-    def arrival(self, pid: int, name: str) -> Optional[dict]:
+    def arrival(self, pid: int, name: str, lang: Optional[str] = None) -> Optional[dict]:
         """The person is just created: home, day 1 and the scene of the way there (LIFE). Repeat-safe."""
         if not hasattr(self.campaign, "arrive") or self.campaign.ensure(str(pid))["arrived"]:
             return None
-        m, b = self.campaign.arrive(pid, name), self.body(pid)
+        m, b = self.campaign.arrive(pid, name, lang=lang), self.body(pid)
         b.location = self._loc(b)
         return m
 
@@ -547,6 +560,27 @@ class Actions:
         need = int(start) - self.economy.balance(f"p:{pid}")
         if need > 0:
             self.economy.transfer("world", f"p:{pid}", need, "стартовый капитал")
+
+    def _claim_referral(self, pid: int, s: Any) -> None:
+        if not hasattr(self.db, "claim_referral"):
+            return
+        inviter_no = self.db.claim_referral(pid)
+        if not inviter_no:
+            return
+        stars = getattr(self.server, "stars", None)
+        cfg = getattr(stars, "referral_cfg", None) or {"inviterBonus": 150, "inviteeBonus": 120, "maxRewarded": 20}
+        inv_bonus, new_bonus, max_n = int(cfg["inviterBonus"]), int(cfg["inviteeBonus"]), int(cfg["maxRewarded"])
+        self.friends.add_mutual(inviter_no, pid)
+        lang_new = getattr(s, "lang", "uk")
+        if new_bonus > 0:
+            self.economy.transfer("world", f"p:{pid}", new_bonus, "бонус по приглашению")
+            self.toast(pid, {"uk": f"Ви прийшли за запрошенням! +{new_bonus} монет", "ru": f"Вы пришли по приглашению! +{new_bonus} монет", "en": f"Joined via invite! +{new_bonus} coins"}.get(lang_new, f"+{new_bonus} coins"), "good")
+        if inv_bonus > 0 and self.db.referral_count(inviter_no) <= max_n:
+            self.economy.transfer("world", f"p:{inviter_no}", inv_bonus, "приглашённый друг")
+            inv_tg = self.db.tg_of(inviter_no)
+            lang_inv = self.server.user_langs.get(inv_tg, "uk") if inv_tg is not None else "uk"
+            msg = {"type": "toast", "text": {"uk": f"Друг прийшов за вашим посиланням! +{inv_bonus} монет", "ru": f"Друг пришёл по вашей ссылке! +{inv_bonus} монет", "en": f"A friend joined via your link! +{inv_bonus} coins"}.get(lang_inv, f"+{inv_bonus} coins"), "kind": "success"}
+            self.friends.tell(inviter_no, msg, keep=True)
 
     def town_state(self) -> dict:
         m, h, out = self.sim.mayor, self.sim.holiday, {}
@@ -702,6 +736,7 @@ class Actions:
         out = {"mayor": True, "title": getattr(self.sim.mayor, "title", None) or "Мэр"} if self.is_mayor(pid) else {}
         # `telegramId` is the town number under its old field name, for clients that still read it
         return {**out, "id": f"p:{pid}", "no": pid, "kind": "player", "telegramId": pid, "name": b.name, "nickname": b.name, "avatar": b.look, "look": b.look, "outfit": b.outfit, "level": int(b.level or 1), "xp": int(b.xp or 0),
+                "supporter": bool(user.get("supporter")),
                 "family": {"id": fam["id"], "name": fam["name"]} if fam and not s else fam,
                 "pos": [round(b.x, 3), round(b.y, 3), round(b.z, 3)], "rot": round(b.rot, 3), "anim": b.anim, "emo": b.emo or "neutral",
                 "prop": b.prop, "online": bool(b.online), "homeId": home["building"] if home else None}
@@ -711,11 +746,12 @@ class Actions:
         b = self.body(pid)
         home = self.homes.home_of(pid)
         online = pid in self.server.sessions
-        return {"id": f"p:{pid}", "no": pid, "telegramId": pid, "mayor": self.is_mayor(pid), "nickname": user["nickname"], "avatar": user["avatar"],
+        return {"id": f"p:{pid}", "no": pid, "telegramId": pid, "mayor": self.is_mayor(pid), "supporter": bool(user.get("supporter")), "nickname": user["nickname"], "avatar": user["avatar"],
                 "level": int(b.level) if b else user["level"], "xp": int(b.xp) if b else user["xp"], "rep": int(b.rep or 0) if b else 0,
                 "family": user.get("family"), "online": online, "roomId": (b.location[0] or "town") if b is not None and online and b.location else None,
                 "home": {"buildingId": home["building"], "address": self.buildings.get(home["building"], {}).get("address", "")} if home else None,
-                "campaignDay": self.campaign.day_of(pid) if b is not None else None}
+                "campaignDay": self.campaign.day_of(pid) if b is not None else None,
+                "cityId": self.server.city_id}
 
     def clock_msg(self) -> dict:
         m = self.sim.clock.payload()
@@ -1768,7 +1804,7 @@ class Actions:
         self._wear(b, None)
         self.correct(s.pid, b)
         s.send(self.economy.inventory_msg(s.who))
-        s.send(self.campaign.payload(s.pid))
+        s.send(self.campaign.payload(s.pid, lang=getattr(s, "lang", "ru")))
         s.send({"type": "respawned", "pos": [b.x, b.y, b.z], "rot": b.rot})
 
     # ------------------------------------------------------------------ chat, profile, family (v2 features)

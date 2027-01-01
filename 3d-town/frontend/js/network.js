@@ -40,8 +40,10 @@ export class NetworkClient {
   }
 
   // ---- REST ----
-  async authenticate(initData, devKey) {
+  async authenticate(initData, devKey, lang, startParam) {
     this._cred = { initData, devKey };
+    if (lang) { this.lang = lang; this._cred.lang = lang; }
+    if (startParam) this._cred.startParam = startParam;
     const res = await fetch('/api/auth/session', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this._cred),
     });
@@ -55,6 +57,11 @@ export class NetworkClient {
     return data;
   }
 
+  setLang(lang) {
+    this.lang = lang;
+    if (this._cred) this._cred.lang = lang;
+  }
+
   async _get(url, fallback) {
     try {
       const res = await fetch(url, { headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
@@ -66,9 +73,22 @@ export class NetworkClient {
     }
   }
 
-  fetchProfile(tgId) { return this._get(`/api/profile/${encodeURIComponent(tgId)}`); }
+  fetchProfile(tgId) { const q = this.lang ? `?lang=${encodeURIComponent(this.lang)}` : ''; return this._get(`/api/profile/${encodeURIComponent(tgId)}${q}`); }
   async fetchDmConversations() { return (await this._get('/api/dm', {})).conversations || []; }
   async fetchDmHistory(peerId) { return (await this._get(`/api/dm/${encodeURIComponent(peerId)}`, {})).messages || []; }
+  fetchStarsCatalog() { const q = this.lang ? `?lang=${encodeURIComponent(this.lang)}` : ''; return this._get(`/api/stars/catalog${q}`); }
+  async _post(url, body = {}) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { const err = new Error(data.error || `HTTP ${res.status}`); err.status = res.status; throw err; }
+    return data;
+  }
+  createStarsInvoice(sku) { return this._post('/api/stars/invoice', { sku, lang: this.lang || 'uk' }); }
+  devCompleteStars(orderId) { return this._post('/api/stars/dev-complete', { orderId }); }
 
   // ---- socket ----
   connect() {
@@ -77,7 +97,8 @@ export class NetworkClient {
     if (!this.token || (this.ws && this.ws.readyState <= 1)) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     let ws;
-    try { ws = new this.WS(`${proto}://${location.host}/ws?token=${encodeURIComponent(this.token)}`); } catch { return this._schedule(); }
+    const langQ = this.lang ? `&lang=${encodeURIComponent(this.lang)}` : '';
+    try { ws = new this.WS(`${proto}://${location.host}/ws?token=${encodeURIComponent(this.token)}${langQ}`); } catch { return this._schedule(); }
     this.ws = ws;
     let opened = false;
     ws.onopen = () => {
@@ -131,7 +152,7 @@ export class NetworkClient {
     this._retry = setTimeout(async () => {
       this._retry = null;
       // The socket was refused outright: the session secret may have changed after a server restart.
-      if (reauth && this._cred) { try { await this.authenticate(this._cred.initData, this._cred.devKey); } catch { return this._schedule(true); } }
+      if (reauth && this._cred) { try { await this.authenticate(this._cred.initData, this._cred.devKey, this._cred.lang || this.lang); } catch { return this._schedule(true); } }
       this.connect();
     }, delay);
   }

@@ -18,7 +18,7 @@ export class SignAtlas {
   constructor(size = 2048) {
     this.S = size; this.H = size; this.HM = size * GROW; this.kV = { value: GROW }; this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = size; this.x = this.cv.getContext('2d', { willReadFrequently: true }); this.dirty = []; this.mips = 0;
     this.x.fillStyle = '#888'; this.x.fillRect(0, 0, size, size);
-    this.map = new Map(); this.shelves = []; this.y = 0; this.spare = []; this.log = null; this.full = 0; this.max = 4096;
+    this.map = new Map(); this.shelves = []; this.y = 0; this.spare = []; this.log = null; this.full = 0; this.max = size <= 1024 ? Math.min(2048, size * 2) : 4096;
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
   }
   get(label, aspect, o = {}) {

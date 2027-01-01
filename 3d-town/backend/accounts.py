@@ -15,6 +15,8 @@ import time
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional, Set
 
+from i18n import t_sys
+
 NICK_MIN, NICK_MAX = 3, 16
 NICK_RE = re.compile(r"^[A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9 _-]+$")
 HOLD_SECONDS = 3600.0             # an unfinished entry keeps its nickname this long
@@ -59,27 +61,27 @@ class Names:
         people, pets = d.get("residents", []), d.get("pets", [])
         return cls([r.get("name", "") for r in people] + [f"{r.get('name', '')} {r.get('surname', '')}" for r in people] + [p.get("name", "") for p in pets])
 
-    def problem(self, name: str) -> str:
+    def problem(self, name: str, lang: str = "ru") -> str:
         """Empty string = the name follows the rules (being taken is another question)."""
         if len(name) < NICK_MIN:
-            return f"Слишком короткий ник: нужно хотя бы {NICK_MIN} символа"
+            return t_sys("nick_short", lang, min=NICK_MIN)
         if len(name) > NICK_MAX:
-            return f"Слишком длинный ник: не больше {NICK_MAX} символов"
+            return t_sys("nick_long", lang, max=NICK_MAX)
         if not NICK_RE.match(name):
-            return "Можно только буквы, цифры, пробел, «_» и «-»"
+            return t_sys("nick_chars", lang)
         if not any(c.isalpha() for c in name):
-            return "В нике должна быть хотя бы одна буква"
+            return t_sys("nick_letter", lang)
         key = nick_key(name)
         if len(key) < 2:
-            return "Слишком короткий ник"
+            return t_sys("nick_short_plain", lang)
         bare = re.sub(r"[0-9oi]+$", "", key)
         sounds = nick_key(name.lower().translate(_SOUNDS)) if _CYR.search(name) else key      # «Gубернатор»: one Latin letter among Russian ones
         if key in self.people or key in self.words or bare in self.words or any(w in k for w in self.office for k in (key, sounds)) or any(nick_key(w) in _TITLE_KEYS for w in re.split(r"[\s_-]+", name)):
-            return "Этот ник занят городом, выберите другой"
+            return t_sys("nick_reserved", lang)
         low = re.sub(r"[\s_-]", "", name.lower())
         for v in (low, low.translate(_LATIN_TO_CYR), re.sub(r"(.)\1+", r"\1", low)):
             if _BAD.search(v):
-                return "Такой ник не подойдёт, придумайте другой"
+                return t_sys("nick_bad", lang)
         return ""
 
     def base(self, raw: str) -> str:
@@ -87,15 +89,16 @@ class Names:
         t = tidy("".join(c for c in unicodedata.normalize("NFC", raw or "") if NICK_RE.match(c)))
         return t[:NICK_MAX].strip(" _-")
 
-    def suggest(self, raw: str, free: Any, n: int = 3) -> List[str]:
+    def suggest(self, raw: str, free: Any, n: int = 3, lang: str = "ru") -> List[str]:
         base = self.base(raw)
-        if self.problem(base) and nick_key(base) not in self.people:
-            base = "Сосед"
+        if self.problem(base, lang) and nick_key(base) not in self.people:
+            base = t_sys("default_neighbor", lang)
         out: List[str] = []
         cut = base[:NICK_MAX - 5].strip(" _-")
         k = int(time.time()) % 89 + 10
-        for c in [base] + [f"{cut} {x}" for x in ("2", str(k), str(k + 7), "из сада")] + [f"{cut}{i}" for i in range(3, 60)]:
-            if len(c) <= NICK_MAX and not self.problem(c) and free(c) and c not in out:
+        suffix = {"uk": "із саду", "en": "park"}.get(lang, "из сада")
+        for c in [base] + [f"{cut} {x}" for x in ("2", str(k), str(k + 7), suffix)] + [f"{cut}{i}" for i in range(3, 60)]:
+            if len(c) <= NICK_MAX and not self.problem(c, lang) and free(c) and c not in out:
                 out.append(c)
                 if len(out) >= n:
                     break
@@ -115,25 +118,32 @@ class Creation:
     def free(self, tg: int, name: str) -> bool:
         return self.db.nick_owner(nick_key(name)) in (None, tg)
 
-    def state(self, tg: int, **extra: Any) -> Dict[str, Any]:
+    def state(self, tg: int, lang: str = "ru", **extra: Any) -> Dict[str, Any]:
         a = self.db.account(tg)
         name = a["nickname"]
-        if a["step"] == "name" and (self.names.problem(name) or not self.free(tg, name)):
+        if a["step"] == "name" and (self.names.problem(name, lang) or not self.free(tg, name)):
             name = ""
-        sug = self.names.suggest(a["nickname"], lambda c: self.free(tg, c)) if a["step"] == "name" else []
+        sug = self.names.suggest(a["nickname"], lambda c: self.free(tg, c), lang=lang) if a["step"] == "name" else []
         if not name and a["step"] == "name":
             name = sug[0] if sug else ""
-        return {"type": "create", "step": a["step"], "name": name, "look": a["look"], "suggest": sug, "mayor": a["mayor"], "min": NICK_MIN, "max": NICK_MAX, **extra}
+        city = getattr(self.server, "city", None)
+        out = {"type": "create", "step": a["step"], "name": name, "look": a["look"], "suggest": sug, "mayor": a["mayor"], "min": NICK_MIN, "max": NICK_MAX, **extra}
+        if city:
+            out["cityId"] = city["id"]
+            out["city"] = city
+        return out
 
     def _refuse(self, s: Any, cmd: str, name: str, error: str) -> None:
+        lang = getattr(s, "lang", "ru")
         s.send({"type": "create", "step": "name", "cmd": cmd, "ok": False, "free": False, "name": name, "error": error,
-                "suggest": self.names.suggest(name, lambda c: self.free(s.tg, c))})
+                "suggest": self.names.suggest(name, lambda c: self.free(s.tg, c), lang=lang)})
 
     def _name(self, s: Any, raw: Any, cmd: str) -> bool:
+        lang = getattr(s, "lang", "ru")
         name = tidy(raw)
-        why = self.names.problem(name) or ("" if self.free(s.tg, name) else "Этот ник уже занят")
+        why = self.names.problem(name, lang) or ("" if self.free(s.tg, name) else t_sys("nick_taken", lang))
         if not why and cmd != "check" and not self.db.hold_nick(s.tg, name, nick_key(name)):
-            why = "Этот ник уже занят"
+            why = t_sys("nick_taken", lang)
         if why:
             self._refuse(s, cmd, name, why)
             return False
@@ -141,29 +151,29 @@ class Creation:
 
     def handle(self, s: Any, d: Dict[str, Any]) -> bool:
         """True = finished, the session may enter the world."""
-        cmd = d.get("cmd")
+        cmd, lang = d.get("cmd"), getattr(s, "lang", "ru")
         if cmd == "check":
             if self._name(s, d.get("name"), "check"):
                 s.send({"type": "create", "step": "name", "cmd": "check", "ok": True, "free": True, "name": tidy(d.get("name")), "suggest": []})
         elif cmd == "name":
             if self._name(s, d.get("name"), "name"):
                 self.db.set_step(s.tg, "look")
-                s.send(self.state(s.tg, cmd="name", ok=True))
+                s.send(self.state(s.tg, lang=lang, cmd="name", ok=True))
         elif cmd == "back":
             self.db.set_step(s.tg, "name")
-            s.send(self.state(s.tg, cmd="back", ok=True))
+            s.send(self.state(s.tg, lang=lang, cmd="back", ok=True))
         elif cmd == "look":
             if isinstance(d.get("look"), dict):
                 self.db.set_draft_look(s.tg, d["look"])
-                s.send(self.state(s.tg, cmd="look", ok=True))
+                s.send(self.state(s.tg, lang=lang, cmd="look", ok=True))
         elif cmd == "finish":
             if d.get("name") is not None and not self._name(s, d["name"], "finish"):
                 return False
             if isinstance(d.get("look"), dict):
                 self.db.set_draft_look(s.tg, d["look"])
             a = self.db.account(s.tg)
-            if self.names.problem(a["nickname"]) or not a["held"]:
-                self._refuse(s, "finish", a["nickname"], "Сначала выберите ник")
+            if self.names.problem(a["nickname"], lang) or not a["held"]:
+                self._refuse(s, "finish", a["nickname"], t_sys("nick_first", lang))
                 return False
             no = self.db.finish_creation(s.tg)
             if a["mayor"] and self.server.sim.mayor is not None:

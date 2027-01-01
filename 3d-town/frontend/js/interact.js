@@ -1,6 +1,8 @@
 /** Everything the player can do nearby: best target search, Russian prompts, access explanations, tap picking and tap-to-walk paths. */
 
 import { doorAccess, flatOf, premiseOf } from './access.js';
+import { getLang } from './i18n.js';
+const _il = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 
 const REACH = 1.55;          // client limit; the server allows 1.8 m
 const TALK_REACH = 2.3;
@@ -316,7 +318,18 @@ export class Interactions {
     const [, icon, label, sound] = style(o.act), st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
     r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = 'Задание'; return r; }
-    if (label === 'Купить' && o.building && (/^pub_(inn|post)/.test(o.building) || premiseOf(o.id, this.buildings.get(o.building))?.use === 'salon')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
+    const premUse = o.building ? premiseOf(o.id, this.buildings.get(o.building))?.use : null;
+    if (premUse === 'salon' && (label === 'Купить' || o.kind === 'reception_desk' || /записат|book/i.test(r.label || ''))) {
+      r.allowed = false; r.icon = 'eye'; r.label = _il('Оглянути', 'Осмотреть', 'Inspect');
+      r.hint = _il('Скоро відкриється', 'Скоро откроется', 'Opening soon');
+      r.why = _il('Перукарня скоро відкриється', 'Парикмахерская скоро откроется', 'Hair salon is opening soon');
+      return r;
+    }
+    else if (premUse === 'cinema' && (o.kind === 'ticket_desk' || o.kind === 'reception_desk' || o.tags?.includes('cinema') || /билет|квит|ticket/i.test(r.label || ''))) {
+      r.icon = 'bag'; r.label = _il('Буфет', 'Буфет', 'Snack bar');
+      r.hint = _il('Вода й солодощі · сеанси скоро', 'Вода и сладости · сеансы скоро', 'Drinks & snacks · screenings soon');
+    }
+    else if (label === 'Купить' && o.building && /^pub_(inn|post)/.test(o.building)) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
     if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || o.label || 'Участок'; r.hint = own?.hint || o.hint || 'Участок под дом'; return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
     if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления мэру'; r.hint = 'Стройка, снос, покраска'; return r; }

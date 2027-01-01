@@ -54,10 +54,41 @@ class Friends:
         ok = [r["b"] if r["a"] == no else r["a"] for r in rows if r["state"] == "ok"]
         return ok, [r["a"] for r in rows if r["state"] == "ask" and r["b"] == no], [r["b"] for r in rows if r["state"] == "ask" and r["a"] == no]
 
+    def referral_info(self, no: int) -> Dict[str, Any]:
+        stars = getattr(self.server, "stars", None)
+        cfg = getattr(stars, "referral_cfg", None) or {"inviterBonus": 150, "inviteeBonus": 120, "maxRewarded": 20}
+        return {
+            "code": f"inv_{no}",
+            "count": self.db.referral_count(no),
+            "maxRewarded": int(cfg["maxRewarded"]),
+            "inviterBonus": int(cfg["inviterBonus"]),
+            "inviteeBonus": int(cfg["inviteeBonus"]),
+            "botUsername": getattr(self.server, "bot_username", "") or "",
+            "appShortName": getattr(self.server, "app_short_name", "") or "",
+        }
+
+    def add_mutual(self, a: int, b: int) -> bool:
+        """Make two players friends automatically (e.g. via referral link)."""
+        if a == b or not self.db.get_user(a) or not self.db.get_user(b):
+            return False
+        ok_a, _, _ = self._pairs(a)
+        ok_b, _, _ = self._pairs(b)
+        if b in ok_a:
+            return True
+        if len(ok_a) >= MAX_FRIENDS or len(ok_b) >= MAX_FRIENDS:
+            return False
+        with self.db._tx() as c:
+            c.execute("DELETE FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)", (a, b, b, a))
+            c.execute("INSERT INTO friends VALUES (?, ?, 'ok', ?)", (a, b, time.time()))
+        for p in (a, b):
+            if p in self.server.sessions:
+                self.tell(p, self.list_msg(p))
+        return True
+
     def list_msg(self, no: int) -> Dict[str, Any]:
         who = lambda ids: [p for p in map(self.person, ids) if p]
         ok, asked, asks = self._pairs(no)
-        return {"type": "friends", "friends": who(ok), "in": who(asked), "out": who(asks), "max": MAX_FRIENDS}
+        return {"type": "friends", "friends": who(ok), "in": who(asked), "out": who(asks), "max": MAX_FRIENDS, "referral": self.referral_info(no)}
 
     def tell(self, no: int, msg: Dict[str, Any], keep: bool = False) -> None:
         if no in self.server.sessions:

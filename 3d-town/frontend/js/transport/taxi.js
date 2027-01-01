@@ -6,11 +6,13 @@
  */
 import * as THREE from 'three';
 import { G, clamp } from '../lib/shared.js';
+import { getLang, pluralForms } from '../i18n.js';
+const txl = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 
 const FLOOR = 0.1;
-const coins = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'монета' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'монеты' : 'монет'}`;
+const coins = (n) => `${n} ${pluralForms(n, txl('монета', 'монета', 'coin'), txl('монети', 'монеты', 'coins'), txl('монет', 'монет', 'coins'))}`;
 const el = (t, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; }, text = (e, s) => { if (e.textContent !== s) e.textContent = s; };
-const time = (s) => (s < 50 ? `${Math.max(5, Math.round(s / 5) * 5)} с` : `${Math.max(1, Math.round(s / 60))} мин`), way = (m) => (m < 950 ? `${Math.round(m / 10) * 10} м` : `${(m / 1000).toFixed(1).replace('.', ',')} км`);
+const time = (s) => (s < 50 ? `${Math.max(5, Math.round(s / 5) * 5)} ${txl('с', 'с', 's')}` : `${Math.max(1, Math.round(s / 60))} ${txl('хв', 'мин', 'min')}`), way = (m) => (m < 950 ? `${Math.round(m / 10) * 10} ${txl('м', 'м', 'm')}` : `${(m / 1000).toFixed(1).replace('.', getLang() === 'en' ? '.' : ',')} ${txl('км', 'км', 'km')}`);
 const CSS = `.cab{min-width:min(92vw,330px);pointer-events:auto}.cab .tb{min-height:44px}.cab .tb.main{background:var(--lantern);color:#2a1d06}.cab ul{max-height:min(38vh,290px);overflow:auto;gap:5px;overscroll-behavior:contain}.cab li button{width:100%;display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:44px;padding:4px 12px;border:0;border-radius:11px;background:rgba(255,255,255,.1);color:#fff;font:600 14px/1.2 var(--text);text-align:left}.cab li button small{white-space:nowrap}
 .cab-open .prompt{display:none!important}@media (max-width:1180px){.tram-drive .chat{display:none!important}}@media (max-width:900px){.cab.cab--state{bottom:calc(var(--b) + 212px)}.cab-open :is(.chat,.joy,.acts,.emotes){display:none!important}}`;
 
@@ -65,14 +67,14 @@ export class Taxi {
     else if (m.what === 'quote') { this.q = m; this.qT = performance.now(); this._show('quote'); }
     else if (m.what === 'no') { ui.toast(m.error, 'warn'); if (this.shown === 'quote') this.close(); }
     else if (m.what === 'state') {
-      const was = this.state?.state; this.state = m.state === 'none' ? null : m; if (m.pos) this.map.get(m.car).far = m.pos; if (this.state) { this.state.t = performance.now(); if (!was) { ui.toast(`Такси ${m.no} едет к вам`, 'success'); app.audio.play('coin'); } else if (was === 'coming' && m.state === 'here') { ui.toast('Такси ждёт вас', 'success'); app.tg?.haptic?.('success'); } }
+      const was = this.state?.state; this.state = m.state === 'none' ? null : m; if (m.pos) this.map.get(m.car).far = m.pos; if (this.state) { this.state.t = performance.now(); if (!was) { ui.toast(txl(`Таксі ${m.no} їде до вас`, `Такси ${m.no} едет к вам`, `Taxi ${m.no} is on the way`), 'success'); app.audio.play('coin'); } else if (was === 'coming' && m.state === 'here') { ui.toast(txl('Таксі чекає на вас', 'Такси ждёт вас', 'Your taxi is waiting'), 'success'); app.tg?.haptic?.('success'); } }
       if (was !== this.state?.state) app._psig = null; if (!this.job && (this.state || was)) this._show();
-    } else if (m.what === 'done') ui.toast(m.back ? `${m.why}. Вернулось: ${coins(m.back)}` : m.why, 'info');
+    } else if (m.what === 'done') ui.toast(m.back ? `${m.why}. ${txl('Повернулося', 'Вернулось', 'Refunded')}: ${coins(m.back)}` : m.why, 'info');
     else if (m.what === 'job') {
       const was = this.job; this.job = m; m.t = performance.now(); if (!was) this._show('job'); const o = m.order;
-      if (m.event === 'start') ui.toast('Вы за рулём такси. Ждите вызова, держите «Газ» и тормозите заранее', 'info'); else if (m.event === 'call') ui.toast(`Вызов: ${o.who} ждёт вас`, 'success');
-      else if (m.event === 'ride') ui.toast(`Пассажир в машине. Едем: ${o.name}`, 'info'); else if (m.event === 'there') ui.toast(m.mark >= 0.9 ? 'Отличная поездка' : m.mark >= 0.7 ? 'Хорошая поездка' : 'Можно ехать спокойнее', m.mark >= 0.7 ? 'success' : 'info');
-    } else if (m.what === 'pay') { this.job = null; this.press = 0; ui.toast(m.net ? `Смена окончена: поездок ${m.trips}, заработано ${m.net} (налог ${m.tax}${m.debt ? `, в счёт долга ${m.debt}` : ''})` : m.error || 'Смена окончена', m.net ? 'success' : 'info'); this.close(); }
+      if (m.event === 'start') ui.toast(txl('Ви за кермом таксі. Чекайте виклику, тримайте «Газ» і гальмуйте завчасно', 'Вы за рулём такси. Ждите вызова, держите «Газ» и тормозите заранее', 'You are driving a taxi. Wait for a ride request'), 'info'); else if (m.event === 'call') ui.toast(`${txl('Виклик', 'Вызов', 'Ride request')}: ${o.who}`, 'success');
+      else if (m.event === 'ride') ui.toast(`${txl('Пасажир у машині. Їдемо', 'Пассажир в машине. Едем', 'Passenger on board. Heading to')}: ${o.name}`, 'info'); else if (m.event === 'there') ui.toast(m.mark >= 0.9 ? txl('Чудова поїздка', 'Отличная поездка', 'Great ride') : m.mark >= 0.7 ? txl('Хороша поїздка', 'Хорошая поездка', 'Good ride') : txl('Можна їхати спокійніше', 'Можно ехать спокойнее', 'Try driving smoother'), m.mark >= 0.7 ? 'success' : 'info');
+    } else if (m.what === 'pay') { this.job = null; this.press = 0; ui.toast(m.net ? txl(`Зміну завершено: поїздок ${m.trips}, зароблено ${m.net} (податок ${m.tax}${m.debt ? `, борг ${m.debt}` : ''})`, `Смена окончена: поездок ${m.trips}, заработано ${m.net} (налог ${m.tax}${m.debt ? `, в счёт долга ${m.debt}` : ''})`, `Shift ended: ${m.trips} rides, earned ${m.net} (tax ${m.tax}${m.debt ? `, debt ${m.debt}` : ''})`) : m.error || txl('Зміну завершено', 'Смена окончена', 'Shift ended'), m.net ? 'success' : 'info'); this.close(); }
   }
 
   // ---- panel
@@ -85,25 +87,25 @@ export class Taxi {
     const row = (...x) => { const r = el('div', 'row'); r.append(...x); return r; }, two = (a, b) => { const d = el('div'); this.a = el('b', '', a); this.b = el('small', '', b); d.append(this.a, el('br'), this.b); return d; };
     if (what === 'places') {
       const L = el('ul'); for (const p of this.places.list) { const li = el('li'), b = el('button'); b.type = 'button'; b.append(el('span', '', p.name), el('small', '', way(p.d))); b.onclick = () => this.say('quote', { to: p.place ? { place: p.place } : { x: p.x, z: p.z, name: p.name } }); li.append(b); L.append(li); }
-      const near = this.places.shift, last = [this._b('Закрыть', () => this.close())]; if (near) last.unshift(this._b('Работать таксистом', () => { this.close(); this.say('shift', { car: near }); }));
-      B.append(el('h4', '', 'Куда поедем?'), el('small', '', `Посадка ${coins(this.start)}, дальше ${this.per} за каждые 100 м. Любое место можно выбрать на карте`), L, row(...last));
+      const near = this.places.shift, last = [this._b(txl('Закрити', 'Закрыть', 'Close'), () => this.close())]; if (near) last.unshift(this._b(txl('Працювати таксистом', 'Работать таксистом', 'Drive taxi'), () => { this.close(); this.say('shift', { car: near }); }));
+      B.append(el('h4', '', txl('Куди поїдемо?', 'Куда поедем?', 'Where to?')), el('small', '', txl(`Посадка ${coins(this.start)}, далі ${this.per} за кожні 100 м. Будь-яке місце можна обрати на мапі`, `Посадка ${coins(this.start)}, дальше ${this.per} за каждые 100 м. Любое место можно выбрать на карте`, `Base fare ${coins(this.start)}, then ${this.per} per 100 m. Pick any spot on the map`)), L, row(...last));
     } else if (what === 'quote') {
-      const q = this.q, p = el('span', 'big', String(q.price)); const r = el('div'); r.style.textAlign = 'right'; r.append(p, el('br'), el('small', '', 'монет'));
-      B.append(row(two(q.to.name, `${way(q.m)}, в пути около ${time(q.ride)}`), r), el('small', '', `Посадка ${q.start} и ${q.price - q.start} за дорогу. Машина будет примерно через ${time(q.eta)}`), row(this._b('Отмена', () => this.close()), this._b('Вызвать', () => { this.say('order', { id: q.id }); this.close(); }, 'main')));
-    } else if (what === 'state') { this.c = this._b('Отменить', () => this.say(this.T.ride ? 'out' : 'cancel')); B.append(row(two('', ''), this.c)); this._text(); }
+      const q = this.q, p = el('span', 'big', String(q.price)); const r = el('div'); r.style.textAlign = 'right'; r.append(p, el('br'), el('small', '', txl('монет', 'монет', 'coins')));
+      B.append(row(two(q.to.name, `${way(q.m)}, ${txl('у дорозі близько', 'в пути около', 'ETA')} ${time(q.ride)}`), r), el('small', '', txl(`Посадка ${q.start} і ${q.price - q.start} за дорогу. Машина буде приблизно за ${time(q.eta)}`, `Посадка ${q.start} и ${q.price - q.start} за дорогу. Машина будет примерно через ${time(q.eta)}`, `Base ${q.start} + ${q.price - q.start} distance. Pickup in ~${time(q.eta)}`)), row(this._b(txl('Скасувати', 'Отмена', 'Cancel'), () => this.close()), this._b(txl('Викликати', 'Вызвать', 'Call'), () => { this.say('order', { id: q.id }); this.close(); }, 'main')));
+    } else if (what === 'state') { this.c = this._b(txl('Скасувати', 'Отменить', 'Cancel'), () => this.say(this.T.ride ? 'out' : 'cancel')); B.append(row(two('', ''), this.c)); this._text(); }
     else if (what === 'job') {
-      this.speed = el('span', 'big', '0'); const r = el('div'); r.style.textAlign = 'right'; this.sub = el('small', '', 'км/ч'); r.append(this.speed, el('br'), this.sub); const bar = el('div', 'bar'); this.fill = el('i'); bar.append(this.fill);
-      this.brake = this._hold('Тормоз', -1); this.go = this._hold('Газ', 1); this.quit = this._b('Закончить смену', () => this.T.say('leave')); B.append(row(two('', ''), r), bar, row(this.brake, this.go), row(this._b('Сигнал', () => this.T.say('bell')), this.quit)); this._text();
+      this.speed = el('span', 'big', '0'); const r = el('div'); r.style.textAlign = 'right'; this.sub = el('small', '', txl('км/год', 'км/ч', 'km/h')); r.append(this.speed, el('br'), this.sub); const bar = el('div', 'bar'); this.fill = el('i'); bar.append(this.fill);
+      this.brake = this._hold(txl('Гальмо', 'Тормоз', 'Brake'), -1); this.go = this._hold(txl('Газ', 'Газ', 'Gas'), 1); this.quit = this._b(txl('Завершити зміну', 'Закончить смену', 'End shift'), () => this.T.say('leave')); B.append(row(two('', ''), r), bar, row(this.brake, this.go), row(this._b(txl('Сигнал', 'Сигнал', 'Horn'), () => this.T.say('bell')), this.quit)); this._text();
     }
   }
   _text() {
     const s = this.state, j = this.job, now = performance.now();
     if (this.shown === 'state' && s) {
-      const age = (now - s.t) / 1000, on = Boolean(this.T.ride); text(this.a, s.state === 'coming' ? `Такси ${s.no} едет к вам` : s.state === 'here' ? `Такси ${s.no} ждёт вас` : s.state === 'there' ? 'Приехали' : `Едем: ${s.to.name}`);
-      const me = this.app.me, d = s.meet ? Math.hypot(s.meet[0] - me.x, s.meet[2 - 1] - me.z) : 0; text(this.b, s.state === 'coming' ? `будет через ${time(s.eta - age)}${d > 12 ? `, встреча в ${way(d)} от вас` : ''}` : s.state === 'here' ? `${d > 5 ? `${Math.round(d)} м от вас, ` : ''}ещё ${Math.max(0, Math.round(s.hold - age))} с` : s.state === 'there' ? 'можно выходить' : `осталось ${way(s.left)}, ${time(s.eta - age)}`);
-      text(this.c, on ? (s.state === 'there' ? 'Выйти' : 'Выйти раньше') : 'Отменить'); this.c.hidden = on && s.state === 'there'; // the button of the action itself is there
+      const age = (now - s.t) / 1000, on = Boolean(this.T.ride); text(this.a, s.state === 'coming' ? txl(`Таксі ${s.no} їде до вас`, `Такси ${s.no} едет к вам`, `Taxi ${s.no} on the way`) : s.state === 'here' ? txl(`Таксі ${s.no} чекає на вас`, `Такси ${s.no} ждёт вас`, `Taxi ${s.no} waiting`) : s.state === 'there' ? txl('Приїхали', 'Приехали', 'Arrived') : `${txl('Їдемо', 'Едем', 'To')}: ${s.to.name}`);
+      const me = this.app.me, d = s.meet ? Math.hypot(s.meet[0] - me.x, s.meet[2 - 1] - me.z) : 0; text(this.b, s.state === 'coming' ? txl(`буде за ${time(s.eta - age)}${d > 12 ? `, зустріч за ${way(d)} від вас` : ''}`, `будет через ${time(s.eta - age)}${d > 12 ? `, встреча в ${way(d)} от вас` : ''}`, `in ${time(s.eta - age)}${d > 12 ? `, pickup ${way(d)} away` : ''}`) : s.state === 'here' ? `${d > 5 ? `${Math.round(d)} ${txl('м', 'м', 'm')}, ` : ''}${txl('ще', 'ещё', '')} ${Math.max(0, Math.round(s.hold - age))} ${txl('с', 'с', 's')}` : s.state === 'there' ? txl('можна виходити', 'можно выходить', 'you may exit') : `${txl('залишилося', 'осталось', 'left')} ${way(s.left)}, ${time(s.eta - age)}`);
+      text(this.c, on ? (s.state === 'there' ? txl('Вийти', 'Выйти', 'Exit') : txl('Вийти раніше', 'Выйти раньше', 'Exit early')) : txl('Скасувати', 'Отменить', 'Cancel')); this.c.hidden = on && s.state === 'there'; // the button of the action itself is there
     } else if (this.shown === 'job' && j) {
-      const o = j.order, v = this.T.ride?.car?.v || 0; text(this.a, !o ? 'Свободны, ждём вызова' : j.state === 'to' ? `К пассажиру: ${o.who}` : j.state === 'here' ? `${o.who} садится` : j.state === 'out' ? 'Пассажир выходит' : `Везём: ${o.name}`); text(this.b, o && (j.state === 'to' || j.state === 'ride') ? `${j.street}, осталось ${way(Math.max(0, j.left - v * ((now - j.t) / 1000)))}` : j.street || '');
+      const o = j.order, v = this.T.ride?.car?.v || 0; text(this.a, !o ? txl('Вільні, чекаємо виклику', 'Свободны, ждём вызова', 'Waiting for a call') : j.state === 'to' ? `${txl('До пасажира', 'К пассажиру', 'Pickup')}: ${o.who}` : j.state === 'here' ? `${o.who} ${txl('сідає', 'садится', 'boarding')}` : j.state === 'out' ? txl('Пасажир виходить', 'Пассажир выходит', 'Passenger exiting') : `${txl('Веземо', 'Везём', 'To')}: ${o.name}`); text(this.b, o && (j.state === 'to' || j.state === 'ride') ? `${j.street}, ${txl('залишилося', 'осталось', 'left')} ${way(Math.max(0, j.left - v * ((now - j.t) / 1000)))}` : j.street || '');
       text(this.speed, String(Math.round(v * 3.6))); this.fill.style.width = `${o && j.total ? clamp(100 - (100 * j.left) / j.total, 0, 100) : 0}%`; this.go.classList.toggle('on', this.lever > 0); this.brake.classList.toggle('on', this.lever < 0); this.quit.disabled = v > 0.5 || (o && o.state !== 'coming');
     }
   }
@@ -124,11 +126,11 @@ export class Taxi {
   }
 
   // ---- words
-  place(r) { const s = this.state, j = this.job; return r.driver ? `Такси · ${j?.street || 'за рулём'}` : `Такси · ${s?.to?.name || ''}`; }
+  place(r) { const s = this.state, j = this.job; return r.driver ? `${txl('Таксі', 'Такси', 'Taxi')} · ${j?.street || txl('за кермом', 'за рулём', 'driving')}` : `${txl('Таксі', 'Такси', 'Taxi')} · ${s?.to?.name || ''}`; }
   prompt(me, p) {
-    const r = this.T.ride; if (r) return r.driver ? null : p('cab:out', 'door', this.state?.state === 'there' || r.car.v < 0.3 ? 'Выйти' : 'Выйти раньше', this.state?.to?.name || '', { cmd: 'taxi', do: 'out' });
+    const r = this.T.ride; if (r) return r.driver ? null : p('cab:out', 'door', this.state?.state === 'there' || r.car.v < 0.3 ? txl('Вийти', 'Выйти', 'Exit') : txl('Вийти раніше', 'Выйти раньше', 'Exit early'), this.state?.to?.name || '', { cmd: 'taxi', do: 'out' });
     if (this.shown === 'places' || this.shown === 'quote') return null;
-    for (const c of this.list) { if (!c.on) continue; const d = Math.hypot(c.x - me.x, c.z - me.z); if (d > 4.2 || c.v > 0.3) continue; if (this.state) { if (this.state.car === c.id && this.state.state === 'here') return p(c.id, 'door', 'Сесть в такси', this.state.to.name, { cmd: 'taxi', do: 'board', car: c.id }, c); continue; } return p(c.id, 'door', 'Поехать на такси', `Посадка ${coins(this.start)}`, { cmd: 'taxi', do: 'places' }, c); }
+    for (const c of this.list) { if (!c.on) continue; const d = Math.hypot(c.x - me.x, c.z - me.z); if (d > 4.2 || c.v > 0.3) continue; if (this.state) { if (this.state.car === c.id && this.state.state === 'here') return p(c.id, 'door', txl('Сісти в таксі', 'Сесть в такси', 'Enter taxi'), this.state.to.name, { cmd: 'taxi', do: 'board', car: c.id }, c); continue; } return p(c.id, 'door', txl('Поїхати на таксі', 'Поехать на такси', 'Take a taxi'), `${txl('Посадка', 'Посадка', 'Base')} ${coins(this.start)}`, { cmd: 'taxi', do: 'places' }, c); }
     return undefined;
   }
 }

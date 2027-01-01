@@ -233,10 +233,16 @@ class Homes:
             out.setdefault(h["bed"], []).append(pid)
         return out
 
-    def _new_bed(self, pid: str) -> Tuple[str, str]:
+    def _new_bed(self, pid: str, near_building: Optional[str] = None) -> Tuple[str, str]:
         """Новичку — его стартовая квартира (реестр ведёт estate.py); пока квартир в мире нет — дом или гостиница."""
         fn = getattr(getattr(self.sim, "estate", None), "starter_unit", None)
-        u = fn("p:" + pid) if fn else None
+        if fn:
+            try:
+                u = fn("p:" + pid, near_building=near_building)
+            except TypeError:
+                u = fn("p:" + pid)
+        else:
+            u = None
         return (u["building"], u["bed"]) if u else self._pick_bed()
 
     def address_of(self, pid: Any) -> str:
@@ -269,7 +275,7 @@ class Homes:
         if state == "plot":                                           # купленная мебель пропала вместе с домом
             self.extra.pop(id, None)
 
-    def assign(self, pid: Any, name: Optional[str] = None) -> Dict[str, Any]:
+    def assign(self, pid: Any, name: Optional[str] = None, near_building: Optional[str] = None) -> Dict[str, Any]:
         """Постоянный дом игрока; повторный вызов возвращает тот же."""
         p = pid_str(pid) or str(pid)
         cur = self.homes.get(p)
@@ -280,7 +286,7 @@ class Homes:
             self._sync_chest(p)
             return cur
         self.release_inactive()
-        building, bed = self._new_bed(p)
+        building, bed = self._new_bed(p, near_building=near_building)
         chest = (cur or {}).get("chest") or {"money": 0, "items": {}}
         self.homes[p] = {"building": building, "bed": bed, "name": name or self.name_of(p), "seen": time.time(),
                          "since": abs_hours(self.sim), "chest": chest}

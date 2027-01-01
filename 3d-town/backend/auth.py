@@ -126,6 +126,7 @@ def verify_telegram_init_data(init_data: str, bot_token: Optional[str] = None) -
         "first_name": str(user.get("first_name") or "Горожанин")[:48],
         "last_name": str(user.get("last_name") or "")[:48],
         "photo_url": str(user.get("photo_url") or "")[:512],
+        "start_param": str(parsed.get("start_param") or "")[:64],
         "is_dev": False,
     }
 
@@ -150,5 +151,6 @@ def make_dev_identity(dev_key: Optional[str] = None) -> Dict[str, Any]:
         "first_name": f"Гость {short_tag}",
         "last_name": "",
         "photo_url": "",
+        "start_param": "",
         "is_dev": True,
     }
