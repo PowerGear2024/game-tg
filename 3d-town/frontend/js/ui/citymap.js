@@ -79,7 +79,7 @@ export class CityMap {
     this.v = null; this.goal = null; this.spin = null; this.only = null; this._chips();
     this.ro = new ResizeObserver(() => {
       const r = wrap.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1), b = P.box; if (!r.width) return; this.W = r.width; this.H = r.height; this.D = d; cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); this.min = Math.min(r.width / (b.x1 - b.x0 + 12), r.height / (b.z1 - b.z0 + 12)) * 0.96;
-      if (!this.v) { const p = focus || ui.view(); this.v = { x: p?.x ?? (b.x0 + b.x1) / 2, z: p?.z ?? (b.z0 + b.z1) / 2, s: Math.max(this.min, focus ? 3.4 : 1.5) }; } this._paint();
+      if (!this.v) { const p = focus || ui.view(); this.v = { x: p?.x ?? (b.x0 + b.x1) / 2, z: p?.z ?? (b.z0 + b.z1) / 2, s: Math.max(this.min, focus ? 3.4 : 1.5) }; const cab = !focus && this._taxi(), c = cab?.state?.state === 'coming' && cab.cars?.().find((q) => q.mine); if (c && p) { const dx = Math.abs(c.x - p.x), dz = Math.abs(c.z - p.z); this.v = { x: (c.x + p.x) / 2, z: (c.z + p.z) / 2, s: clamp(Math.min((this.W - 130) / Math.max(dx, 1), (this.H - 90) / Math.max(dz, 1)), this.min, 3.4) }; } } this._paint();
     });
     this.ro.observe(wrap); let n = 0; this.timer = setInterval(() => { if (document.hidden) return; n++; if (n % 5 === 0 || (this.only === 'ride' && this.rails) || this._taxi()?.state) this.draw(); if (n % 20 === 0 && this.sel?.ids && this.tip.firstChild) { const box = this.tip.querySelector('.map__rides'); if (box) clear(box, this._next(this.sel)); } }, 100); this._input(cv); if (focus) this.say(focus);
   }

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import cityworld                                  # noqa: E402
 from test_mayor import PEOPLE                     # noqa: E402
-from sim import tramline, transport as TR         # noqa: E402
+from sim import taxi as TX, tramline, transport as TR         # noqa: E402
 from sim.sim import PlayerBody, Sim               # noqa: E402
 from world.nav import Nav                         # noqa: E402
 from world.physics import Physics                 # noqa: E402
@@ -41,7 +41,7 @@ class Trams(unittest.TestCase):
     def setUpClass(cls) -> None:
         solid, town = cityworld.load(os.path.join(ROOT, "shared", "world"))
         ph = Physics(solid)
-        cls.clock = TR.time = Clock()
+        cls.clock = TR.time = TX.time = Clock()
         cls.sim = Sim(town, ph, Nav(solid, ph), PEOPLE, None)
         cls.T, cls.eco = cls.sim.transport, cls.sim.economy
         cls.out: list = []
@@ -52,6 +52,15 @@ class Trams(unittest.TestCase):
         self.out.clear()
         for w in list(self.T.rides):
             self.T._release(self.T.rides[w])
+        X = self.T.taxis
+        for o in list(X.orders.values()):
+            X._over(o)
+        for r in list(X.rides.values()):
+            X.release(r, "test")
+        for c in X.cars.values():
+            c.route, c.order, c.state, c.v, c.driver = None, None, "idle", 0.0, None
+            c.edge, c.k = c.home
+            c.place()
         for p, n in ((ANN, "Анна"), (BOB, "Борис")):
             b = self.sim.players[p] = PlayerBody(p, 0.0, 0.0, 0.0, name=n)
             b.online = True
@@ -281,7 +290,7 @@ class Trams(unittest.TestCase):
             self.assertGreater(car.late(), 5.0)
             late = car.late()
             b.x, b.z = car.x + 40, car.z + 40
-            self.step(150)
+            self.step(450 if car.line.lights[0] else 150)      # a late car also waits at red lights and catches up at the end of the line
             self.assertLess(car.late(), max(1.0, late - 12), "the delay is caught up")
 
     def test_21_sudden(self) -> None:
@@ -380,6 +389,250 @@ class Trams(unittest.TestCase):
         self.step(60)
         self.assertGreater(abs(car.s - s), 50, "the bot has taken over")
 
+    # -- taxi
+    def cabs(self, sec: float, until=None) -> float:
+        """The cars drive inside of sim.vehicles, before the systems."""
+        for i in range(int(sec * 10)):
+            self.clock.t += 0.1
+            self.sim._pl = [b for b in self.sim.players.values() if b.online]
+            self.sim._rehash()
+            self.sim.vehicles.tick(0.1)
+            self.T.tick(0.1)
+            if until and until():
+                return i / 10
+        self.assertIsNone(until, "has not happened in %s s: %s" % (sec, [(c.id, c.state, round(c.s), round(c.left), round(c.v, 1), round(c.free, 1), type(c.hit).__name__, round(c.blocked), round(c.side, 1), (round(c.x), round(c.z)),
+                                                                          c.route and round(c._red())) for c in self.T.taxis.cars.values() if c.state != "idle"]))
+        return sec
+
+    def cab(self, pid: int, do: str, **k) -> list[dict]:
+        n = len(self.out)
+        self.T.handle(pid, {"type": "transport", "cmd": "taxi", "do": do, **k})
+        return [m for w, m in self.out[n:] if w == ("player", pid)]
+
+    def call(self, pid: int = ANN, at=(806.0, 380.0), to=(1040.0, 230.0)) -> dict:
+        b = self.sim.players[pid]
+        b.x, b.z = at
+        b.y = self.sim.physics.ground(b.x, b.z, 99.0)
+        q = self.cab(pid, "quote", to={"x": to[0], "z": to[1], "name": "Дом"})[-1]
+        self.assertEqual(q.get("what"), "quote", q)
+        return q
+
+    def test_50_taxi_ride(self) -> None:
+        """Price first, paid once, the car comes along the streets without a jump and brings the caller to the address."""
+        X, eco, b = self.T.taxis, self.eco, self.sim.players[ANN]
+        m0 = eco.balance(f"p:{ANN}")
+        q = self.call()
+        self.assertEqual(eco.balance(f"p:{ANN}"), m0, "a question costs nothing")
+        self.assertGreater(q["price"], 4 * 6)
+        self.assertEqual(q["price"], q["start"] + q["per100"] * math.ceil(q["m"] / 100))
+        self.cab(ANN, "order", id=q["id"])
+        self.cab(ANN, "order", id=q["id"])
+        self.assertEqual(eco.balance(f"p:{ANN}"), m0 - q["price"])
+        o = X.orders[f"p:{ANN}"]
+        c, last, far = o.car, None, [0.0]
+
+        def watch() -> bool:
+            nonlocal last
+            if last:
+                far[0] = max(far[0], math.hypot(c.x - last[0], c.z - last[1]))
+            last = (c.x, c.z)
+            return o.state == "here"
+        t1 = self.cabs(240, watch)
+        self.assertLess(far[0], 1.9, "no jumps")
+        self.assertLess(math.hypot(c.x - b.x, c.z - b.z), 30)
+        b.x += 9
+        self.cab(ANN, "board", car=c.id)
+        self.assertEqual(X.rides, {}, "too far away to get in")
+        b.x, b.y, b.z = X.spot(c)
+        self.cab(ANN, "board", car=c.id)
+        self.assertIn(f"p:{ANN}", X.rides)
+        t2 = self.cabs(240, lambda: watch() or o.state == "there")
+        self.assertLess(far[0], 1.9, "no jumps")
+        self.cabs(20, lambda: not X.rides)
+        self.assertLess(math.hypot(b.x - 1040, b.z - 230), 45)
+        self.assertTrue(self.sim.physics.can_stand(b.x, b.z, b.y + 0.05))
+        self.assertEqual(eco.balance(f"p:{ANN}"), m0 - q["price"])
+        self.assertEqual(X.store.t["orders"], {})
+        self.assertIsNone(b.tramcar)
+        self.cabs(300, lambda: c.state == "idle")
+        print("taxi: %d m, %d coins, came in %.0f s, ride %.0f s" % (q["m"], q["price"], t1, t2))
+
+    def test_51_taxi_money_back(self) -> None:
+        X, eco, w = self.T.taxis, self.eco, f"p:{ANN}"
+        m0 = eco.balance(w)
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        self.cabs(3)
+        self.cab(ANN, "cancel")
+        self.cab(ANN, "cancel")
+        self.assertEqual(eco.balance(w), m0, "cancelled on the way: everything back, once")
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        self.cabs(240, lambda: X.orders[w].state == "here")
+        self.cabs(TX.HOLD + 5, lambda: w not in X.orders)
+        self.assertEqual(eco.balance(w), m0 - q["start"], "not come: the start is kept")
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        self.sim.players[ANN].online = False
+        self.cabs(2)
+        self.assertEqual(eco.balance(w), m0 - q["start"])
+        self.sim.players[ANN].online = True
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        X.orders.clear()                                   # the server dies here: only the rows of the orders are left
+        for c in X.cars.values():
+            c.order = None
+        X._fresh = True
+        self.cabs(0.2)
+        self.assertEqual(eco.balance(w), m0 - q["start"])
+        X._fresh = True
+        self.cabs(0.2)
+        self.assertEqual(eco.balance(w), m0 - q["start"], "only once")
+
+    def test_52_taxi_trouble(self) -> None:
+        """Somebody on the street is not run over and cannot stop the car for ever; hospital and lost connection aboard; out on the way."""
+        X, b, bob = self.T.taxis, self.sim.players[ANN], self.sim.players[BOB]
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        o = X.orders[f"p:{ANN}"]
+        c = o.car
+        self.cabs(60, lambda: c.v > 6)
+        x, z = c.at(c.s + 32)
+        bob.x, bob.z, bob.y = x, z, c.y
+        near = [99.0]
+
+        def watch() -> bool:
+            near[0] = min(near[0], math.hypot(bob.x - c.x, bob.z - c.z))
+            return math.hypot(bob.x - x, bob.z - z) > 0.5
+        self.cabs(60, watch)
+        self.assertGreater(near[0], 2.0)
+        bob.x, bob.z = 0.0, 11.0
+        self.cabs(240, lambda: o.state == "here")
+        b.x, b.y, b.z = X.spot(c)
+        self.cab(ANN, "board", car=c.id)
+        self.cabs(60, lambda: c.v > 6)
+        self.say(ANN, "off")
+        self.cabs(20, lambda: o.state == "there")
+        self.say(ANN, "off")
+        self.assertEqual(X.rides, {})
+        for how in ("offline", "moved"):
+            q = self.call()
+            self.cab(ANN, "order", id=q["id"])
+            o = X.orders[f"p:{ANN}"]
+            c = o.car
+            self.cabs(300, lambda: o.state == "here")
+            b.x, b.y, b.z = X.spot(c)
+            self.cab(ANN, "board", car=c.id)
+            self.cabs(60, lambda: c.v > 6)
+            if how == "offline":
+                b.online = False
+                self.cabs(0.3)
+                self.assertTrue(self.sim.physics.can_stand(b.x, b.z, b.y + 0.05))
+                b.online = True
+            else:
+                b.x, b.z = 0.0, 11.0
+                self.cabs(0.3)
+                self.assertEqual((b.x, b.z), (0.0, 11.0))
+            self.assertEqual((X.rides, X.orders), ({}, {}))
+
+    def test_53_red_light(self) -> None:
+        X = self.T.taxis
+        e, (k, rot) = next((e, L[0]) for e, L in X.net._lights.items() if L[0][0] > 45 and X.net.edges[e].a in X.net.used)
+        c = X.cars["v:taxi1"]
+        for off in range(24):
+            c.edge, c.k, c.route = e, k - 40, None
+            g = X.net.near(*X.net.nodes[X.net.edges[e].b], 3)
+            j = next(j for j in X.net.out[X.net.edges[e].b] if j != X.net.edges[e].back)
+            c.go([(0.0, j, X.net.edges[j].trim[0] + 8)], "back")
+            s0 = c.route.lights[0][0]
+            passed = []
+            self.cabs(40, lambda: (c.s + TX.FRONT > s0 + 0.3 and not passed and passed.append(TX.signal(rot, self.clock.time()))) or c.route is None or c.s > s0 + 6)
+            self.assertNotEqual(passed[0], "red", off)
+            self.clock.t += 1.0
+        self.assertTrue(g)
+
+    def test_54_taxi_shift(self) -> None:
+        """A player at the wheel gets a player's call, drives by gas and brake, and is paid by the rules of a shift."""
+        X, w = self.T.taxis, f"p:{BOB}"
+        b = self.sim.players[BOB]
+        q = self.call()
+        c = X._free_car(806.0, 380.0)
+        b.x, b.y, b.z = X.spot(c, True)
+        self.cab(BOB, "shift", car=c.id)
+        self.assertIsNotNone(c.driver)
+        m0 = self.eco.balance(w)
+        self.cab(ANN, "order", id=q["id"])
+        o = X.orders[f"p:{ANN}"]
+        self.assertIs(o.car, c)
+
+        def drive() -> None:
+            red = c._red() if c.route else 99
+            stop = c.v * c.v / (2 * 2.2)
+            t = -1 if c.route is None or c.left < stop + 1.2 or red < stop + 1.5 or c.v > c.route.limit(c.s) * 1.02 or c.free < stop + 3 else 1
+            self.say(BOB, "ctl", t=t)
+        self.cabs(300, lambda: drive() or o.state == "here")
+        a = self.sim.players[ANN]
+        a.x, a.y, a.z = X.spot(c)
+        self.cab(ANN, "board", car=c.id)
+        self.cabs(300, lambda: drive() or o.state == "there")
+        self.say(ANN, "off")
+        self.assertEqual(list(X.rides), [w])
+        n = len(self.out)
+        self.say(BOB, "leave")
+        p = [m for to, m in self.out[n:] if m.get("what") == "pay"][-1]
+        print("cab shift", p)
+        self.assertEqual(p["trips"], 1)
+        self.assertGreater(p["net"], 10)
+        self.assertEqual(self.eco.balance(w), m0 + p["net"] - p.get("debt", 0))
+        self.assertIsNone(c.driver)
+        self.cabs(300, lambda: c.state == "idle")
+
+    def test_55_trams_and_lights(self) -> None:
+        """No car passes a red light: not by the timetable and not when it is late."""
+        n = 0
+        for ln in self.T.lines:
+            for d in (0, 1):
+                up = 1 if d == 0 else -1
+                for q, rot in ln.lights[d]:
+                    last = None
+                    for i in range(int(ln.period * 10)):
+                        tau = i * 0.1
+                        s = (ln.s_at(tau) - q - up) * up if ln.dir_at(tau) == d else None
+                        if s is not None and last is not None and last < 0 <= s:
+                            n += 1
+                            self.assertNotEqual(tramline.signal(rot, tau - ln.offset), "red", (ln.id, d, q, tau))
+                        last = s
+        self.assertGreaterEqual(n, 10)
+        ln = self.T.lines[0]
+        cars = [c for c in self.T.cars if c.line is ln]
+        gap = math.remainder(self.clock.time() - self.T.now, 24.0)           # other checks have let the clock jump
+        self.T.now += gap
+        first: dict = {}
+        for c in self.T.cars:                              # other checks have moved cars by hand
+            j = first[c.line.id] = first.get(c.line.id, -1) + 1
+            c.phase = c.tau = self.T.now + c.line.offset + j * tramline.HEADWAY
+        now0 = self.T.now
+        crossed = 0
+        was: dict = {}
+        for c in cars:
+            c.tau = c.phase - 11.0                         # everybody is eleven seconds late
+        for _ in range(4000):
+            self.step(0.1)
+            for c in cars:
+                for d in (0, 1):
+                    up = 1 if d == 0 else -1
+                    for q, rot in ln.lights[d]:
+                        s = (c.s - q - up) * up if c.dir == d else None
+                        w = was.get((c.no, d, q))
+                        if s is not None and w is not None and w < 0 <= s and s < 5:
+                            crossed += 1
+                            self.assertNotEqual(tramline.signal(rot, self.clock.time()), "red", (c.no, d, q, c.phase - c.tau))
+                        was[c.no, d, q] = s
+        self.assertGreater(crossed, 15)
+        self.assertLess(max(c.phase - c.tau for c in cars), 0.2, "nobody stays late")
+        self.assertGreater(self.T.now, now0)
+
+    # -- cost
     def test_40_cost(self) -> None:
         ln = self.T.lines[0]
         for i in range(20):

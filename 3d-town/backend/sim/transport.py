@@ -20,8 +20,9 @@ import time
 from typing import Any, Iterable, Optional
 
 from .ledger import Result, Store, fail, norm, ok, player_body, price_of
+from .taxi import Taxis
 from .tramfolk import Passengers
-from .tramline import HALF, HEADWAY, JOINTS, TERMINUS, VMAX, Call, Line, lines_of
+from .tramline import HALF, HEADWAY, JOINTS, TERMINUS, VMAX, Call, Line, lines_of, signal
 
 SERVICE = "tram_ride"
 TICKET = 300.0                    # s, real time
@@ -214,6 +215,7 @@ class Transport:
             c.phase = c.tau
             self._follow(c)
             c.place()
+        self.taxis = Taxis(self)
 
     @staticmethod
     def _strip(ln: Line, dir_: int) -> list[tuple]:
@@ -237,6 +239,7 @@ class Transport:
         if not self.cars or dt <= 0 or dt >= 1.0:              # big steps = hours skipped after a pause of the server (sim.advance)
             return
         self._n += 1
+        dt *= 1.0 + max(-0.015, min(0.015, 0.05 * math.remainder(time.time() - self.now, 24.0)))      # keeps pace with the clock of the traffic lights
         now = self.now = self.now + dt
         pl = self.sim._pl
         slow = [c for c in self.cars if c.driver is not None or c.phase - c.tau > 1.5]
@@ -277,6 +280,7 @@ class Transport:
                 if c.riders or c.told:
                     self._tell_riders(c)
         self._tell(now)
+        self.taxis.tick(dt)
 
     def parts(self) -> list[Part]:
         """Hulls of the cars near players, for everybody who walks."""
@@ -393,10 +397,14 @@ class Transport:
                 want = 0.0                                 # the driver sees somebody running to the door
             c.rate = want
         else:
-            can = math.sqrt(2 * SOFT * max(0.0, c.free - 1.4)) if c.free < 90 else 99.0
+            red = self._red(c) if late > 0.3 else 99.0     # a car on time never meets a red light: the timetable knows them
+            if vt < 0.05 and late > 0.6:
+                self._skip(c)
+            free = min(c.free, red + 1.4)
+            can = math.sqrt(2 * SOFT * max(0.0, free - 1.4)) if free < 90 else 99.0
             if vt > 0.3:
                 want = min(want, can / vt)
-            elif c.free < 2.0:
+            elif c.free < 2.0 or red < 17.0:
                 want = 0.0
             m = max(vt, 1.5)
             if want < c.rate:
@@ -411,6 +419,27 @@ class Transport:
         c.wait = c.wait + dt if c.rate < 0.05 else 0.0
         c.v = vt * c.rate
         c.tau += step
+
+    def _skip(self, c: Car) -> None:
+        """The timetable waits for a green light here; a late car looks at the light itself instead."""
+        t, ln = c.tau, c.line
+        while t + 0.5 < c.phase and ln.v_at(t + 0.5) < 0.05 and not ln.call_at(t + 0.5)[1]:
+            t += 0.5
+        if t > c.tau:
+            c.tau = t
+            self._broadcast([c])
+
+    @staticmethod
+    def _red(c: Car) -> float:
+        """Metres to a light that will not be green when the car gets there (a tram cannot stop within two seconds of yellow), 99 = none."""
+        up = 1 if c.dir == 0 else -1
+        for q, rot in c.line.lights[c.dir]:
+            d = (q - c.s) * up
+            if -0.6 < d < 75.0:
+                t = c.phase - c.line.offset + max(0.0, d) / max(c.v, 3.5)
+                if signal(rot, t) != "green" or d > 3 and signal(rot, t + 1.5) == "red":
+                    return max(0.0, d)
+        return 99.0
 
     def _runner(self, c: Car, call: Call) -> bool:
         for p in self.sim._pl:
@@ -629,6 +658,7 @@ class Transport:
 
     def _died(self, who: Any) -> None:
         """The body stays aboard until the new life begins (then _carry lets it go); the bot takes over the controls."""
+        self.taxis.died(who)
         r = self.rides.get(norm(who))
         if r is None:
             return
@@ -807,7 +837,11 @@ class Transport:
             d.hard_on = False
             v = min(v, max(cap, 0.0))
         c.v = v
-        c.s = max(HALF, min(ln.track.len - HALF, c.s + up * v * dt))
+        was, c.s = c.s, max(HALF, min(ln.track.len - HALF, c.s + up * v * dt))
+        for s, rot in ln.lights[c.dir]:
+            if (s + up - was) * up > 0 >= (s + up - c.s) * up and signal(rot, c.phase - ln.offset) == "red":
+                d.hard += 2
+                self.sim.economy.toast(d.pid, "Проезд на красный: оценка за остановку ниже", "warn")
         c.wait = c.wait + dt if c.free < 2 and v < 0.05 else 0.0
         if now - d.told > 1.0:
             d.told = now
@@ -885,6 +919,11 @@ class Transport:
 
     def take(self, pid: Any, kind: str, d: dict) -> bool:
         """actions.handle asks first while somebody is aboard. True = done here."""
+        if norm(pid) in self.taxis.rides:
+            if kind in ("use", "door", "knock", "light", "work", "pickup", "drop"):
+                self._answer(pid, "Сначала выйдите из машины")
+                return True
+            return kind in ("move", "stand", "jump")
         if kind == "move":
             self.move(pid, d)
             return True
@@ -903,6 +942,11 @@ class Transport:
 
     def handle(self, pid: Any, d: dict) -> None:
         cmd = d.get("cmd")
+        if cmd == "taxi":
+            self.taxis.handle(pid, d)
+            return
+        if cmd != "hello" and self.taxis.aboard(pid, d):
+            return
         if cmd == "hello":
             self.hello(pid)
         elif cmd == "board":
@@ -963,6 +1007,7 @@ class Transport:
     def hello(self, pid: Any) -> None:
         w = norm(pid)
         self.bus.push(("player", pid), {"type": "transport", "cmd": "net", "fare": self.fare(), "ticket": round(self.ticket(w)), "t": time.monotonic() * 1000, **self.net(), "c": [c.row() for c in self.cars]})
+        self.taxis.hello(pid)
         r = self.rides.get(w)
         if r is not None:                                  # came back within the grace time: still on the way
             self.bus.push(("player", pid), self._ride_msg(r))

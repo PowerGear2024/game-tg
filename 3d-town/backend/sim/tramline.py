@@ -160,6 +160,8 @@ class Line:
         self.calls: list[Call] = []
         self.run: list[float] = []
         self.period = 0.0
+        self.lights: tuple[list, list] = ([], [])             # per direction: (where a car waits, rotY of the lamp)
+        self.offset = 0.0
         self.turn = 0.0                                       # second of the round at which the way back begins
 
     def off(self, dir_: int, s: float) -> float:
@@ -204,45 +206,109 @@ class Line:
             out.append((t, g[i]))
         return out
 
-    def schedule(self, start_dwell: float = START) -> None:
-        knots: list[tuple[float, float]] = []
-        calls, t = [], 0.0
-        n = len(self.stops)
+    def see(self, lamps: list[tuple[float, float, float]], offset: float) -> None:
+        """Traffic lights (x, z, rotY) that look at this line. `offset`: seconds the round of its cars is ahead of the clock of the lights."""
+        self.lights, self.offset = ([], []), offset
+        for d in (0, 1):
+            up = 1 if d == 0 else -1
+            for x, z, rot in lamps:
+                best = None
+                for i in range(1, int(self.track.len)):
+                    a, b = self.point(d, i - 0.5), self.point(d, i + 0.5)
+                    l = math.hypot(b[0] - a[0], b[2] - a[2]) or 1.0
+                    hx, hz = up * (b[0] - a[0]) / l, up * (b[2] - a[2]) / l
+                    dx, dz = x - (a[0] + b[0]) / 2, z - (a[2] + b[2]) / 2
+                    if abs(dx * hx + dz * hz) < 0.8 and 1.5 < dz * hx - dx * hz < 9.0 and hx * math.sin(rot) + hz * math.cos(rot) < -0.8:
+                        best = i
+                q = None if best is None else best - up * (HALF + 1.0)           # middle of a car that waits there
+                if q is not None and not any(0 <= (p["s"] - q) * up <= 2.0 for p in self.stops):      # else the lamp stands beside the front of a car at its stop
+                    self.lights[d].append((q, rot))
+            self.lights[d].sort(key=lambda q: q[0] * up)
 
-        def stand(stop: int, dir_: int, side: int, sec: float) -> None:
-            nonlocal t
-            calls.append(Call(t, t + sec, stop, dir_, side, self.stops[stop]["s"]))
-            knots.append((t, self.stops[stop]["s"]))
-            t += sec
-            knots.append((t, self.stops[stop]["s"]))
+    def red(self, rot: float, tau: float) -> float:
+        """Seconds to wait at this light at second `tau` of the round, 0 = go."""
+        if signal(rot, tau - self.offset) == "green":
+            return 0.0
+        w = 0.0
+        while signal(rot, tau - self.offset + w) != "green":
+            w += 0.1
+        return w + 0.3
 
-        def go(lim: list[float], a: int, b: int) -> None:
-            nonlocal t
-            leg = self._leg(lim, self.stops[a]["s"], self.stops[b]["s"])
-            knots.extend((t + q, s) for q, s in leg[1:-1])
+    def _way(self, lim: list[float], a: float, b: float, d: int, t: float) -> list[tuple[float, float]]:
+        """(second of the round, metres) from stop a to stop b, standing at red lights; `t` = the doors are shut."""
+        up = 1 if b > a else -1
+        out = [(t, a)]
+        todo = [(q, rot) for q, rot in self.lights[d] if (q - a) * up >= 0 and (b - q) * up > 0]
+        while True:
+            leg = self._leg(lim, a, b)
+            hold = None
+            for q, rot in todo:
+                at = next(u for u, s in leg if (s - q) * up >= -0.3)
+                w = self.red(rot, t + at)
+                if w:
+                    hold = q, rot, w, at
+                    break
+            if hold is None:
+                out.extend((t + u, s) for u, s in leg[1:])
+                return out
+            q, rot, w, at = hold
+            if (q - a) * up < 16.0:                        # the light is right in front of the stop: wait here
+                t += 0.5
+                out.append((t, a))
+                continue
+            leg = self._leg(lim, a, q)
+            out.extend((t + u, s) for u, s in leg[1:])
             t += leg[-1][0]
+            w = self.red(rot, t + 0.5)
+            t += w
+            out.append((t, q))
+            a, todo = q, [x for x in todo if (x[0] - q) * up > 0.5]
 
-        lim = self._limits(0)
-        stand(0, 0, self.stops[0]["side"], start_dwell)
+    @staticmethod
+    def _open(call: Call, way: list[tuple[float, float]]) -> Call:
+        """A car that waits for the light at its stop keeps the doors open."""
+        return Call(call.arr, max(q for q, s in way if s == way[0][1]), call.stop, call.dir, call.side, call.s)
+
+    def schedule(self, start_dwell: float = START, early: float = 0.0) -> None:
+        """`early`: seconds the cars leave the last stop before they have to."""
+        n, first = len(self.stops), self.stops[0]
+        at = [q["s"] for q in self.stops]
+        calls = [Call(0.0, start_dwell, 0, 0, first["side"], at[0])]
+        knots: list[tuple[float, float]] = [(0.0, at[0]), (start_dwell, at[0])]
+        lim, t = self._limits(0), start_dwell
         for i in range(1, n):
-            go(lim, i - 1, i)
+            way = self._way(lim, at[i - 1], at[i], 0, t)
+            calls[-1] = self._open(calls[-1], way)
+            knots += way
+            t = way[-1][0]
             if i < n - 1:
-                stand(i, 0, 1, DWELL)
-        end = t
-        lim = self._limits(1)
-        back, t = [], 0.0
-        for i in range(n - 2, -1, -1):                        # the way back is known before the rest at the end is
-            leg = self._leg(lim, self.stops[i + 1]["s"], self.stops[i]["s"])
-            back.append(leg[-1][0])
-        total = end + sum(back) + DWELL * (n - 2)
-        self.period = HEADWAY * math.ceil((total + TERMINUS) / HEADWAY)
-        t = end
-        stand(n - 1, 0, 1, self.period - total)
+                calls.append(Call(t, t + DWELL, i, 0, 1, at[i]))
+                t += DWELL
+                knots.append((t, at[i]))
+        end, lim = t, self._limits(1)
+
+        def back(t: float) -> tuple[list, list, float]:
+            ways, stands = [], []
+            for i in range(n - 2, -1, -1):
+                way = self._way(lim, at[i + 1], at[i], 1, t)
+                if stands:
+                    stands[-1] = self._open(stands[-1], way)
+                ways += way
+                t = way[-1][0]
+                if i:
+                    stands.append(Call(t, t + DWELL, i, 1, -1, at[i]))
+                    t += DWELL
+                    ways.append((t, at[i]))
+            return ways, stands, t
+        self.period = HEADWAY * math.ceil((back(end + TERMINUS)[2] - 0.01) / HEADWAY)
+        t = self.period - (back(end + TERMINUS)[2] - end - TERMINUS)
+        while back(t)[2] > self.period:
+            t -= 0.25
+        t = max(end + TERMINUS, t - early)
+        ways, stands, _ = back(t)
+        calls += [Call(end, t, n - 1, 0, 1, at[-1]), *stands]
+        knots += [(t, at[-1]), *ways]
         self.turn = t
-        for i in range(n - 2, -1, -1):
-            go(lim, i + 1, i)
-            if i:
-                stand(i, 1, -1, DWELL)
         knots.append((self.period, self.stops[0]["s"]))
         self.calls = calls
         self.run, k = [], 0
@@ -282,10 +348,17 @@ class Line:
         return (c, True) if tau < c.dep else (self.calls[(i + 1) % len(self.calls)], False)
 
 
+def signal(rot: float, t: float) -> str:
+    """The clock of the traffic lights: signalPhase() of frontend/js/props/kinds/city.js."""
+    c = (t + (12.0 if abs(math.sin(rot)) > 0.7071 else 0.0)) % 24.0
+    return "green" if c < 9 else "yellow" if c < 11 else "red"
+
+
 def lines_of(world: dict, ground: Any = None) -> list[Line]:
     """All tram lines; `ground(x, z)` gives the height of the street."""
     out = [Line(t) for t in world.get("transit") or () if t.get("kind") == "tram" and len(t.get("path") or ()) > 2]
-    for ln in out:
+    lamps = [(float(q["x"]), float(q["z"]), float(q.get("rotY", 0.0))) for q in world.get("props") or () if q.get("kind") == "traffic_light"]
+    for k, ln in enumerate(out):
         t = ln.track
         if ground is not None:
             raw, last = [], 0.0
@@ -294,6 +367,7 @@ def lines_of(world: dict, ground: Any = None) -> list[Line]:
                 last = last if g is None else g
                 raw.append(last)
             t.y = [sum(raw[max(0, i - 2):i + 3]) / len(raw[max(0, i - 2):i + 3]) for i in range(t.n + 1)]
+        ln.see(lamps, k * HEADWAY / len(out))
         ln.schedule()
     return out
 

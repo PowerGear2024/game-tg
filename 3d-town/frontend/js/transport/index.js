@@ -8,6 +8,7 @@ import { Line, JOINTS } from './path.js';
 import { Trams } from './trams.js';
 import { Panel } from './panel.js';
 import { Sound } from './sound.js';
+import { Taxi } from './taxi.js';
 
 const WALK = 2.2, RUN = 3.3, FLOOR = 0.36, W = 1.2, DOORS = [-4.35, 0, 4.35], AISLE = 0.42, BAY = 0.85, END = 5.2, OPEN_IN = 0.5, SHUT_IN = 1.3, SEND = 90;
 const SEATS = []; for (const z of [-3.3, -2.65, -1.55, -0.95, 0.95, 1.55, 2.65, 3.3]) for (const x of [-1, 1]) SEATS.push([x * 0.82, z, x < 0 ? 0 : Math.PI]);
@@ -63,6 +64,7 @@ function inside(x, z, out) { z = clamp(z, -END, END); const w = DOORS.some((d) =
 export class Transport {
   constructor(app) {
     this.app = app; this.cars = []; this.lines = []; this.fare = 6; this.ticket = 0; this.ride = null; this.by = new Map(); this._a = {}; this._b = {}; this._ah = { x: 0, z: 0 }; this.listT = 0;
+    this.taxi = new Taxi(this);
     app.net.on('transport', (m) => { try { this.msg(m); } catch (e) { app._complain('transport', e); } });
     app.net.on('welcome', () => app.net.send('transport', { cmd: 'hello' }));
     if (app.net.connected && app.welcomed) app.net.send('transport', { cmd: 'hello' });
@@ -70,6 +72,7 @@ export class Transport {
   say(cmd, d = {}) { this.app.net.send('transport', { cmd, ...d }); }
   msg(m) {
     const { app } = this;
+    if (m.cmd === 'taxi') { this.taxi.msg(m); return; }
     if (m.cmd === 'net') {
       this.fare = m.fare; this.ticketAt(m.ticket);
       if (!this.cars.length) {
@@ -79,7 +82,7 @@ export class Transport {
       this.leave(); m.c.forEach((r) => this.cars[r[0]].set(r, m.t));
     } else if (!this.cars.length) return;
     else if (m.cmd === 'cars') for (const r of m.c) this.cars[r[0]].set(r, m.t);
-    else if (m.cmd === 'riders') this.riders(this.cars[m.car], m.r);
+    else if (m.cmd === 'riders') this.riders(m.taxi ? this.taxi.map.get(m.taxi) : this.cars[m.car], m.r);
     else if (m.cmd === 'ride') this.board(m);
     else if (m.cmd === 'off') { const r = this.ride; this.leave(); if (m.why !== 'moved') { app._shift(...m.pos); app.me.rot = m.rot; app.me.vx = app.me.vz = 0; if (r) app.audio.play('door'); } } else if (m.cmd === 'bell') this.sound.bell(this.cars[m.car]);
     else if (m.cmd === 'drive') this.panel.drive(m);
@@ -87,7 +90,9 @@ export class Transport {
     else if (m.cmd === 'stop') this.panel.times?.(m);
   }
   ticketAt(sec) { this.ticket = sec > 0 ? performance.now() + sec * 1000 : 0; }
+  hasRider(car) { for (const q of this.by.values()) if (q.car === car) return true; return false; }
   riders(car, list) {
+    if (!car) return;
     const seen = new Set(); car.taken.clear();
     for (const [id, x, z, r] of list) { seen.add(id); let q = this.by.get(id); if (!q || q.car !== car) this.by.set(id, (q = { car, x, z, r, tx: x, tz: z, tr: r })); q.tx = x; q.tz = z; q.tr = r; SEATS.forEach((s, i) => { if (Math.abs(s[0] - x) < 0.02 && Math.abs(s[1] - z) < 0.02) car.taken.add(i); }); }
     for (const [id, q] of this.by) if (q.car === car && !seen.has(id)) this.by.delete(id);
@@ -95,7 +100,7 @@ export class Transport {
 
   // ---- the player aboard
   board(m) {
-    const { app } = this, me = app.me, car = this.cars[m.car], fresh = !this.ride; this.ticketAt(m.ticket); let r = this.ride;
+    const { app } = this, me = app.me, car = m.taxi ? this.taxi.map.get(m.taxi) : this.cars[m.car], fresh = !this.ride; if (!car) return; if (car.cab) car.move(0.016); this.ticketAt(m.ticket); let r = this.ride;
     if (fresh) {
       r = this.ride = { car, x: m.p[0], z: m.p[1], r: m.r, seat: null, vx: 0, vz: 0, send: 0, sx: 0, sz: 0, sr: 0, driver: false, t: 0, gx: 0, gz: 0, go: 0 };
       app.walk = null; app._shift(...Object.values(this.at(r)).slice(0, 3)); const e = m.from; if (e) { r.gx = e[0] - r.x; r.gz = e[1] - r.z; } app.me.ox = app.me.oz = app.me.oy = 0; app.hop.reset();
@@ -112,13 +117,13 @@ export class Transport {
     if (rig.mode === 'free') { if (m.mag) rig.fly(m.x * m.mag, m.y * m.mag, dt, m.run); m.mag = 0; } else if (rig.mode === 'observe' && m.mag) app.setCamera('follow');
     if (app.dead) m.mag = 0;
     r.t += dt; const k = Math.exp(-6 * dt); r.gx *= k; r.gz *= k; let moving = false, run = false;
-    if (r.driver) this.panel.hand(m); else if (r.seat !== null) { if (m.mag > 0.3 && r.t - r.go > 0.8) { r.go = r.t; this.say('stand'); } } else {
+    if (r.driver) (r.car.cab ? this.taxi : this.panel).hand(m); else if (r.seat !== null) { if (m.mag > 0.3 && r.t - r.go > 0.8 && !r.car.cab) { r.go = r.t; this.say('stand'); } } else {
       let sp = 0, x = 0, z = 0; const a = car.world(r.x, r.z, this._b).rot;
       if (m.mag) { const s = Math.sin(rig.moveYaw), c = Math.cos(rig.moveYaw), wx = m.x * c + m.y * s, wz = -m.x * s + m.y * c; z = wx * Math.sin(a) + wz * Math.cos(a); x = wx * Math.cos(a) - wz * Math.sin(a); run = m.run; sp = run ? RUN : WALK * Math.max(0.45, m.mag); }
       r.vx = damp(r.vx, x * sp, 14, dt); r.vz = damp(r.vz, z * sp, 14, dt); const ox = r.x, oz = r.z, q = inside(r.x + r.vx * dt, r.z + r.vz * dt, this._b); // along a wall one slides into the bay of a door
       r.x = q.x; r.z = q.z; const v = Math.hypot(r.x - ox, r.z - oz) / dt; moving = v > 0.2; if (sp) r.r = dampAngle(r.r, Math.atan2(x, z), 13, dt);
     }
-    const o = car.world(r.x + r.gx, r.z + r.gz, this._a); me.x = o.x; me.y = o.y; me.z = o.z; me.rot = wrap(o.rot + r.r); me.vx = me.vz = me.gx = me.gz = 0; me.ox = me.oy = me.oz = me.jump = 0; me.moving = moving; me.building = null; me.level = 0; me.room = null; me.onStairs = false; me.turn = null; app.walk = null;
+    const o = car.world(r.x + r.gx, r.z + r.gz, this._a); me.x = o.x; me.y = car.cab && e ? this.taxi.low(car, e.id) : o.y; me.z = o.z; me.rot = wrap(o.rot + r.r); me.vx = me.vz = me.gx = me.gz = 0; me.ox = me.oy = me.oz = me.jump = 0; me.moving = moving; me.building = null; me.level = 0; me.room = null; me.onStairs = false; me.turn = null; app.walk = null;
     if (me.act && (moving || performance.now() > me.actEnd)) { me.act = null; if (e) e.prop = null; app.ui.action(null); }
     me.anim = app.dead ? 'sleep' : me.act || (r.seat !== null || r.driver ? 'sit' : moving ? (run ? 'run' : 'walk') : 'idle');
     if (e) {
@@ -126,7 +131,7 @@ export class Transport {
       s.pos.set(me.x, me.y, me.z); s.rot = me.rot; s.pitch = s.roll = 0; s.anim = act ? e.act : me.anim; s.emo = act ? e.actEmo : me.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = false; s.lookAt = app._look(e); s.tired = 0; app._host(e, (c) => c.setState(e.id, s)); this._glue(e.id, car, r.x, r.z);
     }
     const now = performance.now(); if (!r.driver && r.seat === null && now - r.send > SEND && (moving || Math.abs(r.x - r.sx) + Math.abs(r.z - r.sz) > 0.01 || Math.abs(wrap(r.r - r.sr)) > 0.08)) { r.send = now; r.sx = r.x; r.sz = r.z; r.sr = r.r; app.net.send('move', { car: car.no, p: [+r.x.toFixed(3), 0, +r.z.toFixed(3)], r: +r.r.toFixed(3), a: moving ? (run ? 'run' : 'walk') : 'idle' }); }
-    app.audio.updateSteps(dt, moving, run, 'wood'); if (rig.mode === 'follow') this.cutaway(car); else car.cut = null;
+    app.audio.updateSteps(dt, moving, run, 'wood'); if (car.cab) car.cut = null; else if (rig.mode === 'follow') this.cutaway(car); else car.cut = null;
   }
   /** The car moves, the view goes with it: the camera is fixed to the section in which the player is. */
   _camera(r) {
@@ -152,7 +157,7 @@ export class Transport {
   update(dt) {
     const { app } = this; if (!this.cars.length) return; const now = app.net.serverNow();
     for (const c of this.cars) { c.move(now, dt); const [q, here] = c.hand ? [null, false] : c.line.callAt(c.show); c.row = c.li * 2 + (c.hand ? c.dir : here && q[2] === c.line.stops.length - 1 ? 1 : c.dir); }
-    if (this.ride) { this._camera(this.ride); return; }
+    this.taxi.update(dt); if (this.ride) { this._camera(this.ride); return; }
     for (const c of this.cars) if (c.cut || (Math.abs(c.x - app.me.x) < 14 && Math.abs(c.z - app.me.z) < 14)) { if (this._hides(c)) { c.seenT = 0.5; this.cutaway(c); } else if (c.cut && (c.seenT -= dt) <= 0) c.cut = null; }
   }
   /** Does the car stand between the viewer and the player? Then it is opened like the one he rides in. */
@@ -162,10 +167,10 @@ export class Transport {
     return false;
   }
   /** After the camera has its place. */
-  draw(dt) { if (!this.view) return; this.view.draw(this.cars); this.sound.update(dt); this.panel.update(dt); }
+  draw(dt) { if (!this.view) return; this.view.draw(this.cars); this.taxi.draw(); this.sound.update(dt); this.panel.update(dt); }
   /** Other people aboard are drawn inside of the car, wherever the last snapshot has seen them. */
   carry(e, b, dt) {
-    const q = this.by.get(e.id); if (!q) return; const k = 1 - Math.exp(-9 * dt); q.x += (q.tx - q.x) * k; q.z += (q.tz - q.z) * k; q.r = dampAngle(q.r, q.tr, 10, dt); const o = q.car.world(q.x, q.z, this._b); b.x = o.x; b.y = o.y; b.z = o.z; b.rot = wrap(o.rot + q.r); this._glue(e.id, q.car, q.x, q.z);
+    const q = this.by.get(e.id); if (!q) return; const k = 1 - Math.exp(-9 * dt); q.x += (q.tx - q.x) * k; q.z += (q.tz - q.z) * k; q.r = dampAngle(q.r, q.tr, 10, dt); const o = q.car.world(q.x, q.z, this._b); b.x = o.x; b.y = q.car.cab ? this.taxi.low(q.car, e.id) : o.y; b.z = o.z; b.rot = wrap(o.rot + q.r); this._glue(e.id, q.car, q.x, q.z);
   }
   /** Hulls of the cars for the walker. */
   bodies(list, n) {
@@ -174,15 +179,15 @@ export class Transport {
     return n;
   }
   /** The streets ahead of the tram are wanted before the car is there. */
-  ahead() { const r = this.ride, me = this.app.me; if (!r || r.car.v < 2) return me; const c = r.car, d = Math.min(42, c.v * 3.2) * (c.dir ? -1 : 1), q = c.line.point(c.dir, clamp(c.s + d, 0, c.line.len), this._p || (this._p = [0, 0, 0])); this._ah.x = q[0]; this._ah.z = q[2]; return this._ah; }
+  ahead() { const r = this.ride, me = this.app.me; if (!r || r.car.v < 2) return me; if (r.car.cab) { const f = r.car.frames[0], k = Math.min(42, r.car.v * 3.2); this._ah.x = f.x + f.ux * k; this._ah.z = f.z + f.uz * k; return this._ah; } const c = r.car, d = Math.min(42, c.v * 3.2) * (c.dir ? -1 : 1), q = c.line.point(c.dir, clamp(c.s + d, 0, c.line.len), this._p || (this._p = [0, 0, 0])); this._ah.x = q[0]; this._ah.z = q[2]; return this._ah; }
 
   // ---- words
   stopName(c) { const L = c.line; if (c.hand) return L.stops.reduce((a, s) => { const d = (s.s - c.s) * (c.dir ? -1 : 1); return d > -2 && d < a[0] ? [d, s.name] : a; }, [1e9, ''])[1]; return L.stops[L.callAt(c.show)[0][2]].name; }
-  place() { const r = this.ride; if (!r) return null; const c = r.car; return `Трамвай ${c.line.n} · ${c.side ? 'остановка' : 'следующая'}: ${this.stopName(c)}`; }
+  place() { const r = this.ride; if (!r) return null; if (r.car.cab) return this.taxi.place(r); const c = r.car; return `Трамвай ${c.line.n} · ${c.side ? 'остановка' : 'следующая'}: ${this.stopName(c)}`; }
   /** What the button offers; undefined = nothing of ours. */
   prompt(me) {
     const p = (id, icon, label, hint, d, at = me) => ({ id, icon, label, hint, allowed: true, send: 'transport', payload: d, target: { type: 'tram', x: at.x, z: at.z } });
-    if (!this.cars.length) return undefined; const r = this.ride;
+    if (!this.cars.length) return undefined; const r = this.ride; if (!r || r.car.cab) { const t = this.taxi.prompt(me, p); if (t !== undefined) return t; }
     if (r) {
       const c = r.car; if (r.driver) return null;
       const near = DOORS.reduce((b, d, i) => (Math.abs(d - r.z) < Math.abs(DOORS[b] - r.z) ? i : b), 0), dist = Math.abs(DOORS[near] - r.z);
