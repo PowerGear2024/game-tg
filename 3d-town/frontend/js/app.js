@@ -1319,6 +1319,7 @@ export class TownApp {
     if (r.local === 'job') return this.ui.openJobs(o.id);
     if (r.local === 'tram_walk') return this.walkTo({ x: o.x, y: this.physics.ground(o.x, o.z, this.me.y + 0.5) ?? this.me.y, z: o.z }, true, { type: 'board', car: o.car, door: o.door });
     if (r.local === 'meal') { this.net.send('living', { cmd: 'meal' }); if (this.goals.way?.meal) this.ui.unguide(); return; }
+    if (r.local === 'kh_metro') return this.mod.kharkiv3d?.openMetroMenu?.(o.station, this);
     if (r.crossDoor) this.doorEntry = new DoorEntry(o, this.me, performance.now());
     this.net.send(r.send, r.payload);
   }
@@ -1642,7 +1643,7 @@ export class TownApp {
     const me = this.me;
     this._leashes();
     let r = null;
-    if (this.rig.mode === 'follow' && !this.dead && !me.seat && !this.creating && !this.arrival) { r = this.transport?.prompt(me); if (r === undefined) r = this.inter.describe(this.inter.find(me), me); }
+    if (this.rig.mode === 'follow' && !this.dead && !me.seat && !this.creating && !this.arrival) { r = this.transport?.prompt(me); if (r === undefined) r = this.inter.describe(this.inter.find(me), me); if (!r) r = this.mod.kharkiv3d?.prompt?.(me) || null; }
     const J = this.goals.quest?.job && typeof this.ui.duty !== 'string' && this.rig.mode === 'follow' && !this.dead && !me.seat && Math.hypot(this.goals.quest.x - me.x, this.goals.quest.z - me.z) < 6 ? this.goals.quest : null; // the place of the first shift: the way in is the big button
     if (J) r = { id: `job:${J.job}`, label: t('app.startShift'), hint: J.title || '', icon: 'work', allowed: true, local: 'job', target: { type: 'job', id: J.job, x: J.x, y: me.y, z: J.z } };
     const M = !J && this.rig.mode === 'follow' && !this.dead && !me.seat && [this.goals.way, this.goals.quest].find((g) => g?.meal && Math.hypot(g.x - me.x, g.z - me.z) < 5); // at the door of a canteen: free of charge at any hour

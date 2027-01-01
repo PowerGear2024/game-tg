@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { terrainHeight } from './lib/shared.js';
 import { KHARKIV_TRANSIT } from './ui/kharkiv-transit.js';
+import { KHARKIV_OSM } from './ui/kharkiv-osm.js';
 import {
   KHARKIV_EXTRA_RIVERS,
   KHARKIV_RAILWAYS,
@@ -174,6 +175,8 @@ export class Kharkiv3D {
     this._trains = [];
     this._vehicles = [];
     this._retailMeshes = [];
+    this._metroEntrances = [];
+    this._metroOverlay = null;
     this._t = 0;
     this._cullSq = ctx?.quality === 'low' ? 150 * 150 : 250 * 250;
     this._retailCullSq = ctx?.quality === 'low' ? 180 * 180 : 320 * 320;
@@ -191,7 +194,8 @@ export class Kharkiv3D {
     this._buildExtraRivers();
     this._buildRailwaysAndStations();
     this._buildRingRoadAndHighways();
-    this._buildMetroPavilions();
+    this._buildOsmKharkivBlocks();
+    // All 30 Kharkiv Metro stations now have real underground halls & trains via backend/sim/metro.py + transport/metro.js
     this._buildDistrictSteles();
     this._buildRetailNetworks();
     this._buildSurfaceTransit();
@@ -639,6 +643,15 @@ export class Kharkiv3D {
 
         pav.add(base, stair, back, sideL, sideR, roof, stripe, pylonPost, pylonHead, nameBoard);
         this.group.add(pav);
+        this._metroEntrances.push({
+          id: st.id || `${line.id}_${st.name}`,
+          name: st.name,
+          lineName: line.name || '',
+          color: hex,
+          x,
+          y,
+          z,
+        });
       }
     }
   }
@@ -807,7 +820,7 @@ export class Kharkiv3D {
       const y = terrainHeight(this.world, x, z);
       const g = new THREE.Group();
       g.position.set(x, y, z);
-      g.rotation.y = Math.atan2(440 - x, 60 - z);
+      g.rotation.y = Number.isFinite(sp.rot) ? sp.rot : Math.atan2(440 - x, 60 - z);
 
       if (sp.brand === 'kulynychi') {
         const body = new THREE.Mesh(kulBodyGeo, kulDark); body.position.y = 1.38;
@@ -857,6 +870,111 @@ export class Kharkiv3D {
       this.group.add(g);
       this._retailMeshes.push({ mesh: g, x, z });
     }
+  }
+
+  // ── 5B. REAL OPENSTREETMAP KHARKIV 3D BLOCKS & WESTERN INFILL STREETS ─────
+  _buildOsmKharkivBlocks() {
+    if (!KHARKIV_OSM) return;
+    const t = (o) => this._track(o);
+
+    // 1) Real OSM Kharkiv streets in the cleared western village zone (Панасівка / Сортувальня)
+    const roadMat = t(new THREE.MeshStandardMaterial({ color: '#474c52', roughness: 0.92 }));
+    const inWest = (x, z) => x >= -155 && x <= 170 && z >= -135 && z <= 155;
+    for (const r of KHARKIV_OSM.roads || []) {
+      if (!/^(motorway|trunk|primary|secondary|tertiary)$/.test(r.cls)) continue;
+      if (!r.pts || r.pts.length < 2) continue;
+      if (!r.pts.some(([x, z]) => inWest(x, z))) continue;
+      const w = r.cls === 'primary' || r.cls === 'trunk' ? 7.5 : r.cls === 'secondary' ? 6.0 : 4.5;
+      const geo = buildRibbonGeo(r.pts, w, 0.11, this.world);
+      if (geo) {
+        t(geo);
+        const m = new THREE.Mesh(geo, roadMat);
+        m.receiveShadow = true;
+        this.group.add(m);
+      }
+    }
+
+    // 2) Real OSM Kharkiv central & urban blocks via 2 single-draw-call InstancedMeshes
+    const existing = [
+      ...(this.world.far || []),
+      ...(this.world.buildings || []),
+    ].filter((b) => Number.isFinite(b.x) && Number.isFinite(b.z));
+    const retail = KHARKIV_RETAIL_SPOTS || [];
+    const roads = (this.world.roads || []).filter((r) => Array.isArray(r.points) && r.points.length >= 2);
+
+    const ptSegDistSq = (px, pz, ax, az, bx, bz) => {
+      const dx = bx - ax, dz = bz - az;
+      const l2 = dx * dx + dz * dz;
+      const u = l2 > 1e-4 ? clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1) : 0;
+      const qx = ax + u * dx - px, qz = az + u * dz - pz;
+      return qx * qx + qz * qz;
+    };
+
+    const keep = [];
+    for (const b of KHARKIV_OSM.buildings || []) {
+      if (keep.length >= 900) break;
+      if (b.x < this._bounds.minX + 18 || b.x > this._bounds.maxX - 18) continue;
+      if (b.z < this._bounds.minZ + 18 || b.z > this._bounds.maxZ - 18) continue;
+      const rad = Math.max(b.w, b.d) * 0.5;
+      let blocked = false;
+      for (const sp of retail) {
+        if (Math.hypot(b.x - sp.x, b.z - sp.z) < rad + 10) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      for (const ex of existing) {
+        const exRad = Math.max(ex.w || 10, ex.d || 10) * 0.55;
+        if (Math.hypot(b.x - ex.x, b.z - ex.z) < rad + exRad) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      for (const r of roads) {
+        const minR = rad + (r.width || 6) * 0.65 + 1.5;
+        const minR2 = minR * minR;
+        for (let i = 0; i < r.points.length - 1; i++) {
+          const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
+          if (ptSegDistSq(b.x, b.z, ax, az, bx, bz) < minR2) { blocked = true; break; }
+        }
+        if (blocked) break;
+      }
+      if (!blocked) keep.push(b);
+    }
+    if (!keep.length) return;
+
+    const wallGeo = t(new THREE.BoxGeometry(1, 1, 1));
+    const roofGeo = t(new THREE.BoxGeometry(1.04, 0.45, 1.04));
+    const wallMat = t(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86 }));
+    const roofMat = t(new THREE.MeshStandardMaterial({ color: '#6b5b4f', roughness: 0.82 }));
+    const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, keep.length);
+    const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, keep.length);
+    wallMesh.receiveShadow = true;
+
+    const palette = [
+      new THREE.Color('#dfd3be'), // Kharkiv warm cream
+      new THREE.Color('#d2c2a8'), // historic ochre
+      new THREE.Color('#c8b6a2'), // muted limestone
+      new THREE.Color('#cfd5d9'), // modern panel grey
+      new THREE.Color('#c99d84'), // terracotta brick
+      new THREE.Color('#d8d4ca'), // Derzhprom constructivist concrete
+    ];
+    const dummy = new THREE.Object3D();
+    keep.forEach((b, i) => {
+      const y = terrainHeight(this.world, b.x, b.z);
+      const h = clamp(b.h || 10, 6, 36);
+      dummy.position.set(b.x, y + h * 0.5, b.z);
+      dummy.scale.set(b.w, h, b.d);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      wallMesh.setMatrixAt(i, dummy.matrix);
+      wallMesh.setColorAt(i, palette[(b.id || i) % palette.length]);
+
+      dummy.position.set(b.x, y + h + 0.22, b.z);
+      dummy.scale.set(b.w, 1, b.d);
+      dummy.updateMatrix();
+      roofMesh.setMatrixAt(i, dummy.matrix);
+    });
+    wallMesh.instanceMatrix.needsUpdate = true;
+    if (wallMesh.instanceColor) wallMesh.instanceColor.needsUpdate = true;
+    roofMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(wallMesh, roofMesh);
   }
 
   // ── 6. ANIMATED 3D KHARKIV BUSES, TROLLEYBUSES & MARSHRUTKAS ───────────────
@@ -991,6 +1109,108 @@ export class Kharkiv3D {
     board.position.set(0, isMarsh ? 2.15 : 2.62, isMarsh ? 3.07 : 4.83);
     g.add(board);
     return g;
+  }
+
+  /** Native interaction prompt when standing near any of the 18 added 3D metro pavilions. */
+  prompt(me) {
+    if (!me || !this._metroEntrances.length) return undefined;
+    let best = null, bestD = 7.2;
+    for (const st of this._metroEntrances) {
+      const d = Math.hypot(st.x - me.x, st.z - me.z);
+      if (d < bestD && Math.abs(st.y - me.y) < 3.0) { bestD = d; best = st; }
+    }
+    if (!best) return undefined;
+    return {
+      id: `kh_metro:${best.id}`,
+      icon: 'metro',
+      label: 'Увійти в метро',
+      hint: `ст. ${best.name}`,
+      allowed: true,
+      local: 'kh_metro',
+      target: { type: 'kh_metro', station: best, x: best.x, y: me.y, z: best.z },
+    };
+  }
+
+  /** Interactive Kharkiv Metro station directory & transfer menu for the 18 outer 3D pavilions. */
+  openMetroMenu(station, app) {
+    if (this._metroOverlay) { this._metroOverlay.remove(); this._metroOverlay = null; }
+    const existing3d = (this.world?.pois || []).filter((p) => p.kind === 'metro');
+    const hasHall = (at) => existing3d.some((p) => Math.hypot(p.x - at[0], p.z - at[1]) < 32);
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;background:rgba(8,12,20,.68);backdrop-filter:blur(6px);padding:14px;font-family:var(--text,system-ui,sans-serif);color:#fff';
+    const card = document.createElement('div');
+    card.style.cssText = 'width:min(94vw,430px);max-height:min(82vh,600px);display:flex;flex-direction:column;background:var(--night-2,#18202c);border:1px solid rgba(255,255,255,.14);border-radius:18px;box-shadow:0 20px 50px rgba(0,0,0,.55);overflow:hidden';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid rgba(255,255,255,.1)';
+    const titleBox = document.createElement('div');
+    titleBox.innerHTML = `<div style="font:800 16px/1.2 var(--display,system-ui,sans-serif);display:flex;align-items:center;gap:8px"><span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;background:${station.color};font-weight:900;font-size:13px">М</span>${station.name}</div><div style="font-size:12px;color:rgba(255,255,255,.68);margin-top:3px">Метро Харкова · 30 станцій (12 із підземним 3D-залом)</div>`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'border:0;background:rgba(255,255,255,.12);color:#fff;width:34px;height:34px;border-radius:10px;font-size:16px;cursor:pointer;flex-shrink:0';
+    const close = () => { wrap.remove(); if (this._metroOverlay === wrap) this._metroOverlay = null; };
+    closeBtn.onclick = close;
+    wrap.onclick = (e) => { if (e.target === wrap) close(); };
+    head.append(titleBox, closeBtn);
+
+    const body = document.createElement('div');
+    body.style.cssText = 'overflow:auto;padding:10px 14px 14px;display:flex;flex-direction:column;gap:12px';
+
+    for (const line of KHARKIV_TRANSIT.metro || []) {
+      const sec = document.createElement('div');
+      const h = document.createElement('div');
+      h.style.cssText = 'display:flex;align-items:center;gap:7px;font:700 12.5px/1.2 var(--text,system-ui,sans-serif);color:rgba(255,255,255,.85);margin-bottom:6px';
+      h.innerHTML = `<span style="width:10px;height:10px;border-radius:50%;background:${line.color};display:inline-block"></span>${line.name || ''}`;
+      sec.appendChild(h);
+
+      const list = document.createElement('div');
+      list.style.cssText = 'display:flex;flex-direction:column;gap:5px';
+      for (const st of line.stations || []) {
+        if (!Array.isArray(st.at) || st.at.length < 2) continue;
+        const isHere = st.name === station.name;
+        const is3d = hasHall(st.at);
+        const row = document.createElement('div');
+        row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:11px;background:${isHere ? 'rgba(255,213,90,.16)' : 'rgba(255,255,255,.06)'}`;
+        const nm = document.createElement('div');
+        nm.style.cssText = 'min-width:0;flex:1;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap';
+        nm.innerHTML = `<span>${st.name}</span>${is3d ? '<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(111,216,255,.2);color:#9ee8ff;font-weight:700">3D-зал</span>' : ''}${isHere ? '<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(255,213,90,.28);color:#ffe48a;font-weight:700">ви тут</span>' : ''}`;
+        row.appendChild(nm);
+
+        if (!isHere) {
+          const acts = document.createElement('div');
+          acts.style.cssText = 'display:flex;gap:5px;flex-shrink:0';
+          const tx = clamp(st.at[0], this._bounds.minX + 10, this._bounds.maxX - 10);
+          const tz = clamp(st.at[1], this._bounds.minZ + 10, this._bounds.maxZ - 10);
+          const goBtn = document.createElement('button');
+          goBtn.type = 'button';
+          goBtn.textContent = 'Таксі';
+          goBtn.style.cssText = 'border:0;border-radius:8px;padding:5px 9px;background:#ffd35a;color:#221806;font:700 12px/1 var(--text,system-ui,sans-serif);cursor:pointer';
+          goBtn.onclick = () => { close(); app?.transport?.taxi?.to?.(tx, tz, `Метро «${st.name}»`); };
+          const walkBtn = document.createElement('button');
+          walkBtn.type = 'button';
+          walkBtn.textContent = 'Йти';
+          walkBtn.style.cssText = 'border:0;border-radius:8px;padding:5px 9px;background:rgba(255,255,255,.14);color:#fff;font:700 12px/1 var(--text,system-ui,sans-serif);cursor:pointer';
+          walkBtn.onclick = () => {
+            close();
+            const ty = app?.physics?.ground?.(tx, tz, (app.me?.y || 0) + 2) ?? terrainHeight(this.world, tx, tz);
+            app?.setWaypoint?.({ x: tx, y: ty, z: tz, label: `Метро «${st.name}»` });
+            app?.walkTo?.({ x: tx, y: ty, z: tz }, true, null);
+          };
+          acts.append(goBtn, walkBtn);
+          row.appendChild(acts);
+        }
+        list.appendChild(row);
+      }
+      sec.appendChild(list);
+      body.appendChild(sec);
+    }
+
+    card.append(head, body);
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    this._metroOverlay = wrap;
   }
 
   setQuality(q) {

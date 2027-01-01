@@ -66,13 +66,35 @@ export class CityStream {
   /** Step by step: the houses of a piece as ordinary records. */
   *prepare(c) {
     if (c.part) return;
+    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const isKh = (this.index.transit || []).some((r) => r.id === 'metro');
     const { raw } = c, list = [];
+    const removedIds = new Set();
     for (const b of raw.buildings || []) {
+      if (isKh && b.kind !== 'landmark' && !String(b.id).startsWith('lm_') && inOld(b.x, b.z)) {
+        removedIds.add(b.id);
+        continue;
+      }
       let h = this.house.get(b.id); if (!h) { h = yield* expandSteps(b, { templates: this.tpl, arch: this.arch }); this.house.set(b.id, h); this.brief(h); yield; } list.push(h);
     }
     // A landmark reaches far beyond the piece of its centre, so its walls come with the view ring.
     const lm = new Set((raw.landmarks || []).map((l) => l.id)), big = (o) => lm.has(o.ref) || lm.has(o.b);
-    c.part = { ...raw, id: c.key, buildings: list, hills: raw.hills || [], relief: this.index.relief, colliders: (raw.colliders || []).filter((o) => !big(o)) };
+    const keepProp = (p) => !isKh || p.kind === 'metro_entrance' || !inOld(p.x, p.z);
+    const keepCol = (o) => !isKh || (!removedIds.has(o.ref) && !removedIds.has(o.b) && !(o.x !== undefined && inOld(o.x, o.z) && !big(o)));
+    const keepLine = (f) => !isKh || !inOld(f.ax, f.az);
+    c.part = {
+      ...raw,
+      id: c.key,
+      buildings: list,
+      props: (raw.props || []).filter(keepProp),
+      interact: (raw.interact || []).filter((it) => !isKh || !removedIds.has(it.b) && !inOld(it.x, it.z)),
+      fences: (raw.fences || []).filter(keepLine),
+      gates: (raw.gates || []).filter((g) => !isKh || !inOld(g.x, g.z)),
+      beds: (raw.beds || []).filter((b) => !isKh || !inOld(b.x, b.z)),
+      hills: raw.hills || [],
+      relief: this.index.relief,
+      colliders: (raw.colliders || []).filter((o) => !big(o) && keepCol(o)),
+    };
     c.big = { id: `big ${c.key}`, colliders: (raw.colliders || []).filter(big) };
   }
   brief(b) { if (b.access !== 'flats' && !this.known.has(b.id)) { this.known.set(b.id, { id: b.id, name: b.name, address: b.address, number: b.number, kind: b.kind, access: b.access, x: b.x, z: b.z, comfort: b.comfort, playerHome: Boolean(b.playerHome) }); this.newNames = true; } }
@@ -107,12 +129,21 @@ export class CityStream {
   }
 
   /** Once, when the modules exist: the parts of compact houses and the far view of the whole city. */
-  introduce() { this.app._safe('buildings', (m) => { m.setParts?.({ templates: this.tpl, arch: this.archO }); if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.(this.index.blocks); m.setFarHouses?.((this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9]))); }); }
+  introduce() {
+    const isKh = (this.index.transit || []).some((r) => r.id === 'metro');
+    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    this.app._safe('buildings', (m) => {
+      m.setParts?.({ templates: this.tpl, arch: this.archO });
+      if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.((this.index.blocks || []).filter((b) => !isKh || !inOld(b.x, b.z)));
+      m.setFarHouses?.((this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9]) && (!isKh || !inOld(r[0], r[1]))));
+    });
+  }
 
   /** What the painted map needs: all houses and landmarks of the city, loaded or not. */
   map() {
-    const W = this.index, poi = new Map(W.pois.map((p) => [p.id, p.name])), at = new Map((W.blocks || []).map((b) => [b.id, b.address])), hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-    const buildings = (W.far || []).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
+    const W = this.index, isKh = (W.transit || []).some((r) => r.id === 'metro'), inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const poi = new Map(W.pois.map((p) => [p.id, p.name])), at = new Map((W.blocks || []).map((b) => [b.id, b.address])), hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
+    const buildings = (W.far || []).filter(([x, z, , , , , , , , id]) => !isKh || /^(lm|shed)_/.test(id) || !inOld(x, z)).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
     const near = (c) => c.view === 2 && c.part && this.dist(c, this.app.me.x, this.app.me.z) < 80;
     return { ...W, buildings, trees: [], fences: [], beds: [], hills: [], parts: () => [...this.live].filter(near).map((c) => c.part), feast: () => { const h = this.app.holiday; return h?.active && h.tree ? { tree: h.tree, plan: this.app.mod.holiday?.main?.plan } : null; }, version: () => { let n = this.app.holiday?.active ? (this.app.mod.holiday?.main?.plan ? 2 : 1) : 0; for (const c of this.live) if (near(c)) n = (n * 31 + c.ix * 997 + c.iz) | 0; return n; } };
   }

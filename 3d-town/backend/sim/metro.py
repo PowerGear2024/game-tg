@@ -35,16 +35,50 @@ CARS, PITCH = 3, 15.0
 VMAX, ACC, DWELL, HEADWAY = 20.0, 1.1, 16.0, 80.0
 SIDING, STRAIGHT, BEND = 75.0, 32.0, 48         # m before the first and behind the last station; straight piece each way from the middle of a hall; steps of a curve
 NO = 100
-# lines: prop text, name of the hall, order
+# lines: prop text, name of the hall, order (all 30 Kharkiv Metro halls across 3 lines)
 LINES = [
-    (1, [("Холодная Гора", "Холодная Гора"), ("Вокзальная", "Вокзальная"), ("Центральный рынок", "Центральный рынок"), ("Площадь Конституции", "Площадь Конституции"), ("Левада", "Левада"), ("Спортивная", "Спортивная")]),
-    (2, [("Площадь Конституции", "Исторический музей"), ("Университет", "Университет"), ("Ярослава Мудрого", "Ярослава Мудрого"), ("Академика Барабашова", "Академика Барабашова"), ("Салтовская", "Салтовская")]),
-    (3, [("Ботанический сад", "Ботанический сад"), ("Научная", "Научная"), ("Университет", "Госпром"), ("Спортивная", "Метростроителей")]),
+    (1, [
+        ("Холодная Гора", "Холодная Гора"), ("Вокзальная", "Вокзальная"), ("Центральный рынок", "Центральный рынок"),
+        ("Площадь Конституции", "Площадь Конституции"), ("Левада", "Левада"), ("Спортивная", "Спортивная"),
+        ("Заводська", "Заводська"), ("Турбоатом", "Турбоатом"), ("Палац спорту", "Палац спорту"),
+        ("Армійська", "Армійська"), ("Імені О. С. Масельського", "Імені О. С. Масельського"),
+        ("Тракторний завод", "Тракторний завод"), ("Індустріальна", "Індустріальна"),
+    ]),
+    (2, [
+        ("Площадь Конституции", "Исторический музей"), ("Университет", "Университет"), ("Ярослава Мудрого", "Ярослава Мудрого"),
+        ("Київська", "Київська"), ("Академика Барабашова", "Академика Барабашова"),
+        ("Академіка Павлова", "Академіка Павлова"), ("Студентська", "Студентська"), ("Салтовская", "Салтовская"),
+    ]),
+    (3, [
+        ("Перемога", "Перемога"), ("Олексіївська", "Олексіївська"), ("23 Серпня", "23 Серпня"),
+        ("Ботанический сад", "Ботанический сад"), ("Научная", "Научная"), ("Университет", "Госпром"),
+        ("Архітектора Бекетова", "Архітектора Бекетова"), ("Захисників України", "Захисників України"),
+        ("Спортивная", "Метростроителей"),
+    ]),
 ]
 COLORS = {1: "#c8402f", 2: "#2f6fb0", 3: "#3f8f4f"}
 
+# 15 additional underground Kharkiv Metro entrances synthesized when not present as chunk props
+# (x, z, rotY) — oriented so underground halls stay inside world bounds and clear of neighboring stations
+EXTRA_ENTRANCES: list[tuple[str, str, float, float, float]] = [
+    ("m_zavodska", "Заводська", 942.0, 438.0, 1.35),
+    ("m_turboatom", "Турбоатом", 1006.0, 454.0, 1.35),
+    ("m_palats", "Палац спорту", 1062.0, 476.0, 1.35),
+    ("m_armiiska", "Армійська", 1102.0, 500.0, 1.45),
+    ("m_maselskoho", "Імені О. С. Масельського", 1134.0, 528.0, 1.50),
+    ("m_htz", "Тракторний завод", 1158.0, 558.0, 1.55),
+    ("m_industrialna", "Індустріальна", 1178.0, 590.0, 1.60),
+    ("m_kyivska", "Київська", 892.0, 162.0, 1.15),
+    ("m_pavlova", "Академіка Павлова", 1138.0, -22.0, 1.50),
+    ("m_stud", "Студентська", 1148.0, -115.0, 1.55),
+    ("m_peremoha", "Перемога", -66.0, -536.0, -2.60),
+    ("m_oleksiivska", "Олексіївська", 36.0, -492.0, -2.80),
+    ("m_23serpnia", "23 Серпня", 346.0, -500.0, 3.05),
+    ("m_beketova", "Архітектора Бекетова", 634.0, 96.0, -0.55),
+    ("m_zakhysnykiv", "Захисників України", 884.0, 326.0, -0.65),
+]
 
-NO_COLUMNS = {"Салтовская", "Ботанический сад"}  # one vault from wall to wall
+NO_COLUMNS = {"Салтовская", "Ботанический сад", "Перемога", "Олексіївська", "Студентська", "Академіка Павлова", "Індустріальна"}  # one vault from wall to wall
 
 
 def plan(deep: float, twin: bool, columns: tuple = (True,)) -> dict:
@@ -305,15 +339,35 @@ def leg_at(d: float, t: float) -> float:
 
 
 def turns(halls: list[Hall]) -> list[int]:
-    """Which way the trains run through each hall so that the tunnels bend least."""
-    def bend(g: tuple) -> float:
-        out = 0.0
-        for (a, p), (b, q) in zip(zip(halls, g), zip(halls[1:], g[1:])):
-            dx, dz = b.x - a.x, b.z - a.z
-            l = math.hypot(dx, dz)
-            out += math.acos(max(-1.0, min(1.0, (a.st.s * dx + a.st.c * dz) * p / l))) ** 2 + math.acos(max(-1.0, min(1.0, (b.st.s * dx + b.st.c * dz) * q / l))) ** 2
-        return out
-    return list(min(itertools.product((1, -1), repeat=len(halls)), key=bend))
+    """Which way the trains run through each hall so that the tunnels bend least (O(N) DP)."""
+    if not halls:
+        return []
+    if len(halls) == 1:
+        return [1]
+    # Each station's sign only couples with its immediate neighbor in the sum
+    dp: list[dict[int, tuple[float, int]]] = [{1: (0.0, 1), -1: (0.0, -1)}]
+    for i in range(1, len(halls)):
+        a, b = halls[i - 1], halls[i]
+        dx, dz = b.x - a.x, b.z - a.z
+        l = math.hypot(dx, dz) or 1e-6
+        cur: dict[int, tuple[float, int]] = {}
+        for q in (1, -1):
+            best_cost, best_prev = float("inf"), 1
+            bq = math.acos(max(-1.0, min(1.0, (b.st.s * dx + b.st.c * dz) * q / l))) ** 2
+            for p in (1, -1):
+                ap = math.acos(max(-1.0, min(1.0, (a.st.s * dx + a.st.c * dz) * p / l))) ** 2
+                cost = dp[i - 1][p][0] + ap + bq
+                if cost < best_cost:
+                    best_cost, best_prev = cost, p
+            cur[q] = (best_cost, best_prev)
+        dp.append(cur)
+    last = 1 if dp[-1][1][0] <= dp[-1][-1][0] else -1
+    res = [last]
+    for i in range(len(halls) - 1, 0, -1):
+        last = dp[i][last][1]
+        res.append(last)
+    res.reverse()
+    return res
 
 
 class Passers:
@@ -523,6 +577,10 @@ class Metro:
         if ph is None or not props or not getattr(ph, "relief", None):
             return
         by = {(p.get("params") or {}).get("text"): p for p in props}
+        # Synthesize the remaining 15 Kharkiv Metro entrances so all 30 halls have full underground stations & trains
+        for eid, ename, ex, ez, erot in EXTRA_ENTRANCES:
+            if ename not in by:
+                by[ename] = {"id": eid, "kind": "metro_entrance", "x": ex, "y": round(float(ph.height(ex, ez)), 3), "z": ez, "rotY": erot, "params": {"text": ename}}
         uses: dict[str, int] = {}
         lines = [(n, [(a, b) for a, b in L if a in by]) for n, L in LINES]
         lines = [(n, L) for n, L in lines if len(L) > 1]
