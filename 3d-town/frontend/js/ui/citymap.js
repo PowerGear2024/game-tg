@@ -132,7 +132,7 @@ export class CityMap {
     return [...best.values()].sort((a, b) => a.sec - b.sec).slice(0, 3).map((a) => h('div.map__ride', h('b', { style: { '--c': a.color } }, String(a.n)), h('span', a.to), h('i', a.sec < 40 ? 'сейчас' : `${Math.round(a.sec / 60) || 1} мин`)));
   }
   _at(x, z, r = 0) { let best = null, bd = 1e9; for (let i = (x >> 6) - 1; i <= (x >> 6) + 1; i++) for (let j = (z >> 6) - 1; j <= (z >> 6) + 1; j++) for (const b of this.grid.get(`${i}:${j}`) || []) { const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0), dx = x - b.x, dz = z - b.z, lx = Math.abs(dx * c - dz * s) - (b.w || 9) / 2, lz = Math.abs(dx * s + dz * c) - (b.d || 8) / 2, d = Math.max(lx, lz, 0); if (d <= r && d < bd) { bd = d; best = b; } } return best; }
-  _address(x, z) { return this._at(x, z, 14)?.address || ''; }
+  _address(x, z) { const a = this._at(x, z, 14)?.address || ''; return a ? localizeKharkiv(null, a) : ''; }
 
   // ── the window ──
   open(focus) {
@@ -217,7 +217,7 @@ export class CityMap {
       if (!drawAtlasPin(g, p, px, py, size, C[3], redraw)) {
         const c = sign(ic, C[3], size, redraw); if (c) g.drawImage(c, px - r, py - r, size, size); else { g.beginPath(); g.arc(px, py, r - 2, 0, 7); g.fillStyle = C[3]; g.fill(); }
       }
-      hits.push([px, py, Math.max(17, r + 4), p]); if (label && s >= label) under(localizeKharkiv(p.id, p.name), px, py + r + 9, 12);
+      hits.push([px, py, Math.max(17, r + 4), p]); if (label && s >= label) under(localizeKharkiv(p.id, p.name, undefined, p), px, py + r + 9, 12);
     };
     const on = (c) => !only || only === c, me = ui.view(), hb = ui.houseOf(ui.homeId), T = ui.targets(), job = ui.jobsUI?.spot?.();
     if (only === 'ride') { g.save(); g.setTransform(this.D * s, 0, 0, this.D * s, this.D * (W / 2 - this.v.x * s), this.D * (H / 2 - this.v.z * s)); g.lineJoin = g.lineCap = 'round'; for (const [p, c] of rails ? rails.map((l) => [l.p, l.color]) : this.lines) { g.strokeStyle = '#fff6e2'; g.lineWidth = 6 / s; g.stroke(p); g.strokeStyle = c; g.lineWidth = 3.2 / s; g.stroke(p); } g.restore(); }
@@ -240,7 +240,7 @@ export class CityMap {
     if (!only && s < 1.15) for (const d of this.areas) word(localizeKharkiv(d.id, d.name).toUpperCase(), X(d.x), Y(d.z), s < 0.5 ? 10.5 : 12.5, { ink: '#5b3a22', weight: 800 });
     if (!only && s > 1.9) for (const p of this.places) pin(p, SIGN[p.kind] || CAT[p.cat][2], s > 3.5 ? 26 : 22, { label: 4.2 });
     if (!only && s > 3) for (const p of this.plots) if (/free|sale|mine/.test(p.status)) pin(p, 'home', 20);
-    if (s > 1) for (const r of this.streets) if (r.w >= 7.9 || s > 2.4) word(r.name, X(r.x), Y(r.z), s > 4 ? 13 : 11.5, { a: r.a, ink: '#4f4a44', weight: 600 });
+    if (s > 1) for (const r of this.streets) if (r.w >= 7.9 || s > 2.4) word(localizeKharkiv(null, r.name), X(r.x), Y(r.z), s > 4 ? 13 : 11.5, { a: r.a, ink: '#4f4a44', weight: 600 });
     if (s > 1.4 && !only) for (const p of this.parks) word(localizeKharkiv(p.id, p.name), X(p.x), Y(p.z), 12, { ink: '#2f5a1c' });
     if (s > 4.5) { const q = Math.max(W, H) / 2 / s + 12; for (const e of this.P.w.buildings || []) if (e.address && Math.abs(e.x - this.v.x) < q && Math.abs(e.z - this.v.z) < q) { const n = e.address.split(', ').pop(); if (/^\d/.test(n)) word(n, X(e.x), Y(e.z), 11.5, { ink: '#3a2112', weight: 700 }); } }
     for (const e of ui.ents()) { if (e.self || !(e.kind === 'player' || (e.kind === 'npc' && s > 2 && !only))) continue; const px = X(e.x), py = Y(e.z); if (px < -9 || py < -9 || px > W + 9 || py > H + 9) continue; MK[e.kind](g, px, py); hits.push([px, py, 14, { ent: e, name: e.name, x: e.x, z: e.z }]); if (e.kind === 'player' ? s > 1.5 || only === 'people' : s > 9) word(e.name, px, py - 15, 12); }
@@ -268,10 +268,10 @@ export class CityMap {
     if (p.cat === 'plots') return { title: PLOT[p.status] || 'Участок', text: p.address || this._plotName(p.id), more: /free|sale|mine/.test(p.status) ? ['Посмотреть', () => ui.prop.open(p.id)] : null };
     if (p.owner != null) return { title: p.name, text: [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z), p.owner === 1 ? 'дело игрока' : ''].filter(Boolean).join(', '), more: p.owner === 2 ? ['Открыть дело', () => ui.open('premise', p.id)] : p.owner === 1 ? ['Товары', () => { ui.biz_.S = null; ui.open('bizshop', p.id); }] : null };
     if (p.svc === 'canteen') { const M = this.ui.life.s?.meals; return { title: p.name, text: [p.text, M ? (M.today ? 'сегодня вы уже обедали' : M.left <= 0 ? 'накормят снова после смены' : `осталось обедов: ${M.left}`) : ''].filter(Boolean).join(', ') }; }
-    if (p.metro || p.cat === 'ride') return { title: localizeKharkiv(p.id, p.name), text: p.metro ? 'Метро' : p.tram ? ml('Зупинка трамвая', 'Остановка трамвая', 'Tram stop') : ml('Зупинка', 'Остановка', 'Stop') };
-    if (p.name) return { title: localizeKharkiv(p.id, p.name), text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? ['Подробнее', ask('house', p.house)] : null };
+    if (p.metro || p.cat === 'ride') return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.metro ? 'Метро' : p.tram ? ml('Зупинка трамвая', 'Остановка трамвая', 'Tram stop') : ml('Зупинка', 'Остановка', 'Stop') };
+    if (p.name) return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? ['Подробнее', ask('house', p.house)] : null };
     if (at) { const b = ui.houseOf(at.id) || at, o = (b.owners || []).map((k) => k.name || k).filter((k) => typeof k === 'string').join(', '), known = ui.list.some((q) => q.id === at.id); return { title: at.kind === 'landmark' ? localizeKharkiv(at.id, at.name) : b.address || b.name, text: at.kind === 'landmark' ? '' : o ? `Живёт: ${o}` : /^b_/.test(at.id) ? 'Многоквартирный дом' : 'Дом', more: known ? ['Подробнее', ask('house', at.id)] : null }; }
-    let st = null, bd = 26; for (const r of this.streets) { const d = Math.hypot(r.x - p.x, r.z - p.z); if (d < bd + 40 && d < (st ? st[0] : 70)) st = [d, r.name]; } return { title: 'Метка на карте', text: st ? st[1] : '' };
+    let st = null, bd = 26; for (const r of this.streets) { const d = Math.hypot(r.x - p.x, r.z - p.z); if (d < bd + 40 && d < (st ? st[0] : 70)) st = [d, r.name]; } return { title: ml('Мітка на мапі', 'Метка на карте', 'Map pin'), text: st ? localizeKharkiv(null, st[1]) : '' };
   }
   _plotName(id) { return (this.P.w.plots || []).find((q) => q.building === id)?.address || ''; }
   /** Puts the flag and the way marker of the game on the place. */
@@ -316,10 +316,10 @@ export class CityMap {
     const lang = getLang(); if (this._index && this._indexLang === lang) return this._index; this._indexLang = lang;
     const O = [], put = (p, t, sub, ic, rank, w = '', extra = '') => O.push({ p, t, sub, ic, rank, k: plain(`${t} ${sub} ${extra}`), w: plain(WORDS[w]).split(' ') }), hb = this.ui.houseOf(this.ui.homeId);
     for (const p of this.svc || []) put(p, p.svc === 'canteen' ? 'Бесплатная столовая' : p.name, p.text, { canteen: 'it-soup', water: 'thirst' }[p.svc] || 'home', -6, p.svc); if (hb) put({ x: hb.x, z: hb.z, name: 'Мой дом', text: hb.address || '', house: hb.id }, 'Мой дом', hb.address || '', 'goldhome', -6, 'home');
-    for (const p of this.sights) put(p, localizeKharkiv(p.id, p.name, lang), '', 'star', 0, '', p.name); for (const p of this.ride) put(p, localizeKharkiv(p.id, p.name, lang), p.metro ? '' : ml('Зупинка', 'Остановка', 'Stop'), p.metro ? 'map' : 'it-tram', p.metro ? 0 : 3, p.metro ? 'metro' : p.tram || /трамва/i.test(p.name) ? 'tram' : '', p.name); for (const p of this.parks) put(p, localizeKharkiv(p.id, p.name, lang), '', 'leaf', 1, '', p.name);
+    for (const p of this.sights) put(p, localizeKharkiv(p.id, p.name, lang, p), '', 'star', 0, '', p.name); for (const p of this.ride) put(p, localizeKharkiv(p.id, p.name, lang, p), p.metro ? '' : ml('Зупинка', 'Остановка', 'Stop'), p.metro ? 'map' : 'it-tram', p.metro ? 0 : 3, p.metro ? 'metro' : p.tram || /трамва/i.test(p.name) ? 'tram' : '', p.name); for (const p of this.parks) put(p, localizeKharkiv(p.id, p.name, lang, p), '', 'leaf', 1, '', p.name);
     for (const p of this.places) put(p, p.name, [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z)].filter(Boolean).join(', '), SIGN[p.kind] || CAT[p.cat][2], 2, p.kind);
-    const st = new Set(); for (const r of this.streets) if (!st.has(r.name)) { st.add(r.name); put({ x: r.x, z: r.z, name: r.name, text: '' }, r.name, 'Улица', 'walk', 0.5); } for (const d of this.areas) put({ id: d.id, x: d.x, z: d.z, name: d.name, text: 'Район' }, localizeKharkiv(d.id, d.name, lang), 'Район', 'map', 1, '', d.name);
-    const ad = new Set(); for (const b of [...(this.P.w.buildings || []), ...this.ui.list]) if (b.address && !ad.has(b.address)) { ad.add(b.address); put({ x: b.x, z: b.z }, b.address, '', 'home', 4); } return (this._index = O);
+    const st = new Set(); for (const r of this.streets) { const sn = localizeKharkiv(null, r.name, lang); if (!st.has(sn)) { st.add(sn); put({ x: r.x, z: r.z, name: sn, text: '' }, sn, ml('Вулиця', 'Улица', 'Street'), 'walk', 0.5, '', r.name); } } for (const d of this.areas) put({ id: d.id, x: d.x, z: d.z, name: d.name, text: ml('Район', 'Район', 'District') }, localizeKharkiv(d.id, d.name, lang), ml('Район', 'Район', 'District'), 'map', 1, '', d.name);
+    const ad = new Set(); for (const b of [...(this.P.w.buildings || []), ...this.ui.list]) if (b.address && !ad.has(b.address)) { ad.add(b.address); const al = localizeKharkiv(null, b.address, lang); put({ x: b.x, z: b.z }, al, '', 'home', 4, '', b.address); } return (this._index = O);
   }
   _found(q, out) {
     const W = plain(q).split(' ').filter(Boolean), v = this.ui.view(), far = (p) => (v ? Math.hypot(p.x - v.x, p.z - v.z) : 0);
