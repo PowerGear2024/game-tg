@@ -92,19 +92,68 @@ export function drawAtlasPin(g, poi, px, py, size, rimColor, redraw) {
 
   const r = size / 2;
   const cell = DEFAULT_ICON_ATLAS.cell || 128;
+  const outerR = Math.max(1, r - 0.8);
+  const outerW = Math.max(1.6, size * 0.085);
+  const innerW = Math.max(1.3, size * 0.068);
+  const innerR = Math.max(1, outerR - outerW * 0.65);
+  const clipR = Math.max(1, innerR - innerW * 0.45);
+  const pad = Math.max(1.0, clipR * 0.08);
+  const drawR = clipR - pad;
+
+  // Soft drop-shadow + warm ivory backing disc
   g.save();
+  g.shadowColor = 'rgba(28, 18, 10, 0.36)';
+  g.shadowBlur = Math.max(3, size * 0.2);
+  g.shadowOffsetX = 0;
+  g.shadowOffsetY = Math.max(1.2, size * 0.08);
   g.beginPath();
-  g.arc(px, py, r - 1, 0, Math.PI * 2);
-  g.fillStyle = '#0e1726';
+  g.arc(px, py, outerR, 0, Math.PI * 2);
+  g.fillStyle = '#fff7e6';
   g.fill();
-  g.clip();
-  g.drawImage(img, slot[0] * cell, slot[1] * cell, cell, cell, px - r, py - r, size, size);
   g.restore();
 
+  // Deep slate-navy medallion backdrop + padded isometric icon crop
+  g.save();
   g.beginPath();
-  g.arc(px, py, r - 1, 0, Math.PI * 2);
-  g.strokeStyle = rimColor || '#fff6e2';
-  g.lineWidth = Math.max(1.8, size / 13);
+  g.arc(px, py, clipR, 0, Math.PI * 2);
+  const bg = g.createRadialGradient(px - clipR * 0.2, py - clipR * 0.28, clipR * 0.1, px, py, clipR);
+  bg.addColorStop(0, '#22324a');
+  bg.addColorStop(1, '#0d1522');
+  g.fillStyle = bg;
+  g.fill();
+  g.clip();
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(
+    img,
+    slot[0] * cell, slot[1] * cell, cell, cell,
+    px - drawR, py - drawR, drawR * 2, drawR * 2,
+  );
+
+  // Subtle top glass sheen highlight
+  const sheen = g.createLinearGradient(px, py - clipR, px, py + clipR * 0.15);
+  sheen.addColorStop(0, 'rgba(255, 250, 236, 0.26)');
+  sheen.addColorStop(0.5, 'rgba(255, 250, 236, 0.07)');
+  sheen.addColorStop(1, 'rgba(255, 250, 236, 0)');
+  g.beginPath();
+  g.ellipse(px, py - clipR * 0.38, clipR * 0.86, clipR * 0.52, 0, 0, Math.PI * 2);
+  g.fillStyle = sheen;
+  g.fill();
+  g.restore();
+
+  // Crisp double rim: warm ivory outer ring + tinted category/gold inner ring
+  g.save();
+  g.beginPath();
+  g.arc(px, py, outerR, 0, Math.PI * 2);
+  g.strokeStyle = '#fff7e6';
+  g.lineWidth = outerW;
   g.stroke();
+
+  g.beginPath();
+  g.arc(px, py, innerR, 0, Math.PI * 2);
+  g.strokeStyle = rimColor || '#e0b050';
+  g.lineWidth = innerW;
+  g.stroke();
+  g.restore();
   return true;
 }

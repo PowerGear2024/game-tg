@@ -1,25 +1,90 @@
 /** Boot screen: real loading stages light the bulbs of a garland; snow, twinkles and smoke are drawn by a worker (splash-fx.js), so they stay smooth while the town is being built. Markup and critical CSS live in index.html. */
-import { t, onLangChange } from '../i18n.js';
+import { t, getLang, onLangChange } from '../i18n.js';
 
 const el = document.getElementById('boot-splash'), on = Boolean(el?.querySelector('.bs-gar')), $ = (s) => el.querySelector(s);
 /** percents reported by app.js: between two of them the bar creeps, but never reaches the next stage by itself */
 const STAGES = [6, 22, 28, 38, 52, 68, 78, 90, 100];
-const TIP_COUNT = 10;
-const tipText = (i) => t(`splash.tip.${i}`);
-let shown = 0, real = 0, state = '', timers = [], fx = null, bulbs = [], tip = (Math.random() * TIP_COUNT) | 0, _cityLabel = '';
+/** Curated atmospheric Kharkiv tips paired with gameplay hints from i18n (`splash.tip.0..9`). */
+const KHARKIV_TIPS = {
+  uk: [
+    'Увечері вогні Держпрому відбиваються в бруківці Майдану Свободи.',
+    'Свіжий хліб у пекарні біля площі завжди розбирають ще теплим.',
+    'Зробіть коло сквером біля Дзеркального струменя — там завжди затишно.',
+    'У Харкові кожна вулиця пам’ятає кроки містян і світло вечірніх ліхтарів.',
+    'Коли стихає дощ, місто пахне кавою, каштанами й свіжим вітром.',
+    'Загляньте на набережну на заході сонця — вода стає кольору міді.',
+  ],
+  ru: [
+    'Вечером огни Госпрома отражаются в брусчатке площади Свободы.',
+    'Свежий хлеб в пекарне у площади всегда разбирают ещё тёплым.',
+    'Прогуляйтесь у Зеркальной струи — там всегда спокойно и уютно.',
+    'В Харькове каждая улица помнит шаги горожан и тёплый свет фонарей.',
+    'После дождя город пахнет кофе, каштанами и свежим ветром.',
+    'Загляните на набережную на закате — вода становится цвета меди.',
+  ],
+  en: [
+    'At dusk, the lights of Derzhprom shimmer across Freedom Square.',
+    'Fresh loaves from the square bakery are always snapped up warm.',
+    'Take a quiet stroll by the Mirror Stream — it glows softly every evening.',
+    'Every street in Kharkiv holds footsteps, lantern glow, and familiar voices.',
+    'After the rain, the city smells of coffee, chestnuts, and fresh breeze.',
+    'Visit the embankment at sunset — the river turns warm copper.',
+  ],
+};
+const CORE_TIP_COUNT = 10;
+const kharkivTips = () => KHARKIV_TIPS[getLang()] || KHARKIV_TIPS.uk;
+/** Interleave atmospheric Kharkiv notes with practical gameplay tips; always open on Kharkiv flavor. */
+const TIP_ORDER = [
+  ['k', 0], ['t', 0], ['k', 1], ['t', 1], ['k', 2], ['t', 7],
+  ['k', 3], ['t', 2], ['k', 4], ['t', 5], ['k', 5], ['t', 8],
+  ['t', 3], ['t', 6], ['t', 4], ['t', 9],
+];
+const tipText = (i) => {
+  const [kind, idx] = TIP_ORDER[((i % TIP_ORDER.length) + TIP_ORDER.length) % TIP_ORDER.length];
+  if (kind === 'k') { const list = kharkivTips(); return list[idx % list.length]; }
+  return t(`splash.tip.${idx % CORE_TIP_COUNT}`);
+};
+/** First impression always starts on one of the curated Kharkiv atmospheric lines. */
+const startTipIndex = () => {
+  const slots = TIP_ORDER.map((e, i) => (e[0] === 'k' ? i : -1)).filter((i) => i >= 0);
+  return slots[(Math.random() * slots.length) | 0] || 0;
+};
+
+let shown = 0, real = 0, lastPct = -1, lastLit = 0, state = '', timers = [], tipSwap = 0, fx = null, bulbs = [], tip = startTipIndex(), _cityLabel = '';
 const cityLabel = () => _cityLabel || t('app.title');
 export function setSplashCity(label) { _cityLabel = label || ''; if (!el) return; el.setAttribute('aria-label', t('splash.aria', { city: cityLabel() })); const svg = el.querySelector('.bs-logo svg'); if (svg) svg.setAttribute('aria-label', cityLabel()); }
 
 const paint = () => {
   const n = Math.floor((shown / 100) * bulbs.length + 1e-6);
-  bulbs.forEach((b, i) => { b.classList.toggle('on', i < n); b.classList.toggle('next', i === n && !state); });
-  $('.bs-st b').textContent = `${Math.floor(shown)} %`; el.setAttribute('aria-valuenow', Math.floor(shown));
+  bulbs.forEach((b, i) => {
+    const lit = i < n;
+    const justLit = lit && i >= lastLit && !state;
+    b.classList.toggle('on', lit);
+    b.classList.toggle('next', i === n && !state);
+    if (justLit) {
+      b.classList.remove('hit');
+      // force reflow so the incandescent warm-up pulse reliably replays on ignite
+      void b.getBoundingClientRect();
+      b.classList.add('hit');
+    } else if (!lit) {
+      b.classList.remove('hit');
+    }
+  });
+  lastLit = state ? 0 : n;
+  const pct = Math.floor(shown);
+  if (pct !== lastPct) {
+    lastPct = pct;
+    $('.bs-st b').textContent = `${pct} %`;
+    el.setAttribute('aria-valuenow', pct);
+  }
 };
 const say = (t) => { const s = $('#splash-status'); if (s.textContent !== t) s.textContent = t; };
 const every = (ms, f) => { const id = setInterval(f, ms); timers.push(id); return id; };
+const clearTipSwap = () => { if (tipSwap) { clearTimeout(tipSwap); tipSwap = 0; } };
 
 function trouble(kind, text, hint, retry) {
   if (state === 'gone') return;
+  clearTipSwap();
   state = kind; el.classList.add('err'); el.classList.toggle('retry', retry); say(text); $('.bs-tip').classList.remove('off'); $('.bs-tip').textContent = hint; paint();
 }
 function calm() { if (!state || state === 'gone') return; state = ''; el.classList.remove('err', 'retry'); $('.bs-tip').textContent = tipText(tip); paint(); }
@@ -33,7 +98,7 @@ export function splashProgress(p, text) {
     if (!bot && !navigator.onLine) return offline();
     return trouble('error', bot ? t('splash.tgOnly') : t('splash.noAnswer', { city: cityLabel() }), bot ? t('splash.tgOnlyHint') : t('splash.noAnswerHint'), !bot);
   }
-  calm(); real = Math.max(real, Math.min(100, k)); shown = Math.max(shown, real); if (text) say(text); paint();
+  calm(); real = Math.max(real, Math.min(100, k)); if (text) say(text); paint();
 }
 export const splashError = (text, hint = '', retry = true) => on && trouble('error', text, hint, retry);
 function offline() { trouble('offline', t('splash.offline'), t('splash.offlineHint'), true); }
@@ -41,6 +106,7 @@ function offline() { trouble('offline', t('splash.offline'), t('splash.offlineHi
 /** The first frames of the town are the heaviest ones: the splash stays until they flow, otherwise nobody would see the camera fly in. */
 export function hideSplash() {
   if (!on || state === 'gone') return;
+  clearTipSwap();
   calm(); shown = 100; paint(); state = 'gone'; timers.forEach(clearInterval);
   const t0 = performance.now(), off = () => { fx?.stop(); el.remove(); }; let last = 0, calmFrames = 0;
   const leave = () => { el.addEventListener('animationend', (e) => { if (e.target === el) off(); }); el.classList.add('gone'); setTimeout(off, 5000); };
@@ -76,8 +142,28 @@ if (on) {
   say(t('splash.opening'));
   setSplashCity('');
   onLangChange(() => { if (state === 'gone') return; rb.textContent = t('ui.retry'); if (!state) tp.textContent = tipText(tip); setSplashCity(_cityLabel); });
-  every(6500, () => { if (state) return; tp.classList.add('off'); setTimeout(() => { if (state) return; tip = (tip + 1) % TIP_COUNT; tp.textContent = tipText(tip); tp.classList.remove('off'); }, 420); });
-  every(180, () => { if (state) return; const next = STAGES.find((s) => s > real) ?? 100, top = real + (next - real) * 0.82; if (shown < top) { shown = Math.min(top, shown + Math.max(0.05, (top - shown) * 0.035)); paint(); } });
+  every(5800, () => {
+    if (state) return;
+    tp.classList.add('off');
+    clearTipSwap();
+    tipSwap = setTimeout(() => {
+      tipSwap = 0;
+      if (state) return;
+      tip = (tip + 1) % TIP_ORDER.length;
+      tp.textContent = tipText(tip);
+      tp.classList.remove('off');
+    }, 390);
+  });
+  every(90, () => {
+    if (state) return;
+    const next = STAGES.find((s) => s > real) ?? 100;
+    const top = Math.max(real, real + (next - real) * 0.84);
+    if (shown < top) {
+      const catchUp = shown < real ? 0.14 : 0.042;
+      shown = Math.min(top, shown + Math.max(0.06, (top - shown) * catchUp));
+      paint();
+    }
+  });
   // a module that never arrived, a dead network, or a very slow one
   let quiet = 0, last = 0; every(1000, () => {
     if (state) return; quiet = real === last ? quiet + 1 : 0; last = real;

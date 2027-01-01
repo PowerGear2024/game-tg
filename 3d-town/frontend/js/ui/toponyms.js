@@ -352,42 +352,91 @@ function drawBadge(g, x, y, w, h, item, iconAtlas) {
   g.clip();
   g.clearRect(x, y, w, h);
 
-  const pad = 4;
+  const pad = 5;
   const bx = x + pad, by = y + pad, bw = w - pad * 2, bh = h - pad * 2;
   const rad = item.kind === 'district' ? 12 : bh / 2;
 
-  let bg = 'rgba(18, 28, 44, 0.90)';
-  let border = 'rgba(224, 182, 92, 0.92)';
-  let fg = '#f8f5ec';
-  let accent = '#e0b65c';
+  let bgTop = 'rgba(28, 41, 62, 0.94)';
+  let bgBot = 'rgba(14, 21, 34, 0.96)';
+  let border = 'rgba(232, 190, 98, 0.96)';
+  let innerRim = 'rgba(255, 246, 222, 0.20)';
+  let fg = '#fff9ee';
+  let accent = '#e8be62';
+  let isLandmark = item.kind === 'landmark';
 
   if (item.kind === 'metro') {
-    bg = 'rgba(16, 22, 34, 0.92)';
+    bgTop = 'rgba(26, 33, 48, 0.96)';
+    bgBot = 'rgba(12, 16, 26, 0.98)';
     accent = METRO_LINE_COLOR[item.id] || '#1e88e5';
     border = accent;
+    innerRim = 'rgba(255, 255, 255, 0.24)';
   } else if (item.kind === 'park') {
-    bg = 'rgba(20, 56, 36, 0.88)';
-    border = '#7fd196';
-    accent = '#7fd196';
+    bgTop = 'rgba(26, 66, 42, 0.94)';
+    bgBot = 'rgba(14, 42, 26, 0.96)';
+    border = '#86d69d';
+    accent = '#86d69d';
+    innerRim = 'rgba(220, 250, 228, 0.18)';
   } else if (item.kind === 'square') {
-    bg = 'rgba(42, 32, 24, 0.88)';
-    border = '#f0c36d';
-    accent = '#f0c36d';
+    bgTop = 'rgba(58, 43, 30, 0.94)';
+    bgBot = 'rgba(34, 24, 16, 0.96)';
+    border = '#f2c66d';
+    accent = '#f2c66d';
+    innerRim = 'rgba(255, 242, 210, 0.18)';
   } else if (item.kind === 'district') {
-    bg = 'rgba(15, 21, 32, 0.72)';
-    border = 'rgba(255, 255, 255, 0.28)';
-    accent = '#9ec5ff';
+    bgTop = 'rgba(20, 28, 42, 0.80)';
+    bgBot = 'rgba(12, 17, 26, 0.84)';
+    border = 'rgba(255, 246, 224, 0.34)';
+    accent = '#a8cbff';
+    innerRim = 'rgba(255, 255, 255, 0.10)';
   } else if (item.kind === 'busstop') {
-    bg = 'rgba(22, 46, 78, 0.86)';
-    border = '#6fb7ff';
-    accent = '#6fb7ff';
+    bgTop = 'rgba(26, 56, 94, 0.93)';
+    bgBot = 'rgba(14, 34, 62, 0.95)';
+    border = '#78beff';
+    accent = '#78beff';
+    innerRim = 'rgba(220, 240, 255, 0.18)';
   }
 
-  // Pill background + border
+  // Subtle soft drop shadow inside cell margin
+  g.save();
+  g.shadowColor = 'rgba(10, 14, 22, 0.42)';
+  g.shadowBlur = 3.5;
+  g.shadowOffsetX = 0;
+  g.shadowOffsetY = 1.5;
   roundRect(g, bx, by, bw, bh, rad);
-  g.fillStyle = bg;
+  const bgGrad = g.createLinearGradient(0, by, 0, by + bh);
+  bgGrad.addColorStop(0, bgTop);
+  bgGrad.addColorStop(1, bgBot);
+  g.fillStyle = bgGrad;
   g.fill();
-  g.lineWidth = item.kind === 'metro' ? 3 : 2;
+  g.restore();
+
+  // Subtle top sheen highlight inside pill
+  g.save();
+  roundRect(g, bx + 1.5, by + 1.5, bw - 3, bh - 3, Math.max(1, rad - 1.5));
+  g.clip();
+  const gloss = g.createLinearGradient(0, by, 0, by + bh * 0.55);
+  gloss.addColorStop(0, 'rgba(255, 252, 242, 0.14)');
+  gloss.addColorStop(1, 'rgba(255, 252, 242, 0)');
+  g.fillStyle = gloss;
+  g.fillRect(bx, by, bw, bh * 0.55);
+  g.restore();
+
+  // Crisp inner hairline rim + main accent border
+  roundRect(g, bx + 1.5, by + 1.5, bw - 3, bh - 3, Math.max(1, rad - 1.5));
+  g.lineWidth = 1;
+  g.strokeStyle = innerRim;
+  g.stroke();
+
+  if (isLandmark) {
+    // Subtle outer dark edge for crisp contrast over sunlit roofs & sky
+    roundRect(g, bx - 0.5, by - 0.5, bw + 1, bh + 1, rad + 0.5);
+    g.lineWidth = 1;
+    g.strokeStyle = 'rgba(26, 18, 8, 0.45)';
+    g.stroke();
+  }
+
+  roundRect(g, bx, by, bw, bh, rad);
+  g.lineWidth = item.kind === 'metro' ? 3.2 : isLandmark ? 2.4 : item.kind === 'district' ? 1.5 : 2;
   g.strokeStyle = border;
   g.stroke();
 
@@ -397,14 +446,19 @@ function drawBadge(g, x, y, w, h, item, iconAtlas) {
   if (item.kind !== 'district') {
     const iconRect = resolveIconRect(iconAtlas, item);
     const icx = bx + bh * 0.52;
-    const ir = iconRect ? bh * 0.42 : bh * 0.34;
+    const ir = iconRect ? bh * 0.41 : bh * 0.34;
 
     if (iconRect) {
-      // Composite WebP icon medallion inside a circular clip + crisp accent rim
+      // Composite WebP icon medallion with gentle padding inside a circular clip + double rim
+      const iconPad = Math.max(1.2, ir * 0.08);
+      const drawR = ir - iconPad;
       g.save();
       g.beginPath();
       g.arc(icx, cy, ir, 0, Math.PI * 2);
-      g.fillStyle = '#0e1726';
+      const iconBg = g.createRadialGradient(icx - ir * 0.2, cy - ir * 0.25, ir * 0.1, icx, cy, ir);
+      iconBg.addColorStop(0, '#22324a');
+      iconBg.addColorStop(1, '#0d1522');
+      g.fillStyle = iconBg;
       g.fill();
       g.clip();
       g.imageSmoothingEnabled = true;
@@ -412,13 +466,19 @@ function drawBadge(g, x, y, w, h, item, iconAtlas) {
       g.drawImage(
         iconAtlas.img,
         iconRect.sx, iconRect.sy, iconRect.sw, iconRect.sh,
-        icx - ir, cy - ir, ir * 2, ir * 2,
+        icx - drawR, cy - drawR, drawR * 2, drawR * 2,
       );
       g.restore();
 
       g.beginPath();
+      g.arc(icx, cy, ir + 0.6, 0, Math.PI * 2);
+      g.lineWidth = 0.9;
+      g.strokeStyle = 'rgba(255, 248, 232, 0.55)';
+      g.stroke();
+
+      g.beginPath();
       g.arc(icx, cy, ir, 0, Math.PI * 2);
-      g.lineWidth = 2.2;
+      g.lineWidth = 2.1;
       g.strokeStyle = border;
       g.stroke();
     } else {
@@ -427,8 +487,11 @@ function drawBadge(g, x, y, w, h, item, iconAtlas) {
       g.arc(icx, cy, ir, 0, Math.PI * 2);
       g.fillStyle = accent;
       g.fill();
+      g.lineWidth = 1.4;
+      g.strokeStyle = item.kind === 'metro' ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 248, 228, 0.45)';
+      g.stroke();
 
-      g.fillStyle = item.kind === 'metro' ? '#ffffff' : '#121822';
+      g.fillStyle = item.kind === 'metro' ? '#ffffff' : '#141a24';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       const glyph =
@@ -436,28 +499,34 @@ function drawBadge(g, x, y, w, h, item, iconAtlas) {
         item.kind === 'landmark' ? '★' :
         item.kind === 'park' ? '♣' :
         item.kind === 'square' ? '◆' : 'T';
-      g.font = `700 ${Math.round(ir * 1.25)}px ${FONT}`;
-      g.fillText(glyph, icx, cy + 1);
+      g.font = `800 ${Math.round(ir * 1.24)}px ${FONT}`;
+      g.fillText(glyph, icx, cy + 0.8);
     }
-    textLeft = bx + bh + 6;
+    textLeft = bx + bh + 5;
   }
 
-  // Fitted label text
+  // Fitted label text with crisp outdoor weight & subtle shadow
   const label = item.kind === 'district' ? item.label.toUpperCase() : item.label;
-  const maxTextW = bx + bw - textLeft - 14;
-  let size = item.kind === 'district' ? 21 : 22;
-  g.font = `600 ${size}px ${FONT}`;
+  const maxTextW = bx + bw - textLeft - 15;
+  let size = item.kind === 'district' ? 20 : 21;
+  g.font = `700 ${size}px ${FONT}`;
   const measured = g.measureText(label).width;
   if (measured > maxTextW && measured > 0) {
     size = Math.max(12, Math.floor(size * (maxTextW / measured)));
-    g.font = `600 ${size}px ${FONT}`;
+    g.font = `700 ${size}px ${FONT}`;
   }
 
+  g.save();
+  g.shadowColor = 'rgba(0, 0, 0, 0.48)';
+  g.shadowBlur = 2;
+  g.shadowOffsetX = 0;
+  g.shadowOffsetY = 1;
   g.fillStyle = fg;
   g.textAlign = item.kind === 'district' ? 'center' : 'left';
   g.textBaseline = 'middle';
   const tx = item.kind === 'district' ? bx + bw / 2 : textLeft;
   g.fillText(label, tx, cy + 0.5);
+  g.restore();
 
   g.restore();
 }

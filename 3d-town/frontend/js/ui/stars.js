@@ -90,27 +90,30 @@ function stars(ui, w) {
   }
   const cards = items.map((it) => {
     const busy = S.busySku === it.sku;
+    const isSupporter = it.sku === 'supporter_kharkiv' || Boolean(it.grants?.supporter) || (Boolean(it.unique) && it.icon === 'star3');
     const ownedTxt = it.owned > 0 ? t('stars.owned', { n: it.owned, max: it.max }) : '';
     const disabled = !it.canBuy || busy || !C.enabled;
-    return h('div.star-card', { cls: it.canBuy ? '' : 'is-done' },
+    const cls = [!it.canBuy ? 'is-done' : '', isSupporter ? 'is-supporter' : ''].filter(Boolean).join(' ');
+    return h('div.star-card', { cls },
       h('div.star-card__top',
-        h('span.pic.wood', icon(it.icon || 'star3')),
+        h('span.pic.wood.star-card__ic', { cls: isSupporter ? 'is-supporter' : '' }, icon(it.icon || 'star3')),
         h('div.grow',
+          isSupporter ? h('span.rank.rank--star.star-card__badge', icon('star3'), t('stars.badge')) : null,
           h('h4', it.title),
           h('p.muted.small', it.desc),
           ownedTxt ? h('p.star-card__own', ownedTxt) : null)),
       h('div.star-card__foot',
-        h('span.star-price', icon('star3'), ` ${it.stars}`),
+        h('span.star-price', icon('star3'), h('b', String(it.stars))),
         btn(!it.canBuy ? t('stars.done') : busy ? t('stars.wait') : t('stars.buy'), () => {
           if (C.devMode) { S.confirm = it; w.render(w); } else S.buy(it);
-        }, { cls: 'btn--sm', disabled })));
+        }, { cls: `btn--sm${isSupporter && it.canBuy ? ' star-card__cta' : ''}`, disabled })));
   });
 
   w.fill({
     title: t('stars.title'),
     body: [
-      h('p.told.star-note', t('stars.note', { city: cityName(ui.city) })),
-      C.devMode ? h('p.own', icon('info'), t('stars.devNote')) : null,
+      h('p.told.star-note', icon('star3'), h('span', t('stars.note', { city: cityName(ui.city) }))),
+      C.devMode ? h('p.own.star-dev', icon('info'), t('stars.devNote')) : null,
       h('div.stars-grid', cards),
     ],
     foot: S.confirm

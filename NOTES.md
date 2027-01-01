@@ -1,0 +1,109 @@
+# NOTES.md — Журнал змін гілки `lunesko/soft-launch`
+
+> Цей файл ведеться для синхронізації з основним репозиторієм `https://github.com/PowerGear2024/game-tg.git`.  
+> Усі нові правки, виправлення багів, результати тестів і архітектурні рішення дописуються **зверху** (хронологічно, найсвіжіше — першим).
+
+- **Гілка:** `lunesko/soft-launch`
+- **Базовий коміт (`upstream/main`):** `0810528` (`Ходьба по нажатию обходит дома, свой участок, имя при входе, переносы слов`)
+- **Проєкт:** `3d-town/` («Мій Харків», Telegram Mini App + Web)
+
+---
+
+## 2027-01-01 — Візуальний апдейт (4 дизайнери паралельно)
+
+Паралельно оновлено 4 напрямки (строго без конфліктів файлів). Обмеження дотримано: **0 нових `backdrop-filter`**, **0 нових `WebGLRenderTarget`**, **без зростання VRAM / shadow-map**, сумісність із CSP inline-хешами та iOS WKWebView, **без правок `i18n/*.js`** і нових неперекладених ключів.
+
+### 1. Mobile UI/UX (`style.css`, `stars.js`, `people.js`)
+- `3d-town/frontend/style.css` — посилено контраст і глибину HUD-пілюль (`.pill`, `.round`, `.me`, `.vit`, `.track`, `.chat__box`, `.prompt`: тепла верхня кромка `--night-rim`, вертикальний градіент, тінь заземлення `--night-shadow`, tactile `:active`). Покращено ієрархію вікон, кнопок (`.btn`, `.btn--quiet`, `.btn--danger`), вкладок (`.tabs`) і сегментів (`.seg`). Повна адаптація під `360×640` (`.stars-grid` в 1 колонку). Правило `#ui[data-open] .knock--calm` збережено.
+- `3d-town/frontend/js/ui/stars.js` — картку мецената (`supporter_kharkiv`) виділено класом `is-supporter` (золотистий градіент, подвійна рамка, бейдж `t('stars.badge')`), пілюлі цін `.star-price`, бейджі іконок і статусу володіння `.star-card__own`.
+- `3d-town/frontend/js/ui/people.js` — оновлено картку запрошення друзів `.ref-card` у вкладці «Друзі»: квадратний бейдж іконки, контрастні пілюлі бонусів `.ref-chip--you` (`+150`) та `.ref-chip--friend` (`+120`), прогрес-бар `.ref-card__bar`.
+
+### 2. 2D-карта та 3D-топоніми Харкова (`map.js`, `citymap-kharkiv.js`, `toponyms.js`)
+- `3d-town/frontend/js/ui/map.js` — уточнено теплу ілюстровану палітру `COL`, зони парків/скверів/води/доріг, контраст берегової лінії та мілководдя, двошарові м'які тіні під дахами і деревами, світліший акцент по коньку даху, деталізовані орієнтири (`MARK` і `dome`: фонтани, пам'ятник, колесо огляду, стадіони, цирк, телевежа, куполи).
+- `3d-town/frontend/js/ui/citymap-kharkiv.js` — `drawAtlasPin(...)`: м'яка тінь під кругом, подвійний обідок (тепла слонова кістка + колір категорії/золото `#e0b050`), внутрішній відступ для ізометричних іконок, `imageSmoothingQuality = 'high'` та легкий верхній блік. Усі експорти й сигнатури збережено.
+- `3d-town/frontend/js/ui/toponyms.js` — покращено `drawBadge(...)` (градієнти, м'яка тінь, верхній блік, зовнішній контур і золото для орієнтирів, товстіший кант лінії метро, читабельний `font-weight: 700`). iOS-ліміти пам'яті (`COLS=8`, `ROWS=16`, `CELL_W=256`, `CELL_H=64`, масштаб `0.5` на `low`) збережено.
+
+### 3. 3D-атмосфера та освітлення (`env/timeline.js`, `env/sky.js`, `env/lights.js`)
+- `3d-town/frontend/js/env/timeline.js` — тепліша золота година (кремово-янтарний горизонт + лавандово-блакитні тіні), глибший і читабельний синій час/ніч (індиго-сланець, щоб теплі вікна й ліхтарі яскраво виділялися), корекція відбитого світла від снігу взимку (`_win`, без пересвіту в чисто-білий).
+- `3d-town/frontend/js/env/sky.js` — плавніший градіент зеніту/горизонту без бендингу (захист від `pow(0, …)` NaN на WebGL), багатошарове Mie-розсіювання навколо сонця/місяця, спокійніше двогармонійне мерехтіння зірок.
+- `3d-town/frontend/js/env/lights.js` — піднята читабельність дворів/перевулків (`GAIN: 1.9 → 2.15`, `GAIN_IN: 1.35 → 1.48`), гладкий спад lamp map (`smoothstep`), двошаровий теплий ореол ліхтарів і м'якші відблиски на мокрій брусчатці. `post.js` не змінювався.
+
+### 4. Splash-екран та онбординг (`index.html`, `ui/splash.js`, `ui/create.js`)
+- `3d-town/frontend/index.html` — глибше сезонне віньєтування `.bs-shade`, золотисте світіння логотипа `.bs-logo` та гірлянди `.bs-gar`, статус `.bs-st` у контрастній капсулі з індикатором і бейджем відсотків, синхронізація `<meta name="theme-color">` під сезон. Усі ID/класи та inline-only CSS збережено.
+- `3d-town/frontend/js/ui/splash.js` — додано локалізовані атмосферні підказки про Харків (`KHARKIV_TIPS` для `uk`/`ru`/`en`), плавніший прогрес і імпульс `.hit` на лампочках гірлянди, очистка таймера `clearTipSwap` при помилках. Воркер `new Worker(new URL('./splash-fx.js', import.meta.url), { type: 'module' })` збережено.
+- `3d-town/frontend/js/ui/create.js` — ізольовані стилі `<style id="create-polish">`: латунна табличка `.plate` з гвинтами, перемикач мови `UK / RU / EN` у верхньому правому куті `.create__lang`, читабельні статусні стани `is-ok` / `is-bad` / `is-wait`, тактильні чипи пропозицій ніку. Автоочищення `Гость|Гість|Guest` і контракти `this.plate` / `this.input` / `this.go` збережено.
+
+---
+
+## 2027-01-01 — Sprint 3 (`startapp`-рефералка, Telegram Stars `XTR`, локалізація підказок)
+
+Коміт у базі: `2886277`.
+
+- **Конфіг:**
+  - `3d-town/.env.example`: додано `TELEGRAM_BOT_USERNAME`, `TELEGRAM_APP_SHORT_NAME`, `TELEGRAM_WEBHOOK_SECRET`.
+  - `3d-town/shared/stars.json`: 5 суто косметичних позицій (`currency: "XTR"`, без Pay-to-Win: `cosmetic_cat`, `cosmetic_dog`, `furniture_cozy`, `named_bench`, `supporter_kharkiv`).
+- **Бекенд:**
+  - `3d-town/backend/auth.py`: витягнення `start_param` із HMAC-підписаного `initData`.
+  - `3d-town/backend/database.py`: додано колонку `users.supporter`, таблиці `referrals` і `stars_orders`, атомарні методи `record_referral`, `pending_inviter`, `claim_referral`, `referral_count`, `set_supporter`, `create_stars_order`, `get_stars_order`, `mark_stars_order_paid`, `paid_stars_skus`.
+  - `3d-town/backend/stars.py`: сервіс `StarsService` (`createInvoiceLink`, `DEV_MODE` confirmation, fail-closed перевірка `X-Telegram-Bot-Api-Secret-Token`, `pre_checkout_query`, ідемпотентний `successful_payment` по `order_id` і `tg_charge_id`).
+  - `3d-town/backend/sim/estate.py`, `3d-town/backend/sim/homes.py`: поселення новачка в той самий або найближчий вільний будинок до запросившого (`near_building`).
+  - `3d-town/backend/friends.py`, `3d-town/backend/sim/actions.py`, `3d-town/backend/server.py`: авто-дружба, нарахування бонусів через ledger (`+150` запросившому до 20 друзів, `+120` новачку), захист від само-рефералки; маршрути `GET /api/stars/catalog`, `POST /api/stars/invoice`, `POST /api/stars/dev-complete` (`403` у проді), `POST /api/telegram/webhook`. `/api/health` **не змінювався** (перевірка allowlist у `test_security.py`).
+- **Фронтенд:**
+  - `3d-town/frontend/js/tg.js`: `getStartParam()`, `shareLink()` (`t.me/share/url`), `openInvoice()`.
+  - `3d-town/frontend/js/network.js`, `app.js`: передача `startParam`, виклики API Stars, обробка WS `stars_ok`.
+  - `3d-town/frontend/js/ui/stars.js`, `index.js`, `people.js`, `screens.js`, `goods.js`, `style.css`, `i18n/{uk,ru,en}.js`.
+  - `3d-town/frontend/js/interact.js`: локалізовано підказки для прихованих сервісів (`salon` / `cinema`).
+- **Тести:** додано `3d-town/tests/test_sprint3_tg.py`.
+
+---
+
+## 2027-01-01 — Sprint 2 (Multi-city `CITY_ID`, `i18n` `uk`/`ru`/`en`, 2D/3D топоніми Харкова)
+
+Коміт у базі: `2886277`.
+
+- `3d-town/backend/i18n.py`, `accounts.py`, `server.py`, `sim/actions.py`, `sim/campaign.py`: підтримка `CITY_ID` / `CITY_NAME_UK/RU/EN` (за замовчуванням `kharkiv` / «Мій Харків»), мовний оверлей 60-денної кампанії (`shared/i18n/campaign_uk.json`, `campaign_en.json`), живе перемикання мови по WS і REST.
+- `3d-town/frontend/js/i18n.js` + `i18n/{uk,ru,en}.js`: Node-safe i18n із повним паритетом ключів (`test_i18n_city.py`).
+- `3d-town/frontend/js/ui/toponyms.js` + `3d-town/assets/ui/toponyms-icons.{webp,json}` (та копія у `frontend/assets/ui/`): атлас іконок пам'яток/метро Харкова з LOD.
+- `3d-town/frontend/js/ui/citymap-kharkiv.js` + інтеграція в `citymap.js`: круглі WebP-медальйони на 2D-карті з фолбеком на SVG і українська локалізація районів, метро, парків та орієнтирів (пошук працює українською та російською).
+- `3d-town/tests/test_security.py`: allowlist `/api/health` оновлено з урахуванням `cityId` та `city`.
+
+---
+
+## 2027-01-01 — Sprint 1 (Vite 6, локальний `three@0.170.0`, iOS WKWebView захист VRAM)
+
+Коміт у базі: `2886277`.
+
+- Переведено фронтенд на **Vite 6.4.6** (`frontend/package.json`, `vite.config.js`), `three@0.170.0` перенесено локально (прибрано CDN `jsdelivr` із `index.html` та CSP у `server.py`).
+- `bake.js` / `bake.worker.js` та `splash.js` переведено на модульні воркери Vite (`new URL(..., import.meta.url)`).
+- `server.py` роздає зібраний `frontend/dist` + `/bundle/` із `Cache-Control: public, max-age=31536000, immutable`.
+- Оптимізації iOS WKWebView: профіль `low` за замовчуванням для iOS (`quality.js`), захист пам'яті без `performance.memory` (`perf/index.js`), зменшені процедурні атласи, прибрані зайві `Float` / 2-й WebGL-контекст (`studio.js`, `characters/meshkit.js`, `characters/build.js`).
+- Приховано недопрацьовані сервіси кінотеатру і перукарні (`interact.js`, `citymap.js`).
+
+---
+
+## Збірка та перевірки
+
+```powershell
+# Збірка фронтенду
+cd 3d-town\frontend
+npm run build
+
+# Тести (окремими запусками, бо test_sim.py підміняє time.time глобально в процесі)
+cd ..
+python tests/test_i18n_city.py      # 6/6 OK
+python tests/test_sprint3_tg.py     # 3/3 OK
+python tests/test_security.py       # 93/93 OK (після Sprint 3)
+python tests/test_newbie.py         # 8/8 OK (після Sprint 3)
+node tests/walks.mjs "J:\мета верс\game-tg\3d-town" 60   # 73/73 ok, arrowsApart: 0
+```
+
+**Результати після дизайн-апдейту (2027-01-01):**
+- `npm run build` (`3d-town/frontend`): exit 0, `268 modules transformed`, `9.20s`.
+- `python tests/test_i18n_city.py`: `6/6 OK`.
+- `python tests/test_sprint3_tg.py`: `3/3 OK`.
+- `node tests/walks.mjs "J:\мета верс\game-tg\3d-town" 60`: `73/73 ok`, `arrowsApart: 0`.
+- Локальний сервер (`DEV_MODE=1`, `http://127.0.0.1:8080/api/health`): `status: "ok"`, `overruns: 0`, `errors: {}`, тик `p50: 2.4 ms`, `p95: 9.2 ms`.
+
+## Примітки для мержу / рев'ю
+- Відомі старі нюанси поза цією гілкою: `tests/test_jobs_anytime.py:94` має синтаксис Python 3.12+ (nested quotes у f-string) на Python 3.10; `tests/test_townsfolk.py:21` посилається на відсутній `area_svobody_flat.json`.
+- Перед продом у `.env` потрібно задати: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_APP_SHORT_NAME`, `TELEGRAM_WEBHOOK_SECRET`, `MAYOR_TG_ID`, і зареєструвати Telegram webhook на `POST /api/telegram/webhook` із тим самим `secret_token`.

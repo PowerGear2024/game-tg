@@ -57,10 +57,20 @@ function online(ui, w, tab) {
     const ref = F.ref || { code: `inv_${F.me || ''}`, count: 0, maxRewarded: 20, inviterBonus: 150, inviteeBonus: 120 };
     const link = buildInviteLink(ref, ui);
     const shareText = t('invite.shareText', { city: cityName(ui.city), bonus: ref.inviteeBonus });
+    const cnt = ref.count || 0, maxCnt = ref.maxRewarded || 20, ratio = clamp(cnt / Math.max(1, maxCnt), 0, 1);
     const inviteCard = h('div.ref-card',
-      h('div.ref-card__h', icon('gift'), h('div.grow', h('h4', t('invite.title')), h('p.muted.small', t('invite.desc', { inv: ref.inviterBonus, newb: ref.inviteeBonus })))),
-      h('p.ref-card__cnt', t('invite.count', { a: ref.count || 0, b: ref.maxRewarded || 20 })),
-      h('div.row',
+      h('div.ref-card__h',
+        h('span.ref-card__ic', icon('gift')),
+        h('div.grow',
+          h('h4', t('invite.title')),
+          h('p.muted.small', t('invite.desc', { inv: ref.inviterBonus, newb: ref.inviteeBonus })))),
+      h('div.ref-card__bonuses',
+        h('span.ref-chip.ref-chip--you', icon('coin'), h('b', `+${fmt(ref.inviterBonus)}`), h('span.ref-chip__who', pl_('вам', 'вам', 'you'))),
+        h('span.ref-chip.ref-chip--friend', icon('coin'), h('b', `+${fmt(ref.inviteeBonus)}`), h('span.ref-chip__who', pl_('другу', 'другу', 'friend')))),
+      h('div.ref-card__prog',
+        h('p.ref-card__cnt', t('invite.count', { a: cnt, b: maxCnt })),
+        h('div.bar.ref-card__bar', h('i', { style: { transform: `scaleX(${ratio})` } }))),
+      h('div.row.ref-card__acts',
         btn(t('invite.share'), () => ui.h.shareInvite?.(link, shareText), { cls: 'btn--sm', ic: 'chat' }),
         btn(t('invite.copy'), async () => {
           let ok = true;

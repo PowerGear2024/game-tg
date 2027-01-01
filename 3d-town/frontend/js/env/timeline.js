@@ -6,8 +6,11 @@ const DEG = Math.PI / 180;
 export const SUN = { spring: [6.0, 19.6, 44], summer: [5.0, 20.9, 49], autumn: [6.6, 18.7, 39], winter: [7.8, 17.3, 31] };
 export const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
 
+let _win = 0; // current winter weight updated by solar() for crisp, non-blown-out snow light
+
 /** out: {x, evening, sunDir, moonDir}; x = -1 midnight … 0 horizon … 1 noon */
 export function solar(hour, sw, out) {
+  _win = Math.min(1, Math.max(0, sw[3] || 0));
   let rise = 0, set = 0, top = 0;
   for (let i = 0; i < 4; i++) { const s = SUN[SEASONS[i]]; rise += s[0] * sw[i]; set += s[1] * sw[i]; top += s[2] * sw[i]; }
   const day = set - rise, h = ((hour % 24) + 24) % 24;
@@ -27,28 +30,28 @@ export function solar(hour, sw, out) {
     glow – halo round the sun / fog glow;  below – underside of the world;  numbers: si sun, hi hemisphere, ex exposure,
     sat saturation, con contrast, gl halo strength, st stars, env reflections, bs/bt bloom strength/threshold  */
 const K = {
-  night: { zen: '#0d1c4a', mid: '#1c3a78', hor: '#3d64a6', sun: '#9dbcff', hs: '#5f86dd', hg: '#39407a', cl: '#6f8fd0', cs: '#22356b', glow: '#6f94e6', below: '#263f7a',
-    si: 1.25, hi: 1.2, ex: 1.02, sat: 1.02, con: 1.03, gl: 0.0, st: 1, env: 0.55, bs: 0.34, bt: 0.85, warm: '#eef2ff' },
-  dusk: { zen: '#22408f', mid: '#6a6fc4', hor: '#f0957e', sun: '#b9b4ff', hs: '#8c9cf0', hg: '#6b5480', cl: '#e79ab0', cs: '#5560a6', glow: '#ff8a5c', below: '#7a78b8',
-    si: 0.35, hi: 1.3, ex: 1.03, sat: 1.05, con: 1.03, gl: 0.55, st: 0.45, env: 0.6, bs: 0.30, bt: 0.95, warm: '#fff2f4' },
-  hor: { zen: '#3a66bd', mid: '#a493d4', hor: '#ffb27a', sun: '#ff9a4e', hs: '#c0b8ea', hg: '#a88560', cl: '#ffc09a', cs: '#8c7fb8', glow: '#ff9a50', below: '#c49fb4',
-    si: 3.0, hi: 1.75, ex: 1.03, sat: 1.06, con: 1.03, gl: 1, st: 0.05, env: 0.5, bs: 0.26, bt: 1.1, warm: '#fff3e4' },
-  gold: { zen: '#3f83dc', mid: '#93b8ec', hor: '#ffdcae', sun: '#ffb866', hs: '#d4c6e2', hg: '#c0935c', cl: '#ffeac8', cs: '#a9a6d2', glow: '#ffc27a', below: '#d3c6d2',
-    si: 5.0, hi: 1.55, ex: 1.0, sat: 1.05, con: 1.04, gl: 0.8, st: 0, env: 0.46, bs: 0.2, bt: 1.35, warm: '#fff6e8' },
-  day: { zen: '#3d84e2', mid: '#7db4f0', hor: '#d3e4f9', sun: '#ffd79c', hs: '#d2d2ee', hg: '#c09c68', cl: '#ffffff', cs: '#a9bbe6', glow: '#ffe4b4', below: '#c4d8f2',
-    si: 4.6, hi: 1.34, ex: 1.0, sat: 1.04, con: 1.04, gl: 0.45, st: 0, env: 0.44, bs: 0.16, bt: 1.6, warm: '#fffaf0' },
-  noon: { zen: '#3780e4', mid: '#72b0f2', hor: '#cbe3fb', sun: '#ffe3b6', hs: '#d3d8f2', hg: '#bda26e', cl: '#ffffff', cs: '#aec2ec', glow: '#fff0cc', below: '#c2daf6',
-    si: 4.5, hi: 1.34, ex: 0.98, sat: 1.04, con: 1.04, gl: 0.35, st: 0, env: 0.44, bs: 0.14, bt: 1.7, warm: '#fffcf6' },
+  night: { zen: '#0c1638', mid: '#1a2d5e', hor: '#365184', sun: '#a9c4f8', hs: '#6384cc', hg: '#383e68', cl: '#7088bf', cs: '#1e2d56', glow: '#6e8ed6', below: '#243564',
+    si: 1.32, hi: 1.28, ex: 1.04, sat: 1.04, con: 1.04, gl: 0.0, st: 1, env: 0.58, bs: 0.36, bt: 0.82, warm: '#edf1ff' },
+  dusk: { zen: '#1b3172', mid: '#565ea8', hor: '#f29b78', sun: '#b8b8ff', hs: '#889be8', hg: '#624e76', cl: '#f0a4ad', cs: '#485391', glow: '#ff8d5a', below: '#6e6ca6',
+    si: 0.48, hi: 1.36, ex: 1.04, sat: 1.07, con: 1.04, gl: 0.62, st: 0.48, env: 0.62, bs: 0.32, bt: 0.90, warm: '#fff0ee' },
+  hor: { zen: '#335db0', mid: '#9f90cc', hor: '#ffbc82', sun: '#ffa157', hs: '#b6b6eb', hg: '#a68462', cl: '#ffc99f', cs: '#7f78b2', glow: '#ffa054', below: '#bc9ab2',
+    si: 3.35, hi: 1.65, ex: 1.02, sat: 1.08, con: 1.05, gl: 1.0, st: 0.05, env: 0.54, bs: 0.27, bt: 1.08, warm: '#fff1dc' },
+  gold: { zen: '#3676d1', mid: '#9fc0ee', hor: '#ffe0b2', sun: '#ffbc6e', hs: '#c4c4ea', hg: '#be9462', cl: '#ffeed0', cs: '#9d9fce', glow: '#ffc57d', below: '#cfc4d4',
+    si: 5.2, hi: 1.48, ex: 1.0, sat: 1.07, con: 1.05, gl: 0.82, st: 0, env: 0.48, bs: 0.22, bt: 1.28, warm: '#fff5e2' },
+  day: { zen: '#3379dc', mid: '#78b2f0', hor: '#d6e7fa', sun: '#ffdaa4', hs: '#c5d2f2', hg: '#bc9d6c', cl: '#fffdf9', cs: '#a2b7e4', glow: '#ffe6bc', below: '#c2d7f0',
+    si: 4.95, hi: 1.26, ex: 0.99, sat: 1.06, con: 1.05, gl: 0.42, st: 0, env: 0.46, bs: 0.15, bt: 1.62, warm: '#fff9ee' },
+  noon: { zen: '#2f75db', mid: '#6eacf0', hor: '#cfe5fb', sun: '#ffe5be', hs: '#c8d6f5', hg: '#b8a072', cl: '#fffefe', cs: '#a4bbe8', glow: '#fff1d2', below: '#bed8f4',
+    si: 4.85, hi: 1.26, ex: 0.97, sat: 1.06, con: 1.05, gl: 0.34, st: 0, env: 0.46, bs: 0.14, bt: 1.72, warm: '#fffbf4' },
 };
 // mornings are cooler and pinker than evenings
 const MORNING = {
-  dusk: { ...K.dusk, zen: '#2a4d9c', mid: '#7f8fd6', hor: '#f7b3ad', cl: '#f2b6c6', glow: '#ff9f8a', below: '#8f92c8' },
-  hor: { ...K.hor, zen: '#4a7fd0', mid: '#a9b2e6', hor: '#ffcbb0', sun: '#ffae78', cl: '#ffd6c8', cs: '#9a97c8', glow: '#ffb48a', hs: '#b4bdf5', below: '#cdb9cc' },
-  gold: { ...K.gold, zen: '#4a90e4', mid: '#9cc6f2', hor: '#ffe6cc', sun: '#ffd093', cl: '#fff2e2', glow: '#ffd6a4', below: '#d2d3e4' },
+  dusk: { ...K.dusk, zen: '#223e85', mid: '#7284c9', hor: '#f5b8ad', cl: '#f4c0c8', cs: '#5c6aa8', glow: '#ffa28c', hs: '#96a8f0', hg: '#6a5b82', below: '#7e84ba' },
+  hor: { ...K.hor, zen: '#3f73c7', mid: '#a3b1e6', hor: '#ffd2b2', sun: '#ffb478', hs: '#b2c0f2', hg: '#a89074', cl: '#ffddcc', cs: '#8e92c6', glow: '#ffba8a', below: '#c6b4ca' },
+  gold: { ...K.gold, zen: '#4186dc', mid: '#99c4f0', hor: '#ffe8ce', sun: '#ffd296', hs: '#c2cff2', hg: '#bf9f76', cl: '#fff5e6', cs: '#a2aed6', glow: '#ffdaa6', below: '#cfd4e6' },
 };
 const STOPS = [[-0.36, 'night'], [-0.13, 'dusk'], [0.02, 'hor'], [0.17, 'gold'], [0.5, 'day'], [0.9, 'noon']];
 /** Overcast multiplies the clear look into this mood; colours are scaled by the clear horizon brightness. */
-const GREY = { zen: '#8494b4', mid: '#9dabc4', hor: '#b9c4d4', cl: '#dbe1ec', cs: '#8692ac', hs: '#c2cfe6', hg: '#8d8b80', below: '#aebace', sun: '#e6ecf6' };
+const GREY = { zen: '#7d8faf', mid: '#9aaac5', hor: '#bfc9d8', cl: '#dfe5ef', cs: '#818fa9', hs: '#c0cfe8', hg: '#8c8c84', below: '#aebbd0', sun: '#e8eef8' };
 
 export const COLS = ['zen', 'mid', 'hor', 'sun', 'hs', 'hg', 'cl', 'cs', 'glow', 'below', 'warm'];
 export const NUMS = ['si', 'hi', 'ex', 'sat', 'con', 'gl', 'st', 'env', 'bs', 'bt'];
@@ -87,6 +90,18 @@ export function lookAt(x, evening, cover, dark, out) {
     out.glow.multiplyScalar(1 - 0.8 * cover); out.gl *= 1 - 0.85 * cover; out.st *= 1 - cover;
     out.si *= 1 - 0.80 * cover - 0.13 * cover * cover; out.hi *= 1 + 0.42 * cover * day + 0.42 * cover * (1 - day) - 0.22 * dark * day; out.sat *= 1 + 0.04 * cover; out.con *= 1 + 0.03 * cover;
     out.bt = out.bt * (1 - 0.25 * cover); out.bs *= 1 + 0.35 * cover; out.env *= 1 + 0.25 * cover;
+  }
+  // crisp winter daylight balance: cool luminous shadow fill, gentle exposure guard against blown-out snow
+  if (_win > 0.01) {
+    const day = Math.min(1, Math.max(0, (x + 0.12) / 0.55)), wk = _win * day;
+    if (wk > 0.01) {
+      out.hg.lerp(out.hs, 0.16 * wk);
+      out.hi *= 1 + 0.06 * wk;
+      out.si *= 1 - 0.06 * wk;
+      out.ex *= 1 - 0.03 * wk;
+      out.bt *= 1 + 0.08 * wk;
+      out.hor.lerp(_c.setRGB(0.68, 0.77, 0.92), 0.10 * wk * (1 - 0.5 * cover));
+    }
   }
   return out;
 }
