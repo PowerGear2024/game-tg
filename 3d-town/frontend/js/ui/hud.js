@@ -1,5 +1,6 @@
 /** Everything that floats over the world: identity, clock, vitals, tracker, actions, joystick, toasts, streamers. */
 import { h, icon, setIcon, setText, clear, round, bar, fmt, clamp } from './dom.js';
+import { glyph } from './icons.js';
 import { SEASON, VITALS, EMOTES, clockText, distText, nick, xpLevel } from './data.js';
 import { putFace } from './studio.js';
 import { normalizeLook, outfitOf } from './look.js';
@@ -39,7 +40,7 @@ export class Hud {
     for (const [k, name, c] of VITALS) { const r = ring(14, 32), el = h('span.vit__i', { style: { '--c': c }, title: name }, r, icon(k)); this.vit[k] = { el, r }; this.vitBar.append(el); }
     // tracker
     this.arrow = icon('arrow'); this.tText = h('span.track__txt'); this.tSub = h('span.track__sub');
-    this.track = h('button.track', { hidden: true, click: () => ui.open('journal') }, h('span.track__dial', this.arrow), h('span.grow', this.tText, this.tSub));
+    this.track = h('button.track', { hidden: true, click: () => ui.unguide() || ui.open('journal') }, h('span.track__dial', this.arrow), h('span.grow', this.tText, this.tSub));
     // actions
     this.main = h('button.act.act--main', { click: () => H.onInteract?.(), 'aria-label': 'Действие' }, icon('hand'));
     this.jump = h('button.act.act--jump', { click: () => (this.sitting ? H.onStand?.() : this.weak ? ui.toast('Нет сил прыгать. Поспите в своей кровати', 'warn') : H.onJump?.()), 'aria-label': 'Прыжок', title: ui.fine ? 'Прыжок, пробел' : null }, icon('jump'));
@@ -128,9 +129,9 @@ export class Hud {
   }
 
   toast(text, kind = 'info') {
-    if (!text) return;
+    if (!text) return; let pic = ''; text = String(text).replace(/^(\p{Extended_Pictographic})[\uFE0F\u200D]*\s+/u, (_, e) => { pic = glyph(e, ''); return ''; }); // the server may put an emoji first: our own picture stands for it
     if (this.lastToast?.isConnected && this.lastToast._k === text) return;
-    const el = this.lastToast = h('div.toast', { cls: `toast--${kind}` }, icon({ success: 'check', warn: 'alert', warning: 'alert', danger: 'alert', error: 'alert', mail: 'mail', money: 'coin' }[kind] || 'info'), h('span', text)); el._k = text;
+    const el = this.lastToast = h('div.toast', { cls: `toast--${kind}` }, icon(pic || { success: 'check', warn: 'alert', warning: 'alert', danger: 'alert', error: 'alert', mail: 'mail', money: 'coin' }[kind] || 'info'), h('span', text)); el._k = text;
     this.toasts.append(el); this.ui.lay?.request(); while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 2600 + Math.min(3200, text.length * 34));
   }

@@ -33,9 +33,9 @@ const LITBY = { // share of lit windows by hour
 };
 
 /** Runs a building generator in slices taken from the common time budget of the frame (ctx.perf.slice), a step is begun within the first 1.6 ms only, so that a slice stays below 4 ms. */
-async function sliced(gen, perf, alive, stat) {
+async function sliced(gen, perf, alive, stat, mine = null) {
   stat.ms = stat.longest = stat.slices = 0; for (;;) {
-    const ms = Math.min(1.6, perf?.app?.ready ? perf.slice('landmarks', 2.5) : 2.5); if (ms <= 0) { await new Promise((r) => setTimeout(r, 6)); if (!alive()) return undefined; continue; }
+    const near = mine ? mine() : 1; /* 0 = a nearer one is built first, 2 = the player stands before the empty place */ const ms = !near ? 0 : Math.min(1.6, perf?.app?.ready ? perf.slice('landmarks', 2.5, near === 2) : 2.5); if (ms <= 0) { await new Promise((r) => setTimeout(r, 6)); if (!alive()) return undefined; continue; }
     const t0 = performance.now(); let st; do st = gen.next(); while (!st.done && performance.now() - t0 < ms); const d = performance.now() - t0; stat.ms += d; stat.slices++; if (d > stat.longest) stat.longest = d; if (st.done) return st.value;
     if (perf?.app?.ready) await new Promise((r) => setTimeout(r, 4)); else await turn(); if (!alive()) { gen.return?.(); return undefined; }
   }
@@ -43,7 +43,7 @@ async function sliced(gen, perf, alive, stat) {
 
 export class Landmarks {
   constructor(ctx) {
-    this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'landmarks'; this.quality = ctx.quality || 'high'; this.items = new Map(); this.chunks = new Map(); this.free = Array.from({ length: MAXL }, (_, i) => MAXL - 1 - i); this.hour = 18; this.holiday = null;
+    this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'landmarks'; this.quality = ctx.quality || 'high'; this.items = new Map(); this.chunks = new Map(); this.wait = new Set(); this.free = Array.from({ length: MAXL }, (_, i) => MAXL - 1 - i); this.hour = 18; this.holiday = null;
     this.material = makeMaterial(); this.stat = {}; this._v = new THREE.Vector3(); ctx.scene?.add(this.group);
   }
   load() { return this.addChunk('world', this.ctx.world?.landmarks || []); }
@@ -52,10 +52,12 @@ export class Landmarks {
     for (const rec of mine) { this.items.set(rec.id, { rec, mesh: null }); } for (const rec of mine) await this._build(rec, () => this.items.get(rec.id)?.rec === rec);
   }
   removeChunk(key) { for (const id of this.chunks.get(key) || []) this._remove(id); this.chunks.delete(key); }
+  /** Whose turn is it: the nearest of those that wait. 2 = within 90 m, 1 = farther, 0 = not yet. */
+  _turn(rec) { const c = this.ctx.camera?.position, d = (r) => (c ? Math.hypot(r.x - c.x, r.z - c.z) - Math.max(r.w || 0, r.d || 0) / 2 : 0), m = d(rec); this.wait.add(rec); for (const r of this.wait) if (r !== rec && d(r) < m - 0.01) { if (this.items.get(r.id)?.rec === r) return 0; this.wait.delete(r); } return m < 90 ? 2 : 1; }
   _remove(id) { const it = this.items.get(id); if (!it) return; this.items.delete(id); if (it.slot !== undefined) this.free.push(it.slot); if (it.mesh) { this.group.remove(it.mesh); it.mesh.geometry.dispose(); } it.extra?.dispose?.(); it.lights?.forEach((l) => l.remove()); }
   async _build(rec, alive) {
     const mod = await MOD[rec.id.replace(/^lm_/, '')](); if (!alive()) return; const it = this.items.get(rec.id), slot = it.slot = this.free.pop() ?? 0, self = this, stat = {}, q = this.quality === 'low' ? 0.55 : 1; it.mod = mod;
-    const geo = await sliced((function* () { const P = { shell: new Kit(slot, q), core: new Kit(slot, q), fine: new Kit(slot, q), rec, ctx: self.ctx }; yield* mod.build(P); return yield* Kit.geometry([P.shell, P.core, P.fine]); })(), this.ctx.perf, alive, stat);
+    const geo = await sliced((function* () { const P = { shell: new Kit(slot, q), core: new Kit(slot, q), fine: new Kit(slot, q), rec, ctx: self.ctx }; yield* mod.build(P); return yield* Kit.geometry([P.shell, P.core, P.fine]); })(), this.ctx.perf, alive, stat, () => this._turn(rec)).finally(() => this.wait.delete(rec));
     if (!geo) return; if (!alive()) { geo.dispose(); return; } const m = it.mesh = new THREE.Mesh(geo, this.material); m.name = rec.id; m.position.set(rec.x, rec.y || 0, rec.z); m.rotation.y = rec.rotY || 0; m.castShadow = m.receiveShadow = true; m.updateMatrixWorld(); m.matrixAutoUpdate = false;
     it.sphere = geo.boundingSphere.clone().applyMatrix4(m.matrixWorld); it.box = geo.boundingBox; it.inv = m.matrixWorld.clone().invert(); it.stat = { tris: geo.userData.ends.map((n) => n / 3), ...stat }; this.stat[rec.id] = it.stat; this.group.add(m);
     if (mod.extra) it.extra = mod.extra({ rec, ctx: this.ctx, parent: m, quality: this.quality, material: this.material, slot }); if (mod.lamps && this.ctx.env?.registerLight) it.lights = mod.lamps.map((l) => this.ctx.env.registerLight({ ...l, pos: new THREE.Vector3(...l.pos).applyMatrix4(m.matrixWorld), isOn: () => G.lamps.value > 0.4 }));
@@ -68,7 +70,7 @@ export class Landmarks {
   }
   setClock(c) { if (!c) return; const h = c.hour ?? c.h; if (h !== undefined && Math.abs(h - this.hour) > 0.05) { this.hour = h; for (const it of this.items.values()) this._light(it); for (const it of this.far?.items || []) this._light(it); } }
   /** Once, after the first step: the tall ones of the whole city on the horizon (far.js). */
-  async setFar(rows) { if (this.far || !rows?.length) return; const { FarMarks } = await import('./far.js'); this.far = new FarMarks(this, rows, MOD); await this.far.build((gen) => sliced(gen, this.ctx.perf, () => Boolean(this.far), {})); }
+  async setFar(rows) { if (this.far || !rows?.length) return; const { FarMarks } = await import('./far.js'); this.far = new FarMarks(this, rows, MOD); await this.far.build((gen) => sliced(gen, this.ctx.perf, () => Boolean(this.far), {}, () => (this.wait.size ? 0 : 1))); }
   setSeason() {} setWeather() {}
   /** true / false = switched by the server, null = follows the season */
   setHoliday(on) { this.holiday = on; }

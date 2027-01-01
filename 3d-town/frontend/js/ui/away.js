@@ -31,7 +31,7 @@ export class NeedBanner {
     const way = near ? '' : t ? t.item ? `${worst ? t.label.replace(' у вас ', ' ') : t.label}.` : `${t.label}, ${far(t.dist)}.` : '';
     el.append(icon(m.key), h('p', h('b', m.text), h('span', say + way)));
     if (t?.item) el.append(btn('Открыть', () => { const w = this.ui.win; this.ui.open('bag'); if (w.name === 'bag') { w.cur.sel = t.item; w.refresh(); } }, { cls: 'btn--sm' }));
-    else if (t) el.append(btn('Путь', () => this.ui.locate({ x: t.x, y: t.y, z: t.z, label: t.label }), { cls: 'btn--sm' }));
+    else if (t) el.append(btn('Путь', () => this.ui.guide({ x: t.x, y: t.y, z: t.z, label: t.label }), { cls: 'btn--sm' }));
     if (m.level === 2) this._t = setTimeout(() => { this.list.delete(m.key); this.draw(); }, CALM_MS);
     if (fresh === m.key) { el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); }
     this.ui.lay.request();
@@ -45,7 +45,7 @@ export function showDeath(ui, d) {
   const rows = [bill || !debt ? [s.bill?.text || 'счёт из больницы', bill ? many(bill, 'монета', 'монеты', 'монет') : 'бесплатно'] : null, debt ? [bill ? 'ещё в долг городу' : 'счёт из больницы, в долг', many(debt, 'монета', 'монеты', 'монет')] : null, food ? ['еда из сумки пропала', `${fmt(food)} шт.`] : null, s.xp ? ['опыт', `−${fmt(s.xp)}`] : null].filter(Boolean);
   const wake = () => { go.disabled = true; ui.send('respawn', {}); setTimeout(() => { go.disabled = false; }, 4000); };
   const go = btn(home ? 'Очнуться дома' : 'Очнуться в клинике', wake, { ic: home ? 'home' : 'health', kind: job ? 'quiet' : '' });
-  const way = job && btn('Очнуться и идти на работу', () => { if (go.disabled) return; wake(); ui.locate({ x: job.x, y: 0, z: job.z, label: `${job.title}: ${job.placeName}` }); }, { ic: 'briefcase' });
+  const way = job && btn('Очнуться и идти на работу', () => { if (go.disabled) return; wake(); ui.guide({ x: job.x, y: 0, z: job.z, label: `${job.title}: ${job.placeName}` }); }, { ic: 'briefcase' });
   ui.death_ = h('section.death', { role: 'alertdialog', 'aria-label': 'Вам стало плохо' }, h('div',
     h('div.stone.stone--aid', h('div.stone__in.scroll', icon('health'), h('div.stone__cols',
       h('div', h('h2', 'Вам стало плохо'), h('p.stone__ep', s.causeText ? `Причина: ${s.causeText}. ` : '', home ? 'Скорая успела вовремя, врачи вылечили вас и отвезли домой.' : `Скорая успела вовремя. Вы в клинике${/^клиника$/i.test(s.wake.name || 'клиника') ? '' : ` «${s.wake.name}»`}, вас накормили супом.`, s.visit > 1 ? ' Вы здесь снова: сил теперь меньше.' : '')),

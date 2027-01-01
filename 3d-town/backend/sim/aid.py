@@ -126,7 +126,11 @@ class Aid:
         work = getattr(getattr(self.sim, "economy", None), "work", None)
         jobs = work.offers(who_of(pid), 3) if work is not None else []
         j = next((j for j in jobs if j["easy"]), jobs[0] if jobs else None)
-        return {k: j[k] for k in ("title", "placeName", "x", "z", "dist", "shiftPay")} if j else None
+        if not j:
+            return None
+        door, b = self.sim.economy.entrance(j["place"]), self._body(pid)           # ведём к двери, а не в середину здания
+        at = door if door["x"] is not None else j
+        return {**{k: j[k] for k in ("title", "placeName", "shiftPay")}, "x": at["x"], "z": at["z"], "dist": round(math.hypot(at["x"] - b.x, at["z"] - b.z))}
 
     def _warm(self) -> List[Spot]:
         """Открытые здания и подъезды."""
