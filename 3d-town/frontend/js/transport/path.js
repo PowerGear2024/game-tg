@@ -51,9 +51,10 @@ export class Line {
     const p = rail(path), s = sums(p); this.len = s[s.length - 1]; const n = (this.N = Math.max(2, Math.ceil(this.len))); this.step = this.len / n;
     this.x = new Float64Array(n + 1); this.z = new Float64Array(n + 1); this.nx = new Float64Array(n + 1); this.nz = new Float64Array(n + 1); this.y = new Float32Array(n + 1);
     for (let i = 0; i <= n; i++) { const q = walk(p, s, i * this.step); this.x[i] = q[0]; this.z[i] = q[1]; }
+    let yv = 0; const yd = d.y.map((q) => (yv += q));
     for (let i = 0; i <= n; i++) {
       const a = Math.max(0, i - 1), b = Math.min(n, i + 1), u = unit([this.x[a], this.z[a]], [this.x[b], this.z[b]]); this.nx[i] = -u[1]; this.nz[i] = u[0];
-      const k = Math.min(d.y.length - 1, i / 2), j = k | 0; this.y[i] = (d.y[j] + ((d.y[j + 1] ?? d.y[j]) - d.y[j]) * (k - j)) / 100;
+      const k = Math.min(yd.length - 1, i / 2), j = k | 0; this.y[i] = (yd[j] + ((yd[j + 1] ?? yd[j]) - yd[j]) * (k - j)) / 100;
     }
     let v = 0; this.run = Float32Array.from(d.run, (q) => (v += q) / 100);
   }

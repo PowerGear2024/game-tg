@@ -508,11 +508,12 @@ class Townsfolk:
         """This place, or the closest one that is not on the rails."""
         if not self.on_rails(p[0], p[2]):
             return p
-        for d in (1.5, 2.5, 3.5, 5.0, 7.0):
-            for k in range(12):
-                q = self.sim.nav.nearest_free(p[0] + d * math.sin(k * 0.5236), p[1], p[2] + d * math.cos(k * 0.5236), 0.6)
-                if q is not None and abs(q[1] - p[1]) < 1.5 and not self.on_rails(q[0], q[2]) and not self.sim.on_road(q[0], q[2]) and self.sim.where(*q[:3])[0] is None:
-                    return tuple(q[:3])
+        for strict in (True, False):
+            for d in (1.5, 2.5, 3.5, 5.0, 7.0, 10.0, 14.0):
+                for k in range(12):
+                    q = self.sim.nav.nearest_free(p[0] + d * math.sin(k * 0.5236), p[1], p[2] + d * math.cos(k * 0.5236), 0.6)
+                    if q is not None and abs(q[1] - p[1]) < (1.5 if strict else 3.0) and not self.on_rails(q[0], q[2]) and (not strict or not self.sim.on_road(q[0], q[2])) and self.sim.where(*q[:3])[0] is None:
+                        return tuple(q[:3])
         return p
 
     def rails_known(self) -> None:

@@ -50,14 +50,25 @@ class Guard:
         self.sim = sim
         self.movers: list[Mover] = []
         self._at = -1.0
+        self._frame = -1
+        self._cached_frame = -2
         self.led: dict[Any, list] = {}                     # players led aside: [last time, x, z] until their own client has answered
+
+    def begin(self, frame: int) -> None:
+        """Start a new transport tick so `look()` runs once per tick instead of once per car."""
+        self._frame = frame
 
     def look(self) -> list[Mover]:
         """Once per tick: everybody who is moving outside of the houses."""
-        now = time.monotonic()
-        if now == self._at:
-            return self.movers
-        self._at = now
+        if self._frame >= 0:
+            if self._frame == self._cached_frame:
+                return self.movers
+            self._cached_frame = self._frame
+        else:
+            now = time.monotonic()
+            if now == self._at:
+                return self.movers
+            self._at = now
         out = []
         for p in self.sim._pl:
             v = getattr(p, "speed", 0.0)

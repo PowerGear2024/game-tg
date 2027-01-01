@@ -19,8 +19,8 @@ HALF = JOINTS[-1]
 SWITCH = 18.0                     # length of a change of rails
 GAP = 1.5                         # from a standing car to the change of rails
 VMAX, ACC, BRAKE, LATERAL, VMIN = 14.0, 1.7, 1.8, 2.0, 3.6
-DWELL, START, TERMINUS = 8.5, 16.0, 13.0   # s at a stop, at the first one, at least at the last one
-HEADWAY = 120.0                   # s between cars of one line
+DWELL, START, TERMINUS = 8.5, 12.0, 13.0   # s at a stop, at the first one, at least at the last one
+HEADWAY = 180.0                   # s between cars of one line
 STEP = 0.5                        # s between the entries of the run table
 TIGHT, WIDE = 9.0, 20.0           # radius of street corners, of slight bends
 
@@ -305,7 +305,7 @@ class Line:
         t = self.period - (back(end + TERMINUS)[2] - end - TERMINUS)
         while back(t)[2] > self.period:
             t -= 0.25
-        t = max(end + TERMINUS, t - early)
+        t = max(end + TERMINUS, min(t - early, end + HEADWAY - 24.0))
         ways, stands, _ = back(t)
         calls += [Call(end, t, n - 1, 0, 1, at[-1]), *stands]
         knots += [(t, at[-1]), *ways]
@@ -370,6 +370,31 @@ def lines_of(world: dict, ground: Any = None) -> list[Line]:
             t.y = [sum(raw[max(0, i - 2):i + 3]) / len(raw[max(0, i - 2):i + 3]) for i in range(t.n + 1)]
         ln.see(lamps, k * HEADWAY / len(out))
         ln.schedule()
+    if len(out) > 1:
+        phases = [k * HEADWAY / len(out) for k in range(len(out))]
+        if nearest_pass(out, phases, 0.5)[0] <= 2.65:
+            hub = out[0].stops[0]["id"]
+            fixed = [k for k, ln in enumerate(out) if ln.stops[0]["id"] == hub]
+            tuned = [k for k in range(len(out)) if k not in fixed]
+            active = list(fixed)
+            for idx in tuned:
+                active.append(idx)
+                sub = [out[k] for k in active]
+                sub_p = [phases[k] for k in active]
+                if nearest_pass(sub, sub_p, 0.5)[0] > 2.65:
+                    continue
+                best = (nearest_pass(sub, sub_p, 0.5)[0], START, 0.0)
+                for sd in range(8, 97, 4):
+                    for early in range(0, 81, 8):
+                        out[idx].schedule(float(sd), float(early))
+                        d = nearest_pass(sub, sub_p, 0.5)[0]
+                        if d > best[0]:
+                            best = (d, float(sd), float(early))
+                        if d > 2.9:
+                            break
+                    if best[0] > 2.9:
+                        break
+                out[idx].schedule(best[1], best[2])
     return out
 
 
