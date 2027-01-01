@@ -375,6 +375,8 @@ class Town(unittest.TestCase):
         self.assertTrue(ph.can_stand(q["x"], q["z"], 0.0, 0.3))
         self.assertIn(bid, ph.absent)
         self.assertNotIn(bid, homes.player_houses)
+        guest.x, guest.z, _ = self.m._spot(bid)                  # applications are taken at the sign of the lot
+        guest.y = 0.0
         self.apply(510, kind="build", buildingId=bid, cash=True)
         self.assertEqual(self.said(510, "toast")[-1]["text"], "Сначала купите этот участок")
         self.assertGreaterEqual(self.sim.estate.price(bid), 5000)

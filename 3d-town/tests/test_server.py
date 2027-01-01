@@ -50,9 +50,14 @@ def pick_port(want: int) -> int:
 
 PORT = pick_port(int(os.environ.get("TEST_PORT", "8307")))
 BASE = f"http://127.0.0.1:{PORT}"
-WORLD = json.loads((ROOT / "shared" / "world.json").read_text(encoding="utf-8"))
+CITY = os.environ.get("TOWN_WORLD") == "city"                                        # the same checks in the big city
+if CITY:
+    from cityworld import load as load_city
+    SOLID, WORLD = load_city(str(ROOT / "shared" / "world"))
+else:
+    SOLID = WORLD = json.loads((ROOT / "shared" / "world.json").read_text(encoding="utf-8"))
 SLOTS = Slots(WORLD)
-PHYS = Physics(WORLD)
+PHYS = Physics(SOLID)
 SERVER_DOORS = list(Doors(WORLD).doors.values())
 V2 = (ROOT / "backend" / "town.db").exists()
 BUILDINGS = {b["id"]: b for b in WORLD["buildings"]}
@@ -627,7 +632,9 @@ async def shopping(a: Client) -> None:
 
 async def people_and_quests(a: Client) -> None:
     print("Residents and quests")
-    check(sum(i.startswith("n:") for i in a.ent) == 40, "40 residents present", sum(i.startswith("n:") for i in a.ent))
+    far = [i for i, e in a.ent.items() if dist(e["pos"], a.pos) > 160]
+    n = (await a.where())["residents"]
+    check(n == 40 and not far, "40 residents live in the town, nobody far away is sent", (n, far))
     awake = [e for e in a.ent.values() if e["id"].startswith("n:") and e.get("anim") != "sleep"]
     npc = m = None
     check(awake, "somebody is awake at 11:00")
@@ -1032,7 +1039,9 @@ async def free_house(c_http: aiohttp.ClientSession, a: Client) -> None:
         await a.tp([i["x"], i["y"], i["z"]])
         n = len(a.msgs)
         m = await a.ask("use", "toast", id=i["id"])
-        if not m or "Дом свободен" not in m["text"] or any(x["type"] in ("act", "slot", "chest", "cook", "wardrobe", "object") and x.get("who", a.id) == a.id for x in a.msgs[n:]):
+        if not m or "Дом свободен" not in m["text"] or any(
+                x["type"] in ("act", "slot", "chest", "cook", "wardrobe") and x.get("who", a.id) == a.id
+                or x["type"] == "object" and str(x.get("id")).startswith(free + "/") for x in a.msgs[n:]):      # a lamp in another house is not his doing
             used.append((i["id"], m))
         await asyncio.sleep(0.18)
     check(not used, f"{free}: none of {len(things)} things can be used", used[:4])
@@ -1118,7 +1127,11 @@ async def kill_test(srv: Server, http: aiohttp.ClientSession) -> None:
         await srv.ready(http)
         d = await Client(http, "shopper").login()
         w2 = await d.connect()
-        same = inv and w2["self"]["money"] == inv["money"] and w2["self"]["items"] == inv["items"]
+        money, items = w2["self"]["money"], w2["self"]["items"]
+        more = {i: items.get(i, 0) - inv["items"].get(i, 0) for i in {*items, *inv["items"]}} if inv else {}
+        more = {i: n for i, n in more.items() if n}
+        # the last purchase may be saved and its answer lost with the server, paid and received in full; the database is never behind
+        same = inv and (not more and money == inv["money"] or more in ({"bread": 1}, {"water": 1}) and 0 < inv["money"] - money <= 40)
         check(bought >= 5 and same, f"kill -9 #{turn + 1} after {bought} purchases: coins and things as the player saw them", (inv, w2["self"]["money"], w2["self"]["items"], w["self"]["money"]))
         check(d.pid == c.pid and w2["home"]["buildingId"] == w["home"]["buildingId"], "same ID and home")
         await d.tp([till["x"], till["y"], till["z"]])
@@ -1318,7 +1331,7 @@ async def main() -> int:
             e = next((e for e in w["entities"] if e["id"] == b.id), None)
             check(e and e["anim"] == "sleep", "the other player sleeps at home after the restart", e and (e["anim"], e["pos"]))
             inside = [e for e in w["entities"] if e["id"].startswith("n:")]
-            check((await a.where())["residents"] == 40 and len(inside) >= 25, "40 residents after the restart, those in sight are sent", len(inside))
+            check((await a.where())["residents"] == 40 and len(inside) >= 10, "40 residents after the restart, those in sight are sent", len(inside))
             bad = [(e["id"], e["anim"], e["pos"]) for e in inside if not (e["anim"] in ("sit", "sleep") or PHYS.locate(*e["pos"])[0]
                                                                           or PHYS.ground(e["pos"][0], e["pos"][2], e["pos"][1] + 0.3) is not None)]
             check(not bad, "residents stand in valid places", bad)

@@ -80,7 +80,7 @@ export class Hud {
   setClock(c) { if (c.hour == null) return; setText(this.clock, clockText(c)); this.season.hidden = !SEASON[c.season]; setText(this.season, SEASON[c.season] || ''); this.sky.hidden = false; this._sky(c.hour); }
   setWeather(w) { this.w = w?.kind || (typeof w === 'string' ? w : null); this._sky(this.hour); }
   _sky(hour) { this.hour = hour; const night = hour < 6 || hour >= 21; this.wIcon.classList.toggle('none', !this.w); if (this.w) setIcon(this.wIcon, night && this.w === 'sunny' ? 'night' : this.w); }
-  setPlace(n) { this.placePill.hidden = !n; setText(this.place, n || ''); }
+  setPlace(n) { this.placePill.hidden = !n; if (n && innerWidth < 600) n = n.replace(/^Площадь /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^Станция метро /, 'м. '); if (this.place.textContent !== (n || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, n || ''); } // free size again → layout.js measures it anew
   setDay(d, total) { this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? `День ${d}${total ? `/${total}` : ''}` : ''); }
   setOnline(n) { this.online.hidden = n == null; setText(this.online, n ?? ''); }
 

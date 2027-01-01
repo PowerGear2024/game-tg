@@ -1,6 +1,6 @@
 """Makes shared/townspeople.json: the light residents of the big city (backend/sim/townsfolk.py lives by it).
 
-    python -X utf8 tools/townspeople.py [--count 400] [--seed 20270101] [--out FILE]
+    python -X utf8 tools/townspeople.py [--count 450] [--seed 20270101] [--out FILE]
 
 Reads shared/world/{index,c_*}.json. The same seed and world give the same file. Everybody gets a name, a face, clothes, a character, a home flat,
 a job and a timetable with places a short walk from home (an hour of the game is two minutes, 228 m on foot).
@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FLATS = {"A": ("three",), "B": ("two", "two"), "C": ("one", "one")}
 # people per district: the more a player sees of it, the more live there
-SHARE = {"freedom": 78, "centre": 56, "nauky_s": 34, "zalop": 30, "const": 28, "podil": 22, "saltivka": 26, "oleks": 8, "newhomesd": 8, "kloch": 6, "levadad": 6, "pavlpole": 6, "konny": 4, "bazhanov": 4}
+SHARE = {"freedom": 78, "centre": 56, "nauky_s": 34, "zalop": 30, "const": 28, "podil": 22, "saltivka": 70, "oleks": 8, "newhomesd": 8, "kloch": 6, "levadad": 6, "pavlpole": 6, "konny": 4, "bazhanov": 4}
 MEN = "Александр Алексей Анатолий Андрей Богдан Борис Вадим Валентин Виктор Виталий Владислав Вячеслав Геннадий Георгий Глеб Григорий Денис Евгений Иван Константин Лев Леонтий Марк Матвей Назар Олег Остап Павел Платон Ростислав Руслан Святослав Семён Сергей Степан Тарас Тимофей Фёдор Юрий Ярослав".split()
 WOMEN = "Александра Алина Алла Анастасия Ангелина Антонина Валентина Валерия Виктория Галина Дарина Диана Ева Екатерина Елена Жанна Злата Инна Ирина Карина Кира Кристина Лариса Леся Людмила Маргарита Марина Милана Надежда Наталья Оксана Олеся Ольга Полина Раиса Регина Снежана Софья Татьяна Эльвира".split()
 STEMS = "Бондар Гончар Ковал Кравч Мельнич Ткач Шевч Савч Марч Лысен Павлен Петрен Сидорен Харчен Демчен Захарч Иванч Кирилен Коваленк Левчен Лукьянен Марчен Мирошничен Назарен Онищен Панасен Пономарен Руден Семенен Тимошен Федорен Черненк Яковен Шевченк Юрчен Ященк Гриценк Диденк Ефименк Зинченк".split()
@@ -92,12 +92,12 @@ def look(rng: random.Random, f: bool, age: int, use: str) -> dict:
                "summer": o("dress" if dress else rng.choice(("blouse", "tshirt")), a, "none" if dress else rng.choice(("skirt", "shorts") if not old else ("skirt",)), p2, rng.choice(("sandals", "sneakers")),
                            "straw" if rng.random() < 0.25 else "none", b, pattern=rng.choice(("none", "dots", "stripes", "check"))),
                "autumn": o(rng.choice(("coat", "sweater", "jacket")), a, low, p1, "boots", rng.choice(("none", "none", "beret")) if not old else "headscarf", scarf=c if rng.random() < 0.4 else "none"),
-               "winter": o("coat", a, "leggings" if skirt else "trousers", "#2b2f38" if skirt else p2, "boots", rng.choice(("beret", "beanie", "headscarf") if old else ("beret", "beanie", "earflap")), scarf=c, gloves=True)}
+               "winter": o("coat", a, "leggings" if skirt else "trousers", "#2b2f38" if skirt else p2, "boots", rng.choice(("beret", "beanie", "headscarf", "headscarf") if old else ("beret", "beret", "beanie", "earflap", "none")), scarf=c, gloves=True)}
     else:
         out = {"spring": o(rng.choice(("jacket", "hoodie", "shirt", "sweater") if not old else ("jacket", "vest")), a, rng.choice(("jeans", "trousers")), p1, rng.choice(("sneakers", "boots", "shoes")), "fedora" if old and rng.random() < 0.4 else "none"),
                "summer": o(rng.choice(("tshirt", "shirt")), a, rng.choice(("shorts", "jeans", "trousers") if not old else ("trousers",)), p2, rng.choice(("sandals", "sneakers")), rng.choice(("none", "none", "cap", "straw")), pattern=rng.choice(("none", "none", "logo", "check", "stripes"))),
                "autumn": o(rng.choice(("jacket", "coat", "hoodie") if not old else ("coat",)), a, rng.choice(("jeans", "trousers")), p1, rng.choice(("boots", "shoes")), rng.choice(("none", "cap", "beanie")) if not old else "fedora", scarf=c if rng.random() < 0.3 else "none"),
-               "winter": o(rng.choice(("coat", "coat", "jacket")), a, "trousers", p2, "boots", rng.choice(("beanie", "earflap")), scarf=c, gloves=True)}
+               "winter": o(rng.choice(("coat", "coat", "jacket")), a, "trousers", p2, "boots", rng.choice(("beanie", "beanie", "earflap", "earflap", "fedora" if old else "cap", "none")), scarf=c, gloves=True)}
     # `rain`, `home` and `sleep` are not worn where anybody sees them
     if use in ("grocery", "shop", "cafe", "bakery", "flowers"):
         out["work"] = o("uniform" if use == "bakery" else "shirt" if not f else "blouse", "#f7f4ec" if use == "bakery" else b, "trousers", p1, "shoes", "chef" if use == "bakery" else "none", "#f7f4ec", bag="none", apron=a)
@@ -120,7 +120,7 @@ def look(rng: random.Random, f: bool, age: int, use: str) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--count", type=int, default=400, help="people besides the staff of the shops")
+    ap.add_argument("--count", type=int, default=450, help="people besides the staff of the shops")
     ap.add_argument("--seed", type=int, default=20270101)
     ap.add_argument("--out", type=Path, default=ROOT / "shared" / "townspeople.json")
     a = ap.parse_args()
@@ -155,7 +155,7 @@ def main() -> None:
     total = sum(SHARE.values())
     want = {d: max(1, round(a.count * n / total)) for d, n in SHARE.items()}
     want["freedom"] += a.count - sum(want.values())
-    people, names = [], set()
+    people, names, called = [], set(), []
 
     def near(kinds: tuple, at: dict, r: float, k: int) -> list[str]:
         c = sorted((dist(p, at), p["id"]) for t in kinds for p in by_kind[t])
@@ -182,9 +182,12 @@ def main() -> None:
             n, ent, fl = pool[home["id"]].pop()
             age = {"staff": rng.randint(20, 58), "retired": rng.randint(63, 84), "student": rng.randint(17, 24), "child": rng.randint(7, 12), "parent": rng.randint(25, 42), "office": rng.randint(24, 58), "street": rng.randint(26, 60)}[role]
             while True:
-                name, s = rng.choice(WOMEN if f else MEN), sur(rng, f)
+                near_by = Counter(q for q, x, z in called if math.hypot(x - home["x"], z - home["z"]) < 260)      # namesakes do not live in one yard
+                few = min(near_by[q] for q in (WOMEN if f else MEN))
+                name, s = rng.choice([q for q in (WOMEN if f else MEN) if near_by[q] == few]), sur(rng, f)
                 if (name, s) not in names:
                     names.add((name, s))
+                    called.append((name, home["x"], home["z"]))
                     break
             tr = rng.sample(TRAITS, 2)
             while AGAINST.get(tr[0]) == tr[1] or AGAINST.get(tr[1]) == tr[0]:

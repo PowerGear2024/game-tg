@@ -34,7 +34,7 @@ const STATEKEYS = ['broken', 'label', 'text'];
 export class Props {
   constructor(ctx) {
     this.ctx = ctx; this.world = ctx.world || {}; this.presence = new Map(); this.places = new Map(); this.byBuilding = new Map(); this.dirty = new Set(); this.parts = new Map(); this.jobs = []; this.kept = new Map(); this.sale = new Map(); this.group = new THREE.Group(); this.group.name = 'props';
-    { const lite = ctx.quality === 'low', big = (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: Math.round((big ? 400000 : 60000) * k), index: Math.round((big ? 800000 : 120000) * k), inst: big ? 2750 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
+    { const lite = ctx.quality === 'low', big = Boolean(this.world.relief) || (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: Math.round((big ? 400000 : 60000) * k), index: Math.round((big ? 800000 : 120000) * k), inst: big ? 2750 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
     this.traces = new Map(); this.pegs = new Map(); this.items = []; this.byId = new Map(); this.fences = new Map(); this.active = []; this.queue = []; this.chunks = new Map(); this.lamps = [];
     this.t = 0; this.lodT = 0; this.seaT = 0; this.last = new THREE.Vector3(1e9, 0, 0); this.season = this._season(); this.q = Q[ctx.quality] || Q.high; this.fx.k = this.q.k;
     this.mailboxes = new Map(); this.tracks = this._tracks(this.world.transit);

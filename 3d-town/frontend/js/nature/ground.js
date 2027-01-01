@@ -12,33 +12,38 @@ function inPoly(p, x, z) { let c = false; for (let i = 0, j = p.length - 1; i < 
 function segD(x, z, a, b) { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); }
 
 export class Mask {
-  constructor(world, catalog) {
+  /** box: [x0, z0, x1, z1] = one piece of the big city, `world.inland` = no coast in it; without a box the whole world. */
+  constructor(world, catalog, box = null) {
+    if (box) { this.x0 = box[0]; this.z0 = box[1]; this.w = Math.round((box[2] - box[0]) / RES); this.h = Math.round((box[3] - box[1]) / RES); this.d = new Uint8Array(this.w * this.h); this.todo = this._paint(world, catalog); return; }
     const E = world.edge, xs = E.map((p) => p[0]), zs = E.map((p) => p[1]);
     this.x0 = Math.floor(Math.min(...xs)) - 2; this.z0 = Math.floor(Math.min(...zs)) - 2; this.w = Math.ceil((Math.max(...xs) + 2 - this.x0) / RES); this.h = Math.ceil((Math.max(...zs) + 2 - this.z0) / RES);
-    const d = this.d = new Uint8Array(this.w * this.h);
-    this.poly(E, LAWN, -0.35);
+    this.d = new Uint8Array(this.w * this.h); const it = this._paint(world, catalog); while (!it.next().done);
+  }
+  *_paint(world, catalog) {
+    const E = world.edge; if (world.inland) this.d.fill(LAWN); else this.poly(E, LAWN, -0.35); yield;
     const Z = { forest: FOREST, farm: WILD, beach: NONE, parking: NONE, plaza: NONE, site: WILD, park: LAWN };
     for (const z of world.zones || []) if (z.type in Z) this.poly(z.poly, Z[z.type], 0, true);
+    yield;
     // lush strips first, hard exclusions afterwards
     for (const f of world.fences || []) this.seg([f.ax, f.az], [f.bx, f.bz], 0.5, LUSH);
     for (const b of world.buildings || []) this.rect(b.x, b.z, b.w / 2 + 0.75, b.d / 2 + 0.75, b.rotY, LUSH);
     for (const t of world.trees || []) this.circle(t.x, t.z, 0.65, LUSH, true); for (const t of world.rocks || []) this.circle(t.x, t.z, (t.r || 0.6) + 0.35, LUSH, true);
-    for (const w of world.water?.bodies || []) { this.poly(w.poly, SHORE, 1.3, true); }
+    yield; for (const w of world.water?.bodies || []) { this.poly(w.poly, SHORE, 1.3, true); }
     for (const z of world.zones || []) if (z.type === 'beach') this.poly(z.poly, NONE, 0);
     for (const w of world.water?.bodies || []) this.poly(w.poly, NONE, 0.12);
-    for (const r of world.roads || []) { const p = r.points, hw = r.width / 2 + (r.sidewalk || 0) + 0.12, n = p.length - (r.closed ? 0 : 1); for (let i = 0; i < n; i++) this.seg(p[i], p[(i + 1) % p.length], hw, NONE); }
-    for (const p of world.plazas || []) p.shape === 'circle' ? this.circle(p.x, p.z, p.r + 0.12, NONE) : this.poly(p.poly, NONE, 0.12);
+    yield; for (const r of world.roads || []) { const p = r.points, hw = r.width / 2 + (r.sidewalk || 0) + 0.12, n = p.length - (r.closed ? 0 : 1); for (let i = 0; i < n; i++) this.seg(p[i], p[(i + 1) % p.length], hw, NONE); }
+    yield; for (const p of world.plazas || []) p.shape === 'circle' ? this.circle(p.x, p.z, p.r + 0.12, NONE) : this.poly(p.poly, NONE, 0.12);
     for (const b of world.buildings || []) {
       this.rect(b.x, b.z, b.w / 2 + 0.12, b.d / 2 + 0.12, b.rotY, NONE);
       for (const s of b.supports || []) if (s.hw && s.y < 1.5) { const [x, z] = toWorld(b, s.x, s.z); this.rect(x, z, s.hw + 0.1, s.hd + 0.1, b.rotY + (s.rotY || 0), NONE); }
       for (const o of b.doors || []) if (o.kind === 'entry' || o.kind === 'back') { const [x, z] = toWorld(b, o.x, o.z); this.circle(x, z, 1.15, NONE); }
     }
-    for (const s of world.supports || []) this.rect(s.x, s.z, s.hw + 0.06, s.hd + 0.06, s.rotY || 0, NONE);
+    yield; for (const s of world.supports || []) this.rect(s.x, s.z, s.hw + 0.06, s.hd + 0.06, s.rotY || 0, NONE);
     for (const f of world.forbid || []) if (f.kind === 'crop' || f.kind === 'bed') f.shape === 'circle' ? this.circle(f.x, f.z, f.r + 0.05, NONE) : f.shape === 'rect' ? this.rect(f.x, f.z, f.w / 2 + 0.05, f.d / 2 + 0.05, f.rotY || 0, NONE) : this.poly(f.poly, NONE, 0.05);
     for (const b of world.beds || []) b.shape === 'circle' ? this.circle(b.x, b.z, b.r + 0.02, NONE) : this.rect(b.x, b.z, b.w / 2 + 0.02, b.d / 2 + 0.02, b.rotY || 0, NONE);
     for (const g of world.gates || []) this.circle(g.x, g.z, (g.width || 1.8) / 2 + 0.2, NONE);
     for (const i of world.interact || []) this.circle(i.x, i.z, 0.45, NONE);
-    for (const t of world.trees || []) this.circle(t.x, t.z, 0.24 * (t.scale || 1), NONE); for (const t of world.bushes || []) this.circle(t.x, t.z, (t.r || 0.6) * 0.7, NONE); for (const t of world.rocks || []) this.circle(t.x, t.z, (t.r || 0.6) * 0.85, NONE);
+    yield; for (const t of world.trees || []) this.circle(t.x, t.z, 0.24 * (t.scale || 1), NONE); for (const t of world.bushes || []) this.circle(t.x, t.z, (t.r || 0.6) * 0.7, NONE); for (const t of world.rocks || []) this.circle(t.x, t.z, (t.r || 0.6) * 0.85, NONE);
     for (const p of world.props || []) { const k = catalog?.props?.[p.kind], s = p.scale || 1; if (k && (p.y || 0) < 0.6 && k.w > 0.3) this.rect(p.x, p.z, k.w * s / 2 + 0.06, k.d * s / 2 + 0.06, p.rotY || 0, NONE); }
     for (const f of world.fences || []) if (f.kind === 'hedge') this.seg([f.ax, f.az], [f.bx, f.bz], 0.3, NONE); else if (f.kind === 'stone') this.seg([f.ax, f.az], [f.bx, f.bz], 0.2, NONE);
   }
@@ -145,13 +150,19 @@ export class GroundCover {
     const m = Math.ceil(this.q.R / CELL) + 1; this.ring = []; for (let i = -m; i <= m; i++) for (let j = -m; j <= m; j++) { const d = Math.hypot(i, j) * CELL; if (d < this.q.R + CELL) this.ring.push([i, j, d]); } this.ring.sort((a, b) => a[2] - b[2]);
     for (const m2 of [this.mesh.material, this.fall.material]) m2.alphaToCoverage = q !== 'low';
   }
-  _bucket() {
-    this.litter = new Map();
-    for (const t of this.trees) {
+  _bucket() { this.litter = this._litterOf(this.trees); }
+  _litterOf(trees) {
+    const litter = new Map();
+    for (const t of trees) {
       const r = rng('lit' + t.id), n = t.species === 'sapling' ? 14 : 92, R = 2.8 * (t.scale || 1) * (t.species === 'sapling' ? 0.4 : 1), pal = t.species === 'sapling' ? PAL.linden : PAL[t.species], pet = t.species === 'cherry' ? 34 : t.species === 'apple' ? 14 : 0;
-      for (let i = 0; i < n + pet; i++) { const a = r() * 6.283, d = R * Math.sqrt(r()) * 1.15, x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d; const k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL); if (!this.litter.has(k)) this.litter.set(k, []); this.litter.get(k).push(x, z, r() * 6.283, pal, i >= n ? 0.085 : r.range(0.17, 0.28), i >= n ? T.petal : t.species === 'maple' ? T.leaf2 : T.leaf1, r()); }
+      for (let i = 0; i < n + pet; i++) { const a = r() * 6.283, d = R * Math.sqrt(r()) * 1.15, x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d; const k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL); if (!litter.has(k)) litter.set(k, []); litter.get(k).push(x, z, r() * 6.283, pal, i >= n ? 0.085 : r.range(0.17, 0.28), i >= n ? T.petal : t.species === 'maple' ? T.leaf2 : T.leaf1, r()); }
     }
+  return litter;
   }
+  /** Big city: leaves under the trees of one piece; the cells of its square are grown again. */
+  addPiece(key, trees, box) { (this.pieces ||= new Map()).set(key, { trees: trees.filter((t) => t.species !== 'pine' && t.species !== 'spruce'), box }); this._pieces(box); const p = this.pieces.get(key); p.litter = this._litterOf(p.trees); }
+  dropPiece(key) { const p = this.pieces?.get(key); if (p) { this.pieces.delete(key); this._pieces(p.box); } }
+  _pieces(box) { this.trees = [...this.pieces.values()].flatMap((p) => p.trees); for (const [k, c] of this.cells) { const [i, j] = c.ij; if (i * CELL > box[0] - 5 && i * CELL < box[2] + 1 && j * CELL > box[1] - 5 && j * CELL < box[3] + 1) this.cells.delete(k); } this.dirty = true; }
   _cell(ci, cj) {
     const key = ci + ',' + cj; let c = this.cells.get(key); if (c) return c;
     const W = this.world, M = this.mask, r = rng('g' + key), a = [], b = [], N = Math.round(CELL * CELL * 9), x0 = ci * CELL, z0 = cj * CELL;
@@ -166,8 +177,8 @@ export class GroundCover {
       else { keep = 0.8; t = p < 0.4 ? T.grass : p < 0.62 ? T.herb : p < 0.8 ? T.tall : T.mfDaisy + Math.min(3, Math.floor(r() * 4)); h = [0.26, 0.4, 0.4, 0.4, 0.36, 0.34, 0, 0.24][t] * r.range(0.8, 1.2); w = t === T.herb ? 0.36 : t >= 2 && t <= 5 ? 0.36 : 0.5; }
       if (rn > keep) continue; a.push(x, y, z, r() * 6.283); b.push(h, w, t, r());
     }
-    const n = a.length / 4, la = [], lb = [], L = this.litter.get(key); if (L) for (let i = 0; i < L.length; i += 7) { if (r() > 0.4 + this.q.dens * 0.6) continue; const x = L[i], z = L[i + 1]; if (!this._land(x, z)) continue; la.push(x, terrainHeight(W, x, z) + (M.at(x, z) ? 0.03 : 0.045), z, L[i + 2]); lb.push(L[i + 3], L[i + 4], L[i + 5], L[i + 6]); }
-    c = { n, a: new Float32Array(a), b: new Float32Array(b), ln: la.length / 4, la: new Float32Array(la), lb: new Float32Array(lb) }; this.cells.set(key, c); return c;
+    const n = a.length / 4, la = [], lb = [], L = this.pieces ? [...this.pieces.values()].flatMap((p) => p.litter?.get(key) || []) : this.litter.get(key); if (L) for (let i = 0; i < L.length; i += 7) { if (r() > 0.4 + this.q.dens * 0.6) continue; const x = L[i], z = L[i + 1]; if (!this._land(x, z)) continue; la.push(x, terrainHeight(W, x, z) + (M.at(x, z) ? 0.03 : 0.045), z, L[i + 2]); lb.push(L[i + 3], L[i + 4], L[i + 5], L[i + 6]); }
+    c = { ij: [ci, cj], n, a: new Float32Array(a), b: new Float32Array(b), ln: la.length / 4, la: new Float32Array(la), lb: new Float32Array(lb) }; this.cells.set(key, c); return c;
   }
   _land(x, z) {
     const W = this.world; if (this.mask.at(x, z)) return true; if (!inPoly(W.edge, x, z)) return false;

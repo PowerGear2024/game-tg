@@ -24,19 +24,23 @@ class Fir {
     this.card(V(x, y + h * 0.88, z), UP, V(1, 0, 0), h * 0.16, 0.12, 2); this.card(V(x, y + h * 0.88, z), UP, V(0, 0, 1), h * 0.16, 0.12, 2);
   }
   begin(id) { this._b = [id, this.c.length]; } end() { this.ranges[this._b[0]] = [this._b[1] * 12, (this.c.length - this._b[1]) * 12]; }
-  build() {
+  * steps() {
     const N = this.c.length, pos = new Float32Array(N * 18), nor = new Int8Array(N * 24), uv = new Float32Array(N * 12), fx = new Uint8Array(N * 24), gl = new Uint8Array(N * 24), ix = new Uint32Array(N * 12), nm = V(0, 0, 0), c = V(0, 0, 0);
-    this.c.forEach(([p, d, s, len, w, cell, ao, snow, glow], k) => {
+    let k = -1; for (const [p, d, s, len, w, cell, ao, snow, glow] of this.c) {
+      if (++k % 500 === 499) yield;
       const [u0, v0] = CELL[cell]; nm.crossVectors(s, d).normalize(); if (nm.y < 0) nm.negate(); nm.multiplyScalar(0.55).addScaledVector(d, 0.6); nm.y += 0.35; nm.normalize();
       for (let r = 0; r < 3; r++) for (let e = 0; e < 2; e++) { const i = k * 6 + r * 2 + e, t = r / 2; c.copy(p).addScaledVector(d, len * t).addScaledVector(s, (e - 0.5) * w); c.y -= 0.12 * len * t * t; c.toArray(pos, i * 3); nor.set([nm.x * 127, nm.y * 127, nm.z * 127, 0], i * 4); uv.set([u0 + 0.004 + e * 0.492, v0 + 0.004 + t * 0.492], i * 2); fx.set([ao * (0.55 + 0.45 * t) * 255, snow * 255, 0, (k * 97) % 255], i * 4); gl.set([0, 0, 0, glow * (0.6 + 0.4 * t) * 255], i * 4); }
       const o = k * 6; ix.set([o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4], k * 12);
-    });
+    }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('aFx', new THREE.BufferAttribute(fx, 4, true)); g.setAttribute('aGl', new THREE.BufferAttribute(gl, 4, true)); g.setIndex(new THREE.BufferAttribute(ix, 1)); g.computeBoundingSphere(); this.c = []; return g;
   }
 }
 
-/** Collects the decor. Bulbs go to `bulbs` of the caller, solid parts to `kit`. */
-export function dressTown(world, kit, bulbs, tree) {
+/**
+ * Collects the decor in small steps (`yield`). Bulbs go to `bulbs` of the caller, solid parts to `kit`.
+ * plan: poles, arches, snowmen from shared/holiday.json (Freedom Square); without it the decor follows lamps, houses and planters of `world` (the old square).
+ */
+export function* dressTown(world, kit, bulbs, tree, plan = null) {
   const R = rng('decor-2027'), fir = new Fir(), props = world.props || [], Y = (x, z) => { try { return terrainHeight(world, x, z) || 0; } catch { return 0; } }, kitRanges = {}, idxOf = () => kit.parts.reduce((a, q) => a + q.geo.index.count, 0); let group = 0;
   const wire = (pts, r = 0.006) => kit.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.max(3, pts.length - 1), r, 3), '#10160f', { r: 0.9 });
   const bulb = (p, r, c, s, u) => bulbs.push({ p: [p.x, p.y, p.z], r, c, u, s: s + 10 * group });
@@ -48,7 +52,7 @@ export function dressTown(world, kit, bulbs, tree) {
   kit.glow = [0.12, 0.07, 0.03]; kit.snow = 0.8;
 
   // --- the ring of lamps and the canopy from the tree
-  const T = V(tree.x, tree.y, tree.z), lamps = props.filter((p) => p.kind === 'lamp_street' && Math.hypot(p.x - T.x, p.z - T.z) < 17).map((p) => ({ p, a: Math.atan2(p.z - T.z, p.x - T.x), t: V(p.x, Y(p.x, p.z) + 2.76, p.z) })).sort((a, b) => a.a - b.a);
+  const T = V(tree.x, tree.y, tree.z), lamps = plan ? [] : props.filter((p) => p.kind === 'lamp_street' && Math.hypot(p.x - T.x, p.z - T.z) < 17).map((p) => ({ p, a: Math.atan2(p.z - T.z, p.x - T.x), t: V(p.x, Y(p.x, p.z) + 2.76, p.z) })).sort((a, b) => a.a - b.a);
   lamps.forEach((l, i) => {
     const o = V(Math.cos(l.a), 0, Math.sin(l.a)); string(V(T.x, T.y + 8.5, T.z).addScaledVector(o, 0.8), l.t, 1.35, 0.36, 0.024, false);
     const n = lamps[(i + 1) % lamps.length]; if (lamps.length > 2) string(l.t, n.t, Math.min(0.62, 0.05 * l.t.distanceTo(n.t)), 0.42, 0.036, true);
@@ -57,9 +61,22 @@ export function dressTown(world, kit, bulbs, tree) {
     kit.push(new THREE.Matrix4().makeRotationY(Math.atan2(-o.x, -o.z)).setPosition(l.t.x - o.x * 0.07, y0 + 2.42, l.t.z - o.z * 0.07)); bow(kit, 0.36, '#b3121f'); kit.pop();
   });
 
+  // --- Freedom Square: candy poles in a ring, warm strings from the crown to them, coloured ones between them
+  const candy = (x, y, z, h, r) => { const c = new THREE.CylinderGeometry(r, r, h, 10, 1), u = c.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 0.4, u.getY(i) * h * 2.4); kit.add(c, '#c4101c', { r: 0.25, p: 1, at: [x, y + h / 2, z] }); kit.add(new THREE.SphereGeometry(r * 1.8, 10, 7), '#e0a840', { r: 0.2, m: 1, at: [x, y + h + r, z] }); kit.add(new THREE.CylinderGeometry(r * 2.3, r * 2.8, 0.18, 10), '#1d5a34', { r: 0.6, at: [x, y + 0.09, z] }); };
+  if (plan) {
+    const H = 4.4, P = plan.poles.map(([x, z]) => V(x, T.y + H, z)); for (let i = 0; i < P.length; i++) {
+      const p = P[i], o = V(p.x - T.x, 0, p.z - T.z).normalize(), n = P[(i + 1) % P.length]; candy(p.x, T.y, p.z, H, 0.1); string(V(T.x, T.y + 12.6, T.z).addScaledVector(o, 1.5), p, 1.6, 0.42, 0.036, false); string(p, n, 0.9, 0.5, 0.055, true);
+      kit.push(new THREE.Matrix4().makeRotationY(Math.atan2(-o.x, -o.z)).setPosition(p.x - o.x * 0.12, p.y - 0.35, p.z - o.z * 0.12)); bow(kit, 0.55, '#b3121f'); kit.pop();
+      const pts = Array.from({ length: 16 }, (_, k) => { const t = k / 15, a = t * 15.7; return V(p.x + Math.cos(a) * 0.11, T.y + 1.0 + t * 2.6, p.z + Math.sin(a) * 0.11); }); fir.rope(pts, 0.11, R, { dens: 13 }); for (let k = 0; k < 14; k++) { const t = k / 14, a = t * 15.7 + 0.4; bulb(V(p.x + Math.cos(a) * 0.2, T.y + 1.0 + t * 2.6, p.z + Math.sin(a) * 0.2), 0.024, WARM, 3, t); }
+    }
+    for (const q of plan.props || []) { // strings of lights under the roofs of the stalls
+      const c = Math.cos(q.rotY), s = Math.sin(q.rotY), city = q.kind === 'kiosk_city', w = city ? 1.5 : 1.34, y = T.y + (city ? 2.52 : 2.1), at = (x, z, dy = 0) => V(q.x + x * c + z * s, y + dy, q.z - x * s + z * c), f = city ? 1.24 : 0.92; string(at(-w, f), at(w, f), 0.14, 0.2, 0.03, true); for (const e of [-1, 1]) string(at(e * w, f), at(e * w, -0.8, city ? 0 : 0.42), 0.08, 0.26, 0.026, false);
+    } yield;
+  }
+
   // --- two arches over the streets, boards face the square
-  const boards = []; for (const sx of [1, -1]) {
-    const pair = lamps.filter((l) => Math.sign(l.t.x) === sx && Math.abs(l.t.x) > 13); if (pair.length < 2) continue; const [a, b] = pair.sort((p, q) => p.t.z - q.t.z), x = (a.t.x + b.t.x) / 2, z = (a.t.z + b.t.z) / 2, half = (b.t.z - a.t.z) / 2 - 0.32, y = Y(x, z), face = Math.atan2(T.x - x, 0) || Math.PI / 2 * -sx;
+  const boards = [], A = plan ? plan.arches.map((a, i) => ({ ...a, sx: i ? -1 : 1 })) : [1, -1].map((sx) => ({ sx })); for (const { sx, ...pl } of A) {
+    yield; const pair = plan ? [0, 1].map((k) => ({ t: V(pl.x, T.y, pl.z + (k ? 1 : -1) * (pl.half + 0.32)) })) : lamps.filter((l) => Math.sign(l.t.x) === sx && Math.abs(l.t.x) > 13); if (pair.length < 2) continue; const [a, b] = pair.sort((p, q) => p.t.z - q.t.z), x = (a.t.x + b.t.x) / 2, z = (a.t.z + b.t.z) / 2, half = (b.t.z - a.t.z) / 2 - 0.32, y = plan ? T.y : Y(x, z), face = plan ? pl.rotY : Math.atan2(T.x - x, 0) || Math.PI / 2 * -sx;
     kit.push(new THREE.Matrix4().makeRotationY(face).setPosition(x, y, z)); const W = half * 2, B0 = 2.95, H = W / 7;
     for (const s of [-1, 1]) {
       const c = new THREE.CylinderGeometry(0.075, 0.075, B0 + H + 0.18, 10, 1); { const u = c.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 0.4, u.getY(i) * 9); } kit.add(c, '#c4101c', { r: 0.25, p: 1, at: [s * half, (B0 + H + 0.18) / 2, 0] }); kit.add(new THREE.SphereGeometry(0.13, 12, 9), '#e0a840', { r: 0.2, m: 1, at: [s * half, B0 + H + 0.28, 0] }); kit.add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, 12), '#1d5a34', { r: 0.6, at: [s * half, 0.08, 0] });
@@ -75,8 +92,8 @@ export function dressTown(world, kit, bulbs, tree) {
 
   // --- houses round the square: warm icicles under the eaves, wreaths beside the doors
   const houses = [], places = (world.buildings || []).filter((b) => b.access === 'public' && Math.hypot(b.x - T.x, b.z - T.z) < NEAR);
-  for (const b of places) {
-    group = houses.length + 1; const cs = Math.cos(b.rotY || 0), sn = Math.sin(b.rotY || 0), by = Y(b.x, b.z), W = (x, y, z) => V(b.x + x * cs + z * sn, by + y, b.z - x * sn + z * cs), k0 = idxOf(); fir.begin(group);
+  for (const b of plan ? [] : places) {
+    yield;    group = houses.length + 1; const cs = Math.cos(b.rotY || 0), sn = Math.sin(b.rotY || 0), by = Y(b.x, b.z), W = (x, y, z) => V(b.x + x * cs + z * sn, by + y, b.z - x * sn + z * cs), k0 = idxOf(); fir.begin(group);
     try {
       const P = makePlan(b); buildShell(null, null, P, null).next(); const E = P.roofs.main.edges(P.roofs.main.faces()).eave;
       for (const e of E) { const a = V(...e.a), c = V(...e.b), L = a.distanceTo(c); if (!e.level || L < 1.2) continue; const n = Math.round(L / 0.3); for (let i = 0; i <= n; i++) { const p = V(0, 0, 0).lerpVectors(a, c, i / n), drops = [1, 3, 2, 1, 2][i % 5]; for (let q = 0; q < drops; q++) bulb(W(p.x + e.out[0] * 0.05, p.y - 0.07 - q * 0.13, p.z + e.out[1] * 0.05), 0.019, WARM, 3, i / n); } }
@@ -92,28 +109,29 @@ export function dressTown(world, kit, bulbs, tree) {
   } group = 0;
 
   // --- firs in the stone planters
-  for (const p of props) if (p.kind === 'planter' && Math.hypot(p.x - T.x, p.z - T.z) < 70) { const y = Y(p.x, p.z) + (p.y || 0) + 0.6, h = 1.75; fir.tree(p.x, y, p.z, h, R); for (let i = 0; i < 26; i++) { const t = (i + 0.5) / 26, a = t * 19, r = 0.40 * h * Math.pow(1 - t, 0.85) + 0.03, q = V(p.x + Math.cos(a) * r, y + 0.03 + t * h * 0.9, p.z + Math.sin(a) * r); bulb(q, 0.018, WARM, 3, t); if (i % 3 === 0 && t < 0.85) kit.add(new THREE.OctahedronGeometry(0.045 - 0.015 * t, 1), i % 2 ? '#c00f1e' : '#e0a840', { r: 0.12, m: 0.85, at: [p.x + Math.cos(a + 1.4) * r * 1.02, q.y - 0.05, p.z + Math.sin(a + 1.4) * r * 1.02] }); } kit.add(starGeo(0.1, 0.045, 0.03), '#ffc23c', { e: 0.45, r: 0.3, m: 0.5, at: [p.x, y + h * 1.03, p.z] }); }
+  yield; for (const p of plan ? [] : props) if (p.kind === 'planter' && Math.hypot(p.x - T.x, p.z - T.z) < 70) { const y = Y(p.x, p.z) + (p.y || 0) + 0.6, h = 1.75; fir.tree(p.x, y, p.z, h, R); for (let i = 0; i < 26; i++) { const t = (i + 0.5) / 26, a = t * 19, r = 0.40 * h * Math.pow(1 - t, 0.85) + 0.03, q = V(p.x + Math.cos(a) * r, y + 0.03 + t * h * 0.9, p.z + Math.sin(a) * r); bulb(q, 0.018, WARM, 3, t); if (i % 3 === 0 && t < 0.85) kit.add(new THREE.OctahedronGeometry(0.045 - 0.015 * t, 1), i % 2 ? '#c00f1e' : '#e0a840', { r: 0.12, m: 0.85, at: [p.x + Math.cos(a + 1.4) * r * 1.02, q.y - 0.05, p.z + Math.sin(a + 1.4) * r * 1.02] }); } kit.add(starGeo(0.1, 0.045, 0.03), '#ffc23c', { e: 0.45, r: 0.3, m: 0.5, at: [p.x, y + h * 1.03, p.z] }); }
 
   // --- snowmen in the round flower beds
-  const man = (x, z, s, hat, scarf) => {
-    kit.snow = 0.25; kit.glow = [0.05, 0.035, 0.015]; kit.push(new THREE.Matrix4().makeRotationY(Math.atan2(T.x - x, 13 - z) ).scale(V(s, s, s)).setPosition(x, Y(x, z) + 0.12, z)); const SN = '#eaf1fb', ball = (r, y, sy = 0.9) => kit.add(new THREE.SphereGeometry(r, 14, 9), SN, { r: 0.92, at: [0, y, 0], sc: [1, sy, 1], grad: 0.82 }); ball(0.44, 0.32); ball(0.32, 0.90); ball(0.225, 1.33, 0.95);
-    for (const e of [-1, 1]) { kit.add(new THREE.OctahedronGeometry(0.027, 1), '#15130f', { r: 0.5, at: [e * 0.078, 1.385, 0.2] }); kit.add(new THREE.CylinderGeometry(0.013, 0.02, 0.52, 5), '#4a3322', { r: 0.95, at: [e * 0.47, 1.08, 0.03], rot: [0, 0, -e * 1.05] }); for (const q of [-1, 0, 1]) kit.add(new THREE.CylinderGeometry(0.006, 0.01, 0.15, 4), '#4a3322', { r: 0.95, at: [e * (0.735 + 0.02 * Math.abs(q)), 1.235 + q * 0.05, 0.03 + q * 0.02], rot: [q * 0.3, 0, -e * (1.05 - q * 0.55)] }); }
-    for (let i = 0; i < 5; i++) { const a = (i - 2) * 0.32; kit.add(new THREE.IcosahedronGeometry(0.016, 0), '#15130f', { r: 0.6, at: [Math.sin(a) * 0.14, 1.265 - Math.cos(a) * 0.03 + 0.012, 0.197 - Math.abs(a) * 0.045] }); } kit.add(new THREE.ConeGeometry(0.036, 0.27, 8).rotateX(Math.PI / 2), '#e8731c', { r: 0.7, at: [0, 1.33, 0.32] }); for (let i = 0; i < 3; i++) kit.add(new THREE.OctahedronGeometry(0.028, 1), '#15130f', { r: 0.5, at: [0, 1.03 - i * 0.125, 0.292 + i * 0.012] });
-    kit.add(new THREE.TorusGeometry(0.205, 0.052, 6, 16).rotateX(Math.PI / 2), scarf, { r: 0.9, at: [0, 1.15, 0], sc: [1, 0.85, 1] }); kit.add(new THREE.BoxGeometry(0.105, 0.36, 0.035), scarf, { r: 0.9, at: [0.11, 0.97, 0.275], rot: [-0.2, 0, 0.12] }); kit.add(new THREE.BoxGeometry(0.105, 0.05, 0.037), '#f3ead8', { r: 0.9, at: [0.127, 0.83, 0.303], rot: [-0.2, 0, 0.12] }); kit.snow = 1;
+  const man = (x, z, s, hat, scarf, rot = null) => {
+    kit.snow = 0.25; kit.glow = [0.05, 0.035, 0.015]; kit.push(new THREE.Matrix4().makeRotationY(rot ?? Math.atan2(T.x - x, 13 - z)).scale(V(s, s, s)).setPosition(x, plan ? T.y : Y(x, z) + 0.12, z)); const SN = '#eaf1fb', ball = (r, y, sy = 0.9) => kit.add(new THREE.SphereGeometry(r, plan ? 10 : 14, plan ? 6 : 9), SN, { r: 0.92, at: [0, y, 0], sc: [1, sy, 1], grad: 0.82 }); ball(0.44, 0.32); ball(0.32, 0.90); ball(0.225, 1.33, 0.95);
+    for (const e of [-1, 1]) { kit.add(new THREE.OctahedronGeometry(0.027, plan ? 0 : 1), '#15130f', { r: 0.5, at: [e * 0.078, 1.385, 0.2] }); kit.add(new THREE.CylinderGeometry(0.013, 0.02, 0.52, 5), '#4a3322', { r: 0.95, at: [e * 0.47, 1.08, 0.03], rot: [0, 0, -e * 1.05] }); for (const q of plan ? [-1, 1] : [-1, 0, 1]) kit.add(new THREE.CylinderGeometry(0.006, 0.01, 0.15, 3), '#4a3322', { r: 0.95, at: [e * (0.735 + 0.02 * Math.abs(q)), 1.235 + q * 0.05, 0.03 + q * 0.02], rot: [q * 0.3, 0, -e * (1.05 - q * 0.55)] }); }
+    for (let i = 0; i < 5; i++) { const a = (i - 2) * 0.32; kit.add(new THREE.IcosahedronGeometry(0.016, 0), '#15130f', { r: 0.6, at: [Math.sin(a) * 0.14, 1.265 - Math.cos(a) * 0.03 + 0.012, 0.197 - Math.abs(a) * 0.045] }); } kit.add(new THREE.ConeGeometry(0.036, 0.27, 8).rotateX(Math.PI / 2), '#e8731c', { r: 0.7, at: [0, 1.33, 0.32] }); for (let i = 0; i < 3; i++) kit.add(new THREE.OctahedronGeometry(0.028, plan ? 0 : 1), '#15130f', { r: 0.5, at: [0, 1.03 - i * 0.125, 0.292 + i * 0.012] });
+    kit.add(new THREE.TorusGeometry(0.205, 0.052, 5, 12).rotateX(Math.PI / 2), scarf, { r: 0.9, at: [0, 1.15, 0], sc: [1, 0.85, 1] }); kit.add(new THREE.BoxGeometry(0.105, 0.36, 0.035), scarf, { r: 0.9, at: [0.11, 0.97, 0.275], rot: [-0.2, 0, 0.12] }); kit.add(new THREE.BoxGeometry(0.105, 0.05, 0.037), '#f3ead8', { r: 0.9, at: [0.127, 0.83, 0.303], rot: [-0.2, 0, 0.12] }); kit.snow = 1;
     if (hat === 0) { kit.add(new THREE.CylinderGeometry(0.17, 0.165, 0.27, 16), '#1b1b22', { r: 0.55, at: [0.02, 1.62, -0.02], rot: [-0.06, 0, -0.1] }); kit.add(new THREE.CylinderGeometry(0.275, 0.275, 0.025, 18), '#1b1b22', { r: 0.55, at: [0.008, 1.49, -0.01], rot: [-0.06, 0, -0.1] }); kit.add(new THREE.CylinderGeometry(0.172, 0.17, 0.05, 16), scarf, { r: 0.6, at: [0.012, 1.525, -0.012], rot: [-0.06, 0, -0.1] }); }
     else if (hat === 1) { kit.add(new THREE.CylinderGeometry(0.115, 0.18, 0.24, 14), '#8d99a6', { r: 0.35, m: 0.8, at: [0.03, 1.6, -0.03], rot: [-0.15, 0, -0.2] }); kit.add(new THREE.TorusGeometry(0.18, 0.012, 5, 16).rotateX(Math.PI / 2), '#8d99a6', { r: 0.35, m: 0.8, at: [0.008, 1.48, -0.012], rot: [-0.15, 0, -0.2] }); }
     else { kit.add(new THREE.SphereGeometry(0.215, 14, 8, 0, 6.29, 0, 1.5), '#b3121f', { r: 0.95, at: [0, 1.42, -0.015], rot: [-0.12, 0, 0], sc: [1, 1.05, 1] }); kit.add(new THREE.TorusGeometry(0.212, 0.036, 6, 20).rotateX(Math.PI / 2), '#f3ead8', { r: 0.98, at: [0, 1.43, -0.01], rot: [-0.12, 0, 0] }); kit.add(new THREE.IcosahedronGeometry(0.062, 1), '#f3ead8', { r: 0.98, at: [0, 1.67, -0.045] }); }
     kit.pop();
   };
-  man(-6.85, 9.55, 1, 0, '#b3121f'); man(6.95, 9.4, 1.04, 2, '#1f7a3e'); man(8.35, 9.75, 0.66, 1, '#1f4f9c');
+  yield; if (plan) for (const m of plan.snowmen) man(m.x, m.z, m.s, m.hat, m.scarf, m.rotY); else {
+  man(-6.85, 9.55, 1, 0, '#b3121f'); man(6.95, 9.4, 1.04, 2, '#1f7a3e'); man(8.35, 9.75, 0.66, 1, '#1f4f9c'); }
   kit.snow = 0; kit.glow = [0, 0, 0]; return { fir, houses, kitRanges, boards };
 }
 
 const PLUR = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c), pad = (n) => String(n).padStart(2, '0');
 /** Boards of the arches: canvas with two rows, gold letters glow in the dark. */
 export class Banner {
-  constructor(boards, low) {
-    this.k = low ? 0.5 : 1; const c = this.cv = document.createElement('canvas'); c.width = 1792 * this.k; c.height = 512 * this.k; this.x = c.getContext('2d'); this.t = ['', '']; const t = this.tex = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = low ? 2 : 8;
+  constructor(boards, low, twin = null) {
+    if (twin) { this.tex = twin.tex; this.twin = true; } else { this.k = low ? 0.5 : 1; const c = this.cv = document.createElement('canvas'); c.width = 1792 * this.k; c.height = 512 * this.k; this.x = c.getContext('2d'); this.t = ['', '']; const t = this.tex = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = low ? 2 : 8; } const t = this.tex;
     const P = [], N = [], U = [], I = [], v = V(0, 0, 0); this.pos = V(0, 0, 0); for (const b of boards) for (const f of [1, -1]) { const o = P.length / 3, r = b.side > 0 ? 0.5 : 0, n = V(0, 0, f).transformDirection(b.M); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { v.set(sx * b.W / 2 * f, b.y + sy * b.H / 2, f * 0.045).applyMatrix4(b.M); P.push(v.x, v.y, v.z); N.push(n.x, n.y, n.z); U.push((sx + 1) / 2, r + (sy + 1) / 4); } I.push(o, o + 1, o + 2, o, o + 2, o + 3); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I);
     const m = weatherize(new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 }), { snow: 0, wet: 0.3, extraKey: 'holiday-banner', extra: (sh) => { Object.assign(sh.uniforms, HU); sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uOn;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ float l = smoothstep(0.25, 0.75, diffuseColor.g); totalEmissiveRadiance += diffuseColor.rgb * (l * 1.35 + 0.10) * uOn; }'); } });
@@ -131,6 +149,6 @@ export class Banner {
     const n = Math.max(0, Math.ceil(left)), h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), s = n % 60, d = Math.ceil(n / day), what = old ? 'До Старого Нового года' : 'До Нового года';
     this.row(1, left <= 0 ? happy || (old ? 'Со Старым Новым годом!' : `С Новым ${year} годом!`) : old && left > 2 * day ? `С Новым ${year} годом!` : left > 2 * day ? `${what} ${d} ${PLUR(d, 'день', 'дня', 'дней')}` : h > 0 ? `${what} ${h} ч ${pad(m)} мин` : m > 0 ? `${what} ${pad(m)}:${pad(s)}` : `${what} ${s}`);
   }
-  dispose() { this.tex.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+  dispose() { if (!this.twin) this.tex.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
 }
 void G;

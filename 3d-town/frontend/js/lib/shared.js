@@ -108,8 +108,14 @@ export function toWorld(b, lx, lz) {
   const c = Math.cos(b.rotY), s = Math.sin(b.rotY);
   return [b.x + lx * c + lz * s, b.z - lx * s + lz * c];
 }
+/** Ground of the big city: heights in cm on a grid of `step` metres, plain bilinear, the same on the server. */
+export function reliefHeight(r, x, z) {
+  const gx = Math.min(r.nx - 1, Math.max(0, (x - r.x0) / r.step)), gz = Math.min(r.nz - 1, Math.max(0, (z - r.z0) / r.step));
+  const i = Math.min(r.nx - 2, Math.floor(gx)), j = Math.min(r.nz - 2, Math.floor(gz)), u = gx - i, v = gz - j, k = j * r.nx + i, h = r.h;
+  return ((h[k] * (1 - u) + h[k + 1] * u) * (1 - v) + (h[k + r.nx] * (1 - u) + h[k + r.nx + 1] * u) * v) / 100;
+}
 export function terrainHeight(world, x, z) {
-  let y = 0;
+  let y = world.relief ? reliefHeight(world.relief, x, z) : 0;
   for (const h of world.hills || []) {
     const d2 = ((x - h.x) ** 2 + (z - h.z) ** 2) / (h.r * h.r);
     if (d2 < 1) y += h.h * (1 - d2) * (1 - d2);

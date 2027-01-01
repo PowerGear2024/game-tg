@@ -37,20 +37,7 @@ export class Lights {
     this.mapScene = new THREE.Scene(); this.mapCam = new THREE.Camera();
     this.mapMesh = new THREE.Mesh(this.mapGeo, mm); this.mapMesh.frustumCulled = false; this.mapScene.add(this.mapMesh);
     // building footprints cut street light out of rooms
-    const bs = world?.buildings || [];
-    if (bs.length) {
-      const pos = [];
-      for (const b of bs) {
-        const hw = b.w / 2 - 0.45, hd = b.d / 2 - 0.45, c = Math.cos(b.rotY), s = Math.sin(b.rotY);
-        const p = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, -hd], [hw, hd], [-hw, hd]];
-        for (const [x, z] of p) pos.push(b.x + x * c + z * s, 0, b.z - x * s + z * c);
-      }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true, blending: THREE.NoBlending, uniforms: { uRect: this.mapRect },
-        vertexShader: 'uniform vec4 uRect; void main(){ gl_Position = vec4((position.xz - uRect.xy) * uRect.z * 2.0 - 1.0, 0.0, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' }));
-      m.frustumCulled = false; m.renderOrder = 1; this.mapScene.add(m);
-    }
-
+    this.footprints(world?.buildings || []);
     // --- halos and wet streaks share instance buffers
     this.hPos = dyn(4); this.hCol = dyn(4);
     this.fx = { uWet: G.wet, uMist: { value: 0 }, uFog: { value: 0.003 }, uTime: G.time, uNoise: { value: cloudTex }, uStreak: { value: 1 } };
@@ -102,6 +89,21 @@ export class Lights {
   }
 
   /** intensity = candela of a three PointLight with decay 2 (street lamp ≈ 14, table lamp ≈ 4); range in metres. */
+  /** Street light stays out of these houses; called again when the big city streams other ones in. */
+  footprints(bs) {
+    if (!bs.length && !this.foot) return;
+    const pos = [];
+    for (const b of bs) {
+      const hw = b.w / 2 - 0.45, hd = b.d / 2 - 0.45, c = Math.cos(b.rotY), s = Math.sin(b.rotY);
+      const p = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, -hd], [hw, hd], [-hw, hd]];
+      for (const [x, z] of p) pos.push(b.x + x * c + z * s, 0, b.z - x * s + z * c);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (this.foot) { this.foot.geometry.dispose(); this.foot.geometry = g; return; }
+    const m = this.foot = new THREE.Mesh(g, new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true, blending: THREE.NoBlending, uniforms: { uRect: this.mapRect },
+      vertexShader: 'uniform vec4 uRect; void main(){ gl_Position = vec4((position.xz - uRect.xy) * uRect.z * 2.0 - 1.0, 0.0, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' }));
+    m.frustumCulled = false; m.renderOrder = 1; this.mapScene.add(m);
+  }
   register({ pos, color = '#ffc37a', intensity = 10, range = 9, group = null, isOn = null, indoor = null, ground = null, halo = null }) {
     isOn ||= indoor ? null : () => G.lamps.value > 0.35; // street lamps follow the evening unless told otherwise
     const e = { pos, color: new THREE.Color(color), intensity, range, group, isOn, indoor: indoor || null, on: 0, w: 0, slot: null, score: 0, want: false, ground, size: halo ?? clamp(0.35 + range * 0.075, 0.4, 1.5), alive: true };

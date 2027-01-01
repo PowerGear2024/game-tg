@@ -69,9 +69,10 @@ export class Layout {
     // 4. season, clock, day: in the middle of the first row, else under the name
     const gapL = A.x + A.w + g, gapR = K.x - g, mid = (ww) => clamp((W - ww) / 2, gapL, Math.max(gapL, gapR - ww)), under = () => Math.max(...P.filter((q) => q.x < B.l + 60 && q.key !== 'joy').map((q) => q.y + q.h)) + g;
     const row1 = (ww) => (ww <= gapR - gapL ? [[mid(ww), B.t]] : []), low = hh < 540;
-    H.placePill.style.maxWidth = ''; H.placePill.classList.remove('off'); const pl = H.placePill.hidden || H.sky.hidden ? null : size(H.placePill), free = gapR - gapL;
+    H.placePill.style.maxWidth = H.place.style.fontSize = ''; H.placePill.classList.remove('off');
+    const shrink = (full, w) => { if (full > w + 0.5) H.place.style.fontSize = `${Math.max(72, Math.floor((w - 60) / (full - 60) * 100)) / 100}em`; }; /* a long name gets smaller letters before it is cut */ const pl = H.placePill.hidden || H.sky.hidden ? null : size(H.placePill), free = gapR - gapL; if (pl) pl.w++; /* offsetWidth rounds half a pixel away, and the last letters with it */
     H.sky.dataset.v = ''; H.sky.style.maxWidth = ''; const sk = size(H.sky); let S, pair = false;
-    if (pl && sk.w + g + Math.min(pl.w, 150) <= free) { const pw = Math.min(pl.w, 300, free - sk.w - g), x = clamp((W - sk.w - g - pw) / 2, gapL, gapR - sk.w - g - pw); S = put(H.sky, { x, y: B.t, ...sk }, 'sky'); H.placePill.style.maxWidth = `${pw}px`; put(H.placePill, { x: x + sk.w + g, y: B.t, w: pw, h: size(H.placePill).h }, 'place'); pair = true; }
+    if (pl && sk.w + g + Math.min(pl.w, 150) <= free) { const pw = Math.min(pl.w, 300, free - sk.w - g), x = clamp((W - sk.w - g - pw) / 2, gapL, gapR - sk.w - g - pw); S = put(H.sky, { x, y: B.t, ...sk }, 'sky'); H.placePill.style.maxWidth = `${pw}px`; shrink(pl.w, pw); put(H.placePill, { x: x + sk.w + g, y: B.t, w: pw, h: size(H.placePill).h }, 'place'); pair = true; }
     else {
       const left = (ww, h) => [[B.l, under()], [A.x + A.w + g, A.y + A.h + g], [M.x - g - ww, M.y]];
       S = low ? place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) : place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: 'day' }], left, { scan: { x: 0, y: 0 } });
@@ -92,7 +93,7 @@ export class Layout {
     if (hold) P.splice(P.indexOf(hold), 1);
     this.put = put; this.fits = fits; this.size = size; this.X = X; this.W = W; this.prompt();
     // 9. where I am, when the first row had no room
-    if (pl && !pair) this.placeAt = () => { const L = this._lane(pl.w, 110, pl.h, 'place', S && S.y === B.t ? S.y + S.h : B.t); if (L && L.y < B.t + hh * 0.3) { H.placePill.style.maxWidth = `${L.w}px`; put(H.placePill, { ...L, w: Math.min(pl.w, L.w), x: L.x + (L.w - Math.min(pl.w, L.w)) / 2 }, 'place'); } else H.placePill.classList.add('off'); };
+    if (pl && !pair) this.placeAt = () => { const L = this._lane(pl.w, 110, pl.h, 'place', S && S.y === B.t ? S.y + S.h : B.t); if (L && L.y < B.t + hh * 0.3) { H.placePill.style.maxWidth = `${L.w}px`; shrink(pl.w, L.w); put(H.placePill, { ...L, w: Math.min(pl.w, L.w), x: L.x + (L.w - Math.min(pl.w, L.w)) / 2 }, 'place'); } else H.placePill.classList.add('off'); };
     else this.placeAt = null;
     this.placeAt?.();
     this._docks(); this._pop();

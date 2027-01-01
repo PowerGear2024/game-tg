@@ -127,7 +127,7 @@ vec3 sWN; float sRough, sRefl;
 void surface(inout vec3 diffuse){
   highp vec2 p=vP.xz, dx=dFdx(p), dy=dFdy(p); highp float px=max(length(dx),length(dy)), cd=distance(cameraPosition,vP); highp vec2 mu=MU(p);
   mediump vec4 nz=texture2D(uNz,p/32.), M=MAC(mu); mediump float n3=nz.r, n4=nz.g, pb=M.a*.65+.5, n2=clamp((pb-.9)*5.,0.,1.);
-  mediump float nk=1.-smoothstep(N_BAND*.6,N_BAND,cd); gN=nk>0.; mediump float paved=0.; Srf g;
+  mediump float nk=1.-smoothstep(N_BAND*.6,N_BAND,cd); gN=nk>0.; mediump float paved=0., rd=9.; Srf g;
 #if WX>=2
   mediump float sa=smoothstep(0.,.9,gSnow*1.35-n3*.35); bool deep=sa>.92&&vWN.y>.78&&vP.y>-.55;      // snow hides the turf completely
 #else
@@ -199,30 +199,41 @@ void surface(inout vec3 diffuse){
           Srf s=fetchS(${L.plaza}.,uv,gx,gy,.78); s.n=s.n.x*t-s.n.y*e; s.c*=pb*1.01; mediump float k=smoothstep(R+.05,R+.01,r); mixS(g,s,k); paved=max(paved,k); }
         else
 #endif
-        { Srf s=fetchS(${L.cobble}.,uvC,dx/${T(4)},dy/${T(4)},.80); s.c*=pb*1.01;
+        { Srf s;
+#ifdef CITY
+          if(!oldQ(p)) s=paver(p,dx,dy,px); else   // the round old cobbles belong to the old quarter only
+#endif
+          s=fetchS(${L.cobble}.,uvC,dx/${T(4)},dy/${T(4)},.80); s.c*=pb*1.01;
 #if defined(CITY) && CLS==2
           highp vec2 e=p-uSq[0].xy; highp float d=length(e), sl=1e3, chk=0.; bool on=false;
           if(uSq[0].z>0.&&d<uSq[0].z+.5){ on=true; highp float rr=(uSq[0].z-d)/7., n=d>uSq[0].z-21.?32.:(d>uSq[0].z-35.?16.:8.), an=atan(e.y,e.x)/6.2831853*n; chk=mod(floor(rr)+floor(an),2.); sl=min(abs(fract(rr+.5)-.5)*7.,d<7.?1e3:abs(fract(an+.5)-.5)*6.2831853*d/n); if(d<7.) sl=min(sl,abs(d-3.)); }
           else if(uSq[1].z!=0.){ e=p-uSq[1].xy; if(dot(e,e)<uSq[1].z*uSq[1].z){ on=true; highp vec2 q=vec2(e.x*cos(uSq[1].w)+e.y*sin(uSq[1].w),e.y*cos(uSq[1].w)-e.x*sin(uSq[1].w))/7.; chk=mod(floor(q.x)+floor(q.y),2.); highp vec2 a=abs(fract(q+.5)-.5)*7.; sl=min(a.x,a.y); } }
-          if(on){ mediump float gy=dot(s.c,vec3(.34)); s.c=mix(s.c,gy*vec3(.98,.99,1.04),.75)*(chk>.5?.80:1.02); mediump float b=1.-smoothstep(.24-px*.5,.26+px*.5,sl); Srf u=fetchS(${L.slab}.,p/2.4,dx/2.4,dy/2.4,.75); u.c=vec3(dot(u.c,vec3(.34)))*vec3(1.42,1.34,1.24); mixS(s,u,b); }
+          if(on){ mediump float gy=dot(s.c,vec3(.34)); s.c=mix(s.c,gy*vec3(.98,.99,1.04),.75)*(chk>.5?.80:1.02); mediump float b=1.-smoothstep(.24-px*.5,.26+px*.5,sl); Srf u=s; u.c=vec3(gy)*vec3(1.55,1.47,1.36); mixS(s,u,b); }
 #endif
           mediump float k=kC*mix(1.,smoothstep(.18,.40,s.h),smoothstep(-.5,-.05,m0.g)*(1.-fz)); mixS(g,s,k); paved=max(paved,k); } }
     }
-    if(kA>.01){ Srf s=fetchS(${L.asphalt}.,p/${T(8)},dx/${T(8)},dy/${T(8)},.88); s.c*=pb*mix(1.,.74,smoothstep(-.5,.0,m0.r)); s.c=mix(s.c,s.c*vec3(1.25,1.12,.92),smoothstep(-.45,-.05,m0.r+(n3-.5)*.4)*.6); if(kA<.99) mixS(g,s,kA); else g=s; paved=max(paved,kA); }
+    if(kA>.01){ rd=-m0.r; Srf s=fetchS(${L.asphalt}.,p/${T(8)},dx/${T(8)},dy/${T(8)},.88); s.c*=pb*mix(1.,.74,smoothstep(-.5,.0,m0.r)); s.c=mix(s.c,s.c*vec3(1.25,1.12,.92),smoothstep(-.45,-.05,m0.r+(n3-.5)*.4)*.6); if(kA<.99) mixS(g,s,kA); else g=s; paved=max(paved,kA); }
 #endif
     g.c*=mix(vec3(1.),vec3(.50,.62,.56),smoothstep(-.5,-1.3,vP.y));
   }
 #endif
   g.c*=mix(vec3(1.),vec3(.84,.81,.76),smoothstep(.5,1.,paved)); highp vec2 nn=g.n*nk;
   // rain: darker, glossy, puddles in the hollows
-  mediump float wet=0., pd=0., sn=0.;
+  mediump float wet=0., pd=0., sn=0., ruts=0., berm=0.;
+#if defined(CITY) && CLS>=1 && CLS!=3 && WX>=2
+  // carriageway of the big city: two wheel tracks along each side, cleared by traffic, and a low bank the plough left at the kerb
+  if(rd<8.&&!oldQ(p)){ mediump float wob=(n3-.5)*.22+(n2-.5)*.3, tw=mix(1.-smoothstep(.06,.34,min(abs(rd+wob-.95),abs(rd+wob-2.1))),.22,smoothstep(.12,.5,px)); ruts=tw*(.25+.75*smoothstep(.25,.75,n4*.6+n2*.4))*.62; berm=(1.-smoothstep(.12,.42,rd+(n4-.5)*.2)); }
+#endif
 #if WX==1||WX==2
   wet=gWet*(1.-smoothstep(.3,.7,gSnow)); if(wet>.01){ pd=smoothstep(.0,.16,(nz.b-.645+.20*wet)*wet*step(.2,paved)-(g.h-.35)*.10*paved)*smoothstep(.15,.5,paved)*step(.8,vWN.y)*smoothstep(.35,.9,wet);
     g.c*=1.-wet*(.22+.22*paved); g.r=mix(g.r,mix(.62,.30,paved),wet*.9); nn=mix(nn,vec2(0.),pd*.94); g.r=mix(g.r,.05,pd); g.c*=1.-.45*pd; if(uRain>.02&&cd<R_BAND) nn+=(ring1(p*3.1,0.)+ring1(p*4.8+7.3,3.))*.16*uRain*(pd+.12*paved)*smoothstep(R_BAND,R_BAND*.6,cd); }
 #endif
 #if WX>=2
+#if CLS==3 && defined(CITY)
+  if(vKS.x>1.5&&vKS.x<2.9&&!oldQ(p)){ g.c=mix(g.c,vec3(dot(g.c,vec3(.34))),.8)*1.12; sa*=.62; }   // granite kerbs stay visible between road and walk
+#endif
   // snow: full on grass, trodden on paving
-  if(vP.y>-.62){ mediump float tr=paved*(.42+.62*g.h+.45*(n3-.5)+.25*(n2-.5)); sn=clamp(smoothstep(.0,.42,sa-tr*.93-(1.-sa)*g.h*.5),0.,1.)*smoothstep(.45,.75,vWN.y);
+  if(vP.y>-.62){ mediump float tr=paved*(.42+.62*g.h+.45*(n3-.5)+.25*(n2-.5))+ruts*.62-berm*.55; sn=clamp(smoothstep(.0,.42,sa-tr*.93-(1.-sa)*g.h*.5),0.,1.)*smoothstep(.45,.75,vWN.y);
     g.c=mix(g.c,mix(vec3(.72,.80,.93),vec3(.93,.955,1.),.32+.42*n4+.40*n3)*(.95+.07*n2),sn*mix(.97,.80,paved)); nn=mix(nn,(vec2(n4,nz.a)-.5)*.24+(vec2(n3,nz.b)-.5)*.34+nn*.15,sn); g.r=mix(g.r,.72,sn); }
 #endif
   sWN=normalize(normalize(vWN)+vec3(nn.x,0.,nn.y)*mix(1.,.35,smoothstep(.02,.2,px)));

@@ -11,9 +11,12 @@ const cutAll = (rects, holes) => { for (const h of holes || []) rects = rects.fl
 function room(m, rm) { m.flags = F.ROOM; m.aux = rm ? rm.i : ATTIC; }
 const rustic = (S) => !S.modern;
 
+const OWN = { paint: 'PAINT', plaster: 'PLASTER', wallpaper: 'WALLPAPER', wainscot: 'PAINT', tile: 'WTILE', brick: 'BRICK', wood: 'WOOD' };
 /** Look of one room's walls. */
 function finish(rm, S) {
   const t = rm?.type, c = rm?.wallColor || '#efe6d4', bed = t === 'bedroom_main' || t === 'bedroom_2' || t === 'guest_room';
+  const own = rm?.wallMat; // chosen by the owner of the home
+  if (own && OWN[own]) return { lay: L[OWN[own]], c, low: own === 'wainscot' ? { lay: L.WAINSCOT, c: rustic(S) ? mixc(S.trim, '#b98452', 0.55) : mixc(c, '#ffffff', 0.6), h: 0.95, cap: rustic(S) ? S.trim : '#f3efe6' } : null };
   if (rm?.name === 'Подъезд') return { lay: L.PLASTER, c: '#e4e0d2', low: { lay: L.PAINT, c: '#7d9a8c', h: 1.5, cap: '#5f7a6c' } }; // painted lower half of every staircase of the city
   if (t === 'bath') return { lay: L.PAINT, c, low: { lay: L.WTILE, c: mixc(c, '#ffffff', 0.45), h: 1.45, cap: mixc(c, '#5b8fa0', 0.4) } };
   if (t === 'kitchen') return { lay: L.PAINT, c, low: null };

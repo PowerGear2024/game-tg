@@ -98,6 +98,7 @@ MEMORIAL_MAX = 24
 
 SEND_EVERY = 5.0
 STEP_SECONDS = 1.0
+TURNS = 5
 MAX_STEP_HOURS = 1.0       # скачок часов (dev-команда времени) не должен убивать
 
 # Еда и питьё, если у предмета в items.json нет явных чисел.
@@ -271,13 +272,17 @@ class Vitals:
         self.items = load_items()
         self.state: Dict[str, Dict[str, Any]] = {}
         self.memorial: List[Dict[str, Any]] = []
-        self._acc = 0.0
-        self._last_abs = abs_hours(sim)
+        self._turns = self._new_turns(abs_hours(sim))
         self._fires = self._collect_fires()
         b = sim.bus
         for kind, stat in (("quest_done", "quests"), ("delivered", "deliveries"), ("repaired", "repairs"), ("gathered", "gathered")):
             listen(b, kind, lambda d, st=stat: self._count(d, st))
         listen(b, "talked", self._on_talked)
+
+    @staticmethod
+    def _new_turns(now: float) -> List[List[float]]:
+        """Игроки поделены на TURNS частей, каждая считается раз в STEP_SECONDS, но в разных тиках: [фаза, секунд с прошлого раза, игровое время]."""
+        return [[k * STEP_SECONDS / TURNS, 0.0, now] for k in range(TURNS)]
 
     # ---- жизненный цикл
     def _new(self, now: float) -> Dict[str, Any]:
@@ -334,14 +339,20 @@ class Vitals:
 
     # ---- тик
     def tick(self, dt: float) -> None:
-        self._acc += dt
-        if self._acc < STEP_SECONDS:
+        now, due = abs_hours(self.sim), {}
+        for k, t in enumerate(self._turns):
+            t[0] += dt
+            t[1] += dt
+            if t[0] >= STEP_SECONDS:
+                due[k] = (t[1], min(MAX_STEP_HOURS, max(0.0, now - t[2])))
+                t[0], t[1], t[2] = t[0] % STEP_SECONDS, 0.0, now
+        if not due:
             return
-        sec, self._acc = self._acc, 0.0
-        now = abs_hours(self.sim)
-        hours = min(MAX_STEP_HOURS, max(0.0, now - self._last_abs))
-        self._last_abs = now
         for pid, st in list(self.state.items()):
+            turn = (int(pid) if pid.isdigit() else len(pid)) % TURNS
+            if turn not in due:
+                continue
+            sec, hours = due[turn]
             if not st["online"] or st["dead"]:
                 continue
             p = player_of(self.sim, pid)
@@ -821,5 +832,5 @@ class Vitals:
             st["last"] = min(st["last"], now)
             self.state[str(pid)] = st
         self.memorial = list(data.get("memorial") or [])
-        self._last_abs = now
+        self._turns = self._new_turns(now)
         self._publish_memorial()

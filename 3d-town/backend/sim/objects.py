@@ -26,6 +26,98 @@ def to_world(b: dict, lx: float, lz: float, rot: float = 0.0) -> tuple[float, fl
     return b["x"] + lx * c + lz * s, b["z"] - lx * s + lz * c, rot + r
 
 
+class Things(dict):
+    """id -> record of everything that has a place in the world. Things of a flat in a block (id `b_012/17/...`) and of the upper landings
+    (`...~e2f3`) are made when somebody asks for one of them; going through all shows those of flats in use only.
+    `inside(place)`: a building without its flats, or one flat; `of(kind)`."""
+
+    def __init__(self, blocks: dict, make: Callable[[Any, Any, Any], Iterable[tuple[str, dict]]]) -> None:
+        super().__init__()
+        self._blocks, self._make, self._done = blocks, make, set()
+        self._at: dict[Any, dict] = {}
+        self._kind: dict[Any, dict] = {}
+
+    def _open(self, i: Any) -> None:
+        if not isinstance(i, str) or len(i) > 80:
+            return
+        head, _, rest = i.partition("/")
+        b = self._blocks.get(head)
+        if b is None:
+            return
+        no, inner, _ = rest.partition("/")
+        if inner:
+            if not no.isdecimal() or not no.isascii() or len(no) > 4 or no[0] == "0":
+                return
+            key = (head, int(no))
+        else:
+            e, _, f = rest.rpartition("~e")[2].partition("f")
+            if not (e.isdecimal() and f.isdecimal() and e.isascii() and f.isascii() and len(e) < 3 and len(f) < 3):
+                return
+            key = (head, int(e) - 1, int(f))
+        if key in self._done:
+            return
+        self._done.add(key)
+        for k, v in self._make(b, key[1:], len(key) == 2):
+            if not dict.__contains__(self, k):
+                self[k] = v
+
+    def __missing__(self, i: Any) -> dict:
+        self._open(i)
+        if dict.__contains__(self, i):
+            return dict.__getitem__(self, i)
+        raise KeyError(i)
+
+    def __contains__(self, i: Any) -> bool:
+        if not dict.__contains__(self, i):
+            self._open(i)
+        return dict.__contains__(self, i)
+
+    def get(self, i: Any, default: Any = None) -> Any:
+        return dict.__getitem__(self, i) if i in self else default
+
+    @staticmethod
+    def _place(i: str, v: Any) -> Any:
+        a = i.split("/")
+        return f"{a[0]}/{a[1]}" if len(a) == 3 and a[1].isdecimal() else v.get("b") or v.get("building") if isinstance(v, dict) else v
+
+    def __setitem__(self, i: str, v: Any) -> None:
+        if dict.__contains__(self, i):
+            del self[i]
+        dict.__setitem__(self, i, v)
+        self._at.setdefault(self._place(i, v), {})[i] = v
+        if isinstance(v, dict):
+            self._kind.setdefault(v.get("kind"), {})[i] = v
+
+    def __delitem__(self, i: str) -> None:
+        v = dict.pop(self, i)
+        self._at.get(self._place(i, v), {}).pop(i, None)
+        if isinstance(v, dict):
+            self._kind.get(v.get("kind"), {}).pop(i, None)
+
+    def pop(self, i: str, *default: Any) -> Any:
+        if not dict.__contains__(self, i) and default:
+            return default[0]
+        v = self[i]
+        del self[i]
+        return v
+
+    def inside(self, place: Any) -> list:
+        if isinstance(place, str) and "/" in place:
+            self._open(place + "/")
+        return list(self._at.get(place, {}).values())
+
+    def of(self, kind: str) -> list:
+        return list(self._kind.get(kind, {}).values())
+
+
+def blocks_of(world: dict) -> dict:
+    return {b["id"]: b for b in world.get("buildings", ()) if hasattr(b, "flat")}
+
+
+def _part(b: Any, at: tuple, flat: bool, key: str) -> list:
+    return b.flat(*at, key) if flat else b.landing(*at, key)
+
+
 class Doors:
     """Hooks a glue module may set:
       near(x, y, z, r) -> bool       is any body close to the door (keeps it open)
@@ -40,7 +132,7 @@ class Doors:
         self.unit_of: Optional[Callable[[str], Optional[str]]] = None         # door id -> home (homes.py): a block has many
         self.inside_unit: Optional[Callable[[str], Optional[str]]] = None     # who -> the home he stands in
         self.access_rules: list[Callable[[str, str], bool]] = []
-        self.doors: dict[str, dict] = {}        # static info with WORLD x,y,z,rotY
+        self.doors: dict[str, dict] = Things(blocks_of(world), lambda b, at, flat: ((d["id"], self._door(b, d)) for d in _part(b, at, flat, "doors")))        # static info with WORLD x,y,z,rotY
         self.buildings: dict[str, dict] = {}
         self.members: dict[str, set[str]] = {}  # building -> who (owners + family)
         self.guests: dict[tuple[str, str], dict] = {}
@@ -50,10 +142,14 @@ class Doors:
             self.buildings[b["id"]] = b
             self.members[b["id"]] = {f"n:{o}" for o in b.get("owners", ())}
             for d in b.get("doors", ()):
-                x, z, rot = to_world(b, d["x"], d["z"], d.get("rotY", 0.0))
-                self.doors[d["id"]] = {**d, "building": b["id"], "x": x, "z": z, "rotY": rot}
+                self.doors[d["id"]] = self._door(b, d)
                 if physics is not None:
                     physics.set_door(d["id"], 0.0)              # every leaf starts closed, whatever the last town left in the same physics
+
+    @staticmethod
+    def _door(b: dict, d: dict) -> dict:
+        x, z, rot = to_world(b, d["x"], d["z"], d.get("rotY", 0.0))
+        return {**d, "building": b["id"], "x": x, "z": z, "rotY": rot}
 
     # -- access -----------------------------------------------------------
     def add_member(self, building_id: str, who: str) -> None:
@@ -215,7 +311,7 @@ class Objects:
 
     def __init__(self, world: dict, bus: Any = None) -> None:
         self.bus = bus
-        self.rooms: dict[str, str] = {}   # room id -> building id
+        self.rooms: dict[str, str] = Things(blocks_of(world), lambda b, at, flat: ((r["id"], b["id"]) for r in _part(b, at, flat, "rooms")))   # room id -> building id
         for b in world.get("buildings", ()):
             for lv in b.get("levels", ()):
                 for r in lv.get("rooms", ()):
@@ -264,7 +360,7 @@ class Slots:
 
     def __init__(self, world: dict, bus: Any = None) -> None:
         self.bus = bus
-        self.items: dict[str, dict] = {}
+        self.items: dict[str, dict] = Things(blocks_of(world), lambda b, at, flat: ((i["id"], self._item(i, b)) for i in _part(b, at, flat, "interact")))
         self._held: dict[tuple[str, int], str] = {}
         self._by: dict[str, tuple[str, int]] = {}
         for it in world.get("interact", ()):
@@ -274,6 +370,10 @@ class Slots:
                 self._add(it, b)
 
     def _add(self, it: dict, b: Optional[dict]) -> None:
+        self.items[it["id"]] = self._item(it, b)
+
+    @staticmethod
+    def _item(it: dict, b: Optional[dict]) -> dict:
         def w(x: float, z: float, r: float) -> tuple[float, float, float]:
             return to_world(b, x, z, r) if b else (x, z, r)
         x, z, rot = w(it["x"], it["z"], it.get("rotY", 0.0))
@@ -290,14 +390,16 @@ class Slots:
         if not out["slots"]:
             out["slots"].append({"x": x, "y": y, "z": z, "rotY": rot, "pose": "stand",
                                  "ax": x, "ay": y, "az": z, "arot": rot})
-        self.items[it["id"]] = out
+        return out
 
     def interact(self, interact_id: str) -> Optional[dict]:
         return self.items.get(interact_id)
 
     def find(self, kinds: Iterable[str] | str, building: Optional[str] = None) -> list[dict]:
         ks = {kinds} if isinstance(kinds, str) else set(kinds)
-        return [i for i in self.items.values() if i["kind"] in ks and (building is None or i["b"] == building)]
+        if building is not None:
+            return [i for i in self.items.inside(building) if i["kind"] in ks]
+        return [i for k in sorted(ks) for i in self.items.of(k)]
 
     def free(self, interact_id: str) -> list[int]:
         it = self.items.get(interact_id)

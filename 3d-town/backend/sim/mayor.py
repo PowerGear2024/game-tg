@@ -26,6 +26,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from .builder import Builder
+
 log = logging.getLogger("mayor")
 
 def _local_id() -> int:
@@ -174,6 +176,7 @@ class Mayor:
         self._last_h: Optional[float] = None
         for bid in self.states:
             self._place(bid)
+        self.builder = Builder(self) if hasattr(sim.economy, "stores") else None      # проекты домов, ремонт и мебель
         self.bus.on("interacted", self._on_interacted)
         self.bus.on("site_work", self._on_builder)
         self.bus.on("property_sold", self._on_sold)
@@ -328,6 +331,8 @@ class Mayor:
         if comment is None:
             return f"Комментарий не длиннее {COMMENT_MAX} знаков"
         why = self._startable(a["kind"], a["building"], a["pid"])
+        if not why and a.get("design") and a["design"]["plan"] not in self.builder.fits(a["building"]):
+            why = "Такой дом больше не помещается на участке"
         if why:
             self._close(a, "rejected", why)
             self._audit(pid, "approve", f"Заявка №{a['id']} возвращена: {why}")
@@ -335,7 +340,7 @@ class Mayor:
         self._pay_out(a)
         self._close(a, "approved", comment)
         self._audit(pid, "approve", f"Одобрена заявка №{a['id']}: {KIND_TEXT[a['kind']]}, {self._address(a['building'])}")
-        self._start(a["kind"], a["building"], a.get("style"), a["pid"], a["id"])
+        self._start(a["kind"], a["building"], a.get("style"), a["pid"], a["id"], a.get("design"))
         return ""
 
     def _reject(self, pid: Any, d: Dict[str, Any]) -> str:
@@ -356,11 +361,14 @@ class Mayor:
         why = self._startable(kind, bid, None)
         if why:
             return why
+        design = self._design(kind, bid, d)
+        if isinstance(design, str):
+            return design
         for a in [a for a in self.apps.values() if a["status"] == "pending" and a["building"] == bid]:
             self._close(a, "rejected", "Мэрия сама начала работы в этом доме")
         self._audit(pid, kind, f"{KIND_TEXT[kind].capitalize()}: {self._address(bid)}")
         owner = self._owner(bid) if kind == "build" else None
-        self._start(kind, bid, style, _pid(owner) if owner else None, None)
+        self._start(kind, bid, style, _pid(owner) if owner else None, None, design)
         return ""
 
     # ------------------------------------------------------------------ заявки
@@ -372,6 +380,10 @@ class Mayor:
             return None
         out = {k: v.lower() for k, v in raw.items() if isinstance(v, str)}
         return out if len(out) == len(raw) and all(v in _ALLOWED[k] for k, v in out.items()) else None
+
+    def _design(self, kind: str, bid: str, d: Dict[str, Any]) -> Any:
+        """Проект дома из заявки: None — типовой дом этого участка, строка — почему так построить нельзя."""
+        return self.builder.clean(bid, d.get("design")) if kind == "build" and self.builder is not None else None
 
     def _startable(self, kind: str, bid: Any, pid: Any) -> str:
         """Пустая строка — работы можно начинать."""
@@ -446,6 +458,9 @@ class Mayor:
         why = self._startable(kind, bid, pid)
         if why:
             return why
+        design = self._design(kind, bid, d)
+        if isinstance(design, str):
+            return design
         mine = [a for a in self.apps.values() if a["pid"] == me]
         if sum(a["status"] == "pending" for a in mine) >= MAX_PENDING:
             return "Сначала дождитесь ответа на прежние заявки"
@@ -468,7 +483,7 @@ class Mayor:
             if n:
                 eco.take(who, i, n, "заявка в мэрию")
         a = {"id": self.next_app, "pid": me, "kind": kind, "building": bid, "style": style, "status": "pending", "comment": "", "t": round(time.time()),
-             "money": money, "items": {i: n for i, n in have.items() if n}}
+             "money": money, "items": {i: n for i, n in have.items() if n}, **({"design": design} if design else {})}
         self.next_app += 1
         self.apps[a["id"]] = a
         self._trim()
@@ -510,6 +525,8 @@ class Mayor:
     def _app_view(self, a: Dict[str, Any], who: bool = False) -> Dict[str, Any]:
         v = {"id": a["id"], "kind": a["kind"], "buildingId": a["building"], "address": self._address(a["building"]), "status": a["status"],
              "comment": a["comment"], "t": a["t"], "decided": a.get("decided"), "style": a.get("style") or None, "money": a["money"], "items": a["items"]}
+        if a.get("design"):                                     # какой дом хотят построить
+            v["design"], v["project"] = a["design"], self.builder.title(a["design"])
         if who:
             v.update(**{"from": f"p:{a['pid']}", "name": self._name(a["pid"]), "residents": self._residents(a["building"])})
         return v
@@ -606,7 +623,7 @@ class Mayor:
 
     def login_messages(self, pid: Any) -> List[Dict[str, Any]]:
         """После welcome, по порядку. Объявление, которого игрок ещё не видел, помечено `unread` ровно один раз."""
-        out = self.building_msgs()
+        out = ([self.builder.list_msg()] if self.builder is not None else []) + self.building_msgs()
         b = self.board_msg()
         if self.board and self.seen.get(str(_pid(pid)), 0) < self.board["id"]:
             b["unread"] = True
@@ -812,14 +829,19 @@ class Mayor:
         homes.player_houses = sorted(b for b in ids if self.state_of(b) == "built" and b not in busy)
 
     # ------------------------------------------------------------------ ход работ
-    def _start(self, kind: str, bid: str, style: Optional[Dict[str, str]], owner: Optional[int], app: Optional[int]) -> None:
+    def _start(self, kind: str, bid: str, style: Optional[Dict[str, str]], owner: Optional[int], app: Optional[int],
+               design: Optional[Dict[str, Any]] = None) -> None:
         base = {"progress": 0.0, "work": 0.0, "owner": owner, "app": app, "material": 0.0, "helpers": {}}
         if kind == "repaint":
             self.jobs[bid] = {**base, "need": WORK_HOURS["repaint"], "style": dict(style or {})}
             self._place(bid)
             return self._send_building(bid)
         if kind == "build":
-            if style:
+            if self.builder is not None:
+                self.builder.build(bid, design)
+                if design:
+                    self.styles.pop(bid, None)                  # цвета прежнего дома
+            if style and not design:
                 self.styles[bid] = dict(style)
             else:
                 self.styles.pop(bid, None)
@@ -907,6 +929,8 @@ class Mayor:
             text = f"Построен новый дом: {addr}"
         else:
             self.states[bid] = {"state": "plot", "progress": 0.0}
+            if self.builder is not None:
+                self.builder.cleared(bid)
             self.styles.pop(bid, None)
             self._deed(bid)
             self._place(bid)
@@ -1121,6 +1145,8 @@ class Mayor:
     def load_state(self, st: Optional[Dict[str, Any]]) -> None:
         st = st or {}
         known = lambda d: {k: dict(v) for k, v in (d or {}).items() if k in self.buildings}
+        if self.builder is not None:
+            self.builder.restore()
         before = set(self.states)
         self.states.update(known(st.get("states")))
         self.styles, self.jobs = known(st.get("styles")), known(st.get("jobs"))

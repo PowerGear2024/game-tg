@@ -4,6 +4,7 @@ const REACH = 1.55;          // client limit; the server allows 1.8 m
 const TALK_REACH = 2.3;
 const CELL = 4;
 const key = (cx, cz) => cx * 8192 + cz;
+const key2 = (o) => key(Math.floor(o.x / CELL), Math.floor(o.z / CELL));
 
 /** kind → [icon, label, sound]. The first matching rule wins; Interact.label is the fallback. */
 const KINDS = [
@@ -74,22 +75,40 @@ export class Interactions {
     this.buildings = new Map();
     this.taken = new Map();         // 'interactId#slot' → who
     this.absent = new Set();        // empty plots and unfinished houses: no doors, nothing to use
-    for (const b of this.world.buildings || []) this.buildings.set(b.id, b);
-    for (const it of this.world.interact || []) this._add(it, null);
-    for (const b of this.world.buildings || []) {
-      const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0);
-      for (const L of b.levels || []) for (const r of L.rooms || []) this.rooms.set(r.id, { ...r, building: b, level: L.level });
-      for (const it of b.interact || []) this._add(it, b);
-      this._switches(b);
-      for (const d of b.doors || []) {
-        const r = (d.rotY || 0) + (b.rotY || 0);
-        this.doors.set(d.id, { type: 'door', id: d.id, d, b, building: b.id, level: d.level || 0, x: b.x + d.x * c + d.z * s, y: d.y, z: b.z - d.x * s + d.z * c, rotY: r, cos: Math.cos(r), sin: Math.sin(r), w: d.w });
-      }
-    }
-    for (const it of this.items) this._cell(it, it.x, it.z);
-    for (const d of this.doors.values()) this._cell(d, d.x, d.z);
+    this.hidden = new Set(); this.parts = new Map();
+    const all = this.addPart('world', this.world, this.world.buildings || []); while (!all.next().done);
     this.best = null;
     this._prompt = {};
+  }
+
+  /** Generator, one building per step: things to use, doors and rooms of one piece of the map. The physics must know the piece already. */
+  /** inner: the buildings are only opened storeys of houses that are here already. */
+  *addPart(key, part, buildings, inner = false) {
+    const own = { items: [], doors: [], rooms: [], buildings: inner ? [] : buildings.map((b) => b.id) }; this.parts.set(key, own);
+    const take = (n) => { for (let i = n; i < this.items.length; i++) { const o = this.items[i]; own.items.push(o); this._cell(o, o.x, o.z); } };
+    if (!inner) for (const b of buildings) this.buildings.set(b.id, b);
+    let n = this.items.length; for (const it of part.interact || []) this._add(it, null); take(n); yield;
+    for (const b of buildings) yield* this._house(b, own, take);
+  }
+  *_house(b, own, take) {
+    const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0), n = this.items.length;
+    for (const L of b.levels || []) for (const r of L.rooms || []) if (!this.rooms.has(r.id)) { this.rooms.set(r.id, { ...r, building: b, level: L.level }); own.rooms.push(r.id); }
+    for (const it of b.interact || []) this._add(it, b);
+    take(n); yield; const n1 = this.items.length;
+    for (const _ of this._switches(b)) yield; take(n1); yield;
+    for (const d of b.doors || []) {
+      const r = (d.rotY || 0) + (b.rotY || 0), o = { type: 'door', id: d.id, d, b, building: b.id, level: d.level || 0, x: b.x + d.x * c + d.z * s, y: d.y, z: b.z - d.x * s + d.z * c, rotY: r, cos: Math.cos(r), sin: Math.sin(r), w: d.w };
+      this.doors.set(d.id, o); own.doors.push(o); this._cell(o, o.x, o.z);
+    }
+  }
+  removePart(key) {
+    const own = this.parts.get(key); if (!own) return; this.parts.delete(key);
+    const gone = new Set([...own.items, ...own.doors]);
+    for (const o of gone) { const k = key2(o), l = this.grid.get(k); if (l) { const q = l.filter((e) => !gone.has(e)); if (q.length) this.grid.set(k, q); else this.grid.delete(k); } }
+    this.items = this.items.filter((o) => !gone.has(o));
+    for (const o of own.items) if (this.byId.get(o.id) === o) this.byId.delete(o.id);
+    for (const d of own.doors) this.doors.delete(d.id); for (const id of own.rooms) this.rooms.delete(id); for (const id of own.buildings) this.buildings.delete(id);
+    if (gone.has(this.best)) this.best = null;
   }
 
   _add(it, b) {
@@ -108,17 +127,19 @@ export class Interactions {
     o.ox = s0 ? s0.x : o.x + Math.sin(o.rotY) * 0.55; o.oz = s0 ? s0.z : o.z + Math.cos(o.rotY) * 0.55;
     // `b` is also set for things in the yard; only what really stands inside is private and storey-bound.
     o.indoor = Boolean(b) || Boolean(o.building && this.buildings.has(o.building) && this.physics.locate(o.x, o.y + 0.05, o.z)[0] === o.building);
+    o.off = this.hidden.has(o.ref);
     this.items.push(o); this.byId.set(o.id, o);
     return o;
   }
   /** Houses have lamps but no switch objects: put a virtual one beside the first door of every such room. */
-  _switches(b) {
+  *_switches(b) {
     const have = new Set((b.interact || []).filter((i) => isLight(i.kind)).map((i) => i.ref)), lit = new Set((b.lights || []).filter((l) => l.kind !== 'exterior').map((l) => l.room));
     const put = (room, x, y, z, level) => { if (!lit.has(room) || have.has(room)) return; have.add(room); this._add({ id: `light:${room}`, kind: 'light', ref: room, level, x, y, z, rotY: 0, tags: [] }, b); };
     for (const d of b.doors || []) for (const side of [1, -1]) {
       const c = Math.cos(d.rotY || 0), s = Math.sin(d.rotY || 0), lx = d.x + s * side * 0.7 + c * 0.35, lz = d.z + c * side * 0.7 - s * 0.35;
       const [wx, wz] = this.physics.toWorld ? this.physics.toWorld(b.id, lx, lz) : [0, 0], room = this.physics.locate(wx, d.y + 0.05, wz)[2];
       if (room) put(room, lx, d.y, lz, d.level || 0);
+      if (side < 0) yield;
     }
     for (const l of b.lights || []) if (l.room) put(l.room, l.x, b.levels?.find((q) => q.level === l.level)?.y ?? 0.2, l.z, l.level || 0);
   }
@@ -134,7 +155,7 @@ export class Interactions {
     return on || Boolean(old);
   }
   /** A thing that is not there for now (the fountain under the New Year tree) offers nothing. */
-  hideRef(ref, on) { for (const o of this.items) if (o.ref === ref) o.off = on; }
+  hideRef(ref, on) { if (on) this.hidden.add(ref); else this.hidden.delete(ref); for (const o of this.items) if (o.ref === ref) o.off = on; }
   _cell(o, x, z) {
     const k = key(Math.floor(x / CELL), Math.floor(z / CELL));
     if (!this.grid.has(k)) this.grid.set(k, []);

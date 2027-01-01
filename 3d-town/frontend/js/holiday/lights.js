@@ -22,10 +22,10 @@ export class Bulbs {
           float k = tw;
           if (iS < 2.5) { float p = iS < 0.5 ? uPulse.r : iS < 1.5 ? uPulse.g : uPulse.b; k = (tw * uMode.x + chase * uMode.y + wave * uMode.z + blink * uMode.w) * (0.35 + 0.65 * p); }
           else if (iS > 3.5) k = 0.9 + 0.1 * sin(t * 1.7);
-          float px = iP.w * projectionMatrix[1][1] * uRes * 0.5 / d;           // core radius in pixels
+          float sc = length(modelMatrix[1].xyz), px = iP.w * sc * projectionMatrix[1][1] * uRes * 0.5 / d;           // core radius in pixels
           float grow = max(1.0, 0.85 / max(px, 1e-3)); k *= mix(1.0, 1.0 / (grow * grow), 0.72);
           vS = step(3.5, iS); float halo = mix(3.4, 6.5, uOn) * (iS > 3.5 ? 1.35 : 1.0); q = position.xy * halo;
-          mv.xyz *= 1.0 - min(0.05, 0.02 * d) / d; mv.xy += position.xy * halo * iP.w * grow;
+          mv.xyz *= 1.0 - min(0.05, 0.02 * d) / d; mv.xy += position.xy * halo * iP.w * sc * grow;
           vC = iC.rgb; vK = k; vL = exp(-d * d * uFogD * uFogD); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `varying vec2 q; varying vec3 vC; varying float vK, vS; varying float vL; uniform float uOn, gNight;
         void main(){ float r = length(q); float on = vK * uOn;

@@ -9,6 +9,7 @@ import sys
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.pop("TOWN_TZ_OFFSET", None)
 ROOT = Path(__file__).resolve().parents[1]
@@ -282,6 +283,104 @@ class Gifts(Base):
     def test_things_are_cheap(self) -> None:
         for g in H.GIFTS.values():
             self.assertLessEqual(sum(self.sim.economy.items[i]["price"] * n for i, n in g["items"].items()) * 2, quest_reward(g["class"])["money"])
+
+
+class Square(Base):
+    """World `city`: the main tree on Freedom Square, the small one in the old quarter."""
+    PLAN = json.loads(H.FILE.read_text(encoding="utf-8"))["city"]
+    KEEP = 3.0                                          # free way from Sumska to the tree and from the tree to the round
+
+    def make(self, state: dict | None = None) -> Sim:
+        sim = super().make(state)
+        self.laid: list = []
+        sim.nav.add_area = lambda part, now=True: self.laid.append(part["id"])
+        sim.nav.drop_area = lambda a: self.laid.append("-" + a)
+        sim.world["relief"] = {"x0": 0}                  # only the calendar looks at it here
+        self.cal = sim.holiday = H.HolidayCalendar(sim)
+        self.cal.clock = lambda: self.t
+        m = self.PLAN
+        sim.folk = SimpleNamespace(people={f"t{i:03}": SimpleNamespace(id=f"t{i:03}", home=(m["x"] + 4.0 * i, 6.0, m["z"])) for i in range(150)})
+        return sim
+
+    def test_two_gatherings(self) -> None:
+        mid = datetime(2027, 1, 14)
+        self.t = mid - timedelta(minutes=40)
+        out = self.go(2)
+        k = "oldnewyear:2027:gather"
+        self.assertEqual([m["event"]["id"] for m in self.kinds(out, "event")], [k])      # players are called to one of them
+        self.assertEqual(self.kinds(out, "holiday")[-1]["tree"], {"x": 512.0, "y": 6.0, "z": -92.0, "scale": 1.55})
+        ev = self.sim.events_now()
+        main, old = ev[k], ev[k + ":old"]
+        self.assertEqual((main["x"], main["z"], main["y"], len(main["for"])), (512.0, -92.0, 6.0, H.GUESTS))
+        self.assertEqual(max(main["for"]), "t079")        # the nearest ones
+        self.assertEqual((old["place"], old["for"]), ("poi_plaza", sorted(self.sim.npcs)))
+        kept = json.loads(json.dumps(self.sim.to_state()["gatherings"]))      # the town is saved in the middle of a feast
+        self.assertEqual({e["id"]: e["for"] for e in kept}, {k: main["for"], k + ":old": old["for"]})
+        self.t = mid
+        out = self.go(1)
+        self.assertEqual(self.kinds(out, "holiday")[0]["fireworks"], 89)
+        ev = self.sim.events_now()
+        self.assertEqual(sorted(e for e in ev if e.startswith("oldnewyear")), ["oldnewyear:2027:party", "oldnewyear:2027:party:old"])
+        self.t = mid + timedelta(minutes=31)
+        self.go(1)
+        self.assertFalse([e for e in self.sim.events_now() if e.startswith("oldnewyear")])
+        self.sim.folk.people = {}
+        g = self.cal.guests(self.cal.trees[0])            # nobody lives round the square: a part of the quarter comes
+        self.assertTrue(10 < len(g) < len(self.sim.npcs))
+        self.assertFalse(g & self.cal.guests(self.cal.trees[1]))
+
+    def test_cheer_and_tea_at_the_main_tree(self) -> None:
+        self.t = datetime(2027, 1, 13, 23, 59, 30)
+        p = self.player(1, 512.0, -82.0)
+        n = SimpleNamespace(id="t001", x=514.0, y=6.0, z=-81.0, building=None, asleep=False, kind_out="event", anim="idle", needs={})
+        self.sim.everybody = lambda: [n]
+        self.assertEqual(self.cal._crowd(), [n])
+        self.go(31)
+        self.assertIn(n.anim, H.CHEER)
+        st = self.sim.vitals.ensure(p.pid)
+        st["warmth"] = 5.0
+        self.cal._treat()
+        self.assertGreaterEqual(st["warmth"], 35.0)
+
+    def test_collisions_only_while_it_lasts(self) -> None:
+        self.t = datetime(2027, 1, 14, 23, 59, 50)
+        self.go(5)
+        self.assertEqual(self.laid, ["holiday"])
+        self.t = datetime(2027, 1, 15, 0, 0, 5)
+        self.go(5)
+        self.assertEqual(self.laid, ["holiday", "-holiday"])
+
+    def test_fair_fits_the_square(self) -> None:
+        m, w = self.PLAN, ROOT / "shared" / "world"
+        ix = json.loads((w / "index.json").read_text(encoding="utf-8"))
+        ph = Physics({k: ix[k] for k in ("relief", "edge", "bounds", "version") if k in ix})
+        near = []
+        for x in (6, 7, 8):
+            for z in (-3, -2, -1):
+                c = json.loads((w / f"c_{x}_{z}.json").read_text(encoding="utf-8"))
+                near += c.get("colliders") or []
+                ph.add_area({"id": f"{x}:{z}", "rect": [x * 64, z * 64, x * 64 + 64, z * 64 + 64], "colliders": c.get("colliders") or []})
+        self.assertAlmostEqual(ph.height(m["x"], m["z"]), m["y"], delta=0.05)
+        refs = {c["ref"] for c in m["colliders"]}
+        self.assertEqual({p["id"] for p in m["props"]} | {"holiday_tree"}, {r for r in refs if "pole" not in r and "arch" not in r and "man" not in r})
+        self.assertEqual((sum("pole" in r for r in refs), sum("man" in r for r in refs)), (len(m["poles"]), len(m["snowmen"])))
+        size = lambda c: c["r"] if c["t"] == "c" else math.hypot(c["hw"], c["hd"])
+        for c in m["colliders"]:
+            self.assertAlmostEqual(ph.height(c["x"], c["z"]), c["y0"], delta=0.06)
+            for o in near:
+                self.assertGreater(math.hypot(o["x"] - c["x"], o["z"] - c["z"]), size(o) + size(c) + 0.6, (c["ref"], o.get("ref")))
+        at = lambda a, r, s=0.0: (m["x"] + math.cos(a) * r - math.sin(a) * s, m["z"] + math.sin(a) * r + math.cos(a) * s)
+        spots = [at(a / 20, r) for a in range(126) for r in (6.0, 8.0, 10.0)]                # the ring of people round the fence
+        for a in (math.atan2(46, 84), math.atan2(46, 84) + math.pi):                         # both ways in, through the arches
+            spots += [at(a, r, s) for r in range(6, 30) for s in (-self.KEEP, 0.0, self.KEEP)]
+        for on in (False, True, False):
+            if on:
+                self.assertTrue(ph.add_area({"id": m["id"], "colliders": m["colliders"]}))
+            elif m["id"] in ph.areas:
+                ph.drop_area(m["id"])
+            self.assertEqual([q for q in spots if not ph.can_stand(q[0], q[1], m["y"])], [])
+            for c in m["colliders"]:
+                self.assertEqual(ph.can_stand(c["x"], c["z"], m["y"]), not on, c["ref"])
 
 
 class Crowd(Base):

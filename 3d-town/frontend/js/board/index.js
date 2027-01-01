@@ -87,6 +87,12 @@ export class Board {
     if (was?.key === key && this.sites.has(m.id)) { m.key = key; m.mode = mode; return; }
     m.key = key; m.mode = mode; this.dirty.add(m.id);
   }
+  /** Another house stands on this lot now: fence and sign get its size. Call setBuildingState afterwards. */
+  reshape(id) {
+    const ph = this.ctx.physics, key = `site:${id}`, b = this.by.get(id), m = this.st.get(id); if (!b) return; const on = this.solid.has(id);
+    if (ph?._parts) { ph.setBuilding(key, false); ph._parts.delete(key); ph.absent.delete(key); } this.solid.delete(id); if (on) this._solid(b, true);
+    if (m) { m.key = ''; this.dirty.add(id); }
+  }
   /** Same solid box as Mayor._fence on the server, so the prediction does not walk into the site. */
   _solid(b, on) {
     const ph = this.ctx.physics, key = `site:${b.id}`; if (!ph?._addCollider || this.solid.has(b.id) === on) return;

@@ -832,7 +832,7 @@ class Social:
 
     def player_talk(self, pid: Any, npc_id: str, option: Optional[str]) -> Optional[dict]:
         sim = self.sim
-        n = sim.npcs.get(str(npc_id).removeprefix("n:"))
+        n = sim.resident(npc_id)
         who = nid(pid)
         p = sim.body_of(who)
         if n is None or p is None or n.asleep:
@@ -941,11 +941,12 @@ class Social:
         o.append({"id": "topic:дела", "label": "Как дела?", "icon": "🙂"})
         if n.building and n.building.startswith("pub_") and n.kind_out == "work" and sim.economy is not None and n.building in getattr(sim.economy, "shops", {}):
             o.append({"id": "shop", "label": "Посмотреть товары", "icon": "🛒"})
-        o += [{"id": "about", "label": "Спросить о ком-то", "icon": "👥"}, {"id": "joke", "label": "Пошутить", "icon": "😄"}, {"id": "compliment", "label": "Сделать комплимент", "icon": "🌷"},
+        folk = getattr(n, "folk", False)                    # a townsperson has no acquaintances and does not pay visits
+        o += ([] if folk else [{"id": "about", "label": "Спросить о ком-то", "icon": "👥"}]) + [{"id": "joke", "label": "Пошутить", "icon": "😄"}, {"id": "compliment", "label": "Сделать комплимент", "icon": "🌷"},
               {"id": "gift", "label": "Подарить", "icon": "🎁"}]
-        if rec["value"] >= 15:
+        if rec["value"] >= 15 and not folk:
             o.append({"id": "walk", "label": "Прогуляемся?", "icon": "🚶"})
-        if rec["value"] >= 25:
+        if rec["value"] >= 25 and not folk:
             o.append({"id": "invite", "label": "Позвать в гости", "icon": "🏠"})
             o.append({"id": "come", "label": "Напроситься в гости", "icon": "🔔"})
         o.append({"id": "rude", "label": "Нагрубить", "icon": "😠"})

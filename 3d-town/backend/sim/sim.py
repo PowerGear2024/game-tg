@@ -14,6 +14,7 @@ from typing import Any, Iterable, Optional
 
 from .bus import EventBus
 from .clock import Clock, Weather
+from .guard import Guard
 from .npc import Mover, Npc
 from .objects import Doors, Objects, Slots
 from .pets import SOLD, Pets
@@ -32,7 +33,7 @@ C_ROAD = 18               # nav cost of the roadway and above
 
 THOUGHTS = 3                            # new plans per step, the others wait for the next one
 CELL = 32.0                             # side of a cell of the players' grid, m
-SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday", "careers")
+SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday", "careers", "folk")
 
 
 class PlayerBody:
@@ -62,7 +63,8 @@ class Sim:
         self.world, self.physics, self.nav, self.residents, self.seed = world, physics, nav, residents, int(seed or 0)
         doc = residents if isinstance(residents, dict) else {"residents": residents or []}
         self.rng = random.Random(self.seed)
-        self.bus = EventBus()
+        self.guard = Guard()                                # errors of the subsystems by name: guard.errors
+        self.bus = EventBus(self.guard)
         self.clock = Clock(self.bus)
         self.weather = Weather(self.clock, self.bus, self.seed)
         self.doors = Doors(world, physics, self.bus, self.clock)
@@ -116,6 +118,7 @@ class Sim:
         self.mayor = self._make("mayor", "Mayor")
         self.holiday = self._make("holiday", "HolidayCalendar")
         self.careers = self._make("careers", "Careers", seed=self.seed)
+        self.folk = self._make("townsfolk", "Townsfolk")
         self.vehicles = Vehicles(self, world)
         self.parties = Parties(self)
         self._systems = [s for s in (getattr(self, k) for k in SYSTEMS) if s is not None and hasattr(s, "tick")]
@@ -141,6 +144,8 @@ class Sim:
                 self.put(n)
             for p in self.pets.values():
                 self._put_pet(p)
+        if self.folk is not None:
+            self.folk.warm()
         self._rehash()
 
     def _make(self, module: str, cls: str, **kw: Any) -> Any:
@@ -170,51 +175,62 @@ class Sim:
         return self._thoughts >= 0
 
     def _step(self, dt: float) -> None:
+        """Every part has its own guard: an error in one of them costs its own turn only."""
         self._n += 1
         self._thoughts = THOUGHTS
-        self.clock.tick(dt)
-        self.weather.tick(dt)
-        self.doors.tick(dt)
-        self.objects.tick(dt)
-        self._watch_players(dt)
-        self._rehash()
-        self.nav.tick(self.nav_budget)
+        run, failed = self.guard.run, self.guard.failed
+        run("clock", self.clock.tick, dt)
+        run("weather", self.weather.tick, dt)
+        run("objects", self.objects.tick, dt)
+        run("watch_players", self._watch_players, dt)
+        run("rehash", self._rehash)
+        run("doors", self.doors.tick, dt)                  # after the grid is new: a leaf must not close on who has just come up to it
+        run("nav", self.nav.tick, self.nav_budget)
         k, hours = self._n, self.clock.hours
         for i, n in enumerate(list(self.npcs.values())):
             n.acc += dt
             n.sec += dt
-            if n.lod == 1 or (k + i) % n.lod == 0:
-                d, n.acc = n.acc, 0.0
-                n.tick(d)
-            if n.sec >= 1.0:
-                s, n.sec = n.sec, 0.0
-                n.slow_tick(hours(s))
-                self._lod(n)
-        for i, p in enumerate(self.pets.values()):
+            try:
+                if n.lod == 1 or (k + i) % n.lod == 0:
+                    d, n.acc = n.acc, 0.0
+                    n.tick(d)
+                if n.sec >= 1.0:
+                    s, n.sec = n.sec, 0.0
+                    n.slow_tick(hours(s))
+                    self._lod(n)
+            except Exception:
+                failed("npc", n.eid)
+        for i, p in enumerate(list(self.pets.values())):
             p.acc += dt
             p.sec += dt
             lod = 10 if p.bought and p.lod > 1 and p.order_ is None else p.lod      # hundreds of players, hundreds of cats: whoever is not seen lives slowly
             if (k + i) % lod:
                 continue
             d, p.acc = p.acc, 0.0
-            p.tick(d)
-            if p.sec >= 1.0:
-                s, p.sec = p.sec, 0.0
-                p.slow_tick(hours(s))
-                self._lod(p)
-        self.social.tick(dt)
-        self.vehicles.tick(dt)
+            try:
+                p.tick(d)
+                if p.sec >= 1.0:
+                    s, p.sec = p.sec, 0.0
+                    p.slow_tick(hours(s))
+                    self._lod(p)
+            except Exception:
+                failed("pet", p.eid)
+        run("social", self.social.tick, dt)
+        run("vehicles", self.vehicles.tick, dt)
         for s in self._systems:
-            s.tick(dt)
+            try:
+                s.tick(dt)
+            except Exception:
+                failed(type(s).__name__.lower())
         self._sec += dt
         if self._sec >= 1.0:
             self._sec = 0.0
-            self._lights()
-            self._revokes()
-            self._follow_homes()
-            self._follow_holiday()
-            self.pets.tick(1.0)
-            self.parties.tick()
+            run("lights", self._lights)
+            run("revokes", self._revokes)
+            run("follow_homes", self._follow_homes)
+            run("follow_holiday", self._follow_holiday)
+            run("pets", self.pets.tick, 1.0)
+            run("parties", self.parties.tick)
 
     def _on_hour(self, ev: dict) -> None:
         self.relations.tick()
@@ -370,10 +386,23 @@ class Sim:
     # -- who is where --------------------------------------------------------------
     def _rehash(self) -> None:
         h: dict[tuple[int, int], list] = {}
-        for src in (self.npcs.values(), self.pets.values(), self._pl, self.vehicles.parts()):
+        for src in (self.npcs.values(), self.townspeople(), self.pets.values(), self._pl, self.vehicles.parts()):
             for b in src:
                 h.setdefault((int(b.x // 2), int(b.z // 2)), []).append(b)
         self._hash = h
+
+    def townspeople(self) -> Iterable[Npc]:
+        """Bodies of the light residents near players (townsfolk.py)."""
+        return self.folk.active.values() if self.folk is not None else ()
+
+    def everybody(self) -> list[Npc]:
+        """All who can be met and spoken to now: the thirty and the townspeople near players."""
+        return [*self.npcs.values(), *self.townspeople()]
+
+    def resident(self, who: Any) -> Optional[Npc]:
+        """One of the thirty, or a townsperson who has a body now."""
+        i = str(who).removeprefix("n:")
+        return self.npcs.get(i) or (self.folk.active.get(i) if self.folk is not None else None)
 
     def bodies_near(self, x: float, z: float) -> list[Any]:
         cx, cz, h, out = int(x // 2), int(z // 2), self._hash, []
@@ -392,7 +421,7 @@ class Sim:
 
     def road_bodies(self, x: float, z: float, r: float) -> list[Any]:
         out: list[Any] = []
-        for src in (self.npcs.values(), self.pets.values(), self._pl, self.vehicles.parts()):
+        for src in (self.npcs.values(), self.townspeople(), self.pets.values(), self._pl, self.vehicles.parts()):
             out += [b for b in src if abs(b.x - x) < r and abs(b.z - z) < r and not getattr(b, "building", None)]
         return out
 
@@ -419,12 +448,12 @@ class Sim:
     def body_of(self, who: Any) -> Any:
         k, _, i = str(who).partition(":")
         if k == "n":
-            return self.npcs.get(i)
+            return self.resident(i)
         if k == "a":
             return self.pets.get(i)
         if k == "p":
             return self.player(i)
-        return self.npcs.get(k) or self.player(who)
+        return self.resident(k) or self.player(who)
 
     def player(self, pid: Any) -> Any:
         """Any form of a player's id: 27, "27", "p:27", negative numbers of dev logins, other opaque keys."""
@@ -475,6 +504,8 @@ class Sim:
         t = self.clock.abs_hours
         out = {b for (w, b), g in self.doors.guests.items() if w == m.eid and g["until"] > t}
         out.add(m.house)
+        if getattr(m, "folk", False):
+            out |= m.passes()
         return out
 
     def request_path(self, m: Mover, goal: tuple) -> Any:
@@ -568,6 +599,8 @@ class Sim:
     def event_for(self, n: Npc) -> Optional[dict]:
         best, bs = None, 0.0
         for e in self.events_now().values():
+            if e.get("for") is not None and n.id not in e["for"]:          # a feast of other people: the tree of the city and the one of the quarter
+                continue
             if e.get("must"):
                 return {**e, "place": e.get("place") or ""}
             inv = n.id in (e.get("invited") or ()) or e.get("npc") == n.id
@@ -630,7 +663,7 @@ class Sim:
         o = self.body_of(ent if ":" in str(ent) else f"n:{ent}")
         if o is None:
             return False
-        if not isinstance(o, Npc):
+        if not isinstance(o, Npc) or getattr(o, "folk", False):
             o.order(order, **k)
             return True
         if order == "follow":
@@ -664,7 +697,9 @@ class Sim:
         if any((p.x - v.x) ** 2 + (p.z - v.z) ** 2 < 1600 for p in self._pl):
             self.bus.push(("near", v.x, v.z, 40.0), {"type": "bubble", "id": v.id, "text": "Би-бип!", "sec": 1.6, "emo": None})
         for n in ahead:
-            if n.speed < 0.3 and not n.seated and n.dialog_pid is None:
+            if getattr(n, "folk", False):
+                n.aside()
+            elif n.speed < 0.3 and not n.seated and n.dialog_pid is None:
                 self._free(n)
                 self.command(n, "aside", "Уступает дорогу", 0.1, hard=False)
 
@@ -682,7 +717,7 @@ class Sim:
     def _lights(self) -> None:
         dark = self.clock.is_dark() or self.weather.kind == "storm"
         occ: set[str] = set()
-        for n in self.npcs.values():
+        for n in self.everybody():
             if n.room and not n.asleep:
                 occ.add(n.room)
         for p in self._pl:
@@ -876,14 +911,14 @@ class Sim:
         return self.social.player_talk(pid, npc_id, option)
 
     def player_gift(self, pid: Any, npc_id: str, item: str) -> Optional[dict]:
-        n = self.npcs.get(str(npc_id).removeprefix("n:"))
+        n = self.resident(npc_id)
         if n is None or n.asleep:
             return None
         self.social.player_talk(pid, n.id, "gift")
         return self.social.player_talk(pid, n.id, "gift:" + item)
 
     def npc_card(self, npc_id: str, pid: Any) -> Optional[dict]:
-        n = self.npcs.get(str(npc_id).removeprefix("n:"))
+        n = self.resident(npc_id)
         if n is None:
             return None
         r = self.relations.get(nid(pid), n.eid)
@@ -897,7 +932,7 @@ class Sim:
 
     def entity_list(self) -> list[dict]:
         out = []
-        for n in self.npcs.values():
+        for n in self.everybody():
             e = n.full()
             e["flags"], e["lookAt"] = n.flags(), n.look_at
             out.append(e)

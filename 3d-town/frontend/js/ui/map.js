@@ -36,12 +36,23 @@ class Painter {
     g.strokeStyle = COL.roadEdge; g.lineWidth = 1.2; for (const p of pl) g.stroke(p);
     for (const [r, p] of R) { if (r.sidewalk) { g.strokeStyle = COL.slab; g.lineWidth = r.width + 2 * r.sidewalk; g.stroke(p); } g.strokeStyle = r.surface === 'asphalt' ? COL.asphalt : r.surface === 'dirt' || r.surface === 'gravel' ? COL.dirt : COL.road; g.lineWidth = r.width; g.stroke(p); }
     g.fillStyle = COL.road; for (const p of pl) g.fill(p);
+    g.fillStyle = '#9ccc6c'; g.strokeStyle = COL.roadEdge; g.lineWidth = 0.5; for (const f of w.forbid || []) if (f.poly && String(f.id).startsWith('lm_')) { const p = f._mp ||= poly(new Path2D(), f.poly); g.fill(p); g.stroke(p); } // lawns of a landmark
     for (const b of [...(w.bridges || []), ...(w.piers || [])]) { g.save(); rot(g, b); g.fillStyle = COL.wood; g.strokeStyle = COL.woodE; g.lineWidth = 0.5; g.fillRect(-b.width / 2, -b.length / 2, b.width, b.length); g.beginPath(); for (let z = -b.length / 2 + 1.2; z < b.length / 2; z += 1.2) { g.moveTo(-b.width / 2, z); g.lineTo(b.width / 2, z); } g.globalAlpha = 0.5; g.stroke(); g.globalAlpha = 1; g.strokeRect(-b.width / 2, -b.length / 2, b.width, b.length); g.restore(); }
     g.fillStyle = '#d97fa0'; for (const b of w.beds || []) { g.beginPath(); g.arc(b.x, b.z, Math.max(0.7, (b.r || Math.min(b.w || 1, b.d || 1) / 2)), 0, 7); g.fill(); }
     g.strokeStyle = 'rgba(107,65,32,.55)'; g.lineWidth = 0.35; g.stroke(this.fence);
   }
-  roofs(g, homeId) {
+  /** Trees, beds and fences of the loaded pieces of the big city (world.parts). */
+  green(g) {
+    for (const p of this.w.parts?.() || []) {
+      g.fillStyle = '#d97fa0'; for (const b of p.beds || []) { g.beginPath(); g.arc(b.x, b.z, Math.max(0.7, b.r || Math.min(b.w || 1, b.d || 1) / 2), 0, 7); g.fill(); }
+      g.strokeStyle = 'rgba(70,95,45,.6)'; g.lineWidth = 0.5; g.beginPath(); for (const f of p.fences || []) { g.moveTo(f.ax, f.az); g.lineTo(f.bx, f.bz); } g.stroke();
+      for (const t of p.trees || []) { const r = 1.7 * (t.scale || 1), pine = /pine|spruce/.test(t.species); g.fillStyle = pine ? COL.pine : COL.tree; g.beginPath(); g.arc(t.x, t.z, r, 0, 7); g.fill(); if (!pine) { g.fillStyle = COL.tree2; g.globalAlpha = 0.75; g.beginPath(); g.arc(t.x - r * 0.25, t.z - r * 0.3, r * 0.55, 0, 7); g.fill(); g.globalAlpha = 1; } }
+    }
+  }
+  /** cut: [x, z, r] = only what lies around this point. */
+  roofs(g, homeId, cut = null) {
     for (const b of this.w.buildings || []) {
+      if (cut && (Math.abs(b.x - cut[0]) > cut[2] || Math.abs(b.z - cut[1]) > cut[2])) continue;
       const own = b.id === homeId, col = own ? '#ffc53d' : b.style?.roofColor || '#c9472f', o = footprint(b), W = b.w || 9, D = b.d || 8, alongX = (b.style?.roofRidge || (W >= D ? 'x' : 'z')) === 'x';
       g.save(); rot(g, b); const p = poly(new Path2D(), o);
       g.save(); g.translate(0.5, 0.8); g.fillStyle = 'rgba(40,30,20,.28)'; g.fill(p); g.restore();
@@ -73,11 +84,17 @@ export class TownMap {
     const g = c.getContext('2d'); g.fillStyle = COL.sea; g.fillRect(0, 0, c.width, c.height); g.setTransform(S, 0, 0, S, (M - b.x0) * S, (M - b.z0) * S); this.P.land(g); this.P.roofs(g, this.ui.homeId); this.drawMini(true);
   }
   setHome() { if (this.P) this.setWorld(this.P.w); }
+  /** The picture of the whole city is too coarse for the little map: a sharp square of 150 m around the player, drawn anew every 35 m. */
+  _around(v) {
+    let c = this.near; if (c && c.P === this.P && c.home === this.ui.homeId && Math.hypot(v.x - c.x - 75, v.z - c.z - 75) < 35 && (c.n === this.P.w.version?.() || performance.now() - c.t < 4000)) return c;
+    if (!c) { c = this.near = document.createElement('canvas'); c.width = c.height = 480; }
+    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); this.P.roofs(g, c.home, [v.x, v.z, 110]); this.P.green(g); return c;
+  }
   drawMini(force) {
     if (!this.P) return; const v = this.ui.view(), el = this.mini; if (!v) return;
     if (!this.mw || force) { this.mw = this.ui.hud.miniBtn.clientWidth || 92; const d = Math.min(2, devicePixelRatio || 1); el.width = el.height = this.mw * d; this.md = d; }
     const n = this.mw, sc = n / 62, g = el.getContext('2d'), k = sc / this.S; g.setTransform(this.md, 0, 0, this.md, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, n, n);
-    const b = this.P.box; g.drawImage(this.base, n / 2 - (v.x - b.x0 + this.M) * sc, n / 2 - (v.z - b.z0 + this.M) * sc, this.base.width * k, this.base.height * k);
+    const b = this.P.box, near = this.S < 2.5 && this._around(v); if (near) g.drawImage(near, n / 2 + (near.x - v.x) * sc, n / 2 + (near.z - v.z) * sc, 150 * sc, 150 * sc); else g.drawImage(this.base, n / 2 - (v.x - b.x0 + this.M) * sc, n / 2 - (v.z - b.z0 + this.M) * sc, this.base.width * k, this.base.height * k);
     const put = (x, z, f, edge) => { let dx = (x - v.x) * sc, dy = (z - v.z) * sc; const d = Math.hypot(dx, dy), R = n / 2 - 11; if (d > R) { if (!edge) return; dx *= R / d; dy *= R / d; } f(n / 2 + dx, n / 2 + dy); };
     for (const e of this.ui.ents()) { if (e.self || e.kind === 'pet' || e.kind === 'car') continue; if (e.kind === 'npc') put(e.x, e.z, (x, y) => MK.npc(g, x, y, 0.55)); else if (e.kind === 'player') put(e.x, e.z, (x, y) => MK.player(g, x, y, 0.65)); }
     const hb = this.ui.houseOf(this.ui.homeId); if (hb) put(hb.x, hb.z, (x, y) => MK.home(g, x, y, 0.62), true);
@@ -110,7 +127,7 @@ export class TownMap {
     const g = this.cv.getContext('2d'), v = this.v, D = this.D, W = this.W, H = this.H, ui = this.ui, b = this.P.box;
     const keep = (c, lo, hi, half) => (hi - lo + 24 <= half * 2 ? (lo + hi) / 2 : clamp(c, lo - 12 + half, hi + 12 - half)); // never more sea than needed
     v.x = keep(v.x, b.x0, b.x1, W / 2 / v.s); v.z = keep(v.z, b.z0, b.z1, H / 2 / v.s); const { x, z, s } = v; const X = (a) => (a - x) * s + W / 2, Y = (a) => (a - z) * s + H / 2;
-    g.setTransform(D, 0, 0, D, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, W, H); g.setTransform(D * s, 0, 0, D * s, D * (W / 2 - x * s), D * (H / 2 - z * s)); this.P.land(g); this.P.roofs(g, ui.homeId); g.setTransform(D, 0, 0, D, 0, 0);
+    g.setTransform(D, 0, 0, D, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, W, H); g.setTransform(D * s, 0, 0, D * s, D * (W / 2 - x * s), D * (H / 2 - z * s)); this.P.land(g); this.P.roofs(g, ui.homeId, this.S < 2.5 && [x, z, Math.max(W, H) / 2 / s + 40]); g.setTransform(D, 0, 0, D, 0, 0);
     const hits = this.hits = [], used = [], text = (t, px, py, size = 13, bg = 'rgba(255,248,230,.92)') => { g.font = `700 ${size}px "Trebuchet MS",Roboto,sans-serif`; const w = g.measureText(t).width; if (px < -60 || px > W + 60 || py < -20 || py > H + 20 || used.some((u) => Math.abs(u[0] - px) < (u[2] + w) / 2 + 8 && Math.abs(u[1] - py) < 19)) return; used.push([px, py, w]); g.fillStyle = bg; g.beginPath(); g.roundRect(px - w / 2 - 6, py - 10, w + 12, 20, 6); g.fill(); g.fillStyle = COL.ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, px, py + 0.5); };
     const hb = ui.houseOf(ui.homeId), t = ui.hud.t?.target, me = ui.view();
     if (t) used.push([X(t.x), Y(t.z) - 16, 24]); if (hb) used.push([X(hb.x), Y(hb.z), 26]);

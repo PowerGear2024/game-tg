@@ -15,6 +15,7 @@ export class Perf {
     let W = 0, H = 0; // sp() calls renderer.setSize() itself
     renderer.setPixelRatio = (v) => { if (v && v !== renderer.getPixelRatio()) { W = 0; sp(v); } };
     renderer.setSize = (w, h, style) => { if (w !== W || h !== H) { W = w; H = h; ss(w, h, style); } };
+    const gd = renderer.getDrawingBufferSize.bind(renderer); this.part = 1; renderer.getDrawingBufferSize = (v) => gd(v).multiplyScalar(this.part).floor(); // the part that is really drawn
     this.gate = new ShaderGate(renderer, scene, camera);
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); app.lost = true; this._lost(); });
     canvas.addEventListener('webglcontextrestored', () => this._reload());
@@ -41,12 +42,20 @@ export class Perf {
     return ms;
   }
 
-  /** Pixel ratio of the canvas. With a post chain only the picture inside it gets smaller; without one the canvas has to. */
+  /**
+   * Pixel ratio of the canvas. A new canvas size stops the game for 70-240 ms, so the canvas keeps its size and only the picture in it gets smaller:
+   * with a post chain its inner target, without one the lower left part of the canvas (`part`), which the browser then stretches over the window.
+   */
   pixels() {
     const q = this.quality, e = this.app.mod.env;
-    if (!e?.q?.post || e.inner === undefined) { if (e?.inner) e.inner = 1; this._outer = 0; return q.dpr; }
     if (!this._outer || q.dpr > this._outer + 0.01 || this._level !== q.level) { this._outer = Math.max(q.dpr, Math.min(q.cap(), 1)); this._level = q.level; }
-    e.inner = q.dpr / this._outer; return this._outer;
+    const k = q.dpr / this._outer, post = Boolean(e?.q?.post) && e.inner !== undefined; if (e?.inner !== undefined) e.inner = post ? k : 1;
+    this.part = post ? 1 : k; return this._outer;
+  }
+  /** Draw into the lower left part of the canvas and show that part over the whole window. */
+  crop(w, h) {
+    const r = this.app.renderer, s = r.domElement.style, k = this.part; r.setViewport(0, 0, w * k, h * k); const t = k < 0.999 ? `scale(${(1 / k).toFixed(5)})` : '';
+    if (s.transform !== t) { s.transformOrigin = '0 100%'; s.transform = t; }
   }
   target() { const e = this.app.mod.env; return e?.q?.post ? e.post?.scene || null : null; }
   /** Loading screen: build every program with the real target before the first frame. */

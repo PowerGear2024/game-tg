@@ -45,6 +45,11 @@ ROOF_MAT = [('tile', 'Черепица'), ('slate', 'Сланец'), ('shingle',
 WALLS = [('plaster', 'Штукатурка'), ('brick', 'Кирпич'), ('siding', 'Доска'), ('timber', 'Фахверк'), ('logs', 'Бревно'), ('stone', 'Камень'), ('panel', 'Панели')]
 
 
+def drawing(rec):
+    """The floor plan for the picture on the card: per storey [room type, x0, z0, x1, z1]."""
+    return [[[r['type'], *(round(v, 2) for v in q)] for r in lv['rooms'] for q in r['rects']] for lv in rec['levels']]
+
+
 def rounded(v):
     if isinstance(v, float):
         v = round(v, 3)
@@ -104,7 +109,7 @@ def main(only=()):
         data = json.dumps(dict(id=key, **rec, porches=extra), ensure_ascii=False, separators=(',', ':'))
         with open(os.path.join(OUT, key + '.json'), 'w', encoding='utf8', newline='\n') as f:
             f.write(data)
-        index.append(dict(id=key, name=name, text=text, w=rec['w'], d=rec['d'], m2=round(rec['w'] * rec['d'] * 2), rooms=rec['rooms_count'], extent=ext))
+        index.append(dict(id=key, name=name, text=text, w=rec['w'], d=rec['d'], m2=round(rec['w'] * rec['d'] * 2), rooms=rec['rooms_count'], extent=ext, draw=drawing(rec)))
     if not only and not bad:
         data = dict(plans=index, porches=[dict(id=k, name=v) for k, v in PORCH_NAME.items()], roofs=[dict(id=a, name=b, pitch=c) for a, b, c in ROOFS],
                     roofMats=[dict(id=a, name=b) for a, b in ROOF_MAT], walls=[dict(id=a, name=b) for a, b in WALLS])

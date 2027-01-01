@@ -166,7 +166,6 @@ class Actions:
         self.offline_users: Dict[int, dict] = {}
         self.buildings = {b["id"]: b for b in server.world.get("buildings", ())}
         self.rooms = self.objects.rooms
-        self._room_center = self._index_rooms()
         self._season = s.clock.season
         self._mayors: Dict[int, bool] = {}
         if self.sim.mayor is not None:              # modules know town numbers only; the Telegram account behind them is ours
@@ -230,16 +229,6 @@ class Actions:
     def home_unit(self, pid: Any) -> Optional[str]:
         h = self.homes.home_of(pid)
         return (h.get("unit") or h["building"]) if h else None
-
-    def _index_rooms(self) -> Dict[str, Tuple[float, float, float]]:
-        out = {}
-        for b in self.buildings.values():
-            for lv in b.get("levels", ()):
-                for r in lv.get("rooms", ()):
-                    x0, z0, x1, z1 = r["rects"][0]
-                    x, z, _ = self.physics.to_world(b["id"], (x0 + x1) / 2, (z0 + z1) / 2)
-                    out[r["id"]] = (x, lv["y"], z)
-        return out
 
     def toast(self, pid: int, text: str, kind: str = "info") -> None:
         if text:
@@ -1431,7 +1420,7 @@ class Actions:
         if b.location and b.location[0] == shop:
             return True
         kind = {"market": "stall", "pub_shop": "kiosk"}.get(shop)
-        return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.items.values() if i["kind"] == kind)
+        return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.find(kind))
 
     def on_economy(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         """Property, taxes, businesses and services check everything themselves (economy.py)."""
@@ -1488,7 +1477,7 @@ class Actions:
         home = self.home_unit(s.pid)
         if not home or self.zone(b.location) != home:
             return None
-        for i in self.slots.items.values():
+        for i in self.slots.items.inside(home):
             if classify(i) in ("chest", "fridge") and i["b"] and self.unit(i) == home and self._dist(b, i["x"], i["z"]) <= REACH + 0.6 and abs(i["y"] - b.y) < REACH_Y:
                 return classify(i)
         return None
@@ -1570,7 +1559,7 @@ class Actions:
         bid = d.get("buildingId")
         if not isinstance(bid, str) or not (bid in self.buildings and not self.no_house(bid) or self.unit(bid) == bid):
             return
-        doors = [x for i, x in self.doors.doors.items() if x["building"] == bid and x["kind"] in ("entry", "back") or x["building"] != bid and self.unit(i) == bid]
+        doors = [x for x in self.doors.doors.inside(bid) if x["kind"] in ("entry", "back") or x["building"] != bid]
         if not any(self._dist(b, x["x"], x["z"]) <= REACH + 0.7 for x in doors):
             return self.toast(s.pid, "Подойдите к двери", "warn")
         if self.busy(ctl) or b.slot:
@@ -1594,7 +1583,7 @@ class Actions:
         if self._hands_off(s, b, room):
             return
         here = self.physics.locate(b.x, b.y, b.z)
-        near = any(i.get("ref") == room and classify(i) == "light" and self._reach(b, i, None) for i in self.slots.items.values() if i["b"] == self.rooms[room])
+        near = any(i.get("ref") == room and classify(i) == "light" and self._reach(b, i, None) for i in self.slots.items.inside(self.unit(room) or self.rooms[room]))
         if here[2] != room and not near:
             return self.toast(s.pid, "Выключатель в другой комнате", "warn")
         on = not self.objects.light(room)
@@ -1924,7 +1913,7 @@ class Actions:
         if isinstance(target, str):
             it, e = self.slots.interact(target), self._entity_body(target) if ":" in target else None
             poi = next((p for p in self.server.world.get("pois", ()) if p["id"] == target), None)
-            door = next((x for x in self.doors.doors.values() if x["building"] == target and x["kind"] == "entry"), None)
+            door = next((x for x in ([self.doors.doors[target]] if target in self.doors.doors else self.doors.doors.inside(target)) if x["kind"] == "entry" or x["id"] == target), None)
             if it:
                 x, y, z, rot = it["x"], it["y"], it["z"], it["rotY"]
             elif e is not None:
@@ -1932,7 +1921,7 @@ class Actions:
             elif door:
                 x, y, z = door["x"] + math.sin(door["rotY"]) * 1.0, door["y"], door["z"] + math.cos(door["rotY"]) * 1.0
             elif poi:
-                x, y, z = poi["x"], 0.0, poi["z"]
+                x, y, z = poi["x"], poi.get("y") or self.physics.ground(poi["x"], poi["z"], 99.0) or 0.0, poi["z"]
             else:
                 return self.toast(s.pid, "tp: цель не найдена", "warn")
         else:

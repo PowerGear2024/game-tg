@@ -82,7 +82,7 @@ export class City {
     return o;
   }
   _start(n) {
-    const [ix, iz] = n.p.at, layer = this.maps.free.pop(), near = this._near(ix, iz), W = this.city.chunkWorld(ix, iz, near);
+    const [ix, iz] = n.p.at, layer = this.maps.free.pop(), near = this._near(ix, iz), W = this.city.chunkWorld(ix, iz, near); W.steps = (this.parts.get(n.key)?.data?.supports || []).filter((s) => String(s.tag).startsWith('steps_'));
     this.job = { key: n.key, ix, iz, layer, hills: near.hills, work: 0, gen: buildChunk(ix, iz, W, this.maps, layer, this.ctx.quality, this.pool, this.disc, this.city.discs) };
   }
   _abort() { const j = this.job; if (!j) return; j.gen.return?.(); this.maps.free.push(j.layer); this.job = null; }
@@ -126,7 +126,7 @@ export class City {
     if (!urgent()) return; this.rushing = true; try { while (urgent()) { this._work(BUDGET); await turn(); } } finally { this.rushing = false; }
   }
 
-  heightAt(x, z) { const k = `${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`, c = this.live.get(k); return c ? c.F.height(x, z) : this.city.reliefAt(x, z) + terrainHeight(this.parts.get(k)?.data || {}, x, z); }
+  heightAt(x, z) { const k = `${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`, c = this.live.get(k); return c ? c.F.height(x, z) : this.city.reliefAt(x, z) + terrainHeight({ hills: this.parts.get(k)?.data?.hills }, x, z); }
   waterAt(x, z) { return this.city.waterAt(x, z); }
   shoreDistance(x, z) { const c = this.live.get(`${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`); return c ? c.F.at(c.F.shore, x, z) : this.waterAt(x, z) === null ? 7 : -2; }
   dispose() {

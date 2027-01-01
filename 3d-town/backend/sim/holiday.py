@@ -12,15 +12,20 @@ While `active`, Sim keeps winter and snow. Around each midnight (once a year eac
                   a game day lasts 48 minutes, and without this the salute would be as likely at noon
   midnight        everybody cheers, `holiday` with `fireworks` seconds goes to all clients; the party lasts 30 min
 A server that starts within the party joins it; a midnight missed by more than that is not replayed.
+Two trees in the big city (a world with `relief`): the main one with a fair on Freedom Square (shared/holiday.json), where the townspeople who live
+near it gather, and the smaller one of the old quarter for the people of the quarter (event ids end with ':old'). `for` of an event = ids of its
+guests, None = everybody. The fair's collisions lie in physics and nav only while the holiday lasts.
 Gifts: coins, xp, rep by a reward class of shared/economy.json plus things; one operation of the ledger, once per account and holiday.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import random
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .economy import online
@@ -31,7 +36,9 @@ log = logging.getLogger("holiday")
 FROM, UNTIL = (12, 20), (1, 14)          # both days included
 GATHER, PARTY = 40 * 60, 30 * 60         # seconds before / after midnight
 FIREWORKS = {"newyear": 180, "oldnewyear": 90}
-TREE = (0.0, -1.0)
+FILE = Path(__file__).resolve().parents[2] / "shared" / "holiday.json"
+TREE = {"key": "", "x": 0.0, "y": 0.0, "z": -1.0, "scale": 1.0, "place": "poi_plaza", "where": "Центральная площадь", "main": True}      # the quarter alone
+LIVE_NEAR, GUESTS, FEW = 350.0, 80, 20   # metres from home to the main tree; most guests; fewer than that: half of the old quarter comes too
 WAIT = ("talk", "laugh", "gesture", "idle", "stretch", "dance")
 CHEER = ("cheer", "cheer", "laugh", "dance", "hug", "wave")
 SYNC = 300.0                             # seconds between routine messages
@@ -39,6 +46,8 @@ SPEED = (0.25, 14.0)                     # limits for the town's clock on the wa
 JOIN_WAIT = 6.0                          # the gift comes when the player already sees the town
 TITLE = {"newyear": "Новый год у ёлки", "oldnewyear": "Старый Новый год у ёлки"}
 GATHER_TEXT = {"newyear": "Весь город собирается у ёлки. В полночь будет салют!", "oldnewyear": "Соседи собираются у ёлки ещё раз: в полночь Старый Новый год и салют."}
+CITY_TEXT = {"newyear": "Весь город собирается у главной ёлки на площади Свободы. В полночь будет салют!",
+             "oldnewyear": "Горожане ещё раз собираются у главной ёлки на площади Свободы. В полночь будет салют!"}
 HAPPY = {"newyear": "С Новым {y} годом!", "oldnewyear": "Со Старым Новым годом!"}
 # coins, xp and rep come from the class; the things cost less than half of its coins
 GIFTS = {"newyear": {"class": "large", "items": {"candy_box": 1, "postcard": 1}}, "oldnewyear": {"class": "small", "items": {"chocolate": 1}},
@@ -89,6 +98,19 @@ class HolidayCalendar:
         self._said = 99
         self._joy = 0.0
         self._aim: Optional[tuple[str, float]] = None   # (event, abs_hours of the town's midnight that is steered to)
+        self.plan: Optional[dict] = self._plan()
+        self.trees: list[dict] = [TREE] if self.plan is None else [
+            {"key": "", "main": True, **{k: self.plan[k] for k in ("x", "y", "z", "scale", "place", "where", "r")}}, {**TREE, "key": ":old", "main": False, "where": "Старый квартал"}]
+        self._laid = False
+
+    def _plan(self) -> Optional[dict]:
+        if not self.sim.world.get("relief"):
+            return None
+        try:
+            return json.loads(FILE.read_text(encoding="utf-8"))["city"]
+        except (OSError, ValueError, KeyError) as e:
+            log.error("no main tree: %s", e)
+            return None
 
     # -- calendar ---------------------------------------------------------------------
     def now(self) -> datetime:
@@ -121,7 +143,8 @@ class HolidayCalendar:
         d = self.now()
         ev, at, left = self.current(d)
         on = self.in_season(d)
-        return {"type": "holiday", "active": on, "kind": "newyear", "event": ev, "year": at.year, "secondsToMidnight": max(0, math.ceil(left)),
+        tree = {"tree": {k: self.trees[0][k] for k in ("x", "y", "z", "scale")}} if self.plan else {}
+        return {"type": "holiday", "active": on, **tree, "kind": "newyear", "event": ev, "year": at.year, "secondsToMidnight": max(0, math.ceil(left)),
                 "gathering": on and 0 < left <= GATHER, "party": on and -PARTY < left <= 0, "happy": HAPPY[ev].format(y=at.year),
                 "fireworks": max(0, int(FIREWORKS[ev] + left)) if on and left <= 0 else 0}
 
@@ -135,6 +158,7 @@ class HolidayCalendar:
         on = self.in_season(now)
         ev, at, left = self.current(now)
         key = f"{ev}:{at.year}"
+        self._lay(on)
         self._steer(key, left if on else -1.0)
         if on:
             self._events(ev, at.year, key, left)
@@ -194,44 +218,84 @@ class HolidayCalendar:
             for k in sorted(self.phase, key=lambda s: s.split(":")[1])[:-4]:
                 del self.phase[k]
 
-    def _event(self, id_: str, ev: str, year: int, left: float, party: bool) -> dict:
-        t = self.sim.clock.abs_hours
-        p = self.sim.places.pois.get("poi_plaza") or {"x": 0.0, "z": 9.0}
-        return {"id": id_, "kind": "newyear", "event": ev, "title": HAPPY[ev].format(y=year) if party else TITLE[ev],
-                "text": "Салют над площадью, все поздравляют друг друга!" if party else GATHER_TEXT[ev], "icon": "🎆" if party else "🎄", "place": "poi_plaza", "where": "Центральная площадь",
-                "x": p["x"], "y": 0.0, "z": p["z"], "r": float(p.get("r", 12)), "start": t, "until": t + self.sim.clock.hours(left) + 1.0, "public": True, "must": True,
-                "anims": CHEER if party else WAIT}
+    # -- the main tree --------------------------------------------------------------------------
+    def _lay(self, on: bool) -> None:
+        """Collisions of the tree, the stalls and the poles: only while the holiday lasts."""
+        if self.plan is None or on == self._laid:
+            return
+        self._laid, nav = on, self.sim.nav
+        if on:
+            nav.add_area({"id": self.plan["id"], "colliders": self.plan["colliders"]}, now=False)
+        else:
+            nav.drop_area(self.plan["id"])
+
+    def guests(self, tree: dict) -> Optional[frozenset]:
+        """Who is expected at a tree; None = everybody (the quarter alone). The thirty stay at theirs, townspeople from around go to the main one."""
+        if self.plan is None:
+            return None
+        m, near = self.trees[0], []
+        for i, p in (getattr(getattr(self.sim, "folk", None), "people", None) or {}).items():
+            d = math.hypot(p.home[0] - m["x"], p.home[2] - m["z"])
+            if d < LIVE_NEAR:
+                near.append((d, i))
+        went = {i for _, i in sorted(near)[:GUESTS]}
+        if len(went) < FEW:                               # nobody lives round the square yet
+            went |= set(sorted(n.id for n in self.sim.npcs.values() if not n.minor)[::2])
+        return frozenset(went) if tree["main"] else frozenset(self.sim.npcs) - went
+
+    def _event(self, id_: str, ev: str, year: int, left: float, party: bool, tree: Optional[dict] = None) -> dict:
+        t, tr = self.sim.clock.abs_hours, tree or self.trees[0]
+        g = self.guests(tr)
+        p = (self.sim.places.pois.get("poi_plaza") or {"x": 0.0, "z": 9.0}) if tr["place"] == "poi_plaza" else tr
+        text = "Салют над площадью, все поздравляют друг друга!" if party else (GATHER_TEXT if self.plan is None else CITY_TEXT)[ev]
+        return {"id": id_ + tr["key"], "kind": "newyear", "event": ev, "title": HAPPY[ev].format(y=year) if party else TITLE[ev],
+                "text": text, "icon": "🎆" if party else "🎄", "place": tr["place"], "where": tr["where"],
+                "x": p["x"], "y": tr["y"], "z": p["z"], "r": float(p.get("r", 12)), "start": t, "until": t + self.sim.clock.hours(left) + 1.0, "public": True, "must": True,
+                "anims": CHEER if party else WAIT, "for": None if g is None else sorted(g)}      # a list: the gatherings are saved with the town as JSON
 
     def _view(self, e: dict) -> dict:
         return {"type": "event", "event": {**{k: e[k] for k in ("id", "kind", "event", "title", "text", "icon", "x", "y", "z")}, "place": e["where"], "start": round(e["start"], 2), "until": round(e["until"], 2)}}
 
     def _start(self, id_: str, ev: str, year: int, left: float, party: bool) -> None:
-        e = self._event(id_, ev, year, left, party)
-        self.bus.emit("event_started", event=e, **{k: e[k] for k in ("id", "kind", "title", "place", "x", "y", "z", "start", "until", "public")}, invited=[], host=None)
-        self.bus.push("all", self._view(e))
+        for tr in self.trees:
+            e = self._event(id_, ev, year, left, party, tr)
+            self.bus.emit("event_started", event=e, **{k: e[k] for k in ("id", "kind", "title", "place", "x", "y", "z", "start", "until", "public")}, invited=[], host=None)
+            if tr["main"]:                                  # the players are called to the main tree
+                self.bus.push("all", self._view(e))
 
     def _end(self, id_: str, ev: str) -> None:
-        self.bus.emit("event_ended", event={"id": id_, "kind": "newyear"}, id=id_, kind="newyear", how="over", by=None)
+        for tr in self.trees:
+            i = id_ + tr["key"]
+            self.bus.emit("event_ended", event={"id": i, "kind": "newyear"}, id=i, kind="newyear", how="over", by=None)
         self.bus.push("all", {"type": "event_end", "id": id_})
 
     def _cheer(self, id_: str = "") -> None:
-        """Midnight: whoever stands by the tree cheers at once and does not finish the gestures of waiting."""
-        old = self.sim.events_now().get(id_)
-        if old is not None:
-            old["anims"] = CHEER
+        """Midnight: whoever stands by a tree cheers at once and does not finish the gestures of waiting."""
+        for tr in self.trees:
+            old = self.sim.events_now().get(id_ + tr["key"])
+            if old is not None:
+                old["anims"] = CHEER
         for n in self._crowd():
             if getattr(n, "kind_out", None) == "event" and n.anim in WAIT and n.anim not in CHEER:
                 n.anim = self.rng.choice(CHEER)
 
     # -- residents ---------------------------------------------------------------------------
+    def _by_tree(self, x: float, z: float, r: float) -> bool:
+        return any(math.hypot(x - t["x"], z - t["z"]) < r for t in self.trees)
+
+    def _people(self) -> list[Any]:
+        """Everybody who has a body now: the thirty and, in the city, the townspeople near players."""
+        f = getattr(self.sim, "everybody", None)
+        return list(f() if callable(f) else self.sim.npcs.values())
+
     def _crowd(self) -> list[Any]:
-        return [n for n in self.sim.npcs.values() if not getattr(n, "asleep", False) and getattr(n, "building", None) is None and math.hypot(n.x - TREE[0], n.z - TREE[1]) < 24]
+        return [n for n in self._people() if not getattr(n, "asleep", False) and getattr(n, "building", None) is None and self._by_tree(n.x, n.z, 24)]
 
     def _voices(self, dt: float, ev: str, left: float) -> None:
         if not -PARTY < left <= GATHER:
             self._said = 99
             return
-        for n in self.sim.npcs.values():                # tea and pies by the tree: nobody faints on a feast of twenty game hours
+        for n in self._people():                        # tea and pies by the tree: nobody faints on a feast of twenty game hours
             for k, v in n.needs.items():
                 if v < 45:
                     n.needs.add(k, 6.0)
@@ -258,13 +322,14 @@ class HolidayCalendar:
 
     def _pick(self, k: int) -> list[Any]:
         c = [n for n in self._crowd() if getattr(n, "convo", None) is None and getattr(n, "dialog_pid", None) is None]
+        c = [n for n in c if self.sim.near_players(n, 34)] or c      # the others would speak unheard
         return self.rng.sample(c, min(k, len(c)))
 
     def _treat(self) -> None:
         """Hot tea for the players who wait by the tree: they must not freeze or starve before midnight."""
         vit, fast = getattr(self.sim, "vitals", None), self.sim.clock.speed > 1.5      # hours fly: nobody pays for it anywhere
         for pid, b in self.sim.players.items():
-            if vit is None or not getattr(b, "online", True) or getattr(b, "hidden", False) or not fast and math.hypot(b.x - TREE[0], b.z - TREE[1]) > 22:
+            if vit is None or not getattr(b, "online", True) or getattr(b, "hidden", False) or not fast and not self._by_tree(b.x, b.z, 22 if self.plan is None else 30):
                 continue
             st = vit.ensure(pid)
             if not st.get("dead"):

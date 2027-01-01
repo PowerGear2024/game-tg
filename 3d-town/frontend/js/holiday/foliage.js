@@ -8,7 +8,8 @@ export const crownR = (y) => { const t = clamp((y - BOT) / (TOP - BOT), 0, 1); r
 
 let atlasTex = null;
 /** Channels: R needle light, G snow clumps, B bark, A coverage. Cells (2x2): fan, slim fan, tufted tip, snow pad. v = 0 at the twig base. */
-export function needleAtlas() {
+export function needleAtlas() { const it = atlasSteps(); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+export function* atlasSteps() {
   if (atlasTex) return atlasTex;
   const S = 1024, C = S / 2, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d', { willReadFrequently: true }), R = rng('needles');
   g.lineCap = 'round';
@@ -27,27 +28,28 @@ export function needleAtlas() {
     if (bark) { g.strokeStyle = col(0.42 * k, 0.45, 0.85); g.lineWidth = 2.1; g.beginPath(); g.moveTo(x, y); for (let t = 0.1; t <= 0.8; t += 0.1) g.lineTo(...pt(t)); g.stroke(); }
     if (clump > 0.35) for (let t = 0.12; t < 0.86; t += 0.035) { const [px, py] = pt(t); if (R() < 0.8) { g.fillStyle = col(0.7 * k, 0.75 + 0.25 * R(), 0); g.beginPath(); g.ellipse(px + R.range(-2, 2), py + R.range(-2, 2), R.range(1.6, 4), R.range(1.4, 3), a, 0, 7); g.fill(); } }
   };
-  const fan = (ox, oy, wide, n, needle) => {
+  const fan = function* (ox, oy, wide, n, needle) {
     g.save(); g.beginPath(); g.rect(ox + 2, oy + 2, C - 4, C - 4); g.clip();
     const cx = ox + C / 2, by = oy + C - 6, H = C - 46;
     for (let layer = 0; layer < 2; layer++) for (let i = 0; i < n; i++) {
       const t = 0.03 + 0.9 * ((i + 0.3 * R()) / n), y = by - H * t, side = i % 2 ? 1 : -1, len = wide * (0.32 + 0.68 * Math.sin(Math.PI * Math.pow(t, 0.62))) * (1 - 0.55 * t) * R.range(0.8, 1.12) * (layer ? 0.82 : 1);
-      shoot(cx + R.range(-1, 1), y, -Math.PI / 2 + side * (1.02 - 0.42 * t + R.range(-0.1, 0.1)), len, layer ? 0.96 : 0.6, needle);
+      if (i % 4 === 3) yield; shoot(cx + R.range(-1, 1), y, -Math.PI / 2 + side * (1.02 - 0.42 * t + R.range(-0.1, 0.1)), len, layer ? 0.96 : 0.6, needle);
     }
     shoot(cx, by, -Math.PI / 2, H + 10, 1, needle * 1.05); g.strokeStyle = col(0.45, 0.35, 1); g.lineWidth = 4; g.beginPath(); g.moveTo(cx, by + 4); g.lineTo(cx, by - H * 0.55); g.stroke(); g.restore();
   };
-  fan(0, 0, 205, 24, 19); fan(C, 0, 128, 26, 17);
+  yield* fan(0, 0, 205, 24, 19); yield* fan(C, 0, 128, 26, 17); yield;
   // tufted tip: a handful of long shoots from one twig
   g.save(); g.beginPath(); g.rect(2, C + 2, C - 4, C - 4); g.clip();
   for (let l = 0; l < 2; l++) for (let i = 0; i < 9; i++) { const u = (i / 8 - 0.5) * 2; shoot(C / 2 + u * 6, S - 8 - Math.abs(u) * 30 - l * 40, -Math.PI / 2 + u * (0.62 - l * 0.12) + R.range(-0.06, 0.06), (400 - Math.abs(u) * 190) * (l ? 0.86 : 1) * R.range(0.85, 1), l ? 1 : 0.66, 23); }
   shoot(C / 2, S - 8, -Math.PI / 2, 470, 1, 24); g.restore();
+  yield;
   // snow pad with needles sticking out
   g.save(); g.beginPath(); g.rect(C + 2, C + 2, C - 4, C - 4); g.clip(); const mx = C * 1.5, my = C * 1.5;
   for (let i = 0; i < 40; i++) { const a = R() * 6.28, r = R.range(50, 130); shoot(mx + Math.cos(a) * r * 0.62, my + Math.sin(a) * r * 1.15, a + R.range(-0.4, 0.4), R.range(40, 78), R.range(0.5, 0.9), 15, 0); }
   for (let i = 0; i < 190; i++) { const a = R() * 6.28, r = Math.sqrt(R()) * 165; g.fillStyle = col(0.45 + 0.5 * R(), 0.62 + 0.38 * R(), 0); g.beginPath(); g.ellipse(mx + Math.cos(a) * r * 0.6, my + Math.sin(a) * r * 1.12, R.range(8, 25), R.range(8, 20), R() * 3, 0, 7); g.fill(); }
   g.restore();
-  const src = g.getImageData(0, 0, S, S).data, out = new Uint8Array(S * S * 4);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4, a = src[i + 3]; if (a < 6) { out[o] = 120; out[o + 1] = 70; out[o + 2] = 10; out[o + 3] = 0; } else { out[o] = src[i]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + 2]; out[o + 3] = a; } }
+  yield; const src = g.getImageData(0, 0, S, S).data, out = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) { if (y % 128 === 0) yield; for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4, a = src[i + 3]; if (a < 6) { out[o] = 120; out[o + 1] = 70; out[o + 2] = 10; out[o + 3] = 0; } else { out[o] = src[i]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + 2]; out[o + 3] = a; } } }
   const t = atlasTex = new THREE.DataTexture(out, S, S, THREE.RGBAFormat); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
 export const CELL = [[0, 0.5], [0.5, 0.5], [0, 0], [0.5, 0]];
@@ -68,10 +70,12 @@ export function skeleton(seed = 'spruce', scale = 1) {
 }
 
 /** Cards on the skeleton. glow(x, y, z, out[4]) returns baked garland light at a point. */
-export function foliageGeometry(branches, { dens = 1, size = 1, glow = null, seed = 'cards' } = {}) {
+export function foliageGeometry(...a) { const it = foliageSteps(...a); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+export function* foliageSteps(branches, { dens = 1, size = 1, glow = null, seed = 'cards', shell = 0 } = {}) {
   const R = rng(seed), cards = [], up = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), P = new THREE.Vector3(), Q = new THREE.Vector3(), S = new THREE.Vector3();
   const card = (p, d, side, len, w, cell, droop, snow, prio) => cards.push({ p: p.clone(), d: d.clone().normalize(), s: side.clone().normalize(), len, w, cell, droop, snow, prio });
-  for (const b of branches) {
+  let step = 0; for (const b of branches) {
+    if (++step % 60 === 0) yield;
     const n = Math.max(3, Math.round(b.L / 0.12 * dens)), out = new THREE.Vector3(b.ca, 0, b.sa);
     for (let i = 0; i < n; i++) {
       const s = 0.2 + 0.8 * (i + R() * 0.7) / n; b.at(s, P); b.at(Math.min(1.04, s + 0.05), Q); T.subVectors(Q, P).normalize(); S.crossVectors(T, up).normalize();
@@ -92,12 +96,15 @@ export function foliageGeometry(branches, { dens = 1, size = 1, glow = null, see
     b.at(0.95, P); for (let q = 0; q < 5; q++) { const a = q / 5 * 6.283 + R() * 0.8, d = out.clone().multiplyScalar(0.55); S.set(-b.sa, 0, b.ca); d.addScaledVector(S, Math.cos(a)); d.y += Math.sin(a) * 0.8 - 0.25; d.normalize(); const l = size * clamp(0.18 + 0.16 * b.L / 3, 0.2, 0.36); card(P, d, new THREE.Vector3().crossVectors(d, out), l, l * 0.85, 2, 0.05, a < 3.14 ? 0.8 : 0.3, 0.2 + 0.5 * R()); }
     const pads = Math.round(b.L * 1.5 * dens); for (let q = 0; q < pads; q++) { const s = R.range(0.4, 0.98); b.at(s - 0.08, P); b.at(s + 0.05, Q); T.subVectors(Q, P).normalize(); S.crossVectors(T, up).normalize().applyAxisAngle(T, R.range(-0.4, 0.4)); P.y += 0.035; const l = size * R.range(0.16, 0.36); card(P, T, S, l, l * R.range(0.6, 0.95), 3, 0.05, 1, 0.3 + 0.7 * R()); }
   }
+  // thin trees: a curtain of big fans behind the branches, or the trunk would be seen through them
+  if (shell) for (let y = BOT + 0.9, k = 0; y < TOP - 0.3; y += shell * 0.62, k++) { const r = crownR(y) * 0.66, l = Math.min(shell, 0.35 + r * 0.9), n = Math.max(4, Math.round(6.283 * r / (l * 0.62))); for (let i = 0; i < n; i++) { const a = (i + 0.5 * (k % 2) + R.range(-0.2, 0.2)) / n * 6.283, o = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); P.copy(o).multiplyScalar(r * R.range(0.9, 1.08)); P.y = y + R.range(-0.1, 0.1); card(P, o.clone().multiplyScalar(0.5).setY(-1), new THREE.Vector3(-o.z, 0, o.x), l * R.range(0.95, 1.2), l, 0, 0.05, 0.35, R()); } }
   // leader shoot
   for (let q = 0; q < 9; q++) { const a = q * 2.4, d = new THREE.Vector3(Math.cos(a) * 0.5, 1, Math.sin(a) * 0.5).normalize(); card(P.set(0, TOP - 0.35 + 0.05 * (q % 3), 0), d, new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)), 0.42, 0.26, 2, 0, 0.6, 0); }
-  cards.sort((a, b) => a.prio - b.prio); // any prefix of the index is an even thinning: cheap shadows
+  yield; cards.sort((a, b) => a.prio - b.prio); // any prefix of the index is an even thinning: cheap shadows
 
   const N = cards.length, pos = new Float32Array(N * 18), nor = new Int8Array(N * 24), uv = new Float32Array(N * 12), fx = new Uint8Array(N * 24), gl = new Uint8Array(N * 24), idx = new Uint32Array(N * 12), g4 = [0, 0, 0, 0], nrm = new THREE.Vector3(), c = new THREE.Vector3(), rad = new THREE.Vector3();
-  cards.forEach((k, ci) => {
+  let ci = -1; for (const k of cards) {
+    if (++ci % 250 === 249) yield;
     const [u0, v0] = CELL[k.cell], tint = R() * 255, fl = R() < 0.5; nrm.crossVectors(k.s, k.d); if (nrm.y < 0) nrm.negate();
     for (let r = 0; r < 3; r++) {
       const t = r / 2; c.copy(k.p).addScaledVector(k.d, k.len * t); c.y -= k.droop * k.len * t * t;
@@ -111,7 +118,7 @@ export function foliageGeometry(branches, { dens = 1, size = 1, glow = null, see
       }
     }
     const o = ci * 6; idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4], ci * 12);
-  });
+  }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('aFx', new THREE.BufferAttribute(fx, 4, true)); g.setAttribute('aGl', new THREE.BufferAttribute(gl, 4, true)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere(); g.userData.cards = N; return g;
 }
 

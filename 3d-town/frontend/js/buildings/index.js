@@ -8,6 +8,8 @@
  *   doors, lights, owners and building states set for a house that is not loaded are remembered. Far houses of one 128 m cell are drawn as one mesh.
  *   Records may be compact (`arch`) or come from expand.js. Apartment blocks (`arch:'block'`) live in blocks.js; before the first compact record: setParts({templates, arch})
  *   setFar(list) all blocks of the city as one instanced mesh · setStorey(id, rec) accepted for blocks, the storey really comes from setFocus
+ *   setRecord(b, what) an own home has changed (js/builder): 'furniture' new sets replace the old ones storey by storey, 'finish' only the rooms'
+ *    surfaces, 'shape' another house; each is built in time slices next to the old one
  *   flush() finishes all pending work synchronously (loading screen, previews) · stats()
  */
 import * as THREE from 'three';
@@ -118,11 +120,11 @@ export class Buildings {
   // ---- lazy construction --------------------------------------------------------------------------------------------
   job(h, kind, gen) { h['q_' + kind] = true; this.jobs.push({ h, kind, gen }); }
   *shellJob(h) {
-    const m = new Mesher(14000), g = new Mesher(400), P = h.plan; P.groups.list.length = h.baseGroups; P.gStairs = undefined; for (const W of P.facades) W.openings = W.openings.filter((o) => !o.attic); m.seed = g.seed = (rng(h.b.id)() * 1e9) | 1; yield* buildShell(m, g, P, this.signs); yield; const geo = m.build(); yield; h.glassGeo = g.build(); h.shell = this.mesh(h, geo, h.live ? this.cutMat(h) : h.matOut, 'shell', true); h.shell.customDepthMaterial = h.inner ? this.depth(h) : undefined; h.tris = m.ni / 3; h.siteP = -1; h.cutBusy = true;
+    const m = new Mesher(14000), g = new Mesher(400), P = h.plan; P.groups.list.length = h.baseGroups; P.gStairs = undefined; for (const W of P.facades) W.openings = W.openings.filter((o) => !o.attic); m.seed = g.seed = (rng(h.b.id)() * 1e9) | 1; yield* buildShell(m, g, P, this.signs); yield; const geo = yield* m.buildSliced(); yield; h.glassGeo = g.build(); h.shell = this.mesh(h, geo, h.live ? this.cutMat(h) : h.matOut, 'shell', true); h.shell.customDepthMaterial = h.inner ? this.depth(h) : undefined; h.tris = m.ni / 3; h.siteP = -1; h.cutBusy = true;
     P.lampPos.slice(0, MAXL).forEach((p, i) => { const w = _v.set(...p).applyMatrix4(h.g.matrixWorld); h.st.lamps[i * 4] = w.x; h.st.lamps[i * 4 + 1] = w.y; h.st.lamps[i * 4 + 2] = w.z; h.st.lamps[i * 4 + 3] = 1; }); this.registerOutside(h);
   }
   *tileJob(h) {
-    const m = new Mesher(16000), S = h.plan.S; m.seed = 99; if (['tile', 'slate', 'shingle'].includes(S.roofMat)) for (const j of h.plan.tileJobs) { m.group = j.group; m.push(); if (j.frame) { const [o, x, y, z] = j.frame; this.framed(m, o, x, y, z); } yield* tiles(m, j.faces, S.roofMat, S.roofColor); delete m.vert; m.pop(); } yield; const geo = m.build(); h.tilesMesh = this.mesh(h, geo, h.live ? this.cutMat(h) : h.matOut, 'tiles', false); if (h.tilesMesh && h.inner) h.tilesMesh.customDepthMaterial = this.depth(h); h.tileTris = m.ni / 3; h.hasTiles = true;
+    const m = new Mesher(16000), S = h.plan.S; m.seed = 99; if (['tile', 'slate', 'shingle'].includes(S.roofMat)) for (const j of h.plan.tileJobs) { m.group = j.group; m.push(); if (j.frame) { const [o, x, y, z] = j.frame; this.framed(m, o, x, y, z); } yield* tiles(m, j.faces, S.roofMat, S.roofColor); delete m.vert; m.pop(); } yield; const geo = yield* m.buildSliced(); yield; h.tilesMesh = this.mesh(h, geo, h.live ? this.cutMat(h) : h.matOut, 'tiles', false); if (h.tilesMesh && h.inner) h.tilesMesh.customDepthMaterial = this.depth(h); h.tileTris = m.ni / 3; h.hasTiles = true;
   }
   framed(m, o, x, y, z) { const v = Mesher.prototype.vert; m.vert = function (p, n, a, b, ao) { return v.call(m, [o[0] + x[0] * p[0] + y[0] * p[1] + z[0] * p[2], o[1] + x[1] * p[0] + y[1] * p[1] + z[1] * p[2], o[2] + x[2] * p[0] + y[2] * p[1] + z[2] * p[2]], [x[0] * n[0] + y[0] * n[1] + z[0] * n[2], x[1] * n[0] + y[1] * n[1] + z[1] * n[2], x[2] * n[0] + y[2] * n[1] + z[2] * n[2]], a, b, ao); }; }
   *innerJob(h) {
@@ -132,6 +134,37 @@ export class Buildings {
   }
   queueFurniture(h) { // unvisited houses only get the ground floor: the upper one is not visible from the street
     if (!this.furniture || h.state !== 'built' || h.draft || h.q_furn || !h.inner) return; const need = h.b.levels.filter((lv) => (h.near || !lv.level) && !h.furn.some((f) => f.userData.level === lv.level)); if (!need.length) return; const self = this; this.job(h, 'furn', (function* () { for (const lv of need) { yield; if (!h.inner) return; const o = self.furniture.buildRoomSetSliced ? yield* self.furniture.buildRoomSetSliced(h.b, lv.level) : (yield 'heavy', self.furniture.buildRoomSet(h.b, lv.level)); if (!o) continue; o.userData.level = lv.level; h.g.add(o); h.furn.push(o); self.bindWallItems(h, o, lv.level); h.furnShadow = undefined; } h.cutDirty = true; self.applyCut(h, true); })()); }
+  // ---- homes changed by their owners ----
+  setRecord(b, what) {
+    const id = (b.compact || b).id; if (this.blocks.has(id)) return this.blocks.setRecord(b); // flats: blocks.js
+    const h = this.houses.get(id); if (!h) return false;
+    if (what === 'shape') { const q = this.mem.state.get(b.id); if (q) q.style = {}; this.draft(h, b, true); return true; }
+    for (const q of [h, h.next]) if (q) {
+      const was = q.b; q.b = { ...q.b, furniture: b.furniture, lights: b.lights, levels: b.levels };
+      for (const lv of b.levels) for (const rm of lv.rooms) { const o = q.plan.rooms.get(rm.id); if (o) for (const k of ['wallMat', 'wallColor', 'floorMat', 'floorColor']) o[k] = rm[k]; }
+      if (what === 'finish') { this.jobs = this.jobs.filter((j) => !(j.h === q && j.kind === 'coat')); if (q.inner) this.job(q, 'coat', this.coatJob(q)); continue; }
+      for (const o of q.plan.roomList) { const l = (b.lights || []).find((x) => x.room === o.id); if (!l) continue; o.light = l; const i = o.i * 4; q.st.rooms[i] = l.x; q.st.rooms[i + 1] = l.y; q.st.rooms[i + 2] = l.z; }
+      if (was.lights !== b.lights && q.inner) { for (const l of q.lights) l.remove?.(); q.lights.length = 0; this.registerInside(q); }
+      this.refurnish(q);
+    }
+    return true;
+  }
+  *coatJob(h) {
+    const m = new Mesher(12000), g = new Mesher(200); m.seed = 5; yield* buildInterior(m, g, h.plan); yield; const geo = m.build(), ig = g.build(); yield;
+    if (!h.inner) return; h.inner.geometry.dispose(); h.inner.geometry = geo; if (h.glass2 && ig) { h.glass2.geometry.dispose(); h.glass2.geometry = ig; } this.applyCut(h, true);
+  }
+  /** The old set of a storey stays until the new one is complete. */
+  refurnish(h) {
+    if (!this.furniture || h.draft || h.state !== 'built' || !h.inner) return; this.jobs = this.jobs.filter((j) => !(j.h === h && j.kind === 'furn')); h.q_furn = false; const self = this;
+    this.job(h, 'furn', (function* () {
+      for (const lv of h.b.levels.filter((q) => h.near || !q.level || h.furn.some((f) => f.userData.level === q.level))) {
+        yield; const o = yield* self.furniture.buildRoomSetSliced(h.b, lv.level); if (!h.inner || !o) return; const i = h.furn.findIndex((f) => f.userData.level === lv.level);
+        if (i >= 0) { self.furniture.disposeSet(h.furn[i]); h.g.remove(h.furn[i]); h.furn.splice(i, 1); }
+        o.userData.level = lv.level; h.g.add(o); h.furn.push(o); self.bindWallItems(h, o, lv.level); h.furnShadow = undefined; self.applyCut(h, true);
+      }
+      self.onFurnished?.(h.b.id);
+    })());
+  }
   /** Wall-hung pieces follow the wall they hang on. */
   bindWallItems(h, set, level) {
     set.userData.hung = []; for (const c of set.children) { const u = c.userData; if (!u) continue; if (u.ceiling) { set.userData.hung.push({ c, g: null }); continue; } if (!u.wallHung) continue; let best = null; const x = c.position.x, z = c.position.z; for (const W of [...h.plan.facades, ...h.plan.inner]) { if (W.level !== level) continue; const ox = W.ox ?? W.ax, oz = W.oz ?? W.az, t = (x - ox) * W.dx + (z - oz) * W.dz, d = Math.abs((x - ox) * W.n[0] + (z - oz) * W.n[1]); if (t > -0.2 && t < W.len + 0.2 && d < 0.7 && (!best || d < best.d)) best = { d, W }; } if (best) set.userData.hung.push({ c, g: h.plan.groups.list[best.W.g] }); }
@@ -203,12 +236,16 @@ export class Buildings {
   }
   /** New colours: a second copy of the house is built in time slices and replaces the old one when it is complete. */
   repaint(h, style) {
-    const S = { ...(h.next?.b || h.b).style }; let diff = false; for (const k of ['wallColor', 'roofColor', 'doorColor', 'trimColor', 'shutterColor']) if (style[k] && style[k] !== S[k]) { S[k] = style[k]; diff = true; } if (!diff) return; if (h.next) this.retire(h.next);
-    const b = { ...h.b, style: S }; if (style.doorColor) b.doors = (h.b.doors || []).map((d) => (d.kind === 'entry' && d.color ? { ...d, color: style.doorColor } : d)); const n = (h.next = this.makeHouse(b)); n.draft = true; n.g.visible = false; n.state = h.state; n.prog = h.prog; n.goal = h.goal; n.d = h.d; n.di = h.di; if (busy(n)) this.enterState(n);
+    const S = { ...(h.next?.b || h.b).style }; let diff = false; for (const k of ['wallColor', 'roofColor', 'doorColor', 'trimColor', 'shutterColor']) if (style[k] && style[k] !== S[k]) { S[k] = style[k]; diff = true; } if (!diff) return;
+    const b = { ...(h.next?.b || h.b), style: S }; if (style.doorColor) b.doors = (b.doors || []).map((d) => (d.kind === 'entry' && d.color ? { ...d, color: style.doorColor } : d)); this.draft(h, b, h.next?.fresh);
+  }
+  /** A second copy of the house grows next to the old one; fresh = another plan, the furniture of the old house does not move over. */
+  draft(h, b, fresh = false) {
+    if (h.next) this.retire(h.next); const n = (h.next = this.makeHouse(b)); n.draft = true; n.fresh = fresh; n.g.visible = false; n.state = h.state; n.prog = h.prog; n.goal = h.goal; n.d = h.d; n.di = h.di; if (busy(n)) this.enterState(n);
   }
   stepDraft(h) { // called while h.next exists
     const n = h.next; n.d = h.d; n.di = h.di; n.near = h.near; this.lodOf(n, this.q, !!h.inner); if (this.jobs.some((j) => j.h === n) || (h.shell && !n.shell) || (h.inner && !n.inner) || (h.hasTiles && !n.hasTiles && this.q.tiles && h.d < this.q.tiles)) return;
-    n.draft = false; h.next = null; if (h.cell) { n.cell = h.cell; n.slot = h.slot; n.cell.slots[n.slot] = n; n.cell.dirty = true; h.cell = null; } n.g.visible = h.g.visible; this.bind(n); n.focusLevel = h.focusLevel; n.live = !h.live; this.setLive(n, h.live); n.open = h.open; n.st.uOpen.value = h.open; for (let i = 0; i < n.plan.groups.list.length; i++) n.plan.groups.list[i].lower = h.plan.groups.list[i]?.lower;
+    n.draft = false; h.next = null; if (h.cell) { n.cell = h.cell; n.slot = h.slot; n.cell.slots[n.slot] = n; n.cell.dirty = true; h.cell = null; } n.g.visible = h.g.visible; this.bind(n); if (n.fresh) { for (const q of h.plan.roomList) if (this.rooms.get(q.id)?.h === h) this.rooms.delete(q.id); for (const q of h.plan.doors.values()) if (this.doors.get(q.id)?.h === h) this.doors.delete(q.id); this.dropFurniture(h); } n.focusLevel = h.focusLevel; n.live = !h.live; this.setLive(n, h.live); n.open = h.open; n.st.uOpen.value = h.open; for (let i = 0; i < n.plan.groups.list.length; i++) n.plan.groups.list[i].lower = h.plan.groups.list[i]?.lower;
     for (const f of h.furn) { h.g.remove(f); n.g.add(f); this.bindWallItems(n, f, f.userData.level); n.furn.push(f); } h.furn.length = 0; this.list[this.list.indexOf(h)] = n; this.houses.set(n.b.id, n); if (busy(n)) this.applySite(n); else this.applyCut(n, true); this.retire(h); this._lod = 0; if (!n.furn.length && n.inner) this.queueFurniture(n);
   }
   retire(h) { this.jobs = this.jobs.filter((j) => j.h !== h); this.dropInner(h); this.drop(h, 'tiles'); this.drop(h, 'shell'); h.glassGeo?.dispose(); h.frame?.geometry.dispose(); h.far.geometry.dispose(); for (const l of h.outLights || []) l?.remove?.(); for (const l of h.smoke || []) l?.remove?.(); this.smokePoints = (this.smokePoints || []).filter((s) => s.h !== h); h.state = 'plot'; for (const k of ['matOut', 'matCut', 'matIn', 'matGlass', 'matDepth']) h[k]?.dispose(); h.g.removeFromParent(); }

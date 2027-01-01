@@ -2142,22 +2142,35 @@ class Nav:
         self.pending = deque(p for p in self.pending if p[0] not in gone)
         self.torn = False
         box = self._box_of([*ids, '@' + area], rect)
+        own = [b for b in ids if b in ph.b_index and not isinstance(ph.buildings[ph.b_index[b]][6], House)]
         ph.drop_area(area)
         self.absent.difference_update(ids)
+        mine = {k for b in own for k in self.kept_keys.get(b, ())}
         for b in ids:
             self._drop_links(b)
             self.kept_keys.pop(b, None)
+            self.sigs.pop(('own', b), None)      # it may come back with other walls
             for i in self.house_layers.pop(b, ()):
                 self.by_level.pop((b, self.layers[i].level), None)
                 self.dyn_cells.pop(i, None)
                 self.layers[i] = None
                 self.free.append(i)
+        self._useless(mine)              # storeys of houses with a plan of their own
         cols = self.area_cols.pop(area, None)
         if cols is None:
             cols = {id(c): c for q in self.wcols.values() for c in q if owner_of(c) == area}.values()
         self._note_colliders(list(cols), False)
         self.pending.append(('-' + area, self._reshape(box), True, [True]))
         return True
+
+    def _useless(self, keys):
+        """Forgets those of the storeys that no house has any more."""
+        keys = set(keys).difference(*self.kept_keys.values()) if keys else ()
+        if keys:
+            for k in keys:
+                self.packs.pop(k, None)
+            for k in [k for k in self.ways if not keys.isdisjoint(k)]:
+                del self.ways[k]
 
     def _reshape(self, box, houses=()):
         """Works the ground of a box out again and repairs everything that is built on it, in slices. Meanwhile no

@@ -140,6 +140,16 @@ function* granite(out, F, W, inside, deck) {
   }
 }
 
+/** Open-air stairs: every tread is a support of the world data (tag steps_*), so feet and eyes agree. Granite treads between low stepped cheeks. */
+function* flight(out, list, y0) {
+  let n = 0;
+  for (const s of list) {
+    const ux = Math.cos(s.rotY || 0), uz = -Math.sin(s.rotY || 0), low = Math.min(s.y - (s.rise || 0.15) - 0.3, y0(s.x, s.z) - 0.2); box(out, s.x, low, s.y, s.z, s.hw, s.hd + 0.02, ux, uz, 7);
+    for (const k of [-1, 1]) box(out, s.x + ux * k * (s.hw + 0.2), low - 0.2, s.y + 0.32, s.z + uz * k * (s.hw + 0.2), 0.2, s.hd + 0.02, ux, uz, 7);
+    if (++n % 6 === 0) yield;
+  }
+}
+
 /** Road bridge of the city: deck with kerbs and walks, granite sides with a flat arch, balustrade. */
 export function roadBridge(out, b, hi) {
   const HL = b.length / 2, W2 = b.width / 2, rw = Math.min(b.city / 2, W2 - 0.9), base = b.y || 0, at = (x, y, z) => { const p = toWorld(b, x, z); return [p[0], base + y, p[1]]; }, NZ = Math.max(8, Math.round(b.length / 2.4)), dir = [Math.cos(b.rotY), -Math.sin(b.rotY)];
@@ -179,6 +189,9 @@ export function* buildChunk(ix, iz, W, maps, layer, quality, pool, disc, squares
     return k;
   };
   const g = yield* groundGrid(F, ox, oz, quality === 'high' ? 1 : 2, classOf, W.granite), base = { pos: g.pos, nrm: [], kind: [], s: [], parts: g.parts }, n3 = [0, 1, 0];
+  if (W.steps?.length) for (let i = 0; i < g.pos.length; i += 3) for (const s of W.steps) { // the slope lies a little lower under open-air stairs
+    const c = Math.cos(s.rotY || 0), n = Math.sin(s.rotY || 0), dx = g.pos[i] - s.x, dz = g.pos[i + 2] - s.z; if (Math.abs(dx * c - dz * n) < s.hw - 0.2 && Math.abs(dx * n + dz * c) < s.hd + 0.3) { g.pos[i + 1] -= 0.25; break; }
+  }
   for (let i = 0; i < g.pos.length; i += 3) { if (i % 600 === 0) yield; F.normal(g.pos[i], g.pos[i + 2], n3); base.nrm.push(n3[0], n3[1], n3[2]); base.kind.push(0); base.s.push(0); }
 
   const out = { pos: [], nrm: [], kind: [], s: [], idx: [] }, own = W.bridges.filter((b) => inside(b.x, b.z)), decks = W.bridges.map((b) => [b.x, b.z, Math.cos(b.rotY), Math.sin(b.rotY), b.width / 2 + 0.6, b.length / 2 - 0.5]);
@@ -187,6 +200,7 @@ export function* buildChunk(ix, iz, W, maps, layer, quality, pool, disc, squares
   yield* sidewalks(F, out, drop, deck, { x0: ox, z0: oz, sx: N, sz: N }, 1.28);
   const P = new Paint(out, F, W.bridges); yield* markings(P, F, W, inside); yield* rails(P, W); yield* granite(out, F, W, inside, (x, z) => deck(x, z));
   for (const b of own) if (b.city && b.material === 'stone') { roadBridge(out, b, quality !== 'low'); yield; }
+  if (W.steps?.length) yield* flight(out, W.steps, (x, z) => F.height(x, z));
   // the old wooden and small stone bridges, piers and natural bank stones keep their own models
   const rock = new Bag(), wood = new Bag(), glow = new Bag(), small = { ...W, bridges: own.filter((b) => !(b.city && b.material === 'stone')), piers: W.piers.filter((p) => inside(p.x, p.z)) };
   const lamps = yield* buildBridges(small, F, () => rock, wood, glow, out, quality);

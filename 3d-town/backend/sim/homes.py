@@ -103,6 +103,9 @@ class Homes:
         self.blocks = {b for b, v in self.buildings.items() if v.get("arch") == "block" or v.get("kind") == "flats"}
         self.flat_doors: Dict[str, str] = {}                # квартира -> её входная дверь
         for b in self.blocks:
+            if hasattr(self.buildings[b], "flats"):         # большой город: квартиры по номерам, без их содержимого (cityworld.Block)
+                self.flat_doors.update((f, f + "/door_flat") for f in self.buildings[b].flats())
+                continue
             for d in self.buildings[b].get("doors", []):
                 if d["id"].endswith("/door_flat"):
                     self.flat_doors[d["id"].rsplit("/", 1)[0]] = d["id"]
@@ -219,6 +222,8 @@ class Homes:
             return [f"{INN}/bed_{i}" for i in range(1, INN_BEDS + 1)]
         if self.is_flat(building):
             it = getattr(getattr(self.sim, "slots", None), "items", {})
+            if hasattr(it, "inside"):
+                it = {i["id"]: i for i in it.inside(building)}
             return [f"{building}/bed_main"] + sorted(i for i, v in it.items() if i.startswith(building + "/bed_") and v["kind"] == "lie" and not i.endswith("/bed_main"))
         return [f"{building}/bed_main", f"{building}/bed_2"]
 
@@ -430,6 +435,8 @@ class Homes:
 
     def _furniture(self, building: str) -> List[Dict[str, Any]]:
         head = building.split("/")[0]
+        if head != building and hasattr(self.buildings.get(head), "flat"):
+            return self.buildings[head].flat(building.split("/")[1], "furniture")
         things = (self.buildings.get(head) or {}).get("furniture", [])
         return things if head == building else [f for f in things if f["id"].startswith(building + "/")]
 
@@ -466,7 +473,8 @@ class Homes:
         b, flat = self.buildings.get(building.split("/")[0]), self.is_flat(building)
         if b is None or not flat and building not in self.buildings:
             return None
-        rooms = [r for lv in b.get("levels", []) for r in lv.get("rooms", []) if not flat or r["id"].startswith(building + "/")]
+        rooms = b.flat(building.split("/")[1], "rooms") if flat and hasattr(b, "flat") else \
+            [r for lv in b.get("levels", []) for r in lv.get("rooms", []) if not flat or r["id"].startswith(building + "/")]
         address = b.get("address", "")
         if flat:
             address = f"{address}, кв. {building.rsplit('/', 1)[1]}".lstrip(", ")

@@ -369,6 +369,21 @@ def test_add_area(world, ph):
     assert nav.set_building('house_01', True)
     del part['buildings'][0]['initial']
     same_nav(nav, Nav(world, cache=False))
+    # the owner rebuilds: the same id with one inner door less and a wardrobe more
+    changed = json.loads(json.dumps(world))
+    b = next(b for b in changed['buildings'] if b['id'] == 'house_01')
+    gone = next(d for d in b['doors'] if d.get('kind') not in ('entry', 'back'))
+    b['doors'].remove(gone)
+    b['colliders'].append({'id': 'house_01/new', 't': 'b', 'x': gone['x'], 'z': gone['z'], 'hw': 0.6, 'hd': 0.6, 'rotY': 0,
+                           'y0': gone['y'], 'y1': gone['y'] + 2, 'tag': 'furniture'})
+    nav, kept = Nav(world, cache=False), None
+    for _ in range(3):                                   # again and again: nothing may pile up
+        assert nav.drop_area('house_01')
+        assert nav.add_area({'id': 'house_01', 'buildings': [b], 'colliders': part['colliders']})
+        nav.settle()
+        kept = kept or (len(nav.packs), len(nav.ways))
+        assert (len(nav.packs), len(nav.ways)) == kept
+    same_nav(nav, Nav(changed, cache=False))
     # a district on ground that was only reserved
     w = {**rest, 'edge': [[-50, -40], [90, -40], [90, 40], [-50, 40]]}
     index, parts = split(w, 32)

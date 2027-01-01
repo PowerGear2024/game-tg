@@ -149,8 +149,13 @@ export class CameraRig {
     this.levelOverride = clamp(this.place.level + d, 0, n - 1);
   }
 
+  /** Houses of the big city come and go with their piece of the map. */
+  addHouses(list) { for (const b of list) if (!this.byId.has(b.id)) { const v = volumeOf(b); this.byId.set(b.id, v); this.volumes.push(v); } }
+  dropHouses(ids) { for (const id of ids) { this.setAbsent(id, true); this.byId.delete(id); } if (this.place && !this.byId.has(this.place.buildingId)) this.place = null; if (ids.includes(this._freeB)) this._freeB = null; if (this._near) this._near.length = 0; }
   /** An empty plot blocks no view. */
   setAbsent(id, off) { const v = this.byId.get(id), i = v ? this.volumes.indexOf(v) : -1; if (off && i >= 0) this.volumes.splice(i, 1); else if (!off && v && i < 0) this.volumes.push(v); }
+  /** Another house stands on this lot now (own plan of a player). */
+  setBuilding(b) { const o = this.byId.get(b.id), v = volumeOf(b), i = this.volumes.indexOf(o); this.byId.set(b.id, v); if (i >= 0) this.volumes[i] = v; }
   setMode(mode, at = null) {
     if (mode === this.mode && !at) return;
     if (mode === 'free') {

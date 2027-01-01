@@ -881,12 +881,13 @@ class Campaign:
 
     # ---- тик: условия по состоянию
     def tick(self, dt: float) -> None:
-        self._acc += dt
-        if self._acc < POLL_SECONDS:
+        was, self._acc = self._acc, self._acc + dt              # каждый игрок раз в POLL_SECONDS, но не все в одном тике
+        turns = {k % 10 for k in range(int(was / POLL_SECONDS * 10), int(self._acc / POLL_SECONDS * 10))}
+        self._acc %= POLL_SECONDS
+        if not turns:
             return
-        self._acc = 0.0
         vit = getattr(self.sim, "vitals", None)
-        for pid, st in list(self.state.items()):
+        for pid, st in [x for i, x in enumerate(self.state.items()) if i % 10 in turns]:
             if player_of(self.sim, pid) is None or (vit and not vit.ensure(pid)["online"]):
                 continue
             if st["slept"] and st["main"] and not st["finished"] and self._hours_left(st) <= 0:

@@ -71,12 +71,16 @@ export class Fireworks {
   stop() { this.left = 0; this.queue.length = 0; }
   launch(kind, delay = 0, twin = null) {
     const i = this.slots.findIndex((s, k) => k < this.max && this.t > s.end && (!twin || (k & 1) !== (twin.i & 1))); if (i < 0) return false; const s = this.slots[i], cam = this.ctx.camera, K = KIND[kind], r = Math.random, f = new THREE.Vector3(); cam.getWorldDirection(f); const yaw = Math.atan2(f.x, f.z), look = r() < 0.8 || kind === 'text', spread = clamp(0.42 * (cam.aspect || 1), 0.12, 0.62);
-    let a = yaw + (look ? (r() * 2 - 1) * (kind === 'text' ? 0.05 : spread) : r() * 6.28), d = kind === 'text' ? 62 : 46 + r() * 30, up = Math.max(f.y, -0.25) * d, y = clamp(cam.position.y + up + d * (0.12 + r() * 0.26) + (kind === 'text' ? 4 : 0), 19, 46);
+    const away = this.away(cam), base = this.tree?.y || 0, lift = this.tall ? 7 : 0;
+    let a = yaw + (look ? (r() * 2 - 1) * (kind === 'text' ? 0.05 : spread) : r() * 6.28), d = kind === 'text' ? 62 : 46 + r() * 30, up = Math.max(f.y, -0.25) * d, y = clamp(cam.position.y + up + d * (0.12 + r() * 0.26) + (kind === 'text' ? 4 : 0), base + lift + 19, base + lift + 46);
     const small = clamp((cam.aspect || 1) * 1.15, 0.62, 1), c1 = kind === 'willow' ? GOLD : kind === 'palm' ? (r() < 0.6 ? GOLD : COL[(r() * 9) | 0]) : kind === 'heart' ? COL[r() < 0.7 ? 0 : 4] : kind === 'text' ? GOLD : COL[(r() * 9) | 0], c2 = kind === 'heart' || kind === 'text' ? WHITE : kind === 'willow' ? new THREE.Color('#ff8420') : COL[(r() * 9) | 0];
     if (kind === 'text') { const T = this.tree, ta = T ? Math.atan2(T.x - cam.position.x, T.z - cam.position.z) : 9, o = Math.atan2(Math.sin(ta - yaw), Math.cos(ta - yaw)); if (Math.abs(o) < 0.35 && cam.aspect > 1.2) a = yaw + (o > 0 ? -0.33 : 0.33); if (twin) a = twin.a; }
+    if (away) { a = Math.atan2(this.tree.x - cam.position.x, this.tree.z - cam.position.z) + (r() - 0.5) * (kind === 'text' ? 0.06 : 0.5); d = Math.min(away, 170) * (0.9 + 0.25 * r()); y = Math.max(y, cam.position.y + d * 0.2); if (twin) a = twin.a; }
     const t0 = this.t + delay + RISE, x = cam.position.x + Math.sin(a) * d, z = cam.position.z + Math.cos(a) * d; this.u.uP.value[i].set(x, y, z, t0); this.u.uS.value[i].set(SHAPE[kind], K[0] * small * (kind === 'text' ? 1 : 0.8 + r() * 0.35), K[1], kind === 'heart' || kind === 'star' || kind === 'text' ? a + Math.PI : r() * 6.28); this.u.uK.value[i].set(K[2], K[3], K[4], (r() - 0.5) * 8); this.u.uA.value[i].set(c1.r, c1.g, c1.b, 0); this.u.uB.value[i].set(c2.r, c2.g, c2.b, 0);
     Object.assign(s, { end: t0 + K[1] * 1.06, boom: t0, done: false, kind, x, y, z, cr: false }); s.col.copy(c1); s.i = i; s.a = a; if (twin) { this.u.uP.value[i].copy(this.u.uP.value[twin.i]); this.u.uS.value[i].copy(this.u.uS.value[twin.i]); s.done = true; } else { this._snd('firework_launch', s); if (kind === 'text') this.launch('text', delay, s); } return true;
   }
+  /** Farther than 130 m from the tree the salute stands over the square, not around the viewer. → metres or 0 */
+  away(cam) { const T = this.tree, d = T ? Math.hypot(T.x - cam.position.x, T.z - cam.position.z) : 0; return d > 130 ? d : 0; }
   _snd(k, s) { const d = Math.hypot(s.x - this.ctx.camera.position.x, s.z - this.ctx.camera.position.z); this.onSound?.(k, { x: s.x, y: s.y, z: s.z }, d); }
   update(dt) {
     if (!this.mesh.visible) return; this.t += dt; this.u.uT.value = this.t;
@@ -86,7 +90,7 @@ export class Fireworks {
       else if (this.next <= 0) { const R = ['peony', 'chrys', 'ring', 'willow', 'palm', 'heart', 'star', 'crackle', 'saturn']; this.n++; const v = this.n % 7 === 0 ? 4 : this.n % 3 === 0 ? 2 : 1, k = R[(this.n * 4 + ((Math.random() * 3) | 0)) % R.length]; for (let i = 0; i < v; i++) this.launch(v > 2 ? (this.n % 2 ? 'willow' : 'peony') : k, i * 0.16); if (this.n % 24 === 0) this.launch('text', 0.3); this.next = end ? 0.35 : v > 2 ? 2.4 : 0.45 + Math.random() * 0.75; }
     }
     let live = this.left > 0;
-    for (const s of this.slots) { if (this.t < s.end) live = true; if (!s.done && this.t >= s.boom) { s.done = true; this._snd('firework_burst', s); const l = this.flash[0]?.k <= (this.flash[1]?.k ?? 9) ? this.flash[0] : this.flash[1]; if (l) { l.k = 1; l.c.copy(s.col).lerp(WHITE, 0.35); l.pos.set(clamp(s.x * 0.22, -10, 10), 13, clamp(s.z * 0.22, -12, 12)); } } if (s.done && s.kind === 'crackle' && !s.cr && this.t > s.boom + 1) { s.cr = true; this._snd('firework_crackle', s); } }
+    for (const s of this.slots) { if (this.t < s.end) live = true; if (!s.done && this.t >= s.boom) { s.done = true; this._snd('firework_burst', s); const l = this.flash[0]?.k <= (this.flash[1]?.k ?? 9) ? this.flash[0] : this.flash[1]; if (l) { l.k = 1; l.c.copy(s.col).lerp(WHITE, 0.35); const T = this.tree || { x: 0, y: 0, z: 0 }; l.pos.set(T.x + clamp((s.x - T.x) * 0.22, -10, 10), T.y + 13, T.z + clamp((s.z - T.z) * 0.22, -12, 12)); } } if (s.done && s.kind === 'crackle' && !s.cr && this.t > s.boom + 1) { s.cr = true; this._snd('firework_crackle', s); } }
     for (const l of this.flash) { l.k *= Math.exp(-dt * 3.4); if (l.k < 0.01) l.k = 0; l.h?.set?.({ intensity: 620 * l.k, color: l.c }); }
     this.warm = Math.max(0, this.warm - Math.min(dt, 0.05)); if (!live && !this.warm) this.mesh.visible = false; // in the scene from the start: shaders are ready long before midnight
   }
