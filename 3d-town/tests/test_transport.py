@@ -119,7 +119,7 @@ class Trams(unittest.TestCase):
 
     # -- timetable
     def test_01_timetable(self) -> None:
-        self.assertEqual(len(self.T.lines), 4)
+        self.assertEqual(len(self.T.lines), 5)
         for ln in self.T.lines:
             self.assertEqual(ln.period % tramline.HEADWAY, 0)
             self.assertEqual(len([c for c in ln.calls if c.dir == 0]), len(ln.stops))

@@ -5,7 +5,7 @@
     "metroLines": 3,
     "metroStations": 30,
     "metroInWorld": 26,
-    "metroSim3d": 11,
+    "metroSim3d": 15,
     "trams": 13,
     "tramsMapped": 13,
     "trolleys": 29,
@@ -28,7 +28,7 @@
           "x": -230,
           "z": 446,
           "inWorld": true,
-          "sim3d": false
+          "sim3d": true
         },
         {
           "id": "m_vokzal",
@@ -65,7 +65,7 @@
           "x": 660,
           "z": 512,
           "inWorld": true,
-          "sim3d": false
+          "sim3d": true
         },
         {
           "id": "m_sport",
@@ -168,7 +168,7 @@
           "x": 722,
           "z": -128,
           "inWorld": true,
-          "sim3d": false
+          "sim3d": true
         },
         {
           "id": "m_kyivska",
@@ -267,7 +267,7 @@
           "x": 390,
           "z": -242,
           "inWorld": true,
-          "sim3d": false
+          "sim3d": true
         },
         {
           "id": "m_derzhprom",
@@ -1477,7 +1477,7 @@
       "name": "Трамвай №27",
       "to": "Новожанове — Салтівська",
       "color": "#e05a3f",
-      "sim3d": false,
+      "sim3d": true,
       "via": [
         "zmiiv",
         "levada",
