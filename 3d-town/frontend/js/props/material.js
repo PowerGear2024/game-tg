@@ -16,7 +16,7 @@ const FONT = '"PT Sans Caption","Trebuchet MS","Segoe UI",Verdana,sans-serif', S
 const GROW = 4;
 export class SignAtlas {
   constructor(size = 2048) {
-    this.S = size; this.H = size; this.HM = size * GROW; this.kV = { value: GROW }; this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = size; this.x = this.cv.getContext('2d');
+    this.S = size; this.H = size; this.HM = size * GROW; this.kV = { value: GROW }; this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = size; this.x = this.cv.getContext('2d', { willReadFrequently: true }); this.dirty = []; this.mips = 0;
     this.x.fillStyle = '#888'; this.x.fillRect(0, 0, size, size);
     this.map = new Map(); this.shelves = []; this.y = 0; this.spare = []; this.log = null; this.full = 0; this.max = 4096;
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
@@ -29,7 +29,20 @@ export class SignAtlas {
   _make(label, aspect, o) {
     const k = this.S / 2048; let h = Math.round((o.res || 96) * k), w = Math.round(h * aspect); if (w > 512 * k) { h = Math.round((h * 512 * k) / w); w = Math.round(512 * k); }
     const at = this._place(w, h); if (!at) { if (!this.full++) console.warn('props: sign atlas full'); return { ...this._uv(0, 0, 1, 1), o }; }
-    this._draw(label, at.x, at.y, w, h, o); this.tex.needsUpdate = true; return { ...this._uv(at.x, at.y, w, h), cw: at.cw, ch: at.ch, o };
+    this._draw(label, at.x, at.y, w, h, o); if (this.uploaded()) this.dirty.push([at.x - 2, at.y - 2, w + 4, h + 4]); else this.tex.needsUpdate = true; return { ...this._uv(at.x, at.y, w, h), cw: at.cw, ch: at.ch, o };
+  }
+  uploaded() { return Boolean(this.renderer?.properties.get(this.tex).__webglTexture); }
+  /** Every frame. The atlas is 16-64 MB: a new sign sends only its own rectangle, the smaller levels follow at most twice a second. */
+  upload(ms = 2) {
+    if (!this.primed && this.uploaded()) { this.primed = true; this.dirty.push([0, 0, 8, 8]); } // the first part makes the driver rebuild the texture: better behind the splash
+    if (!this.dirty.length && !this.mips) return; if (!this.uploaded()) { this.dirty.length = this.mips = 0; this.tex.needsUpdate = true; return; }
+    const R = this.renderer, gl = R.getContext(), H = this.H, t0 = performance.now(); R.state.bindTexture(gl.TEXTURE_2D, R.properties.get(this.tex).__webglTexture, gl.TEXTURE0);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    while (this.dirty.length && performance.now() - t0 < ms) {
+      let [x, y, w, h] = this.dirty.shift(); x = Math.max(0, x); y = Math.max(0, y); w = Math.min(w, this.S - x); h = Math.min(h, H - y); const a = new Uint32Array(this.x.getImageData(x, y, w, h).data.buffer), b = new Uint32Array(w * h);
+      for (let i = 0; i < h; i++) b.set(a.subarray(i * w, i * w + w), (h - 1 - i) * w); gl.texSubImage2D(gl.TEXTURE_2D, 0, x, H - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(b.buffer)); this.mips ||= t0;
+    }
+    if (this.mips && !this.dirty.length && t0 - (this.mipT || 0) > 500) { gl.generateMipmap(gl.TEXTURE_2D); this.mips = 0; this.mipT = t0; }
   }
   _uv(x, y, w, h) { return { u0: (x + 0.5) / this.S, u1: (x + w - 0.5) / this.S, v0: (y + h - 0.5) / this.HM, v1: (y + 0.5) / this.HM, x, y, w, h }; }
   _place(w, h) {
@@ -42,7 +55,7 @@ export class SignAtlas {
     const x = sh.x + 2; sh.x += w + 4; return { x, y: sh.y + 2, cw: w, ch: sh.h };
   }
   _grow() {
-    const H = this.H * 2; if (H > this.HM || H > this.max) return false; const cv = document.createElement('canvas'); cv.width = this.S; cv.height = H; const x = cv.getContext('2d');
+    const H = this.H * 2; if (H > this.HM || H > this.max) return false; const cv = document.createElement('canvas'); cv.width = this.S; cv.height = H; const x = cv.getContext('2d', { willReadFrequently: true }); this.dirty.length = 0;
     x.fillStyle = '#888'; x.fillRect(0, 0, this.S, H); x.drawImage(this.cv, 0, 0); this.cv.width = this.cv.height = 0; this.cv = cv; this.x = x; this.H = H; this.kV.value = this.HM / H;
     this.tex.dispose(); this.tex.image = cv; this.tex.needsUpdate = true; return true; // new size = new GL texture
   }

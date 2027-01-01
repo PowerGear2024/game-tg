@@ -10,10 +10,13 @@ Look: server with `TOWN_WORLD=city DEV_MODE=1`, own `PORT` and `TOWN_DB_PATH`; `
 - Tall landmarks and the sheds stand on the horizon: one mesh, at most 800 triangles each.
 - Mini-map of the city: paving, fountains, monument, Ferris wheel, stadiums, domes, crossings, tree, fair.
 - TRANSPORT's hooks are in; without tram messages nothing changes. Two rides of about 170 m on real city servers (low): p50 21-23 ms, p95 44-46 ms, no errors; single long frames up to 0.9 s, partly from taking pictures.
+- Plants between the camera and the player melt away, walking, riding and in the arrival film: a tube of 1.7 m around the line (`SEE` in `nature/material.js`, `see()` in `nature/index.js`), no extra draw calls. Branches outside the tube stay.
+- Arrival film: `Arrival._place()` in `app.js` takes the first place free of trees, posts and walls at the street door of our own stairs, and keeps the veil down until the door is loaded. 10 houses looked at, 360x640.
+- Bodies told about once a second (`InterpBuffer` in `network.js`, `_legs()` in `app.js`): the delay grows from 30 m on, before the messages get rare at 40 m; gaps are walked off, not jumped; the legs follow what is drawn. Steps of the player go every 100 ms.
+- Props' sign atlas sends only the changed part to the graphics card.
 ## After adding or removing a js file
 Run `python tools/preload.py` (`--check` only compares). Painters and shapes for the second thread: see the head of `perf/bake.js`.
 ## Not done
 - 12 s is reached only in calm runs, 8 s not at all. Largest pieces left: bodies of residents, building the chunks around the player, shader programs.
-- Trams: branches beside the road cover the picture while riding; trees do not fade.
-- After the first step the first 3 s still have frames up to 100-200 ms on this PC.
-- Name plates on block stairs (BUILDER's change) not looked at. A real phone, GPU memory, summer and rain in the city not checked.
+- First 3 s after loading: p95 42-72 ms (was 71-199), single frames of 90-180 ms remain: first use of a shader program (`getProgramParameter`).
+- Checked by picture: the three sheds from afar, name plates per floor (own floor shown, floor below hidden). A real phone, GPU memory, summer and rain in the city not checked.

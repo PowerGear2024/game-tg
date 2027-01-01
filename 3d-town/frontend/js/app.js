@@ -16,7 +16,7 @@ import { CityStream } from './stream.js';
 import { Transport } from './transport/index.js';
 
 const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
-const MOVE_EVERY = 72;               // ms, below the 15 Hz server limit
+const MOVE_EVERY = 100;              // ms
 const DOOR_TIME = 0.45;
 const CKEY = 'town3d_chase';
 const pid = (v) => (String(v).startsWith('p:') ? String(v) : `p:${v}`);
@@ -184,17 +184,48 @@ class Arrival {
   _next() {
     const s = this.scene[++this.i]; if (!s) return this.end();
     this.t = 0; this.sec = Math.max(2, s.sec || 4); this.line.textContent = s.text || '';
-    const app = this.app, home = s.place === 'home', b = home && app._homeB, d = b && [...app.inter.doors.values()].find((q) => q.building === b.id && q.d.kind === 'entry');
+    this._place(); return undefined;
+  }
+  /** Street door of our own stairs: the nearest entry of the house to where we stand (our flat). */
+  _ownDoor() {
+    const { app } = this, b = app._homeB; if (!b) return null; let best = null, bd = 1e9;
+    for (const q of app.inter.doors.values()) if (q.building === b.id && q.d.kind === 'entry' && !/shop/.test(q.id)) { const d = Math.hypot(q.x - app.me.x, q.z - app.me.z); if (d < bd) { bd = d; best = q; } }
+    return best;
+  }
+  /** Plants, posts and booths around the picture: [x, z, radius, from height, to height], trees as a crown and a trunk. */
+  _things(r) {
+    const { app, x, z } = this, W = app.world, parts = app.stream ? [...app.stream.live].map((c) => c.part).filter(Boolean) : [W], out = [], y = (o) => terrainHeight(W, o.x, o.z), near = (o) => Math.hypot(o.x - x, o.z - z) < r;
+    for (const p of parts) {
+      for (const t of p.trees || []) if (near(t)) { const k = t.scale || 1, fir = /pine|spruce/.test(t.species), h = (/apple|cherry/.test(t.species) ? 5.1 : 9) * k, g = y(t); out.push([t.x, t.z, h * (fir ? 0.26 : 0.38), g + h * (t.species === 'spruce' ? 0.03 : 0.2), g + h], [t.x, t.z, 0.35, g, g + h * 0.4]); }
+      for (const t of p.bushes || []) if (near(t)) { const g = y(t); out.push([t.x, t.z, (t.r || 0.7) + 0.2, g, g + 1.5 * (t.scale || 1)]); }
+      for (const t of p.props || []) if (near(t)) { const g = y(t), k = t.kind || ''; if (/lamp|pole|sign|light|hydrant|bollard|mailbox|clothes/.test(k)) out.push([t.x, t.z, 0.35, g, g + 6]); else if (/kiosk|stall|stop|garage|notice|car_|climber|carousel|slide|swing_set|statue/.test(k)) out.push([t.x, t.z, 1.8, g, g + 2.8]); }
+    }
+    return out;
+  }
+  /** What is in the way from the target to a camera there: 0 = nothing; the camera itself needs more room than the line. */
+  _blocked(T, yaw, pitch, len) {
+    const c = Math.cos(pitch), dx = Math.sin(yaw) * c, dy = Math.sin(pitch), dz = Math.cos(yaw) * c; let n = 0;
+    for (const [x, z, r, lo, hi] of T) for (let t = len + 0.5; t > 1; t -= 0.5) { const Y = this.y + dy * t, room = r + 0.25 + Math.max(0, t / len - 0.5) * 1.6; if (Y > lo - 0.5 && Y < hi + 0.5 && Math.hypot(this.x + dx * t - x, this.z + dz * t - z) < room) n++; }
+    return n;
+  }
+  _place() {
+    const s = this.scene[this.i], app = this.app, home = s.place === 'home', d = home ? this._ownDoor() : null, rig = app.rig; this.door = d?.id || null; this.wait = home && !d;
     const tree = !home && app.holiday?.active && (app.mod.holiday?.near ? app.mod.holiday.near(s.x, s.z) : Math.hypot(s.x, s.z) < 6); // the New Year tree is the star of the square
-    this.x = d ? d.x : s.x; this.z = d ? d.z : s.z; this.y = terrainHeight(app.world, this.x, this.z) + (tree ? 4.2 : d ? 1.9 : 1.4);
-    this.len = tree ? 17 : d ? 10 : 11; this.pitch = tree ? 0.2 : 0.3;
-    // The side with the longest free view; a house is seen from its door.
-    let best = d ? d.rotY : 0, len = -1; app.rig._near = app.rig.volumes.filter((v) => Math.hypot(v.b.x - this.x, v.b.z - this.z) < v.r + this.len);
-    for (let k = 0; k < 16; k++) { const yaw = d ? d.rotY + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.12 : (k / 16) * Math.PI * 2, c = app.rig._clear(this.x, this.y, this.z, yaw, this.pitch, this.len); if (c > len + 0.4) { len = c; best = yaw; } }
-    this.yaw = best; this.dist = clamp(len, 4.5, this.len);
-    return undefined;
+    this.x = d ? d.x : s.x; this.z = d ? d.z : s.z; this.y = (d && app.stream ? d.y : terrainHeight(app.world, this.x, this.z)) + (tree ? 4.2 : d ? 1.9 : 1.4);
+    const len = tree ? 17 : d ? 10 : 11, pitch = tree ? 0.2 : 0.3, T = this._things(len + 6); rig._near = rig.volumes.filter((v) => Math.hypot(v.b.x - this.x, v.b.z - this.z) < v.r + len);
+    // The first free place: a house is seen from its door, straight on if possible; elsewhere the longest free view.
+    let best = null; const look = d ? [[pitch, 1], [0.18, 1], [0.45, 1], [pitch, 0.75], [0.18, 0.75], [0.5, 0.75], [0.2, 0.55]] : [[pitch, 1], [pitch, 0.7]];
+    for (const [p, q] of look) for (let k = 0; k < (d ? 19 : 16); k++) {
+      const yaw = d ? d.rotY + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.13 : (k / 16) * Math.PI * 2, want = len * q, free = Math.min(want, rig._clear(this.x, this.y, this.z, yaw, p, want)), far = Math.max(free, 3.5), B = this._blocked(T, yaw, p, far);
+      const cx = this.x + Math.sin(yaw) * Math.cos(p) * far, cz = this.z + Math.cos(yaw) * Math.cos(p) * far, low = terrainHeight(app.world, cx, cz) + 0.7 > this.y + Math.sin(p) * far ? 3 : 0;
+      const bad = B * 1.5 + low + (want - free) * 0.8 + (1 - q) * 4 + (d ? Math.abs(yaw - d.rotY) * 1.2 : 0) + Math.abs(p - pitch) * 2; if (!best || bad < best.bad - 0.01) best = { bad, yaw, p, far, free: B === 0 && !low };
+    }
+    this.yaw = best.yaw; this.pitch = best.p; this.dist = clamp(best.far, d ? 3.5 : 4.5, len); this.free = best.free;
   }
   update(dt) {
+    if (this.wait) { // the piece of town with our house is still on its way: the veil stays down
+      this.waited = (this.waited || 0) + dt; this._place(); if (this.waited > 6) this.wait = false; this.t = 0;
+    }
     this.t += dt;
     if (this.t > this.sec) { this._next(); if (this.over) return; }
     const fade = Math.min(this.t / 0.4, (this.sec - this.t) / 0.4), app = this.app, k = app.reduced ? 0.5 : this.t / this.sec;
@@ -272,7 +303,7 @@ export class TownApp {
       await breathe(); await breathe();
       ui.setSplash(100, 'Добро пожаловать!');
       ui.hideSplash();
-      this.ready = true; this.ctx.hold = false; setTimeout(() => this._calm?.(), 2500);
+      this.ready = true; this.ctx.hold = false; this._rest(performance.now());
       this._playArrival();
       this._later();
     } catch (e) {
@@ -496,6 +527,11 @@ export class TownApp {
   async _loadFeast(ms) {
     if (this.mod.holiday) return; await this._load('holiday', './holiday/index.js', 'Holiday', null, true, await this._oldQuarter());
     this._safe('holiday', (m) => m.mount?.({ props: this.mod.props, physics: this.physics, inter: this.inter })); if (ms) try { this._applyHoliday(); await this.mod.holiday?.settle?.(ms); } catch (e) { this._complain('holiday', e); }
+  }
+  /** A second renderer for the 3D portraits stops the picture for about 0.2 s: it starts when the player stands still, at the latest after 40 s. */
+  _rest(t0, still = 0) {
+    const t = performance.now() - t0; still = this.me.moving ? 0 : still + 1;
+    if (t > 40000 || (t > 6000 && still > 3)) this._calm?.(); else setTimeout(() => this._rest(t0, still), 400);
   }
   /** City: what the first steps do not need arrives one by one while the player already walks; what belongs to a place comes when he gets near it, and in any case after a while. */
   async _later() {
@@ -812,7 +848,7 @@ export class TownApp {
         this.me.emo = r[6] || 'neutral'; e.prop = r[8] || null; e.flags = flags; e.lookAt = r[9] || null;
         continue;
       }
-      e.buf.push(m.t, r[1], r[2], r[3], r[4]);
+      e.buf.push(m.t, r[1], r[2], r[3], r[4], LOCO.has(r[5]) ? r[5] !== 'idle' : e.kind === 'car' ? undefined : false); if (LOCO.has(r[5]) && r[5] !== 'idle') e.gait = r[5];
       e.anim = r[5] || 'idle'; e.emo = r[6] || 'neutral'; e.flags = flags; e.prop = r[8] || null; e.lookAt = r[9] || null;
     }
   }
@@ -1426,6 +1462,11 @@ export class TownApp {
     return t ? v.set(t.state.pos.x, t.state.pos.y + (t.kind === 'pet' ? 0.3 : 1.25), t.state.pos.z) : null;
   }
 
+  /** The body is drawn up to a second later than the message: the legs go by what is seen, not by what was just told. */
+  _legs(e) {
+    if (!LOCO.has(e.anim) || e.kind === 'car' || this.transport?.by?.has(e.id)) return e.anim;
+    return e.pace > (e.going ? 0.12 : 0.3) ? ((e.going = true), e.anim !== 'idle' ? e.anim : e.gait || 'walk') : ((e.going = false), 'idle');
+  }
   _updateRemote(dt) {
     const now = this.net.serverNow();
     this._people.length = 0;
@@ -1433,12 +1474,13 @@ export class TownApp {
       if (e.kind !== 'car') this._people.push(e.state.pos);
       if (e.local) continue;
       const b = e.buf;
-      b.sample(now, dt); this.transport?.carry(e, b, dt);
+      const ox = b.x, oz = b.z, off = Math.hypot(b.x - this.me.x, b.z - this.me.z); b.sample(now, dt, off > (e.kind === 'car' ? 72 : 30)); // 90 and 40 m: beyond them the server tells once a second
+      e.pace = damp(e.pace || 0, Math.hypot(b.x - ox, b.z - oz) / Math.max(dt, 0.001), 12, dt); this.transport?.carry(e, b, dt);
       e.x = b.x; e.y = b.y; e.z = b.z; e.rot = b.rot;
       if (e.actT > 0) e.actT -= dt;
       const s = e.state, act = e.actT > 0 && LOCO.has(e.anim) && e.anim === 'idle';
       if (e.anim === 'jump' && e.kind === 'player') { const t = (e.hopT = (e.hopT || 0) + dt); s.pos.set(b.x, b.y + Math.max(0, HOP.v * t - (HOP.g * t * t) / 2), b.z); } else { e.hopT = 0; s.pos.set(b.x, b.y, b.z); }
-      s.rot = b.rot; this._rideAlong(e, s); s.anim = act ? e.act : e.anim; s.emo = act ? e.actEmo : e.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = Boolean(e.flags & 4); s.lookAt = this._look(e);
+      s.rot = b.rot; this._rideAlong(e, s); s.anim = act ? e.act : this._legs(e); s.emo = act ? e.actEmo : e.emo; s.talk = Boolean(e.flags & 1); s.prop = e.prop; s.umbrella = Boolean(e.flags & 4); s.lookAt = this._look(e);
       this._host(e, (c) => c.setState(e.id, s));
     }
   }
@@ -1546,6 +1588,8 @@ export class TownApp {
     this.camera.updateMatrixWorld();
     if ((this._slowT -= dt) <= 0) { this._slowT = 0.15; try { this._slow(); } catch (e) { this._complain('slow', e); } }
     this._safe('buildings', (m) => m.setFocus(this.rig.place, this.camera.position));
+    this.mod.nature?.see?.(this.me.x, this.me.y + 1.1, this.me.z, this.rig.mode === 'follow');
+    if (this.arrival) this.mod.nature?.see?.(this.arrival.x, this.arrival.y, this.arrival.z, true);
     const inB = this.rig.place?.buildingId ?? null;
     if (inB !== this._inB) { this._inB = inB; this._safe('env', (m) => m.setIndoor?.(inB ?? false)); }
     if (this.transport) try { this.transport.draw(dt); } catch (e) { this._complain('transport', e); }

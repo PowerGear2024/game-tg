@@ -301,6 +301,7 @@ export class Props {
   update(dt) {
     if (this.dead) return; dt = Math.min(dt, 0.1); this.t += dt; const L = this.lib, cam = this.ctx.camera; if (cam) cam.getWorldPosition(_cam); else if (this.ctx.focus) _cam.copy(this.ctx.focus);
     this.lodT -= dt; if (this.last.distanceToSquared(_cam) > 1 || this.lodT <= 0) { this.last.copy(_cam); this.lodT = 0.5; this._lod(); }
+    const A = L.atlas; A.renderer ||= this.ctx.renderer; A.upload();
     if (this.queue.length) this._build(3); else if (this.jobs.length) this._work(3); else if (this.dirty.size) this._rebake(3);
     for (const it of this.active) for (const m of it.mv) { if (m.still) continue; this._anim(it, m, this.t, dt); m.W.multiplyMatrices(m.base, m.A); L.dyn.place(m.sid, m.W); if (m.cid >= 0) L.clear.place(m.cid, m.W); }
     this.seaT -= dt; if (this.seaT <= 0) { this.seaT = 0.8; this._seasons(); }

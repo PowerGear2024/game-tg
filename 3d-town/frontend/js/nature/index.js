@@ -70,7 +70,7 @@ export class Nature {
     this.info = { objects: objs.length, geometries: geoms.length, vertices: this.batch.geometry.attributes.position.count };
     geoms.forEach((g) => g.dispose());
   }
-  _own(batch) { this.batch = batch; batch.name = 'nature-plants'; batch.castShadow = batch.receiveShadow = true; batch.customDepthMaterial = foliageDepth(); this.group.add(batch); this.first = this.ahead(batch); }
+  _own(batch) { this.batch = batch; batch.name = 'nature-plants'; batch.castShadow = batch.receiveShadow = true; batch.customDepthMaterial = foliageDepth(); batch.onSee = (cam) => { const w = U.uSee.value, v = this._seen.copy(this._who).applyMatrix4(cam.matrixWorldInverse); w.x = v.x; w.y = v.y; w.z = v.z; }; this.group.add(batch); this.first = this.ahead(batch); }
   /** The depth pass that goes before a batch. */
   ahead(batch) { const d = new PlantDepth(batch, this._firstMat ||= foliageFirst(this.quality === 'medium')); d.visible = this.quality !== 'high'; this.group.add(d); return d; }
   addChunkSteps(key, part) { return this.city ? this.city.addChunkSteps(key, part) : [][Symbol.iterator](); }
@@ -93,6 +93,9 @@ export class Nature {
     if (this.material.alphaToCoverage !== (q !== 'low')) { this.material.alphaToCoverage = q !== 'low'; this.material.needsUpdate = true; }
     if (this.cover.q && this._cq !== q) this.cover.setQuality(q); this._cq = q;
   }
-  update(dt) { updateSeason(); this.city?.update(dt || 0.016); this.cover.update(this.ctx.focus); }
+  /** Plants between the camera and this point (the player) melt away; on = false brings them back. */
+  see(x, y, z, on) { this._who.set(x, y, z); this._on = on; }
+  _who = new THREE.Vector3(); _seen = new THREE.Vector3(); _on = false;
+  update(dt) { const s = U.uSee.value; s.w += ((this._on ? 1.7 : 0) - s.w) * (1 - Math.exp(-7 * (dt || 0.016))); updateSeason(); this.city?.update(dt || 0.016); this.cover.update(this.ctx.focus); }
   dispose() { this.city?.dispose(); this.batch.dispose(); this.batch.customDepthMaterial.dispose(); this._firstMat.dispose(); this.material.dispose(); this.cover.dispose(); U.natAtlas.value?.dispose(); this.group.removeFromParent(); }
 }

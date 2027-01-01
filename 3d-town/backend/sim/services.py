@@ -18,7 +18,7 @@ SERVICES: dict[str, tuple[str, tuple[str, ...]]] = {
     "streets": ("Чистота улиц", ("street_cleaner", "refuse_collector")), "lamps": ("Освещение", ("lamplighter", "electrician")),
     "water": ("Водопровод", ("plumber",)), "post": ("Почта", ("postman",)), "order": ("Порядок", ("police_helper",)), "fire": ("Пожарная служба", ("firefighter",)),
     "health": ("Медицина", ("nurse", "doctor_helper", "vet_helper")), "school": ("Школа и библиотека", ("teacher_helper", "librarian")),
-    "gardens": ("Парки", ("gardener",)), "transport": ("Транспорт", ("transport_driver",)), "hall": ("Ратуша", ("clerk",))}
+    "gardens": ("Парки", ("gardener",)), "transport": ("Транспорт", ("transport_driver", "taxi_driver")), "hall": ("Ратуша", ("clerk",))}
 BY_JOB = {j: s for s, (_, js) in SERVICES.items() for j in js}
 
 

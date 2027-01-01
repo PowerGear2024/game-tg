@@ -191,6 +191,8 @@ export class InterpBuffer {
     this.interval = 200;  // measured packet spacing
     this.delay = 250;
     this.moving = false;
+    this.going = undefined; // the last message showed it walking or driving (undefined: not told)
+    this.v = 0;           // m/s between the two newest samples
     this.x = x; this.y = y; this.z = z; this.rot = rot;
   }
 
@@ -203,34 +205,45 @@ export class InterpBuffer {
     if (this.n < RING) this.n++;
   }
 
-  reset(t, x, y, z, r) { this.n = 0; this.head = -1; this._put(t, x, y, z, r); this.x = x; this.y = y; this.z = z; this.rot = r; }
+  reset(t, x, y, z, r) { this.n = 0; this.head = -1; this.v = 0; this._put(t, x, y, z, r); this.x = x; this.y = y; this.z = z; this.rot = r; }
 
-  push(t, x, y, z, r) {
+  /** going: it walks or drives from now on; what was told the time before says whether a long silence was a stand or only distance. */
+  push(t, x, y, z, r, going) {
+    const went = this.going; this.going = going;
     if (!Number.isFinite(t + x + y + z + r)) return;
     if (!this.n) return this.reset(t, x, y, z, r);
     const last = this._at(0);
     if (t <= last.t) return;
     const gap = t - last.t, dist = Math.hypot(x - last.x, z - last.z) + Math.abs(y - last.y);
     if (dist > Math.max(6, gap * 0.02)) return this.reset(t, x, y, z, r); // teleport
-    if (gap < 1600) this.interval += (gap - this.interval) * 0.25;
+    this.v = dist / gap * 1000;
+    if (gap < 1600 || (went && gap < 3700)) this.interval += (gap - this.interval) * 0.25;
     // "changed only": a long silence means it stood still, so pretend the old pose was repeated just now.
     else { const li = Math.min(this.interval, 1000); this._put(t - li, last.x, last.y, last.z, last.r); }
     this._put(t, x, y, z, r);
   }
 
-  /** Writes this.x/y/z/rot for server time `now`. */
-  sample(now, dt) {
+  /**
+   * Writes this.x/y/z/rot for server time `now`. far: near the distance from which the server tells only once a second, or beyond it:
+   * the delay grows before the messages get rare. A gap between the old and the new place is walked off, not jumped.
+   */
+  sample(now, dt, far = false) {
     if (!this.n) return;
-    const want = Math.min(1300, Math.max(250, this.interval * 1.25));
+    const x = this.x, y = this.y, z = this.z; this._sample(now, dt, far);
+    const dx = this.x - x, dy = this.y - y, dz = this.z - z, d = Math.hypot(dx, dz), most = (this.v * 1.6 + 0.5) * dt;
+    if (d > most && d < 4 && Math.abs(dy) < 1.5) { const k = most / d; this.x = x + dx * k; this.z = z + dz * k; this.y = y + dy * Math.max(k, Math.min(1, dt * 8)); }
+  }
+  _sample(now, dt, far) {
+    const want = far ? Math.min(3800, Math.max(1250, this.interval * 1.25)) : Math.min(1300, Math.max(250, this.interval * 1.25));
     this.delay += Math.max(-dt * 120, Math.min(dt * 400, want - this.delay));
     const t = now - this.delay, newest = this._at(0);
     if (t >= newest.t || this.n === 1) {
       const p = this.n > 1 ? this._at(1) : newest, span = newest.t - p.t;
-      const ex = span > 0 ? Math.min(t - newest.t, 220) / span : 0;
+      const on = this.going ? Math.min(1200, Math.max(220, this.interval * 1.2)) : 220, ex = span > 0 ? Math.min(t - newest.t, on) / span : 0;
       const k = Math.max(0, ex);
       this.x = newest.x + (newest.x - p.x) * k; this.z = newest.z + (newest.z - p.z) * k; this.y = newest.y;
       // Overshoot is pulled back once the entity is known to be silent.
-      if (t - newest.t > 220) { const b = Math.min(1, (t - newest.t - 220) / 250); this.x += (newest.x - this.x) * b; this.z += (newest.z - this.z) * b; }
+      if (t - newest.t > on) { const b = Math.min(1, (t - newest.t - on) / 250); this.x += (newest.x - this.x) * b; this.z += (newest.z - this.z) * b; }
       this.rot = newest.r;
       return;
     }

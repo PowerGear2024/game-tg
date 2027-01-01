@@ -143,6 +143,7 @@
    "bus_guide": {"title": "Экскурсовод", "place": "pub_hall", "payer": "business", "perHour": 74, "tips": 0.12},
    "fair_seller": {"title": "Продавец ярмарки", "place": "fair_1", "payer": "business", "perHour": 70, "tips": 0.08},
    "transport_driver": {"title": "Водитель трамвая", "place": "pub_hall", "cityPlace": "pub_tramdepot", "payer": "city", "perHour": 81, "tips": 0.0},
+   "taxi_driver": {"title": "Таксист", "place": "pub_garage", "payer": "city", "perHour": 78, "tips": 0.1},
    "clerk": {"title": "Делопроизводитель", "place": "pub_hall", "payer": "city", "perHour": 77, "tips": 0.0}
   },
   "ranks": [1.0, 1.08, 1.16, 1.25, 1.35],
@@ -492,7 +493,7 @@
    "inn_night": 40,
    "locker_week": 10,
    "photo": 18,
-   "taxi": 25,
+   "taxi": 25, "taxi_100m": 3,
    "pet_adoption": 150,
    "pet_grooming": 35,
    "bicycle_rent_hour": 15,

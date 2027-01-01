@@ -57,6 +57,8 @@ export class CityMap {
     const lines = T.lines.map((l) => { const p = new Path2D(), n = l.x.length; for (let i = 0; i < n; i += 4) i ? p.lineTo(l.x[i], l.z[i]) : p.moveTo(l.x[0], l.z[0]); p.lineTo(l.x[n - 1], l.z[n - 1]); for (const s of l.stops) { const q = near(stops, s); if (q) { if (!q.ids.includes(s.id)) q.ids.push(s.id); } else stops.push({ name: s.name, x: s.x, z: s.z, ids: [s.id], cat: 'ride', tram: true }); } return { p, color: l.color, n: l.n, at: [0.2, 0.5, 0.8].map((k) => { const i = Math.floor(k * (n - 1)); return [l.x[i], l.z[i]]; }) }; });
     this.rails = { src: T.lines, lines, stops }; this.ride = [...this.ride.filter((p) => p.metro || (!p.tram && !near(stops, p))), ...stops]; return T;
   }
+  /** Taxi of TRANSPORT; null until the game has it. */
+  _taxi() { return this.ui.h.transport?.()?.taxi || null; }
   /** The next tram of every line at this stop, in plain words. */
   _next(p) {
     const T = this._trams(); if (!T || !p.ids) return null; const best = new Map();
@@ -79,7 +81,7 @@ export class CityMap {
       const r = wrap.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1), b = P.box; if (!r.width) return; this.W = r.width; this.H = r.height; this.D = d; cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); this.min = Math.min(r.width / (b.x1 - b.x0 + 12), r.height / (b.z1 - b.z0 + 12)) * 0.96;
       if (!this.v) { const p = focus || ui.view(); this.v = { x: p?.x ?? (b.x0 + b.x1) / 2, z: p?.z ?? (b.z0 + b.z1) / 2, s: Math.max(this.min, focus ? 3.4 : 1.5) }; } this._paint();
     });
-    this.ro.observe(wrap); let n = 0; this.timer = setInterval(() => { if (document.hidden) return; n++; if (n % 5 === 0 || (this.only === 'ride' && this.rails)) this.draw(); if (n % 20 === 0 && this.sel?.ids && this.tip.firstChild) { const box = this.tip.querySelector('.map__rides'); if (box) clear(box, this._next(this.sel)); } }, 100); this._input(cv); if (focus) this.say(focus);
+    this.ro.observe(wrap); let n = 0; this.timer = setInterval(() => { if (document.hidden) return; n++; if (n % 5 === 0 || (this.only === 'ride' && this.rails) || this._taxi()?.state) this.draw(); if (n % 20 === 0 && this.sel?.ids && this.tip.firstChild) { const box = this.tip.querySelector('.map__rides'); if (box) clear(box, this._next(this.sel)); } }, 100); this._input(cv); if (focus) this.say(focus);
   }
   /** Open at a place with its card: {x, z, title, text} */
   show(p) { this.open(p); }
@@ -172,6 +174,10 @@ export class CityMap {
     if (s > 4.5) { const q = Math.max(W, H) / 2 / s + 12; for (const e of this.P.w.buildings || []) if (e.address && Math.abs(e.x - this.v.x) < q && Math.abs(e.z - this.v.z) < q) { const n = e.address.split(', ').pop(); if (/^\d/.test(n)) word(n, X(e.x), Y(e.z), 11.5, { ink: '#3a2112', weight: 700 }); } }
     for (const e of ui.ents()) { if (e.self || !(e.kind === 'player' || (e.kind === 'npc' && s > 2 && !only))) continue; const px = X(e.x), py = Y(e.z); if (px < -9 || py < -9 || px > W + 9 || py > H + 9) continue; MK[e.kind](g, px, py); hits.push([px, py, 14, { ent: e, name: e.name, x: e.x, z: e.z }]); if (e.kind === 'player' ? s > 1.5 || only === 'people' : s > 9) word(e.name, px, py - 15, 12); }
     for (const e of ui.events.values()) if (e.x != null) { MK.event(g, X(e.x), Y(e.z)); hits.push([X(e.x), Y(e.z), 17, { name: e.title, text: e.place || '', x: e.x, z: e.z }]); }
+    const cab = this._taxi(); if (cab) { // the own car always, the others with the transport
+      const S = cab.state; if (S?.meet && S.state !== 'ride') { const px = X(S.meet[0]), py = Y(S.meet[1]); g.beginPath(); g.arc(px, py, 9, 0, 7); g.fillStyle = 'rgba(255,197,61,.45)'; g.fill(); g.strokeStyle = '#3a2112'; g.lineWidth = 2; g.stroke(); }
+      for (const q of cab.cars?.() || []) { if (!q.mine && only !== 'ride') continue; const px = X(q.x), py = Y(q.z), n = q.mine ? 30 : 20; if (!(px > -n && py > -n && px < W + n && py < H + n)) continue; const c = sign('it-taxi', '#3a2112', n, redraw); if (c) g.drawImage(c, px - n / 2, py - n / 2, n, n); }
+    }
     if (job) { const c = sign('briefcase', '#c9472f', 30, redraw); if (c) g.drawImage(c, X(job.x) - 15, Y(job.z) - 15, 30, 30); hits.push([X(job.x), Y(job.z), 18, { name: job.title, text: 'Ваша смена', x: job.x, z: job.z }]); }
     if (hb) { MK.home(g, X(hb.x), Y(hb.z)); hits.push([X(hb.x), Y(hb.z), 17, { name: 'Мой дом', text: hb.address || '', x: hb.x, z: hb.z, house: hb.id }]); }
     for (const q of T) { MK.target(g, X(q.x), Y(q.z)); hits.push([X(q.x), Y(q.z) - 16, 18, { name: q.text || q.label, text: q.label || 'Задание', x: q.x, z: q.z }]); }
@@ -200,9 +206,10 @@ export class CityMap {
   say(p, { mark = true } = {}) {
     if (!this.P) return; this.sel = p;
     const ui = this.ui, v = ui.view(), c = this.card(p), rides = this._next(p), d = v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '', go = { x: p.x, z: p.z, label: c.title === 'Метка на карте' ? 'Метка' : c.title };
+    const T = this._taxi(), taxi = T?.to && !T.state && (!v || Math.hypot(p.x - v.x, p.z - v.z) > 60) ? T : null; // a few steps need no car
     const set = () => { this.flag = { x: p.x, z: p.z }; ui.h.onLocate?.(go); }; if (mark) set();
     clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))), h('button.x', { 'aria-label': mark ? 'Убрать метку' : 'Закрыть', click: () => (mark ? this.clear() : clear(this.tip)) }, icon('close')), rides?.length ? h('div.map__rides', rides) : null,
-      h('div.map__do', c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null, btn('Идти', () => { set(); ui.win.close(); }, { cls: 'btn--sm', ic: 'pin' })))); this._clearOf(p); this.draw();
+      h('div.map__do', { cls: taxi && c.more ? 'map__do--3' : '' }, c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null, taxi ? btn('Такси', () => { ui.win.close(); taxi.to(p.x, p.z, go.label); }, { kind: 'quiet', cls: 'btn--sm', ic: 'it-taxi' }) : null, btn('Идти', () => { set(); ui.win.close(); }, { cls: 'btn--sm', ic: 'pin' })))); this._clearOf(p); this.draw();
   }
   /** The card must not lie on the place it speaks of. */
   _clearOf(p) {

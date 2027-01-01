@@ -28,7 +28,7 @@ const SEASON = {
 const GROWTH = [[0, 0, 0.25, 1], [1, 0, 0, 0], [0.9, 0, 0, 0], [0, 0.75, 1, 0], [0.75, 1, 0.45, 0], [0, 0.6, 1, 0.55], [1, 0.72, 0.45, 0], [0.7, 1, 0.85, 0], [1, 1, 0.75, 0], [0.7, 1, 0.8, 0], [0.45, 1, 0.95, 0], [1, 1, 0.9, 0], [0.7, 1, 0.8, 0], [0.7, 1, 1, 0], [1, 1, 0.92, 0]];
 
 export const U = {
-  natAtlas: { value: null }, uLeafA: { value: [] }, uLeafB: { value: [] }, uGrow: { value: new Float32Array(35).fill(1) }, uSize: { value: 2048 }, uFocus: { value: new THREE.Vector4(0, 0, 0, 30) },
+  natAtlas: { value: null }, uLeafA: { value: [] }, uLeafB: { value: [] }, uGrow: { value: new Float32Array(35).fill(1) }, uSize: { value: 2048 }, uFocus: { value: new THREE.Vector4(0, 0, 0, 30) }, uSee: { value: new THREE.Vector4(0, 0, -1, 0) },
 };
 const table = Object.entries(SEASON).sort((a, b) => PAL[a[0]] - PAL[b[0]]).map(([, s]) => ({ c: s.slice(0, 8).map((h) => new THREE.Color(h)), d: s[8] }));
 for (let i = 0; i < 16; i++) { U.uLeafA.value.push(new THREE.Color()); U.uLeafB.value.push(new THREE.Color()); }
@@ -85,6 +85,17 @@ const CUT = `
   vec4 nTx = texture2D(natAtlas, vNUv); float nAl = vNat.w > 1.5 ? 1.0 : nTx.a * (1.0 + nMip*0.22); // crown cores are solid
   if (vNat.w > 0.5 && vNat.z < 0.995) { float nH = mix(nTx.g, vNat.y, 0.3); nAl *= 1.0 - smoothstep(vNat.z - 0.04, vNat.z + 0.02, nH); }`;
 
+// what stands between the camera and the player melts away: a tube around the line between them; uSee = player as the camera sees him, w = its radius (0 = off)
+const SEE = (pos) => `
+  if (uSee.w > 0.02) {
+    vec3 nVP = ${pos}; float nFar = length(uSee.xyz), nAt = dot(nVP, uSee.xyz) / nFar;
+    if (nAt < nFar) {
+      float nGap = length(nVP - uSee.xyz * (nAt / nFar)) - uSee.w * mix(1.0, 0.6, smoothstep(nFar - 2.5, nFar, nAt));
+      nGap += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) * 0.5;
+      nAl *= max(smoothstep(-0.25, 0.25, nGap), smoothstep(nFar - 0.7, nFar - 0.2, nAt));
+    }
+  }`;
+
 /** Cheaper fragments for leafy, high-overdraw surfaces: no snow noise without snow, one-tap shadows (leaves hide the hard edge) */
 export function lean(sh) {
   sh.fragmentShader = '#undef SHADOWMAP_TYPE_PCF_SOFT\n#undef SHADOWMAP_TYPE_PCF\n' + sh.fragmentShader.replace('float wzS = smoothstep(', 'float wzS = 0.0; if (gSnow > 0.002) wzS = smoothstep(');
@@ -111,9 +122,12 @@ export function foliageMaterial(quality) {
     sh.fragmentShader = sh.fragmentShader.replace('wzS = smoothstep(0.25, 0.75, wzUp', 'wzS = smoothstep(0.34, 0.80, wzUp + (vNat.w > 0.5 ? (nTx.r - 0.66)*1.1 - (1.0 - vNat.x)*0.35 : vNat.z - 1.0)')
       .replace('clamp(wzS,0.0,1.0));', 'clamp(wzS,0.0,1.0)); if (vNat.w > 0.5) diffuseColor.rgb *= mix(1.0, 0.72 + 0.34*nTx.r, clamp(wzS, 0.0, 1.0));');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        uniform sampler2D natAtlas; uniform float uSize; varying vec2 vNUv; varying vec4 vNat; varying vec3 vCA; varying vec3 vCB; varying float vMix;`)
+        uniform sampler2D natAtlas; uniform float uSize; uniform vec4 uSee; varying vec2 vNUv; varying vec4 vNat; varying vec3 vCA; varying vec3 vCB; varying float vMix;`)
       .replace('#include <color_fragment>', `${CUT}
         if (vNat.w > 0.5) nAl *= smoothstep(1.1, 3.0, length(vViewPosition)); // never blind the camera
+        #ifndef NAT_ONCE
+          ${SEE('-vViewPosition')}
+        #endif
         #ifdef NAT_ONCE
           diffuseColor.a = 1.0; // the depth pass before has cut the outline
         #elif defined( ALPHA_TO_COVERAGE )
@@ -144,9 +158,10 @@ export function foliageFirst(soft) {
   const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); m.colorWrite = false;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U, { gTime: G.time, gWind: G.wind, gWindDir: G.windDir });
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n uniform float gTime; uniform float gWind; uniform vec2 gWindDir;${PARS}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${BODY}`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n uniform sampler2D natAtlas; uniform float uSize; varying vec2 vNUv; varying vec4 vNat;').replace('#include <map_fragment>', `${CUT}
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n uniform float gTime; uniform float gWind; uniform vec2 gWindDir; varying vec3 vNatV;${PARS}`).replace('#include <project_vertex>', '#include <project_vertex>\n vNatV = mvPosition.xyz;').replace('#include <begin_vertex>', `#include <begin_vertex>\n${BODY}`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n uniform sampler2D natAtlas; uniform float uSize; uniform vec4 uSee; varying vec3 vNatV; varying vec2 vNUv; varying vec4 vNat;').replace('#include <map_fragment>', `${CUT}
         if (vNat.w > 0.5) nAl *= smoothstep(1.1, 3.0, 1.0 / gl_FragCoord.w);
+        ${SEE('vNatV')}
         if (nAl < 0.42${soft ? ' - 0.48 * fwidth(nAl)' : ''}) discard;`);
   };
   m.customProgramCacheKey = () => 'nature-first' + (soft ? 1 : 0);

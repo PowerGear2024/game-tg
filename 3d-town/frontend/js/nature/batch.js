@@ -52,7 +52,7 @@ export class PlantBatch extends THREE.BatchedMesh {
   raycast() {}
   _fill(renderer, camera, shadow) {
     const e = this.eye, st = this._multiDrawStarts, ct = this._multiDrawCounts, ind = this._indirectTexture.image.data, L = this.lodScale * (shadow ? 1 : camera.isPerspectiveCamera ? Math.min(1.35, 0.767 / Math.tan(camera.fov * 0.00873)) : 1); let n = 0, tris = 0;
-    if (!shadow) e.setFromMatrixPosition(camera.matrixWorld);
+    if (!shadow) { e.setFromMatrixPosition(camera.matrixWorld); this.onSee?.(camera); }
     _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.matrixWorld); _f.setFromProjectionMatrix(_pm, renderer.coordinateSystem);
     const C = this.chunks; for (const c of C) c.d = c.sph.center.distanceToSquared(e);
     for (let i = 1; i < C.length; i++) { const c = C[i]; let j = i - 1; while (j >= 0 && C[j].d > c.d) { C[j + 1] = C[j]; j--; } C[j + 1] = c; } // front to back
