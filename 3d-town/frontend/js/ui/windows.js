@@ -1,7 +1,7 @@
 /** Window manager: one little house at a time, keyboard and back-gesture friendly. */
 import { h, icon, clear, add } from './dom.js';
 
-const EAVES = { map: 'blue', houses: 'red', bag: 'ochre', chest: 'ochre', cook: 'ochre', settings: 'blue', online: 'blue', family: 'green', journal: 'red', card: 'green', shop: 'awning', goods: 'awning', estate: 'red', lot: 'red', money: 'ochre' };
+const EAVES = { map: 'blue', houses: 'red', bag: 'ochre', chest: 'ochre', cook: 'ochre', settings: 'blue', online: 'blue', family: 'green', journal: 'red', card: 'green', shop: 'awning', goods: 'awning', estate: 'red', lot: 'red', money: 'ochre', living: 'green' };
 
 export class Windows {
   constructor(ui) {

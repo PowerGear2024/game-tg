@@ -44,9 +44,11 @@ from statistics import mean, median, pstdev
 from typing import Any, Callable, Optional
 
 from .economy import RESIDENTS, norm, player_body
+from .ledger import TABLE as ECON
 from .quests import Named, decl
 
 log = logging.getLogger("careers")
+EASY = tuple(ECON["work"]["easyJobs"])     # may be started hungry and tired: nobody is ever without a way back
 SHARED = Path(__file__).resolve().parents[2] / "shared"
 REACH, REACH_WHO, REACH_Y = 1.9, 2.6, 1.3
 WALK = 2.7                 # m/s that the plan counts on
@@ -353,7 +355,8 @@ class Careers:
 
     # -- places --------------------------------------------------------------------------------------
     def _candidates(self, job: str, j: dict) -> list[str]:
-        L = [self.wages["playerJobs"][job]["place"]]
+        m = self.wages["playerJobs"][job]
+        L = [m["cityPlace"] if m.get("cityPlace") in self.b else m["place"]]        # the big city has a building of its own for it
         for i, q in [*self.b.items(), *self.pois.items(), *self.units.items()]:
             if i in self.blocks:
                 continue
@@ -513,6 +516,10 @@ class Careers:
     def _body(self, who: str) -> Any:
         return self.sim.body_of(who) if hasattr(self.sim, "body_of") else (getattr(self.sim, "npcs", None) or {}).get(who[2:])
 
+    def _everybody(self) -> Any:
+        """Residents and the townspeople who have a body now."""
+        return self.sim.everybody() if hasattr(self.sim, "everybody") else (getattr(self.sim, "npcs", None) or {}).values()
+
     def _taken(self, but: Optional[dict] = None) -> Counter:
         return Counter(r["task"]["client"] for r in self.runs.values() if r is not but and r.get("task") and r["task"].get("client"))
 
@@ -522,7 +529,7 @@ class Careers:
         ax, az = self.at(place)
         pupils, taken, best = job.get("clients") == "pupils", self._taken(run), []
         led = {r["task"]["client"] for r in self.runs.values() if r is not run and r.get("task") and any("follow" in q for q in r["task"]["steps"]) and r["task"].get("client")}
-        for n in (getattr(self.sim, "npcs", None) or {}).values():
+        for n in self._everybody():
             eid = f"n:{n.id}"
             if eid in led or walk and taken[eid] or eid in run["clients"][-3:] or getattr(n, "asleep", False) or getattr(n, "ill", False) or getattr(n, "dialog_pid", None) is not None:
                 continue
@@ -607,7 +614,7 @@ class Careers:
             self.sim.npc_say(who, text, sec)
 
     def _colleague(self, place: str) -> Optional[str]:
-        L = [n for n in (getattr(self.sim, "npcs", None) or {}).values() if getattr(n, "work", None) == place and getattr(n, "age", 30) >= 18]
+        L = [n for n in self._everybody() if getattr(n, "work", None) == place and getattr(n, "age", 30) >= 18]
         near = [n for n in L if self._home(n) == place and not getattr(n, "asleep", False)]
         return f"n:{self.rng.choice(near).id}" if near else None
 
@@ -675,7 +682,9 @@ class Careers:
         self.bus.push(("player", w), {"type": "toast", "text": text, "kind": kind})
 
     def board(self, w: str, only: Optional[str] = None) -> dict:
-        out = []
+        out, work = [], getattr(self.sim, "work", None)
+        if work is not None:
+            work.build()
         for k, j in self.jobs.items():
             m = self.wages["playerJobs"][k]
             r, n, need = self.rank(w, k), self.rec.get(w, {}).get(k, {}), self.wages["rankXpShifts"]
@@ -686,8 +695,11 @@ class Careers:
             out.append({"id": k, "title": m["title"], "icon": j["icon"], "place": place, "placeName": self.place_name(place), "places": len(self.where[k]), "x": round(x, 1), "z": round(z, 1), "does": j["does"],
                         "rank": r, "rankTitle": j["ranks"][r - 1], "ranks": j["ranks"], "shifts": n.get("n", 0), "next": need[r] if r < len(need) else None, "best": n.get("best", 0),
                         "perHour": round(per), "shiftPay": round(per * PLAN_SEC / self.hour_sec), "tips": m["tips"] > 0, "demand": self.demand(k), "hours": hours, "open": opened,
-                        "here": self._here(w, place), "service": m["payer"] == "city", "tasks": [{"title": t["title"], "rank": t.get("rank", 1)} for t in self._tasks(j, place)]})
+                        "here": self._here(w, place), "service": m["payer"] == "city", "easy": k in EASY, "worker": work.worker(place, k) if work is not None else None, "tasks": [{"title": t["title"], "rank": t.get("rank", 1)} for t in self._tasks(j, place)]})
         return {"jobs": out, "place": only, "today": self.today(w), "max": self.wages["maxGameMinutesPerDay"], "busy": w in self.runs}
+
+    def shift_pay(self, job: str, w: str) -> int:
+        return round(self.wages["playerJobs"][job]["perHour"] * self.wages["ranks"][self.rank(w, job) - 1] * self.demand(job) * PLAN_SEC / self.hour_sec)
 
     def _view(self, w: str) -> None:
         run = self.runs.get(w)
@@ -789,7 +801,7 @@ class Careers:
             return f"Подойдите к месту работы: {self.place_name(place)}"
         if self.today(w) >= self.wages["maxGameMinutesPerDay"]:
             return "На сегодня хватит: вы отработали полный день"
-        if self.tired(w) <= 0.62:
+        if self.tired(w) <= 0.62 and job not in EASY:
             return "Вам нужно поесть, попить и отдохнуть, а потом работать"
         now = self.now()
         run = self.runs[w] = {"w": w, "job": job, "place": place, "rank": self.rank(w, job), "op": f"shift:{w}:{int(self.wall() * 1000)}", "t0": now, "limit": self.wages["shiftRealMinutes"][1] * 60.0, "par": 0.0,
@@ -1010,7 +1022,7 @@ class Careers:
 
     def _stranger(self, w: str, t: dict) -> Optional[str]:
         b = player_body(self.sim, w)
-        c = [(math.hypot(n.x - b.x, n.z - b.z), n.id) for n in (getattr(self.sim, "npcs", None) or {}).values() if f"n:{n.id}" != t.get("client") and abs(n.y - b.y) < 1.2]
+        c = [(math.hypot(n.x - b.x, n.z - b.z), n.id) for n in self._everybody() if f"n:{n.id}" != t.get("client") and abs(n.y - b.y) < 1.2]
         d = min(c, default=(9, ""))
         return f"n:{d[1]}" if d[0] < 2.0 else None
 
@@ -1145,6 +1157,8 @@ class Careers:
             if r:
                 out.update({k: r[k] for k in ("pay", "tips", "tax", "net", "capped")})
                 out["tired"] = tired < 0.97
+                if not r.get("dup") and getattr(eco, "living", None) is not None:
+                    out.update(debt=r.get("debt", 0), lunch=r["net"] > 0 and eco.living.lunch(w))
                 real_min = max(0.0, float(eco.worked_today.get(w, 0)) - had) * self.hour_sec / 3600      # only what counted for the day
                 xp = int(round(real_min * self.xp_min * clamp(acc * 1.1, 0, 1) * fair))
                 if xp > 0 and not r.get("dup") and eco.reward(w, xp=xp, why="опыт за смену", op=run["op"] + ":xp"):

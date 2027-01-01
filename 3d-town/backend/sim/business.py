@@ -82,7 +82,7 @@ class Business:
         tax = 0 if app["data"]["rent"] else int(app["amount"] * self.eco.city.rate("deals"))
         self.eco.transfer("reserve", "treasury", app["amount"] if app["data"]["rent"] else tax, "аренда помещений" if app["data"]["rent"] else "налог на сделки")
         self.eco.transfer("reserve", "world", 0 if app["data"]["rent"] else app["amount"] - tax, "покупка помещения")
-        self.s.put("biz", uid, {"id": uid, "owner": w, "name": self.units[uid]["name"], "rent": app["data"]["rent"], "since": now, "stock": {}, "k": {}, "clerk": False, "staff": {},
+        self.s.put("biz", uid, {"id": uid, "owner": w, "name": self.units[uid]["name"], "rent": app["data"]["rent"], "since": now, "stock": {}, "k": {}, "clerk": True, "staff": {},
                                 "due": round(now + (T["rentDepositWeeks"] * WEEK if app["data"]["rent"] else WEEK)), "day": {"d": int(now // DAY), "rev": 0, "cost": 0, "npc": 0, "out": 0},
                                 "broke": 0, "shift": 0, "last": 0})
         self.eco.emit("business_opened", id=uid, owner=w)
@@ -124,6 +124,7 @@ class Business:
             cost = max(qty, round(self.eco.items[item]["price"] * T["wholesale"] * qty))
             if not self.eco.transfer("biz:" + uid, "world", cost, "закупка товара бизнесом"):
                 return fail(f"В кассе дела нужно {cost} монет")
+            self.eco.living.did_work(who, cost / TABLE["living"]["tradeCoinsPerHour"] * 60)      # he runs it himself: that is work
             self.s.edit("biz", uid, stock={**b["stock"], item: b["stock"].get(item, 0) + qty}, day={**b["day"], "cost": b["day"]["cost"] + cost})
             return ok(cost=cost, text=f"Заказано на {cost} монет")
         return self.eco.run(None, "business", who, go)
@@ -272,7 +273,10 @@ class Business:
             def day() -> Result:
                 ok1 = self.eco.transfer(acc, "treasury", min(tax, self.eco.balance(acc)), "налог на прибыль")
                 needed = b["clerk"] and now - b["shift"] > DAY * 1.25
-                clerk = b["clerk"] and (not needed or self.eco.transfer(acc, "world", wage, "зарплата продавца"))
+                to = self.eco.work.wage(uid, b["owner"])          # the bot's wage is the governor's income (CONTRACT §26)
+                clerk = b["clerk"] and (not needed or self.eco.transfer(acc, to, wage, "зарплата продавца"))
+                if needed and clerk:
+                    self.eco.work.wage_paid(uid, wage, to)
                 self.s.edit("biz", uid, clerk=bool(clerk), last=b["day"]["rev"] - b["day"]["cost"] - tax, day={"d": d, "rev": 0, "cost": wage if needed and clerk else 0, "npc": 0, "out": 0})
                 return ok(paid=ok1)
             self.eco.run(f"bizday:{uid}:{b['since']}:{d}", "business", b["owner"], day)

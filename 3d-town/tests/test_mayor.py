@@ -71,7 +71,7 @@ class Town(unittest.TestCase):
 
     def rich(self, pid: int, items: dict | None = None) -> str:
         who = f"p:{pid}"
-        self.sim.economy.reward(who, money=3000)
+        self.sim.economy.reward(who, money=3000, why="работа на стройке")
         for i, n in (items or {}).items():
             self.sim.economy.give(who, i, n, "тест")
         return who
@@ -79,7 +79,7 @@ class Town(unittest.TestCase):
     def buy_plot(self, pid: int) -> str:
         """Участок покупают по-настоящему: монеты в резерв, губернатор подтверждает сделку."""
         est, plot, who = self.sim.estate, self.free_plot(), f"p:{pid}"
-        self.sim.economy.reward(who, money=est.price(plot))
+        self.sim.economy.reward(who, money=est.price(plot), why="работа на стройке")
         r = est.buy(pid, plot)
         self.assertTrue(r, r)
         app = next(a for a in self.sim.city.s.rows("apps") if a["who"] == who and a["status"] == "wait")

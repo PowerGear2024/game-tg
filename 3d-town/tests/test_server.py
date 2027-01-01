@@ -58,7 +58,8 @@ else:
     SOLID = WORLD = json.loads((ROOT / "shared" / "world.json").read_text(encoding="utf-8"))
 SLOTS = Slots(WORLD)
 PHYS = Physics(SOLID)
-SERVER_DOORS = list(Doors(WORLD).doors.values())
+DOORS = Doors(WORLD)
+SERVER_DOORS = list(DOORS.doors.values())
 V2 = (ROOT / "backend" / "town.db").exists()
 BUILDINGS = {b["id"]: b for b in WORLD["buildings"]}
 results: list[tuple[bool, str]] = []
@@ -257,9 +258,32 @@ def free_dir(p: list, length: float = 2.0) -> tuple[float, float]:
     return best
 
 
+def home_of(c: "Client") -> str:
+    """The flat in the big city ('b_007/1'), the house in the quarter."""
+    return c.home["unit"] if CITY and "/" in (c.home.get("unit") or "") else c.home["buildingId"]
+
+
+def front(home: str) -> dict:
+    """The front door with world coordinates; rotY is turned so that it always points out of the home."""
+    if "/" not in home:
+        return next(d for d in SERVER_DOORS if d["building"] == home and d["kind"] == "entry")
+    d = dict(DOORS.doors[home + "/door_flat"])
+    if (PHYS.locate(d["x"] + math.sin(d["rotY"]), d["y"] + 0.05, d["z"] + math.cos(d["rotY"]))[2] or "").startswith(home + "/"):
+        d["rotY"] += math.pi
+    return d
+
+
+def step_out(d: dict, far: float = 1.0) -> list:
+    return [d["x"] + math.sin(d["rotY"]) * far, d["y"], d["z"] + math.cos(d["rotY"]) * far]
+
+
+def at_home(st: dict, home: str) -> bool:
+    return st["location"][0] == home or str(st["location"][2]).startswith(home + "/")
+
+
 def find(kind: str, building: Optional[str] = None, **kw: Any) -> Optional[dict]:
-    for i in SLOTS.items.values():
-        if i["kind"] == kind and (building is None or i["b"] == building) and all(i.get(k) == v for k, v in kw.items()):
+    for i in SLOTS.items.values() if building is None else SLOTS.items.inside(building):
+        if i["kind"] == kind and all(i.get(k) == v for k, v in kw.items()):
             return i
     return None
 
@@ -405,21 +429,23 @@ async def tired(a: Client) -> None:
 
 async def doors_and_homes(a: Client, b: Client) -> None:
     print("Doors, homes, beds")
-    ha, hb = a.home["buildingId"], b.home["buildingId"]
-    check(ha != hb and ha.startswith("house_3"), "two players got different player houses", (ha, hb))
-    st = await a.where()
-    await a.tp(ha)
-    entry = next(d for d in BUILDINGS[ha]["doors"] if d["kind"] == "entry")
+    ha, hb = home_of(a), home_of(b)
+    check(ha != hb and ("/" in ha and "/" in hb if CITY else ha.startswith("house_3")), "two players got different player houses", (ha, hb))
+    entry = front(ha)
+    await b.tp(step_out(entry, 1.4) if CITY else b.pos)
+    await a.tp(step_out(entry) if CITY else ha)
     m = await a.ask("door", "door", lambda m: m["id"] == entry["id"] and m["open"] == 1, id=entry["id"])
     check(m, "own door opens")
     m = await b.wait("door", lambda m: m["id"] == entry["id"] and m["open"] == 1)
     check(m, "the other client sees the door open")
     PHYS.set_door(entry["id"], 1.0)
     await asyncio.sleep(0.5)
-    x, z, rot = to_world(BUILDINGS[ha], entry["x"], entry["z"], entry.get("rotY", 0))
+    x, z, rot = entry["x"], entry["z"], entry["rotY"]
+    if CITY:
+        await b.tp("poi_plaza")                  # out of the narrow landing
     ok = await a.walk((x - math.sin(rot) * 1.3) - a.pos[0], (z - math.cos(rot) * 1.3) - a.pos[2], speed=2.0)
     st = await a.where()
-    check(ok and st["location"][0] == ha, "walks into the own house through the door", (ok, st["location"], st["pos"]))
+    check(ok and at_home(st, ha), "walks into the own house through the door", (ok, st["location"], st["pos"]))
     PHYS.set_door(entry["id"], 0.0)
     m = await a.wait("door", lambda m: m["id"] == entry["id"] and m["open"] == 0, timeout=12)
     dw = [x, 0, z]
@@ -443,9 +469,11 @@ async def doors_and_homes(a: Client, b: Client) -> None:
     print("         ", m and m["text"])
     own = a.home["bed"]
     await a.tp(own)
+    if CITY:
+        await b.tp(step_out(entry))              # only people within 120 m are sent
     m = await a.ask("use", "slot", lambda m: m["who"] == a.id, id=own)
     check(m and m["pose"] == "lie", "own bed allowed", m)
-    check(await b.until(lambda: b.ent[a.id].get("anim") == "sleep", 3), "seen sleeping by the other client", b.ent[a.id].get("anim"))
+    check(await b.until(lambda: b.ent.get(a.id, {}).get("anim") == "sleep", 3), "seen sleeping by the other client", b.ent.get(a.id))
     m = await a.ask("stand", "unslot", lambda m: m["who"] == a.id)
     st = await a.where()
     check(m and st["slot"] is None and PHYS.can_stand(*[st["pos"][i] for i in (0, 2, 1)]), "gets up next to the bed", st)
@@ -458,20 +486,25 @@ async def doors_and_homes(a: Client, b: Client) -> None:
 async def sitting(a: Client, b: Client) -> None:
     print("Sitting (v2 bug: stuck on the bench)")
     tried = 0
-    for bench in [i for i in SLOTS.items.values() if i["kind"] in ("bench", "busstop")][::9][:6]:
+    benches = [i for i in SLOTS.items.values() if i["kind"] in ("bench", "busstop")]
+    if CITY:                                     # near the other client, who sees 120 m
+        await b.tp("poi_plaza")
+        benches.sort(key=lambda i: dist([i["x"], 0, i["z"]], b.pos))
+        benches = benches[:54]
+    for bench in benches[::9][:6]:
         await a.tp(bench["id"])
         m = await a.ask("use", "slot", lambda m: m["who"] == a.id, id=bench["id"], slot=0)
         if not m:
             continue
         tried += 1
-        anim = await b.until(lambda: b.ent[a.id].get("anim") in ("sit", "sit_talk"), 3)
+        anim = await b.until(lambda: b.ent.get(a.id, {}).get("anim") in ("sit", "sit_talk"), 3)
         taken = None
         if tried == 1:
             await b.tp(bench["id"])
             taken = await b.ask("use", "slot", lambda m: m["who"] == b.id, id=bench["id"], slot=0)
             check(taken is None or taken["slot"] != 0, "a taken place is not given twice", taken)
             await b.send("stand")
-            await b.tp([b.pos[0], 0, b.pos[2]])
+            await b.tp([b.pos[0], b.pos[1], b.pos[2]])
         up = await a.ask("stand", "unslot", lambda m: m["who"] == a.id)
         await asyncio.sleep(0.7)
         d = free_dir(a.pos, 1.5)
@@ -487,7 +520,7 @@ async def sitting(a: Client, b: Client) -> None:
     await asyncio.sleep(0.8)
     m = await a.ask("move", "unslot", lambda m: m["who"] == a.id, p=[a.pos[0] + 0.5, a.pos[1], a.pos[2] + 0.5], r=0, a="walk")
     check(m, "moving keys free the seat too", m)
-    await a.tp([a.pos[0] + 9, 0, a.pos[2]])
+    await a.tp([a.pos[0] + 9, a.pos[1], a.pos[2]])
     m = await a.ask("use", "toast", id=bench["id"])
     check(m, "a bench cannot be used from afar", m)
 
@@ -495,7 +528,7 @@ async def sitting(a: Client, b: Client) -> None:
 async def social(a: Client, b: Client) -> None:
     print("Chat, DM, emotes, avatar")
     await a.tp("poi_plaza")
-    await b.tp([a.pos[0] + 4, 0, a.pos[2]])
+    await b.tp([a.pos[0] + 4, a.pos[1], a.pos[2]])
     n = len(b.msgs)
     await a.send("chat", text="  Привет,\n всем!  ")
     m = await b.wait("chat_message", since=n)
@@ -522,7 +555,7 @@ async def social(a: Client, b: Client) -> None:
     inv = await b.wait("family_invite_received")
     m = await b.ask("family_respond", "family_update", familyId=inv and inv["familyId"], accept=True)
     check(m and len(m["family"]["members"]) == 2, "family invitation accepted", m)
-    h = await b.wait("home", lambda m: m["buildingId"] == a.home["buildingId"], timeout=2)
+    h = await b.wait("home", lambda m: m["buildingId"] == a.home["buildingId"] and m.get("unit") == a.home.get("unit"), timeout=2)
     check(h, "family member moves into the family house", b.home)
 
 
@@ -574,10 +607,10 @@ async def friendship(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
     n = len(b.msgs)
     await a.send("invite_home", to=b.pid)
     m = await b.wait("home_invite", since=n)
-    check(m and m["buildingId"] == a.home["buildingId"] and m["address"], "invitation home", m)
+    check(m and m["buildingId"] == home_of(a) and m["address"], "invitation home", m)
     m = await b.ask("invite_home_reply", "toast", **{"from": a.pid, "ok": True})
-    door = next(d for d in SERVER_DOORS if d["building"] == a.home["buildingId"] and d["kind"] == "entry")
-    await b.tp([door["x"] + math.sin(door["rotY"]), door["y"], door["z"] + math.cos(door["rotY"])])
+    door = front(home_of(a))
+    await b.tp(step_out(door))
     m = await b.ask("door", "door", lambda m: m["id"] == door["id"] and m["open"], id=door["id"])
     check(m, "the guest may enter", m)
     await b.tp("poi_plaza")                      # out of the doorway, or the door stays open
@@ -610,19 +643,19 @@ async def shopping(a: Client) -> None:
     check(st["items"].get("bread", 0) == bread, "bread is gone", (bread, st["items"]))
     for i, n in (("egg", 3), ("milk", 1)):
         await a.send("dev", cmd="item", id=i, n=n)
-    stove = find("stove", a.home["buildingId"])
+    stove = find("stove", home_of(a))
     if check(stove, "a stove at home"):
         await a.tp(stove["id"])
         m = await a.ask("use", "cook", id=stove["id"])
         check(m and any(r["id"] == "omelette" and r["can"] for r in m["recipes"]), "stove offers recipes", m)
         m = await a.ask("cook", "inventory", lambda m: m["items"].get("omelette"), timeout=26, id=stove["id"], recipe="omelette")
         check(m and not m["items"].get("egg"), "omelette cooked from ingredients", m)
-    sink = next(i for i in SLOTS.items.values() if i["b"] == a.home["buildingId"] and i["kind"] == "sink" and "wash" not in i["tags"])
+    sink = next(i for i in SLOTS.items.inside(home_of(a)) if i["kind"] == "sink" and "wash" not in i["tags"])
     await a.tp(sink["id"])
     await a.ask("dev", "vitals", cmd="vitals", thirst=30)
     m = await a.ask("use", "vitals", lambda m: m["thirst"] > 60, id=sink["id"], timeout=5)
     check(m, "drinking from the tap", m)
-    chest = find("chest", a.home["buildingId"]) or find("fridge", a.home["buildingId"])
+    chest = find("chest", home_of(a)) or find("fridge", home_of(a))
     await a.tp(chest["id"])
     m = await a.ask("use", "chest", id=chest["id"])
     check(m, "own chest opens", m)
@@ -778,10 +811,10 @@ async def work_and_life(http: aiohttp.ClientSession, a: Client) -> None:
 
     c = await Client(http, "carol").login()
     await c.connect()
-    house = a.home["buildingId"]
+    house = home_of(a)
     await a.tp(a.home["bed"])
-    await c.tp(house)
-    entry = next(d for d in BUILDINGS[house]["doors"] if d["kind"] == "entry")
+    entry = front(house)
+    await c.tp(step_out(entry) if CITY else house)
     m = await c.ask("door", "toast", id=entry["id"])
     check(m and m["kind"] == "warn", "a stranger cannot open a player's house", m)
     n = len(a.msgs)
@@ -880,6 +913,8 @@ async def mayor(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
     check(boss.pid == 1, "the mayor has town ID 1", boss.pid)
     prepared = json.loads((ROOT / "shared" / "mayor_look.json").read_text(encoding="utf8"))["look"]
     check(w["self"]["look"]["hair"] == prepared["hair"] and w["self"]["look"]["outfits"]["winter"]["top"] == prepared["outfits"]["winter"]["top"], "the governor starts in the prepared look", w["self"]["look"]["hair"])
+    if CITY:
+        await b.tp(step_out(front(home_of(boss))))
     check(await b.until(lambda: b.ent.get(boss.id, {}).get("mayor") is True), "others see the flag")
     states = {x["id"]: x["state"] for x in w["buildingStates"]}
     check(states.get("house_43") == "plot", "empty plots are in the welcome", states)
@@ -981,6 +1016,8 @@ async def creation(http: aiohttp.ClientSession, a: Client, b: Client) -> None:
     m = await again.wait("arrival", timeout=3)
     check(m and m["first"] and m["scene"] and m["day"] == 1 and dist(m["pos"], w["self"]["pos"]) < 0.01, "the arrival scene comes once, day 1", m and {k: m[k] for k in ("first", "day", "pos")})
     check(sum(m.get("done", False) for m in again.msgs) == 1, "three clicks on «Начать» make one character")
+    if CITY:
+        await b.tp(step_out(front(home_of(again))))
     check(await b.until(lambda: again.id in b.ent), "others see the new neighbour")
     await again.close()
     await lose.close()
@@ -1190,13 +1227,13 @@ async def own_home(http: aiohttp.ClientSession) -> None:
     for key in ("dave", "erin", "frank", "gina", "hugo", "ivy", "jack", "kate", "liam", "mona", "nick"):
         c = await Client(http, key).login()
         await c.connect()
-        if c.home["buildingId"] >= "house_31" and not c.home["buildingId"].startswith("pub_"):
+        if (CITY or c.home["buildingId"] >= "house_31") and not c.home["buildingId"].startswith("pub_"):
             break
         await c.close()
-    house = c.home["buildingId"]
+    house = home_of(c)
     if c.ws.closed:
         await c.connect()
-    things = [i for i in SLOTS.items.values() if i["b"] == house and PHYS.locate(i["x"], i["y"] + 0.05, i["z"])[0] == house]
+    things = [i for i in SLOTS.items.inside(house) if PHYS.locate(i["x"], i["y"] + 0.05, i["z"])[0] == c.home["buildingId"]]
     far = []
     for i in things:
         await c.ask("dev", "vitals", cmd="vitals", energy=80, hunger=60, thirst=60, hygiene=60, warmth=80, health=100)
@@ -1216,11 +1253,11 @@ async def own_home(http: aiohttp.ClientSession) -> None:
             far.append((i["id"], i["level"], ok, c.pos, [m.get("text") for m in c.msgs[n:] if m["type"] == "toast"]))
         await c.send("stand")
         await asyncio.sleep(0.1)
-    check(not far, f"{house}: all {len(things)} things usable, floors {sorted({i['level'] for i in things})}", far)
+    check(things and not far, f"{house}: all {len(things)} things usable, floors {sorted({i['level'] for i in things})}", far)
     w = await Client(http, "watcher").login()
     await w.connect()
     await c.tp("poi_plaza")
-    await w.tp([c.pos[0] + 4, 0, c.pos[2]])
+    await w.tp([c.pos[0] + 4, c.pos[1], c.pos[2]])
     m = await c.ask("umbrella", "toast", timeout=2)
     check(m, "no umbrella in the bag -> refused", m)
     await c.send("dev", cmd="item", id="umbrella", n=1)
@@ -1251,8 +1288,7 @@ async def offline(a: Client, b: Client) -> dict:
     await asyncio.sleep(0.4)
     m = await a.ask("dev", "dev_state", cmd="state")
     check(m, "first window becomes active again")
-    door = next(d for d in SERVER_DOORS if d["building"] == a.home["buildingId"] and d["kind"] == "entry")
-    await b.tp([door["x"] + math.sin(door["rotY"]) * 3, 0, door["z"] + math.cos(door["rotY"]) * 3])
+    await b.tp(step_out(front(home_of(a)), 1.0 if CITY else 3.0))
     st = await a.where()
     await a.close()
     bed = SLOTS.interact(a.home["bed"])
@@ -1329,6 +1365,9 @@ async def main() -> int:
             bed = SLOTS.interact(w["home"]["bed"])
             check(dist(w["self"]["pos"], [bed["x"], 0, bed["z"]]) < 2.5, "wakes up at home", (w["self"]["pos"], seen_a.get("pos")))
             e = next((e for e in w["entities"] if e["id"] == b.id), None)
+            if CITY:                             # the first player has built a house and moved, the other lives out of sight
+                await a.tp(step_out(front(home_of(b))))
+                e = await a.until(lambda: a.ent.get(b.id))
             check(e and e["anim"] == "sleep", "the other player sleeps at home after the restart", e and (e["anim"], e["pos"]))
             inside = [e for e in w["entities"] if e["id"].startswith("n:")]
             check((await a.where())["residents"] == 40 and len(inside) >= 10, "40 residents after the restart, those in sight are sent", len(inside))

@@ -59,7 +59,7 @@ class Services:
             # an empty budget cannot pay the crews: the town gets dirty and dark until taxes come back
             fund = self.eco.city.funding * min(1.0, self.eco.balance("treasury") / TABLE["budget"]["reserve"])
             for sid in SERVICES:
-                self._set(sid, self.level(sid) + (T["crewLevel"] * fund - self.level(sid)) * T["neglectPerDay"])
+                self._set(sid, self.level(sid) + (T["crewLevel"] * fund * (0.5 + 0.5 * self.eco.work.staffing(SERVICES[sid][1])) - self.level(sid)) * T["neglectPerDay"])
             self.eco.transfer("treasury", "world", T["crewPerDay"] * fund, "городские бригады")
         self._day = day
 

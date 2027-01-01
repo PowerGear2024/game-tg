@@ -18,6 +18,7 @@ import { makeMaterial, setLight, freeTextures, HOLI, MAXL } from './material.js'
 const MOD = {
   derzhprom: () => import('./derzhprom.js'), karazin: () => import('./karazin.js'), pivn: () => import('./pivn.js'), hotel: () => import('./hotel.js'), palace_h: () => import('./palace_h.js'), oda: () => import('./oda.js'), svobody: () => import('./square.js'),
   shevchenko: () => import('./shevchenko.js'), mirror: () => import('./mirror.js'), opera: () => import('./opera.js'), shev_theatre: () => import('./shev_theatre.js'), blagovest: () => import('./blagovest.js'), uspen: () => import('./uspen.js'), pokrov: () => import('./pokrov.js'), station: () => import('./station.js'),
+  shpil: () => import('./shpil.js'),
 };
 export const known = (id) => id.replace(/^lm_/, '') in MOD;
 // distance from the camera to the edge of the building at which details appear, small details appear, shadows start

@@ -118,6 +118,7 @@ class FakeSim:
     def join(self, pid, money=3000):
         self.players[pid] = NS(pid=pid, x=0, y=.05, z=0, rot=0, anim="idle", emo="neutral", carry=None, location=None, slot=None, money=money, xp=0, level=1, rep=0, items={})
         self.economy.audit()
+        self.economy.living.did_work(pid, 60)          # a person with a job: who does not work gets a part later (tests/test_work.py)
         return self.players[pid]
 
 

@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { fit, loc, turn, onTop, roomAt, Obb } from './fit.js';
+import { blockOf, flatRec } from './flat.js';
 import { Dock } from '../ui/builder.js';
 
 const DEG = Math.PI / 180, OK = 0x6fd34a, BAD = 0xff5a46, STEP = 0.1, _v = new THREE.Vector3(), noop = () => {};
@@ -16,16 +17,17 @@ export class Edit {
     this.root = new THREE.Group(); this.root.name = 'home-edit'; this._place(); A.scene.add(this.root);
     this.plate = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide })); this.plate.renderOrder = 4; this.plate.visible = false; this.root.add(this.plate);
     this._view(); this._hands(); A.mod.buildings.onFurnished = (id) => { if (id === this.b) this._settled(); };
-    this.dock = new Dock(this); this.lookAt(...this._local(A.me.x, A.me.z)); this.timer = setInterval(() => { if (A.dead || A.me.building !== this.b || !A.net.connected) this.close(); else if (A.uiReal.win.cur || A.uiReal.talk) this.dock.away(true); else { this.dock.away(false); this._frame(); this.dock.cash(); } }, 250);
+    this.dock = new Dock(this); this.lookAt(...this._local(A.me.x, A.me.z)); this.timer = setInterval(() => { if (A.dead || homes.place() !== this.b || !A.net.connected) this.close(); else if (A.uiReal.win.cur || A.uiReal.talk) this.dock.away(true); else { this.dock.away(false); this._frame(); this._swapped(); this.dock.cash(); } }, 250);
   }
-  get rec() { return this.app.inter.buildings.get(this.b); }
+  get rec() { return this.b.includes('/') ? (this._last = flatRec(this.app, this.b, this.homes.over.get(this.b)) || this._last) : this.app.inter.buildings.get(this.b); }
+  get house() { return this.b.split('/')[0]; }
   get floor() { return this.rec.levels.find((l) => l.level === this.level) || this.rec.levels[0]; }
   _place() { const b = this.rec, h = this.app.mod.buildings.houses?.get(this.b); this.root.position.set(b.x, h?.g.position.y || 0, b.z); this.root.rotation.y = b.rotY || 0; this.root.updateMatrixWorld(true); }
 
   // ── view and hands ──
   _view() {
     const A = this.app, R = A.rig, me = A.me; this.was = { mode: R.mode, pitch: R.tPitch }; A.walk = null; A.observe = null; A.prompt = null; A.ui.setPrompt(null); A.controls.release();
-    R.setMode('free', _v.set(me.x, me.y, me.z)); R._freeB = this.b; R._freeL = 0; R.levelOverride = this.level; R.freeDist = innerHeight > innerWidth ? 13 : 9.5; R.tPitch = 66 * DEG;
+    R.setMode('free', _v.set(me.x, me.y, me.z)); R._freeB = this.house; R._freeL = 0; R.levelOverride = this.level; R.freeDist = innerHeight > innerWidth ? 13 : 9.5; R.tPitch = 66 * DEG;
   }
   /** The middle of the part of the screen that the workbench leaves free. */
   _free01() { const r = this.dock?.el.querySelector('.hb__dock').getBoundingClientRect(); if (!r?.width) return [innerWidth / 2, innerHeight * 0.32]; return r.top < 60 ? [r.left / 2, innerHeight * 0.55] : [innerWidth / 2, (r.top + 60) / 2]; }
@@ -36,8 +38,8 @@ export class Edit {
     const [x, y] = this._free01(), key = [Math.round(x / 4), Math.round(y / 4), innerWidth, innerHeight].join(); if (key === this._fr) return; this._fr = key; const C = this.app.camera; C.setViewOffset(innerWidth, innerHeight, innerWidth / 2 - x, innerHeight / 2 - y, innerWidth, innerHeight);
   }
   _hold() {
-    const R = this.app.rig, b = this.rec, t = R.freeTarget, v = R.byId?.get(this.b), [x, z] = this._local(t.x, t.z), k = 0.25, q = v || { x0: -b.w / 2, x1: b.w / 2, z0: -b.d / 2, z1: b.d / 2 }, [X, Z] = loc(b.x, b.z, b.rotY || 0, Math.max(q.x0 + k, Math.min(q.x1 - k, x)), Math.max(q.z0 + k, Math.min(q.z1 - k, z)));
-    t.x = X; t.z = Z; R._freeB = this.b; R.levelOverride = this.level;
+    const R = this.app.rig, b = this.rec, t = R.freeTarget, v = b.box || R.byId?.get(this.b), [x, z] = this._local(t.x, t.z), k = 0.25, q = v || { x0: -b.w / 2, x1: b.w / 2, z0: -b.d / 2, z1: b.d / 2 }, [X, Z] = loc(b.x, b.z, b.rotY || 0, Math.max(q.x0 + k, Math.min(q.x1 - k, x)), Math.max(q.z0 + k, Math.min(q.z1 - k, z)));
+    t.x = X; t.z = Z; R._freeB = this.house; R.levelOverride = this.level;
   }
   _hands() {
     const A = this.app, H = A.controls.h, R = A.rig; this.old = { ...H };
@@ -51,7 +53,7 @@ export class Edit {
     if (this.closed) return; this.closed = true; clearInterval(this.timer); this._drop(); if (this.look) this.unlook(); const A = this.app; for (const f of this.off) f(); Object.assign(A.controls.h, this.old); A.controls.release();
     A.camera.clearViewOffset(); A.rig.setMode('follow'); A.rig.tPitch = this.was.pitch; A.ui.setCameraMode('follow'); A.mod.buildings.onFurnished = null; this.plate.geometry.dispose(); this.plate.material.dispose(); this.root.removeFromParent(); this.dock.close(); this.homes.edit = null;
   }
-  setLevel(l) { const n = this.rec.levels.length; l = Math.max(0, Math.min(n - 1, l)); if (l === this.level) return; if (this.ghost && !this.ghost.fresh) this.cancel(); this.level = l; this.app.rig.levelOverride = l; if (this.ghost) this._set(this.ghost.raw.x, this.ghost.raw.z, true); this.dock.render(); }
+  setLevel(l) { if (l === this.level || !this.rec.levels.some((q) => q.level === l)) return; if (this.ghost && !this.ghost.fresh) this.cancel(); this.level = l; this.app.rig.levelOverride = l; if (this.ghost) this._set(this.ghost.raw.x, this.ghost.raw.z, true); this.dock.render(); }
 
   // ── geometry under the finger ──
   _local(x, z) { const b = this.rec, dx = x - b.x, dz = z - b.z, c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0); return [dx * c - dz * s, dx * s + dz * c]; }
@@ -72,7 +74,7 @@ export class Edit {
 
   tap(x, y) {
     if (this.busy) return; const r = this._cast(x, y);
-    if (this.dock.tab === 'finish') { const p = this._at(r, this.floor.y), q = p && roomAt(this.floor, ...p); if (q) this.dock.pickRoom(q.id.split('/')[1]); return; }
+    if (this.dock.tab === 'finish') { const p = this._at(r, this.floor.y), q = p && roomAt(this.floor, ...p); if (q) this.dock.pickRoom(q.id.split('/').pop()); return; }
     if (this.ghost?.fresh) { const p = this._at(r, this.floor.y); if (p) this._set(...p); return; }
     let best = null, bt = 1e9; for (const f of this.rec.furniture) {
       if (f.level !== this.level || (this.ghost && f.id === this.ghost.f.id)) continue; const t = this._hit(r, f, f.w * f.d < 0.2 ? 0.1 : 0); if (t === null) continue;
@@ -115,8 +117,9 @@ export class Edit {
   /** Good places along the walls of this room, the nearest first, room to walk in front preferred. */
   _walls(x, z) {
     const g = this.ghost, lv = this.floor, room = roomAt(lv, x, z) || roomAt(lv, ...this._local(this.app.me.x, this.app.me.z)); if (!room) return []; const C = [], { w, d } = g.f, e = d / 2 + 0.01;
-    for (const [x0, z0, x1, z1] of room.rects) { for (let a = x0 + w / 2 + 0.05; a < x1 - w / 2; a += 0.3) C.push([a, z0 + e, 0], [a, z1 - e, 180]); for (let a = z0 + w / 2 + 0.05; a < z1 - w / 2; a += 0.3) C.push([x0 + e, a, 90], [x1 - e, a, -90]); }
-    const good = []; for (const [X, Z, a] of C) { const f = { ...g.f, x: X, z: Z, rotY: a * DEG }; if (this._ask(f)) continue; const o = 0.4, wide = { ...f, d: d + 2 * o, x: X + Math.sin(f.rotY) * o, z: Z + Math.cos(f.rotY) * o }; good.push({ x: X, z: Z, rotY: f.rotY, s: Math.hypot(X - x, Z - z) + (this._ask(wide) ? 5 : 0) }); }
+    const F = (ax, edge, sg, at) => this._face(ax, edge, sg, at), m = w / 2 + 0.16;
+    for (const [x0, z0, x1, z1] of room.rects) { for (let a = x0 + m; a < x1 - m + 0.2; a += 0.3) C.push([a, F('z', z0, 1, a) + e, 0], [a, F('z', z1, -1, a) - e, 180]); for (let a = z0 + m; a < z1 - m + 0.2; a += 0.3) C.push([F('x', x0, 1, a) + e, a, 90], [F('x', x1, -1, a) - e, a, -90]); }
+    const good = []; for (const [X, Z, a] of C) { const f = { ...g.f, x: X, z: Z, rotY: a * DEG }, bk = e + 0.3; if (roomAt(lv, X - Math.sin(f.rotY) * bk, Z - Math.cos(f.rotY) * bk) === room || this._ask(f)) continue; const o = 0.4, wide = { ...f, d: d + 2 * o, x: X + Math.sin(f.rotY) * o, z: Z + Math.cos(f.rotY) * o }; good.push({ x: X, z: Z, rotY: f.rotY, s: Math.hypot(X - x, Z - z) + (this._ask(wide) ? 5 : 0) }); }
     good.sort((p, q) => p.s - q.s); const out = []; for (const q of good) if (out.length < 8 && out.every((p) => Math.hypot(p.x - q.x, p.z - q.z) > 0.55)) out.push(q); return out;
   }
   _put(p) { const keep = this.ghost.auto; this.ghost.f.rotY = p.rotY; this._set(p.x, p.z, true); this.ghost.auto = keep; this.lookAt(p.x, p.z); }
@@ -132,10 +135,18 @@ export class Edit {
     for (const e of this.app.ents.values()) { const p = e.local ? this.app.me : e; if (e.kind === 'car' || Math.abs(p.y - y) > 1) continue; if (box.dist(...this._local(p.x, p.z)) < 0.27) return e.local ? 'Здесь стоите вы' : 'Здесь кто-то стоит'; }
     return '';
   }
+  /** Surface of the wall at an edge of a room: in some houses rooms end at the surface, in flats at the middle of the wall. */
+  _face(ax, edge, sg, at) {
+    const o = ax === 'x' ? 'z' : 'x'; let f = edge; for (const w of this.floor.walls) { const c = w[`a${ax}`]; if (Math.abs(c - w[`b${ax}`]) > 0.01 || Math.abs(c - edge) > 0.25) continue; const p = w[`a${o}`], q = w[`b${o}`]; if (at < Math.min(p, q) - 0.01 || at > Math.max(p, q) + 0.01) continue; const s = c + sg * w.th / 2; if ((s - f) * sg > 0) f = s; }
+    return f;
+  }
   /** 10 cm grid; close to a wall the piece stands flat against it. */
   _snap(f) {
     if (this.cat.kinds[f.kind].on === 'wall') return; const lv = this.floor, q = (v) => Math.round(v / STEP) * STEP, room = roomAt(lv, f.x, f.z); f.x = q(f.x); f.z = q(f.z); const n = Math.abs(Math.sin(f.rotY)), c = Math.abs(Math.cos(f.rotY)); if (!room || Math.min(n, c) > 0.01 || this.cat.kinds[f.kind].on !== 'floor') return;
-    const ex = (c * f.w + n * f.d) / 2, ez = (c * f.d + n * f.w) / 2; for (const [x0, z0, x1, z1] of room.rects) { if (f.z > z0 && f.z < z1) { if (Math.abs(f.x - ex - x0) < 0.13) f.x = x0 + ex + 0.005; else if (Math.abs(f.x + ex - x1) < 0.13) f.x = x1 - ex - 0.005; } if (f.x > x0 && f.x < x1) { if (Math.abs(f.z - ez - z0) < 0.13) f.z = z0 + ez + 0.005; else if (Math.abs(f.z + ez - z1) < 0.13) f.z = z1 - ez - 0.005; } }
+    const ex = (c * f.w + n * f.d) / 2, ez = (c * f.d + n * f.w) / 2, near = (v) => Math.abs(v) < 0.16; for (const [x0, z0, x1, z1] of room.rects) {
+      if (f.z > z0 && f.z < z1) { const a = this._face('x', x0, 1, f.z), b = this._face('x', x1, -1, f.z); if (near(f.x - ex - a)) f.x = a + ex + 0.005; else if (near(f.x + ex - b)) f.x = b - ex - 0.005; }
+      if (f.x > x0 && f.x < x1) { const a = this._face('z', z0, 1, f.x), b = this._face('z', z1, -1, f.x); if (near(f.z - ez - a)) f.z = a + ez + 0.005; else if (near(f.z + ez - b)) f.z = b - ez - 0.005; }
+    }
   }
   _set(x, z, exact = false) {
     const g = this.ghost, f = g.f, k = this.cat.kinds[f.kind]; g.raw = { x, z }; Object.assign(f, { x, z, level: this.level }); if (k.on === 'wall') { const y = g.fresh ? 0 : f.y; f.y = y; } if (!exact) this._snap(f);
@@ -163,9 +174,10 @@ export class Edit {
 
   /** Finishes shown only here until they are paid for. */
   preview(room, part, m, c) {
+    if (this.b.includes('/')) { const k = blockOf(this.app, this.b), no = this.b.split('/')[1], o = this.homes.over.get(this.b) || { rooms: {}, gone: [], goneI: [], furniture: [], colliders: [], lights: [], interact: [] }; this.look = room; (k.over ||= {}); k.over = { ...k.over, [no]: { ...o, v: `look${(this._lk = (this._lk || 0) + 1)}`, rooms: { ...o.rooms, [room]: { ...o.rooms[room], [`${part}Mat`]: m, [`${part}Color`]: c } } } }; this.app.mod.buildings.setRecord(k); return; }
     const b = this.rec, B = this.app.mod.buildings; this.look = room; const levels = b.levels.map((l) => ({ ...l, rooms: l.rooms.map((r) => (r.id === `${this.b}/${room}` ? { ...r, [`${part}Mat`]: m, [`${part}Color`]: c } : r)) })); B.setRecord({ ...b, levels }, 'finish');
   }
-  unlook() { this.look = null; this.app.mod.buildings.setRecord({ ...this.rec }, 'finish'); }
+  unlook() { this.look = null; if (this.b.includes('/')) { const k = blockOf(this.app, this.b), no = this.b.split('/')[1], o = this.homes.over.get(this.b); if (!k) return; k.over = { ...k.over }; if (o) k.over[no] = o; else delete k.over[no]; this.app.mod.buildings.setRecord(k); return; } this.app.mod.buildings.setRecord({ ...this.rec }, 'finish'); }
 
   msg(m) {
     if (m.b && m.b !== this.b) return;
@@ -182,5 +194,7 @@ export class Edit {
   }
   /** The rooms were rebuilt with the new record: now the real thing stands where the ghost stood. */
   _settled() { if (this.busy === 'settle') { clearTimeout(this._st); this._drop(false); this.dock.render(); } else this._hide(); }
-  applied() { this._place(); }
+  applied() { this._place(); this.fresh = true; }
+  /** Sections of a block are swapped when they are complete (buildings/blocks.js). */
+  _swapped() { if (this.fresh && this.busy === 'settle' && this.b.includes('/') && !this.app.mod.buildings.blocks.units.some((u) => u.next && u.block.b.id === this.house)) { this.fresh = false; this._settled(); } }
 }

@@ -319,7 +319,7 @@ class TownServer:
                 self.sim._systems.append(jobs)
         t1 = time.perf_counter()
         gc.collect()
-        gc.set_threshold(gc.get_threshold()[0], gc.get_threshold()[1], 1_000_000)      # the oldest generation: only by run_loop, never inside a tick
+        gc.set_threshold(20_000, 20, 1_000_000)      # the oldest generation: only by run_loop, never inside a tick
         gc.freeze()                                              # the world lives as long as the process: the collector need not walk it again
         logger.info("World ready in %.1f s (%s; navigation %.1f s, cached %s; gc %.2f s, %d objects frozen)", time.perf_counter() - t0, "continued" if state else "new",
                     self.nav.build_time, self.nav.from_cache or self.nav.reused, time.perf_counter() - t1, gc.get_freeze_count())

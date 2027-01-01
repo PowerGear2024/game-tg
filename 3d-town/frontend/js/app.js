@@ -698,7 +698,7 @@ export class TownApp {
     on('estate_sign', (m) => { if (m.sign) this.signs[m.id] = m.sign; else delete this.signs[m.id]; this._safe('props', (p) => p.setSale?.(m.id, m.sign, m.building)); ui.estateSign(m); });
     on('arrival', (m) => this._arrive(m));
     // Everything the town hall, shops, banks and jobs send goes to the screen method of the same name (city_log → ui.cityLog).
-    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
+    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'crew', 'living', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
     for (const t of ['chest', 'cook']) on(t, (m) => { ui[t](m); this.audio.play('open'); });
     on('dialog_end', () => ui.closeDialog());
     // Own homes: plans, finishes, furniture. js/builder/ is loaded with the first message.

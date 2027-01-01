@@ -27,6 +27,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from .living import ONCE, WORK_WHY
 from .ledger import (DAY, TABLE, Ledger, Result, fail, is_int, is_player, norm, num, ok, player_body, price_of,  # noqa: F401
                      quest_reward)
 
@@ -78,6 +79,7 @@ JOBS: dict[str, tuple[str, int, str, tuple[str, ...]]] = {
     "poi_site": ("Подсобник на стройке", _wage("builder"), "hammer", ("build", "hammer", "work", "brick_pile", "plank_pile", "cement_mixer", "scaffold")),
     "poi_park": ("Помощник садовника", _wage("gardener"), "sweep", ("sweep", "water", "work", "rake")),
 }
+WAGE_MID = sum(j["perHour"] for j in W["playerJobs"].values()) / len(W["playerJobs"])
 WHOLESALE = TABLE["sales"]["wholesale"]
 MAX_SHIFT_MIN = W["maxGameMinutesPerDay"]
 WORK_R = 2.4
@@ -167,16 +169,20 @@ class Economy(Ledger):
         from .city import City
         from .estate import Estate
         from .goods import Goods
+        from .living import Living
         from .money import Money
         from .services import Services
+        from .workforce import Workforce
         self.city = self.sim.city = City(self)
+        self.work = self.sim.work = Workforce(self)
         self.estate = self.sim.estate = Estate(self)
         self.services = self.sim.services = Services(self)
         self.business = self.sim.business = Business(self)
         self.goods = self.sim.goods = Goods(self)
         self.bank = self.sim.bank = Bank(self)
         self.money = Money(self)
-        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank, self.money)
+        self.living = self.sim.living = Living(self)
+        self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank, self.money, self.work, self.living)
 
     # -- accounts ----------------------------------------------------------
     def _holder(self, who: str) -> Any:
@@ -257,11 +263,16 @@ class Economy(Ledger):
                 return may
             if self._today(a).get("sent", 0) + amount > s["transferPerDay"]:
                 return fail(f"В день можно подарить не больше {s['transferPerDay']} монет")
+            if not self.living.fresh(b):
+                left = self.living.side_left(b)
+                if amount > left:
+                    return fail(f"Этот игрок сегодня не работал: пока ему можно подарить не больше {left} монет")
             if self.free(a) < amount:
                 return fail("Стартовые монеты дарить нельзя, только заработанные")
             if not self.transfer(a, b, amount, "подарок игроку"):
                 return fail("Не хватает монет")
             self._count_day(a, sent=amount)
+            self.living.side(b, amount)
             return ok(amount=amount, balance=self.balance(a))
         return self.run(op, "gift", a, go)
 
@@ -358,19 +369,31 @@ class Economy(Ledger):
                 "items": dict(self.items_of(who))}
 
     def reward(self, who: Any, money: int = 0, xp: int = 0, rep: int = 0, items: Optional[dict] = None,
-               payer: str = "treasury", why: str = "награда", op: Optional[str] = None) -> Result:
-        """Coins, experience, reputation and things at once. A payer who is short is helped by the region's fund."""
+               payer: str = "treasury", why: str = "награда", op: Optional[str] = None, refund: int = 0) -> Result:
+        """Coins, experience, reputation and things at once. A payer who is short is helped by the region's fund.
+        Who has not worked lately gets only a part now, the rest waits for his next shift (living.py); `refund` (of `money`) = spent on materials.
+        -> Result(money = really paid now, held = waits)"""
         w = norm(who)
 
         def go() -> Result:
+            pay, held = int(money), 0
             if money > 0:
-                self.transfer(self._able(payer, money), w, money, why)
+                side = is_player(w) and why not in WORK_WHY
+                if side:
+                    back = max(0, min(int(refund), pay))
+                    now, held = (pay - back, 0) if why in ONCE else self.living.side(w, pay - back)
+                    pay = now + back
+                self.transfer(self._able(payer, pay), w, pay, why)
                 if is_player(w):
-                    self._count_day(w, quest=int(money))
+                    self._count_day(w, quest=pay)
+                    if side:
+                        self.living.skim(w, now, False)
+                    else:
+                        self.living.did_work(w, 60 * pay / WAGE_MID)
             for it, n in (items or {}).items():
                 self.give(w, it, n, why)
             self._grow(w, int(xp), int(rep))
-            return ok(money=money, xp=xp, rep=rep)
+            return ok(money=pay, held=held, xp=xp, rep=rep)
         return self.run(op, "reward", w, go)
 
     def _able(self, payer: Any, n: int) -> str:
@@ -459,6 +482,7 @@ class Economy(Ledger):
         self.transfer(shop, "treasury", cost * self.city.rate("sales"), "налог с продаж")
         self.money.tax(w, cost * self.city.rate("sales"))
         self.give(w, item, qty)
+        self.work.customer(shop, cost, w)
         self.emit("item_bought", who=w if is_player(w) else "n:" + w, shop=shop, item=item, qty=qty, price=cost)
         return ok(item=item, qty=qty, price=cost, balance=self.balance(w))
 
@@ -489,6 +513,9 @@ class Economy(Ledger):
                 left = max(0, s["playerSalesPerDay"] - self._today(w).get("sell", 0))
                 cost = max(1, min(full, left) + int(max(0, full - left) * s["overCapShare"]))
                 self._count_day(w, sell=full)
+                may = self.living.sold(w, item, qty, cost)
+                if not may:
+                    return may
             if not self.transfer(shop, w, cost, "скупка"):
                 return fail("В кассе нет денег")
             self.take(w, item, qty)
@@ -528,6 +555,8 @@ class Economy(Ledger):
                 if not self.take(who, i, n):
                     return fail("Не хватает продуктов")
             self.give(who, r["result"], r["qty"])
+            if is_player(norm(who)):
+                self.living.made(who, r["result"], r["qty"])
             self._grow(norm(who), 4, 0)
             self.emit("cooked", who=norm(who), recipe=recipe, item=r["result"], qty=r["qty"], minutes=r["minutes"])
             return ok(item=r["result"], qty=r["qty"], minutes=r["minutes"], name=r["name"])
@@ -620,8 +649,10 @@ class Economy(Ledger):
             raw = left / 60 * wage * ranks[rank - 1] * num(tired, W["tiredMin"], 1, 1)
             raw *= num(quality, q["min"], q["max"], 1) * num(demand, W["demand"]["min"], W["demand"]["max"], 1)
             tips = raw * j["tips"] * num(tip, 0, 1, 0)
-            k = self._soft_cap(self._today(w).get("job", 0), raw + tips)
-            self._count_day(w, job=int(round(raw + tips)))
+            base = self.living.basic(w, left) / left                    # the ordinary shift of a day is always paid in full; the limits are for the rest
+            over = (raw + tips) * (1 - base)
+            k = base + (1 - base) * self._soft_cap(self._today(w).get("job", 0), over)
+            self._count_day(w, job=int(round(over)))
             pay, tips = int(round(raw * k)), int(round(tips * k))
             if not self._employ(employer or j["payer"], j["place"], w, pay, left / 60 * k):
                 return fail("У работодателя нет денег на зарплату")
@@ -629,7 +660,9 @@ class Economy(Ledger):
             self.services.worked(job, left)
             tax = int((pay + tips) * self.city.rate("income"))
             self.transfer(w, "treasury", tax, "подоходный налог")
-            return ok(pay=pay, tips=tips, tax=tax, net=pay + tips - tax, capped=k < 1 or left < m)
+            self.living.did_work(w, left)
+            debt = self.living.skim(w, pay + tips - tax, True)
+            return ok(pay=pay, tips=tips, tax=tax, net=pay + tips - tax, debt=debt, capped=k < 1 or left < m)
         return self.run(op, "shift", w, go)
 
     @staticmethod

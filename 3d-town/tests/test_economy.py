@@ -122,6 +122,13 @@ def rich(sim, pid, n, days=4):
     return b
 
 
+def lived(sim, pid, before=0):
+    """Coins paid for living (rent, utilities, transport) since `before` bills; nobody here is short of coins."""
+    v = sim.economy.living
+    n = round(v.row(pid)["bill"] / 24) - 1
+    return n if before is None else (n - before) * sum(v.bill_of(pid).values())
+
+
 def approve_all(sim):
     r = [sim.economy.city.decide(MAYOR, a["id"], True) for a in sim.economy.city.s.rows("apps") if a["status"] == "wait"]
     assert sim.economy.audit() == 0
@@ -200,7 +207,7 @@ def test_operations():
         assert not e.transfer(5, "pub_shop", v, "x")
     assert not e.pay_shift(5, "nojob", 60) and not e.pay_shift(5, "barista", float("nan")) and not e.pay_shift(5, "barista", -60)
     r = e.pay_shift(5, "barista", 10 ** 9, quality=float("inf"), rank=99, demand=1e9, tip=1e9, op="shift:5:1")
-    assert r and r["pay"] + r["tips"] <= 8 * 56 * 1.25 * 1.2 * 1.1 + 1
+    assert r and r["pay"] + r["tips"] <= 8 * TABLE["wages"]["playerJobs"]["barista"]["perHour"] * 1.25 * 1.2 * 1.1 + 1
     m = b.money
     assert e.pay_shift(5, "barista", 60, op="shift:5:1").get("dup") and b.money == m
     assert not e.pay_shift(5, "barista", 60, op="shift:5:2")                # 480 minutes a day are over
@@ -258,7 +265,9 @@ def test_start_coins_stay():
     a.level = 5
     sim.skip(4)
     assert not e.pay_player(5, 6, 100)                                          # old enough, but the coins are start coins
-    e.reward(5, 200)
+    e.reward(5, 200, why="работа на стройке")
+    assert not e.pay_player(5, 6, 150) and b.money == 1000                      # who does not work cannot live on gifts
+    e.living.did_work(6, 60)
     assert e.free(5) == 200 and e.pay_player(5, 6, 150, op="g") and e.pay_player(5, 6, 150, op="g").get("dup") and b.money == 1150
     assert not e.pay_player(5, 6, 100) and not e.pay_player(5, 5, 1) and not e.pay_player(5, 99, 1)
     assert e.buy(5, "pub_shop", "umbrella", 1)                                  # start coins are fine in shops
@@ -322,10 +331,10 @@ def test_approval():
     c._set(MAYOR, "threshold", {"value": 0})
     assert e.buy(5, "pub_shop", "bread", 1) and e.buy(5, "pub_clinic", "vitamins", 1)          # nobody waits for food and medicine
     n = e.buy(5, "pub_shop", "nails", 1)["application"]
-    m = b.money
+    m, k = b.money, lived(sim, 5, None)
     sim.skip(2.1)
     sim.run(30)
-    assert c.s.get("apps", n)["status"] == "rejected" and b.money > m            # 48 h: refund by default
+    assert c.s.get("apps", n)["status"] == "rejected" and b.money + lived(sim, 5, k) > m            # 48 h: refund by default
     c._set(MAYOR, "timeout", {"action": "approve", "hours": 24})
     e.buy(5, "pub_shop", "nails", 1)
     sim.skip(1.1)
@@ -432,12 +441,12 @@ def test_bills():
     sim.run(30)
     up, tax = s.bill_of(5)
     assert up == int(s.units["house_40"]["m2"] * .35) and tax == int(s.value("house_40") * .01)
-    m = b.money
+    m, k = b.money, lived(sim, 5, None)
     sim.skip(7.1)
     sim.run(30)
-    assert b.money == m - up - tax                                              # once a real week
+    assert lived(sim, 5, k) > 0 and b.money == m - up - tax - lived(sim, 5, k)                                              # once a real week
     sim.run(60)
-    assert b.money == m - up - tax
+    assert b.money == m - up - tax - lived(sim, 5, k)
     b.online = False
     sim.homes.homes["5"]["seen"] = sim.real
     m = b.money

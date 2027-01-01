@@ -535,11 +535,12 @@ def part_city():
             break
     step(sim, 0.25)
     bad = []
+    level = sum(j["perHour"] for j in c.wages["playerJobs"].values()) / len(c.wages["playerJobs"]) / 59.4     # the limits below were measured at 59.4 coins an hour
     for p, (job, place, b) in bots.items():
         e = next((m for m in sim.inbox[f"p:{p}"] if m.get("what") == "end"), {})
         rate = (e.get("pay", 0) + e.get("tips", 0)) / max(1.0, e.get("minutes", 0) / 30)
         print(f"    {job:<15}{c.place_name(place)[:40]:<41}дел {len(e.get('tasks', ()))}  темп {e.get('pace')}  в мин {rate:.0f}  {e.get('reason')}")
-        if len(e.get("tasks", ())) < 2 or e["pace"] < 0.7 or b.lost or not 28 <= rate <= 47:
+        if len(e.get("tasks", ())) < 2 or e["pace"] < 0.7 or b.lost or not 28 <= rate / level <= 47:
             bad.append((job, place, len(e.get("tasks", ())), e.get("pace"), round(rate), b.lost))
     check(not bad, f"{len(bots)} разных мест: смены проходят, оплата как в старом квартале", bad)
     check(sim.economy.audit() == 0, "деньги сходятся", sim.economy.audit())

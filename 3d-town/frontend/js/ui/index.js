@@ -22,8 +22,9 @@ import { Creation } from './create.js';
 import { Property, PROPERTY_SCREENS } from './property.js';
 import { People, PEOPLE_SCREENS } from './people.js';
 import { Goods, GOODS_SCREENS } from './goods.js';
+import { Living, LIVING_SCREENS } from './living.js';
 
-Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS); for (const n of ['goods', 'estate']) WIDE.add(n);
+Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS); for (const n of ['goods', 'estate']) WIDE.add(n);
 
 export class UI {
   constructor(handlers = {}) {
@@ -31,7 +32,7 @@ export class UI {
     this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
     this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
     this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = null; this.items = {}; this.online = null; this.season = null; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
-    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this);
+    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this);
     this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.lay = new Layout(this); this.first = new Creation(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this._timer = setInterval(() => { if (document.hidden) return; this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
@@ -73,6 +74,9 @@ export class UI {
   homeInvite(m) { this.people.invited(m); }
   giftIn(m) { this.people.giftIn(m); }
   giftOk(m) { this.people.giftOk(m); }
+  // ── earning a living (living.js); the report about the town workers goes only to the governor's cabinet ──
+  living(m) { this.life.living(m); }
+  crew(m) { if (m.what === 'offers') this.life.offers(m); else if (this.self.mayor) this._office('crew', m); }
   openJobs() { this.send('job', { cmd: 'board' }); }
   /** Answer to a wish for another nickname: price, reason of a refusal, or done. */
   rename(m) { this.renameData = m; if (this.win.name === 'rename') { if (m.ok && this.renaming) { this.renaming = false; this.win.close(); } else this.win.refresh('rename'); } else if (m.error) this.toast(m.error, 'warn'); }

@@ -41,7 +41,7 @@ export class Property {
 
   // ── asking ──
   list(page = 0) { this.wait = page + 1; const f = this.f; this.ui.send('estate', { cmd: 'list', page, ...(f.kind ? { kind: f.kind } : {}), ...(f.district ? { district: f.district } : {}), ...(f.max ? { max: Number(f.max) } : {}) }); }
-  refresh() { if (Date.now() - (this.asked || 0) < 3000) return; this.asked = Date.now(); this.ui.send('money', { cmd: 'mine' }); this.ui.send('city', { cmd: 'my' }); this.ui.send('city', { cmd: 'report' }); this.ui.send('bank', { cmd: 'state' }); if (!this.mine) this.list(); }
+  refresh() { this.ui.life.ask(); if (Date.now() - (this.asked || 0) < 3000) return; this.asked = Date.now(); this.ui.send('money', { cmd: 'mine' }); this.ui.send('city', { cmd: 'my' }); this.ui.send('city', { cmd: 'report' }); this.ui.send('bank', { cmd: 'state' }); if (!this.mine) this.list(); }
   open(id, known) { this.lot = id; if (!known) this.ui.send('estate', { cmd: 'card', id }); this.ui.open('lot', id); }
   /** From the house window: only a home that may really be sold has a card here. */
   peek(id) { if (!this.cards.has(id)) { this.cards.set(id, null); this.ui.send('estate', { cmd: 'card', id }); } return this.cards.get(id); }
@@ -165,7 +165,7 @@ const flow = (L, sign) => { const top = Math.max(...L.map((x) => x.n), 1); retur
 const dayOf = (t) => { const d = new Date(t * 1000), n = new Date(), k = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return k === 0 ? 'Сегодня' : k === 1 ? 'Вчера' : day(t); };
 function sums(ui, P) {
   const m = P.page_, held = P.waiting.reduce((s, a) => s + a.amount, 0), B = P.bill, T = P.report?.taxes, W = m?.week, top = W ? Math.max(W.in, W.out, 1) : 1, side = (name, n, c, cls, sign) => h('div.flow.flow--big', h('span', name), h('b', { cls }, `${n ? sign : ''}${fmt(n)}`), bar(n / top, c)); let last = '';
-  return [h('div.purse', h('span', 'У вас'), coins(ui.money), held ? h('small', `и ещё ${fmt(held)} отложено по заявкам`) : null), P.wishEl(),
+  return [h('div.purse', h('span', 'У вас'), coins(ui.money), held ? h('small', `и ещё ${fmt(held)} отложено по заявкам`) : null), ui.life.row(), P.wishEl(),
     W ? h('div.sum', h('h3', 'За неделю'), side('Пришло', W.in, '#5c9430', 'ok', '+'), side('Ушло', W.out, '#b06a3a', '', '−'), h('p.muted.small', [W.tax ? `Из расходов налоги: ${fmt(W.tax)}.` : null, m.today ? `Сегодня пришло ${fmt(m.today.in)}, ушло ${fmt(m.today.out)}.` : null].filter(Boolean).join(' '))) : null,
     m?.in?.length ? h('div.sum', h('h3', 'Откуда пришли'), flow(m.in, 1)) : null, m?.out?.length ? h('div.sum', h('h3', 'На что ушли'), flow(m.out, -1)) : null,
     B && (B.utilities || B.tax || B.debt) ? h('div.sum', h('h3', 'Счёт за жильё'), h('div.why', h('span', B.due ? `Спишут ${day(B.due)}` : 'Раз в неделю'), h('b', fmt(B.utilities + B.tax))), B.debt ? h('div.why', h('span', 'Долг'), h('b.bad', fmt(B.debt))) : null) : null,

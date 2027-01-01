@@ -16,6 +16,8 @@ C->S {type:'home_build', cmd, b, ...}
   plans                                          which plans fit on this plot (for the application of mayor.py)
 S->C {type:'home_build', op:'list', v:{b: version}} · {op:'home', b, v, design, x, z, rooms, gone, goneI, furniture, colliders, lights, interact}
      {op:'changed', b, v} · {op:'edit', b, ...} · {op:'done', b, id, text, wait} · {op:'may', b, yes} · {op:'refuse', b, text} · {op:'plans', b, fit}
+A flat of a block (`b_012/17`) is a home like any other. Blocks are compact (world/arch.py): `_flat` works out the record of one flat with its walls, and
+the overlay goes into `over` of the block, from where arch.py, physics, nav, slots and the client take it.
 Rights: the owner of the house (or who lives in one without a deed) and up to `helpers` friends whom he lets do it. Free and foreign homes: nobody.
 """
 from __future__ import annotations
@@ -27,6 +29,8 @@ import os
 import re
 import time
 from typing import Any, Optional
+
+from world import arch
 
 from .ledger import TABLE, Result, Store, fail, is_int, norm, ok
 
@@ -126,6 +130,9 @@ class Builder:
         self._asked: dict[str, float] = {}
         self._last: dict[str, float] = {}
         self._t = 0.0
+        ph = {b["id"]: b for b in (getattr(self.sim.physics, "world", None) or {}).get("buildings", ()) if b.get("arch") == "block"}
+        self.blocks = {i: (b, ph.get(i)) for i, b in self.buildings.items() if hasattr(b, "flat")}
+        self._now: dict[str, dict] = {}                         # records of changed flats as they are
         for t in ("walls", "floors"):
             setattr(self, "_" + t, {r["id"]: r for r in self.cat[t]})
         city = self.eco.city
@@ -134,6 +141,39 @@ class Builder:
         self.eco.modules = (*self.eco.modules, self)
         self.eco.goods.enable("furniture")
         self.bus.on("property_sold", self._on_sold)
+
+    # ---------------------------------------------------------------- houses and flats
+    def known(self, bid: Any) -> bool:
+        return isinstance(bid, str) and (bid in self.buildings and self.buildings[bid]["kind"] == "house" or self.is_flat(bid))
+
+    def is_flat(self, bid: Any) -> bool:
+        return bool(self.blocks) and hasattr(self.sim.nav, "refit") and self.sim.homes.is_flat(bid) and bid.partition("/")[0] in self.blocks
+
+    def cur(self, bid: str) -> dict:
+        """The home as it is now."""
+        if bid in self.buildings:
+            return self.buildings[bid]
+        if bid in self._now:
+            return self._now[bid]
+        return self._flat(bid)
+
+    def _flat(self, bid: str) -> dict:
+        """One flat of a block without any changes inside, in the form of a house with one storey."""
+        head, no = bid.split("/")
+        b, n, mine = self.blocks[head][0], int(no), bid + "/"
+        e, f = b.place(n)
+        src = arch.House({k: v for k, v in b.items() if k != "over"}, b.lib)
+        lv = arch.block_level(src, f, b.lib["templates"])
+        lv["rooms"] = [{**r, "level": f} for r in lv["rooms"] if r["id"].startswith(mine)]
+        lv["walls"] = [w for w in lv["walls"] if w["room"].startswith(mine) or str(w.get("room2")).startswith(mine)]
+        rec = {"id": bid, "kind": "flat", "x": b["x"], "z": b["z"], "rotY": b.get("rotY") or 0.0, "levels": [lv], "stairs": [], "supports": []}
+        for k in ("furniture", "doors", "lights", "interact", "colliders"):
+            rec[k] = [o for o in arch.block_list(src, k, b.lib["templates"], (f,), e) if o["id"].startswith(mine) or k == "colliders" and "#" not in o["id"]]
+        return rec
+
+    def here(self, bid: str, x: float, y: float, z: float) -> bool:
+        at = self.sim.physics.locate(x, y, z)
+        return at[0] == bid or len(at) > 2 and arch.flat_of(at[2]) == bid
 
     # ---------------------------------------------------------------- rows and rights
     def row(self, bid: str) -> dict:
@@ -156,14 +196,14 @@ class Builder:
 
     def refusal(self, who: Any, bid: Any) -> str:
         """Empty: this player may change this home now."""
-        if not isinstance(bid, str) or bid not in self.buildings or self.buildings[bid]["kind"] != "house":
+        if not self.known(bid):
             return "Такого дома нет"
         if self.mayor.state_of(bid) != "built":
             return "Дом ещё не построен"
         if not self.is_owner(who, bid) and norm(who) not in self.row(bid).get("helpers", ()):
             return "Менять обстановку может только хозяин и те, кому он разрешил"
         b = self._body(who)
-        if b is None or self.sim.physics.locate(b.x, b.y, b.z)[0] != bid:
+        if b is None or not self.here(bid, b.x, b.y, b.z):
             return "Для этого нужно быть дома"
         return ""
 
@@ -178,6 +218,8 @@ class Builder:
 
     def base(self, bid: str) -> dict:
         """The house without any changes inside: the one of world.json or the chosen plan on this lot."""
+        if bid not in self.buildings:
+            return self._flat(bid)
         rec, d = json.loads(self._raw(bid)), self.row(bid).get("design")
         if not d:
             return rec
@@ -293,7 +335,7 @@ class Builder:
         gone, gi = set(o["gone"]), set(o["gone"]) | set(o["goneI"])
         for lv in rec["levels"]:
             for r in lv["rooms"]:
-                f = o["rooms"].get(r["id"].split("/")[1])
+                f = o["rooms"].get(r["id"].split("/")[-1])
                 if f:
                     r.update(f)
         if gone or o["furniture"]:
@@ -307,7 +349,7 @@ class Builder:
     # ---------------------------------------------------------------- the world
     def tick(self, dh: float) -> None:
         for bid, r in list(self.s.t["homes"].items()):
-            if self._have.get(bid) != r["v"] and bid in self.buildings:
+            if self._have.get(bid) != r["v"] and self.known(bid):
                 self._apply(bid)
         now = self.eco.now()
         if now - self._t >= 20:
@@ -317,7 +359,7 @@ class Builder:
     def restore(self) -> None:
         """After a start, before anybody is put to bed: the houses of the players stand as they were left."""
         for bid in list(self.s.t["homes"]):
-            if bid in self.buildings:
+            if self.known(bid):
                 try:
                     self._apply(bid)
                 except Exception:
@@ -334,7 +376,7 @@ class Builder:
             from .homes import COMFORT_STAR
             rec["comfort"] = max(1, min(5, int(rec.get("comfort") or 3) + round((stars([f["kind"] for f in rec["furniture"]], 80.0) - before) / COMFORT_STAR)))
         self._have[bid] = o["v"]
-        self._swap(bid, rec)
+        (self._swap if bid in self.buildings else self._swap_flat)(bid, rec)
         self.bus.push("all", {"type": "home_build", "op": "changed", "b": bid, "v": o["v"]})
 
     def _swap(self, bid: str, rec: dict) -> None:
@@ -353,14 +395,7 @@ class Builder:
                 sim.physics.absent.discard("site:" + bid)
                 m._walls.pop(bid, None)
             nav = sim.nav
-            old = nav.kept_keys.get(bid) or ()
             nav.drop_area(bid)
-            nav.sigs.pop(("own", bid), None)                    # the digest of the house as it was; its storeys are of no use to anybody else
-            used = {k for keys in nav.kept_keys.values() for k in keys}
-            for k in set(old) - used:
-                nav.packs.pop(k, None)
-                for q in [q for q in nav.ways if k in q]:
-                    del nav.ways[q]
             sim.nav.add_area({"id": bid, "buildings": [{**b, "initial": "built" if here else "plot"}]}, now=moved)
         from .objects import to_world
         if moved:
@@ -389,6 +424,27 @@ class Builder:
         if v is not None and hasattr(v, "_collect_fires"):
             v._fires = v._collect_fires()
         self.bus.emit("home_changed", id=bid, plan=moved)
+
+    def _swap_flat(self, bid: str, rec: dict) -> None:
+        head, no = bid.split("/")
+        town, solid = self.blocks[head]
+        over = town.setdefault("over", {})
+        before, o = over.get(no) or {}, self._over[bid]
+        over[no] = o
+        if solid is not None:
+            solid["over"] = over                                # one object for both worlds
+        self._now[bid] = rec
+        if any((before.get(k) or []) != o[k] for k in ("gone", "colliders")):
+            self.sim.nav.refit(head, int(no))
+        sl = self.sim.slots
+        for it in sl.items.inside(bid):
+            del sl.items[it["id"]]
+        for it in rec["interact"]:
+            sl._add(it, town)
+        for who, (iid, n) in list(sl._by.items()):
+            if iid.startswith(bid + "/") and (iid not in sl.items or n >= len(sl.items[iid]["slots"])):
+                sl._held.pop(sl._by.pop(who), None)
+        self.bus.emit("home_changed", id=bid, plan=False)
 
     def _slots(self, bid: str, here: bool) -> None:
         sl, b = self.sim.slots, self.buildings[bid]
@@ -435,6 +491,13 @@ class Builder:
     @staticmethod
     def _in_rooms(rects: list, x: float, z: float) -> bool:
         return any(q[0] - 1e-3 <= x <= q[2] + 1e-3 and q[1] - 1e-3 <= z <= q[3] + 1e-3 for q in rects)
+
+    def _as_built(self, bid: str, f: dict) -> bool:
+        """A thing of the house on the very place where the builders had put it: there it may stand close to a door."""
+        if not f["id"].startswith(bid + "/") or "/own_" in f["id"]:
+            return False
+        q = next((q for q in self.base(bid)["furniture"] if q["id"] == f["id"]), None)
+        return q is not None and q["level"] == f["level"] and math.hypot(q["x"] - f["x"], q["z"] - f["z"]) < 0.02 and abs(math.remainder(q["rotY"] - f["rotY"], math.tau)) < 0.01
 
     def fit(self, bid: str, rec: dict, f: dict) -> str:
         """Empty: the piece `f` (already part of `rec`) stands well. Sets its room; things that hang look for their wall, small ones for their table."""
@@ -509,7 +572,7 @@ class Builder:
         if on in ("wall", "ceiling") or f["y"] > fy + 0.05:
             return ""
         for d in rec["doors"]:
-            if d["level"] == f["level"] and any(p.dist(x, z) < 0.02 for p in parts for x, z in self._sweep(d)):
+            if d["level"] == f["level"] and any(p.dist(x, z) < 0.02 for p in parts for x, z in self._sweep(d)) and not self._as_built(bid, f):
                 return "Вещь мешает двери"
         if any(o.dist(b.x_, b.z_) < BODY for o in parts for b in self._bodies(bid, f["level"])):
             return "Здесь кто-то стоит"
@@ -537,11 +600,11 @@ class Builder:
         return out
 
     def _bodies(self, bid: str, level: int) -> list:
-        out = []
+        out, head = [], bid.partition("/")[0]
         for who, o in self.mayor._everybody():
             at = self.sim.physics.locate(o.x, o.y, o.z)
-            if at[0] == bid and at[1] == level and (not who.startswith("p:") or getattr(o, "online", True)):
-                x, z = self.mayor._local(bid, o.x, o.z)
+            if at[0] == head and at[1] == level and (not who.startswith("p:") or getattr(o, "online", True)):
+                x, z = self.mayor._local(head, o.x, o.z)
                 out.append(type("At", (), {"x_": x, "z_": z}))
         return out
 
@@ -603,8 +666,8 @@ class Builder:
                     p = (i + 1) * W + j + 1
                     if free[p] and o.dist(cx, z0 + (j + 0.5) * CELL) < rr:
                         free[p] = 0
-        if level == 0:
-            d = next(d for d in rec["doors"] if d["kind"] == "entry")
+        if level == 0 or rec["kind"] == "flat":
+            d = next(d for d in rec["doors"] if d["kind"] == "entry" or d["id"].endswith("/door_flat"))
             sx, sz = d["x"], d["z"]
         else:
             q = rec["stairs"][0]["parts"][-1]
@@ -641,7 +704,7 @@ class Builder:
         for d in rec["doors"]:
             if d["level"] == level and not near(d["x"], d["z"], 0.3):
                 return "Так не пройти к двери"
-        if level == 0:
+        if level == 0 and rec["stairs"]:
             q = rec["stairs"][0]["parts"][0]
             if not near(*loc(q["x"], q["z"], q.get("rotY", 0.0), 0, -q["hd"] - 0.3), 0.3):
                 return "Так не пройти к лестнице"
@@ -730,7 +793,7 @@ class Builder:
     @staticmethod
     def _spot(d: dict) -> Optional[dict]:
         x, z, r, lv = d.get("x"), d.get("z"), d.get("rotY", 0), d.get("level")
-        if any(isinstance(v, bool) or not isinstance(v, _NUM) or not math.isfinite(v) or abs(v) > 40 for v in (x, z, r)) or lv not in (0, 1) or isinstance(lv, bool):
+        if any(isinstance(v, bool) or not isinstance(v, _NUM) or not math.isfinite(v) or abs(v) > 200 for v in (x, z, r)) or not is_int(lv, 0, 40):
             return None
         return {"x": round(x, 3), "z": round(z, 3), "rotY": turn(r), "level": lv}
 
@@ -742,7 +805,7 @@ class Builder:
         if at is None:
             return fail("Неверное место")
         placed, moved = dict(row.get("placed") or {}), dict(row.get("moved") or {})
-        if len(self.buildings[bid]["furniture"]) >= self.lim["total"]:
+        if len(self.cur(bid)["furniture"]) >= self.lim["total"]:
             return fail(f"В доме уже {self.lim['total']} вещей, больше не поместится")
         old, good = d.get("stored"), d.get("good")
         if isinstance(old, str):                                 # a thing of the house comes back from its closet
@@ -794,12 +857,12 @@ class Builder:
 
     def move(self, who: Any, bid: str, d: dict, dry: bool = False) -> Result:
         at, row, i = self._spot(d), self.row(bid), d.get("id")
-        f = next((q for q in self.buildings[bid]["furniture"] if q["id"] == i), None)
+        f = next((q for q in self.cur(bid)["furniture"] if q["id"] == i), None)
         if f is None or at is None:
             return fail("Этой вещи здесь нет")
         if f["kind"] not in self.kinds:
             return fail("Эта вещь стоит на своём месте")
-        tops = self._on_top(self.buildings[bid], f)
+        tops = self._on_top(self.cur(bid), f)
         if self._used([f["id"], *(q["id"] for q in tops)]):
             return fail("Этой вещью сейчас пользуются")
         placed, moved = dict(row.get("placed") or {}), dict(row.get("moved") or {})
@@ -824,10 +887,10 @@ class Builder:
 
     def store(self, who: Any, bid: str, d: dict, sell: bool = False) -> Result:
         w, row, i = norm(who), self.row(bid), d.get("id")
-        f = next((q for q in self.buildings[bid]["furniture"] if q["id"] == i), None)
+        f = next((q for q in self.cur(bid)["furniture"] if q["id"] == i), None)
         if f is None:
             return fail("Этой вещи здесь нет")
-        if self._on_top(self.buildings[bid], f):
+        if self._on_top(self.cur(bid), f):
             return fail("Сначала уберите то, что стоит сверху")
         if self._used([i]):
             return fail("Этой вещью сейчас пользуются")
@@ -857,7 +920,7 @@ class Builder:
 
     # -- renovation of a room
     def _room(self, bid: str, room: Any) -> Optional[dict]:
-        return next((r for lv in self.buildings[bid]["levels"] for r in lv["rooms"] if r["id"] == f"{bid}/{room}"), None)
+        return next((r for lv in self.cur(bid)["levels"] for r in lv["rooms"] if r["id"] == f"{bid}/{room}"), None)
 
     def finish_price(self, bid: str, room: dict, part: str, tier: str) -> int:
         m2 = sum((q[2] - q[0]) * (q[3] - q[1]) for q in room["rects"])
@@ -1016,7 +1079,7 @@ class Builder:
     def _strays(self) -> None:
         """Pieces in a home whose buyer neither owns it nor lives or helps there any more."""
         for bid, r in list(self.s.t["homes"].items()):
-            if not r.get("placed") or bid not in self.buildings:
+            if not r.get("placed") or not self.known(bid):
                 continue
             o = self.owner(bid)
             if o is None:
@@ -1027,19 +1090,19 @@ class Builder:
         self.eco.tell(pid, {"type": "home_build", "op": op, **m})
 
     def list_msg(self) -> dict:
-        return {"type": "home_build", "op": "list", "v": {b: r["v"] for b, r in self.s.t["homes"].items() if b in self.buildings}}
+        return {"type": "home_build", "op": "list", "v": {b: r["v"] for b, r in self.s.t["homes"].items() if self.known(b)}}
 
     def edit_msg(self, pid: Any, bid: str) -> dict:
         row, w = self.row(bid), norm(pid)
         base = {f["id"]: f for f in self.base(bid)["furniture"]}
-        rooms = [{"id": r["id"].split("/")[1], "name": r["name"], "level": lv["level"],
+        rooms = [{"id": r["id"].split("/")[-1], "name": r["name"], "level": lv["level"],
                   "price": {p: {t: self.finish_price(bid, r, p, t) for t in {q["tier"] for q in self.cat["walls" if p == "wall" else "floors"]}} for p in ("wall", "floor")}}
-                 for lv in self.buildings[bid]["levels"] for r in lv["rooms"]]
+                 for lv in self.cur(bid)["levels"] for r in lv["rooms"]]
         return {"type": "home_build", "op": "edit", "b": bid, "v": row.get("v", 0), "owner": self.is_owner(pid, bid), "rooms": rooms,
                 "stored": [{"id": i, "kind": base[i]["kind"], "variant": base[i]["variant"], "color": base[i].get("color"), "color2": base[i].get("color2"), "w": base[i]["w"], "d": base[i]["d"], "h": base[i]["h"]}
                            for i, m in (row.get("moved") or {}).items() if m.get("off") and i in base],
                 "own": {k: n for k, n in self.eco.goods.owned(w).items() if k.startswith("furniture:")}, "bought": {i: {"good": p["good"], "mine": p["own"] == w, "sell": max(1, int(self.eco.goods.base(p["good"]) * T["resale"]))} for i, p in (row.get("placed") or {}).items()},
-                "count": len(self.buildings[bid]["furniture"]), "limits": self.lim, "price": {k: [self.eco.goods.price(f"furniture:{k}:{t}") for t in T["tiers"]] for k in T["furniture"]},
+                "count": len(self.cur(bid)["furniture"]), "limits": self.lim, "price": {k: [self.eco.goods.price(f"furniture:{k}:{t}") for t in T["tiers"]] for k in T["furniture"]},
                 "tiers": [{"id": k, **v} for k, v in T["tiers"].items()], "threshold": self.eco.city.s.get("set", "threshold", TABLE["approval"]["threshold"]),
                 "helpers": [{"pid": int(h[2:]), "name": self.eco.name_of(h)} for h in row.get("helpers", ())]}
 
@@ -1048,7 +1111,7 @@ class Builder:
         if cmd == "get":
             ids = d.get("ids")
             for b in (ids if isinstance(ids, list) else [])[:60]:
-                if isinstance(b, str) and b in self.buildings and self.row(b):
+                if self.known(b) and self.row(b):
                     if self._have.get(b) != self.row(b)["v"]:
                         self._apply(b)
                     self._tell(pid, "home", **self._over[b])

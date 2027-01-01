@@ -1899,7 +1899,10 @@ class Quests:
         for w in q["players"]:
             money = q["money"] + (q["refund"] if w == last or len(q["players"]) == 1 else 0)
             op = {"op": f"quest:{q['id']}:{w}"} if "op" in inspect.signature(eco.reward).parameters else {}
-            eco.reward(w, money, q["xp"], q["rep"], q["items"], payer=payer, why="награда за помощь", **op)
+            if "refund" in inspect.signature(eco.reward).parameters:
+                op["refund"] = money - q["money"]
+            paid = eco.reward(w, money, q["xp"], q["rep"], q["items"], payer=payer, why="награда за помощь", **op)
+            money = paid.get("money", money) if isinstance(paid, dict) else money       # a part may wait for the next shift
             for n in {q["giver"], *q["likes"]} - set(q.get("dislikes", ())):
                 self.rel_change(w, n, 9 if n == q["giver"] else 5, "помощь: " + q["title"])
             for n in q.get("dislikes", ()):

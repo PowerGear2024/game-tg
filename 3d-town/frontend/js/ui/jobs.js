@@ -15,7 +15,7 @@ const CSS = `
 .jb h4 { font-size: 16.5px; line-height: 1.2; } .jb p { font-size: 13.5px; line-height: 1.3; color: var(--ink-2); grid-column: 2; }
 .jb__pay { grid-row: span 2; text-align: right; font-size: 12.5px; color: var(--ink-2); } .jb__pay .coins { display: flex; font-size: 17px; color: var(--ink); justify-content: flex-end; }
 .up { color: #3d7417; font-weight: 700; } .down { color: #a33b22; font-weight: 700; }
-.jobs__does { font-size: 15.5px; line-height: 1.45; margin: 0 0 14px; }
+.jobs__now { display: block; margin-top: 7px; font-size: 14px; font-weight: 600; color: var(--ink-2); } .jobs__does { font-size: 15.5px; line-height: 1.45; margin: 0 0 14px; }
 .jfacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; margin-bottom: 16px; }
 .jfact { padding: 8px 11px 9px; border-radius: 11px; background: var(--plaster-hi); box-shadow: inset 0 0 0 2px var(--line); font-size: 12.5px; color: var(--ink-2); } .jfact b { display: block; font: 800 16.5px/1.25 var(--display); color: var(--ink); }
 .jobs h3 { font-size: 17px; margin: 2px 0 6px; }
@@ -81,7 +81,7 @@ export function mountJobs(ui) {
         h('div', { style: { height: '10px' } }),
         L.length ? h('div.jobs__grid', L.map((j) => h('button.jb', { cls: j.open ? '' : 'shut', click: () => { J.pick = j.id; w.body.scrollTop = 0; w.render(w); } }, h('span.jb__ic', drawn(j.icon)),
           h('h4', j.title), h('span.jb__pay', coins(j.shiftPay), 'за смену'),
-          h('p', j.open ? [j.placeName, ', ', j.here ? 'вы на месте' : distText(dist(j))] : `Закрыто, смены с ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, h('br'), j.shifts ? j.rankTitle : 'Без опыта', mood(j.demand) ? [', ', mood(j.demand)] : null))))
+          h('p', j.open ? [j.placeName, ', ', j.here ? 'вы на месте' : distText(dist(j))] : `Закрыто, смены с ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, h('br'), j.shifts ? j.rankTitle : j.easy ? 'Возьмут сразу' : 'Без опыта', mood(j.demand) ? [', ', mood(j.demand)] : null))))
           : h('div.empty', icon('scroll'), h('h3', 'Пока пусто'), h('p', J.tab === 'mine' ? 'Отработайте первую смену, и работа появится здесь.' : 'Сейчас всё закрыто. Загляните утром.')),
       ],
     });
@@ -91,7 +91,7 @@ export function mountJobs(ui) {
     w.fill({
       title: j.title,
       body: [
-        h('p.jobs__does', j.does),
+        h('p.jobs__does', j.does, j.worker?.name ? h('span.jobs__now', `Сейчас здесь ${j.worker.name}. ${j.worker.bot ? 'На время вашей смены это место станет вашим.' : 'Дел хватит на двоих.'}`) : null, j.easy ? h('span.jobs__now', 'Сюда берут сразу, даже если вы устали и голодны.') : null),
         h('div.jfacts', fact('за хорошую смену', `около ${fmt(j.shiftPay)}`), fact('смена', '4–6 минут'), fact('место', j.placeName), fact('часы', j.hours[0] === 0 && j.hours[1] === 24 ? 'круглосуточно' : `${j.hours[0]}:00–${j.hours[1] % 24 || 24}:00`), j.tips ? fact('чаевые', 'если клиент доволен') : null, fact('спрос сегодня', j.demand >= 1.08 ? 'высокий' : j.demand <= 0.92 ? 'низкий' : 'обычный')),
         h('h3', `${j.rankTitle}, ${j.next ? `до повышения ${j.next - j.shifts} ${plural(j.next - j.shifts, 'смена', 'смены', 'смен')}` : 'высший ранг'}`),
         h('div.ladder', j.ranks.map((r, i) => h('span', { cls: i < j.rank ? 'on' : '' }, r))),
@@ -224,9 +224,10 @@ export function mountJobs(ui) {
         title: 'Смена окончена', body: [
           h('div.jend', m.error ? h('p', m.error) : h('div.jend__n', icon('coin'), `+${fmt(m.net)}`), h('p', `${m.title}, ${m.reason}`)),
           m.rankUp ? h('div.jrank', h('b', `Новый ранг: ${m.rankTitle}`), m.news?.length ? `Теперь вам доверят: ${m.news.join(', ')}` : 'Платить будут больше') : null,
-          m.error ? null : h('div.jsum', row('Работа', fmt(m.pay)), m.tips ? row('Чаевые', `+${fmt(m.tips)}`) : null, row('Налог в казну города', `−${fmt(m.tax)}`), m.xp ? row('Опыт', `+${m.xp}`) : null, row('Отработано', `${Math.floor(m.minutes / 60)} ч ${m.minutes % 60} мин`), row('Аккуратность', `${Math.round(m.accuracy * 100)}%`), row('Темп', m.pace >= 1.1 ? 'быстрый' : m.pace >= 0.85 ? 'ровный' : 'медленный'), m.streak > 1 ? row('Лучшая серия', m.streak) : null),
+          m.error ? null : h('div.jsum', row('Работа', fmt(m.pay)), m.tips ? row('Чаевые', `+${fmt(m.tips)}`) : null, row('Налог в казну города', `−${fmt(m.tax)}`), m.debt ? row('В счёт долга городу', `−${fmt(m.debt)}`) : null, m.xp ? row('Опыт', `+${m.xp}`) : null, row('Отработано', `${Math.floor(m.minutes / 60)} ч ${m.minutes % 60} мин`), row('Аккуратность', `${Math.round(m.accuracy * 100)}%`), row('Темп', m.pace >= 1.1 ? 'быстрый' : m.pace >= 0.85 ? 'ровный' : 'медленный'), m.streak > 1 ? row('Лучшая серия', m.streak) : null),
           m.capped ? h('p.muted.small', { style: { marginBottom: '12px' } }, 'Сегодня вы уже много заработали, поэтому ставка стала ниже. Завтра всё начнётся заново.') : null, m.tired ? h('p.muted.small', { style: { marginBottom: '12px' } }, 'Вы устали или проголодались, часть заработка пропала. Поешьте и отдохните.') : null,
           m.watched ? h('p.muted.small', { style: { marginBottom: '12px' } }, 'Движения повторяются точь-в-точь, поэтому ставка снижена. Поработайте в своём ритме, и она вернётся.') : null,
+          m.lunch ? h('p.jsays', h('b', 'Обед на работе'), 'После смены вас накормили.') : null,
           m.says ? h('p.jsays', h('b', m.says.name), m.says.text) : null,
           m.tasks.length ? h('div', m.tasks.map((t) => h('div.jtask', icon(t.q >= 0.45 ? 'check' : 'close'), t.title, h('span.jstars', { cls: t.q >= 0.7 ? 'up' : t.q < 0.45 ? 'down' : '' }, word(t.q))))) : null,
           m.next ? h('p.muted.small', `До следующего ранга ${m.next - m.shifts} ${plural(m.next - m.shifts, 'хорошая смена', 'хорошие смены', 'хороших смен')}`) : null,
@@ -237,7 +238,7 @@ export function mountJobs(ui) {
   }
 
   return {
-    open, track, shift: showShift,
+    open, track, shift: showShift, busy: () => Boolean(J.shift),
     msg(m) {
       if (m.what === 'board') { J.board = m; if (m.place) J.pick = null; if (J.wait || m.place || !['jobs'].includes(ui.win.name)) showBoard(); else ui.win.refresh('jobs'); J.wait = false; }
       else if (m.what === 'shift') setShift(m);
