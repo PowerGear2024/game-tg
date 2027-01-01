@@ -2,13 +2,24 @@
 
 Владелец: TRANSPORT. Этап 1 (трамвай) готов, все врезки стоят в проекте, поездка на линии 6 проверена в самом проекте. Запущенный раньше сервер нужно перезапустить. Этап 2 (такси) готов, в проекте, без коммита (ниже). Этап 3 (метро) не начат.
 
+## Исправление пробок (проверка выпуска, дефекты 2 и 8): готово, в проекте, без коммита
+Причины: 1) вагону на остановке нужно 7 м, а звонок и отвод человека работали с 5 м, человек между 5 и 7 м держал вагон вечно. 2) «Вокзал» (25; 345): последние 61 м там один путь на три линии, правил для него не было. Опоздавший вагон въезжал, когда другой хотел выехать, и они ждали друг друга, а следом вставал весь город. То же возможно на концах линий и на двух пересечениях.
+Что сделано:
+- `tramline.zones_of` находит общие участки пути сам (4 конца и 2 пересечения); `Transport._zones`: при опоздании въезжает только тот, кто участок занял; `_unlock`: кольцо ожидающих размыкается, последнее средство после 60 с стоянки без причины.
+- Отвод с путей: через 8 с, у опоздавшего вагона через 4 с, вернувшегося за 90 с через 1,5 с; сразу всех перед вагоном. Жители отходят сами и не выбирают место на путях (`on_rails`, `townsfolk.beside`).
+- Догон: короче стоянки, до +18 % хода; `_dispatch` переставляет вагон на его место, только если игроков нет в 260 м от обоих мест и внутри нет игрока; линия, опоздавшая целиком на интервал (120 с), берёт следующий рейс.
+- `taxi.spot` без земли под точкой; `vehicles.tick`: ошибка одной машины не останавливает остальные; такси уезжает с путей, если ждёт вместе с трамваем.
+- Табло: время стоящего вагона не растёт.
+Долгая проверка: `TRAM_MINUTES=60 TRAM_SEED=1 python -X utf8 tests/test_transport.py Trams.test_65_crowd_on_the_rails` (2 минуты = 1 час города).
+Следующий шаг: этап 3 (метро), только после слова координатора; сначала короткий план с нужными данными мира.
+
 ## Этап 2, такси: готово, в проекте, без коммита
 - Файлы: `backend/sim/roadnet.py` (сеть улиц, маршруты, светофоры на них), `backend/sim/taxi.py` (7 машин, цена, вызов, оплата, возврат, посадка, смена таксиста, бот), `frontend/js/transport/taxi.js` (место в машине, знак на крыше, карточки, пульт), врезки в мои `transport.py` и `transport/index.js`. Чужих врезок нет: машины идут через `sim.vehicles`, пассажир через врезки трамвая. Запущенный раньше сервер нужно перезапустить.
 - Деньги: 25 + 3 за каждые начатые 100 м, в казну. Отмена в пути, обрыв связи до посадки, нет проезда, перезапуск сервера: всё назад, один раз. Не пришёл за 90 с или отменил, когда машина уже ждёт: остаётся 25. Работа `taxi_driver`: платит город, 78 в час и чаевые.
 - Для карты и телефона: `app.transport.taxi.open() / to(x, z, имя) / toPlace(id) / state / cars()`.
 - Трамваи стоят на красный: ожидание заложено в расписание (`Line.see`, `_way`), на остановке двери при этом открыты; опоздавший вагон смотрит на светофор сам. Часы светофоров: круг 24 с по времени сервера, лампы у игрока идут по его часам.
 - Проверки: `tests/test_transport.py` 24, из них такси 50..54, светофоры 55. В проекте видели: смена таксиста с жителем и выплата. В копии: поездка пассажиром, телефон, трамвай на красном.
-- Ограничения: машина сама держит маршрут, водитель управляет только газом и тормозом. У игрока с неверными часами телефона лампы не совпадут с движением (правка в `props/kinds/city.js`, брать время сервера). Снег виден и на сиденьях внутри машины (модель и шейдер не мои).
+- Ограничения: машина сама держит маршрут, водитель управляет только газом и тормозом. Лампы по времени сервера и снег в салоне исправлены (PROGRESS_POLISH).
 - Копия: `C:/Users/vaz33/AppData/Local/Temp/claude/s/758214164759/scratchpad/transport/w`; `sync.sh` обновляет её без `backend/dev-data`, `srv.sh` запускает сервер на 8460. `test_server` в копии даёт один отказ «production auth»: там нарочно нет `mayor_id.txt`.
 - Дальше: кнопка на доске работ «путь к ближайшему такси» (WORK), потом этап 3, метро: сначала план с нужными данными мира.
 
@@ -116,3 +127,26 @@
 -    const S = []; for (const t of list || []) if (t.kind === 'tram' || t.kind === 'trolley') for (let i = 1; i < (t.path || []).length; i++) {
 +    const S = []; for (const t of (list || []).map((q) => (q.kind === 'tram' && q.path?.length > 2 ? { ...q, path: rail(q.path) } : q))) if (t.kind === 'tram' || t.kind === 'trolley') for (let i = 1; i < (t.path || []).length; i++) {
 ```
+
+
+## Stage 3: metro
+
+Files
+- `backend/sim/metro.py`: plan of a station (`plan()`: solids, steps, columns), halls, trains (a pure function of `time.monotonic()`, nothing is stored), turnstile, rescue from a tunnel, `Passers` (residents). Price: `shared/economy.json` `metro_ride` 10 (tram 6).
+- `frontend/js/transport/metro.js` (trains, what is drawn, light below, camera under roofs, prompts), `hall.js` (pictures of stations, `LOOKS` per hall, built in parts in the job queue), `ways.js` (the same arithmetic as the server), `hole.js` (cuts the hole for the stairs into a built piece of ground).
+- `tests/test_metro.py`: 17 tests.
+
+Rules
+- 8 stations, 11 halls, 3 lines, two ways each, 3 trains per way, every 80 s, 16 s at the platform, up to 72 km/h. Platform 9.2 m below the street (Салтовская 12.7 m).
+- Pay once at the turnstile, changes inside are free, going out is free. The free ride of a newcomer stays with the tram; `metro_boarded` does not count for the tram task.
+- Nobody reaches the rails: edge walls are solids on both sides. Lost connection: he rides on, comes back into the same car; at the last stop everybody gets off. Restart in a tunnel: `_rescue` puts him on the nearest platform.
+- Residents: only near players, first those whose way saves 250 m, then by day people who are free at home. They wait, get on, ride, get off and climb the stairs.
+- shared/world is not changed: the solids come from `physics.add_area` on both sides.
+
+Hooks in files of others
+- `backend/sim/vitals.py` `_indoors` (warm and dry below), `shared/economy.json` `metro_ride`.
+- `app.js`: `transport.render(env)` instead of `env.render()`, `transport.apart(e)` (people on the other side of the earth), `labelPos`, `audio.indoor`.
+- `camera.js`: `rig.below` (0 street, 1 pavilion, stairs and halls, 2 in the train), `rig.roof(pos, focus)`.
+- `physics.js`: `physics.skip(collider)`; `interact.js`: points of kind `metro` are left to transport; `props/kinds/city.js`: `metro_entrance` is an open pavilion.
+
+Trap: `app._psig = ''` does not clear a prompt (the empty prompt has the same mark); use `null`.

@@ -23,7 +23,7 @@ const select = (label, options, value, pick) => h('select.fld.pickone', { 'aria-
 export const sure = (title, text, yes, onYes, onNo) => h('div.sure', { role: 'alertdialog', 'aria-label': title }, h('h3', title), h('p', text), h('div.row', btn('Не сейчас', onNo, { kind: 'quiet' }), btn(yes, onYes, { ic: 'check' })));
 
 export class Property {
-  constructor(ui) { this.ui = ui; this.f = { kind: null, district: null, max: null }; this.items = []; this.total = 0; this.page = 0; this.wait = 0; this.loaded = false; this.mine = null; this.cards = new Map(); this.apps = null; this.bank = null; this.page_ = null; }
+  constructor(ui) { this.ui = ui; this.f = { kind: null, district: null, max: null }; this.items = []; this.total = 0; this.page = 0; this.wait = 0; this.loaded = false; this.mine = null; this.cards = new Map(); this.apps = null; this.permits = []; this.sites = new Map(); this.bank = null; this.page_ = null; }
   // ── messages ──
   estate(m) {
     this.mine = m.mine || []; this.bill = m.bill || null; this.dealTax = m.dealTax ?? 0; this.storage = m.storage || []; if (m.districts) this.districts = m.districts;
@@ -32,8 +32,27 @@ export class Property {
     this._soft();
   }
   card(m) { this.cards.set(m.id, m); if (this.wishId === `estate:${m.id}`) { this.wishId = null; this._keep({ id: `estate:${m.id}`, name: m.address || title(m), price: m.price }); } else if (this.wish?.id === `estate:${m.id}` && this.wish.price !== m.price) this._keep({ ...this.wish, price: m.price }); if (this.want === m.id) { this.want = null; if (this.ui.win.name !== 'lot') return this.open(m.id, true); } this._soft(); }
-  sign(m) { const x = this.items.find((i) => i.id === m.id); if (m.sign && x) Object.assign(x, { price: m.sign.price, status: m.sign.status }); else if (!m.sign && x) { this.items.splice(this.items.indexOf(x), 1); this.total--; } if (this.cards.delete(m.id) && this.ui.win.name === 'lot' && this.lot === m.id) this.ui.send('estate', { cmd: 'card', id: m.id }); this._soft(); }
+  sign(m) { const x = this.items.find((i) => i.id === m.id); if (m.sign && x) Object.assign(x, { price: m.sign.price, status: m.sign.status }); else if (!m.sign && x) { this.items.splice(this.items.indexOf(x), 1); this.total--; } const open = this.ui.win.name === 'lot' && this.lot === m.id; this.cards.delete(m.id); if (open) this.ui.send('estate', { cmd: 'card', id: m.id }); if (open || this.waiting.length || this.mine?.some((q) => q.id === m.id)) this._mine(); this._soft(); }
   city(m) { if (m.type === 'city_my') this.apps = m.apps || []; if (m.report) this.report = m.report; if (m.report?.districts) this.districts = m.report.districts; this._soft(); }
+  /** S→C application: what the town hall says to my building requests (the newest first) */
+  permit(m) {
+    if (m.list) { this.permits = m.list; for (const b of m.buildings || []) this.sites.set(b.id, b); }
+    else if (m.id != null) { const i = this.permits.findIndex((a) => a.id === m.id); if (i < 0) this.permits.unshift(m); else this.permits[i] = { ...this.permits[i], ...m }; if (m.changed) this._mine(); }
+    this._soft();
+  }
+  /** S→C building_state: a plot becomes a building site and then a house */
+  site(m) { const was = this.sites.get(m.id)?.state; this.sites.set(m.id, m); const x = was !== m.state && this.mine?.find((q) => q.building === m.id);
+    if (x) { clearTimeout(this._st); this._st = setTimeout(() => { this.cards.delete(x.id); this._mine(); if (this.ui.win.name === 'lot' && this.lot === x.id) this.ui.send('estate', { cmd: 'card', id: x.id }); }, 900); } /* the town writes the papers a moment after the builders leave */ if (this.ui.win.name === 'lot') this._soft(); }
+  /** My property and my requests anew; the market keeps its page. */
+  _mine() { this.ui.send('estate', { cmd: 'list' }); this.ui.send('city', { cmd: 'my' }); }
+  /** Where the way from a bought plot to an own house has got to. */
+  plan(x) {
+    const s = this.sites.get(x.building), a = this.permits.find((q) => q.buildingId === x.building && q.kind === 'build');
+    if (s?.state === 'construction') return { at: 2, site: s, text: s.label ? `Идёт стройка: ${s.label.toLowerCase()}` : 'Идёт стройка' };
+    if (x.kind !== 'plot' || s?.state === 'built' && a?.status === 'done') return a ? { at: 4, text: x.lived ? 'Дом построен, вы живёте здесь' : 'Дом построен' } : null;
+    if (a?.status === 'pending') return { at: 1, wait: true, text: 'Губернатор рассматривает проект дома' };
+    return { at: 1, choose: true, text: 'Участок ваш. Теперь выберите проект дома', no: a?.status === 'rejected' ? `Прошлый проект отклонён${a.comment ? `: ${a.comment}` : ', монеты вернулись'}.` : '' };
+  }
   bankMsg(m) { this.bank = m; this._soft(); }
   moneyPage(m) { this.page_ = m; this._soft(); }
   /** New data never takes a field away from somebody who is typing. */
@@ -110,28 +129,38 @@ function mine(ui, P) {
 
 // ── one home ────────────────────────────────────────────────────────────────
 function lot(ui, w) {
-  const P = ui.prop, id = P.lot, own = (P.mine || []).find((x) => x.id === id), d = own || P.cards.get(id); if (!P.mine && !w.asked) { w.asked = true; P.list(); }
+  const P = ui.prop, id = P.lot, own = (P.mine || []).find((x) => x.id === id), d = own || P.cards.get(id); if (!w.asked) { w.asked = true; if (!P.mine) P.list(); ui.send('city', { cmd: 'my' }); ui.send('apply', { kind: 'list' }); }
   if (!d) return void w.fill({ title: 'Жильё', body: empty('home', 'Достаём бумаги', 'Секунду.') });
   const b = ui.building(d.building), forSale = !own && (d.status === 'free' || d.status === 'listed'), lack = d.price - (ui.money || 0), again = () => w.render(w, w.arg), K = KIND[d.kind] || KIND.house;
   const cond = d.kind !== 'plot' && d.condition != null, tile = (v, k) => (v ? h('div', h('b', v), h('span', k)) : null), pin = b || ui.houseOf(d.building) || ui.bigMap.plots.find((p) => p.id === d.building || p.id === id), left = (ui.money || 0) - d.price;
-  const place = pin ? h('button.btn.btn--quiet.btn--ic', { 'aria-label': 'Показать на карте', click: () => ui.locate({ x: pin.x, z: pin.z, label: d.address || K[0] }) }, icon('pin'), forSale ? null : h('span', 'Показать на карте')) : null;
+  const place = pin ? h('button.btn.btn--quiet.btn--ic', { 'aria-label': 'Показать на карте', click: () => ui.locate({ x: pin.x, z: pin.z, label: d.address || K[0] }) }, icon('pin'), forSale || d.status === 'held' ? null : h('span', 'Показать на карте')) : null;
   let extra = null, foot = null;
   if (w.sure === 'buy') extra = sure(`Купить за ${money(d.price)}?`, 'Монеты отложим, а покупку подтвердит губернатор. Если он откажет, вернём всё до монеты.', 'Купить', () => { ui.send('estate', { cmd: 'buy', id, op: w.op }); ui.send('city', { cmd: 'my' }); ui.send('estate', { cmd: 'card', id }); w.sure = null; again(); }, () => { w.sure = null; again(); });
   if (own) ({ extra, foot } = manage(ui, w, P, own, again));
   else foot = w.sure ? null : h('div.row', forSale ? btn(lack > 0 ? `Не хватает ${fmt(lack)}` : `Купить за ${fmt(d.price)}`, () => { w.sure = 'buy'; w.op = opId(); again(); w.body.scrollTop = 1e5; }, { ic: lack > 0 ? null : 'coin', disabled: lack > 0 }) : null, place);
-  const status = d.status === 'held' ? (own ? 'Продажа ждёт ответа губернатора' : P.waiting.some((q) => q.kind === 'property' && d.address && q.title.includes(d.address)) ? 'Вашу покупку рассматривает губернатор' : 'Покупку уже рассматривает губернатор') : !own && !forSale ? (d.status === 'works' ? 'Здесь идёт стройка' : 'Этот дом не продаётся') : own?.lived ? 'Вы живёте здесь' : null;
+  const mineWait = !own && d.status === 'held' && P.waiting.some((q) => q.kind === 'property' && d.address && q.title.endsWith(d.address)), plan = own && own.status !== 'held' ? P.plan(own) : mineWait && d.kind === 'plot' ? { at: 0 } : null;
+  if (mineWait) foot = h('div.row', btn('Мои заявки', () => ui.open('money', 'apps'), { ic: 'clock' }), place);
+  const status = plan?.text || (d.status === 'held' ? (own ? 'Продажа ждёт ответа губернатора' : P.waiting.some((q) => q.kind === 'property' && d.address && q.title.endsWith(d.address)) ? 'Вашу покупку рассматривает губернатор' : 'Покупку уже рассматривает губернатор') : !own && !forSale ? (d.status === 'works' ? 'Здесь идёт стройка' : d.seller && d.seller === ui.selfId ? 'Это ваше, достаём бумаги' : d.kind === 'plot' ? 'Этот участок уже купили' : 'Этот дом не продаётся') : own?.lived ? 'Вы живёте здесь' : null);
   w.fill({ title: K[0], extra: own ? null : coins(ui.money, 'coins--own'), foot, body: [
     h('div.house-hero.tall', artOf(ui, d, Boolean(own?.lived)), forSale || own?.listing ? h('span.ribbon', 'Продаётся') : null),
     h('h3.lot__a', d.address || K[0]), h('p.muted.small', d.district),
     h('div.lot__price', coins(own?.listing ? own.listing.price : d.price), h('small', own ? (own.listing ? `оценка города ${fmt(d.value)}` : 'оценка города') : forSale ? (lack > 0 ? `у вас ${fmt(ui.money)}` : `после покупки останется ${fmt(left)}`) : null)),
     forSale && lack > 0 ? bar((ui.money || 0) / d.price, '#e0962a', 'wish__bar') : null,
-    status ? h('p.own.wide', icon(own?.lived && d.status !== 'held' ? 'goldhome' : d.status === 'held' ? 'clock' : 'info'), status) : null, extra,
+    status ? h('p.own.wide', icon(own?.lived && d.status !== 'held' ? 'goldhome' : d.status === 'held' || plan?.wait ? 'clock' : plan ? 'hammer' : 'info'), status) : null, plan ? steps(plan) : null, extra,
     h('div.fact3', tile(d.m2 ? `${fmt(d.m2)} м²` : null, 'площадь'), tile(d.rooms || null, plural(d.rooms, 'комната', 'комнаты', 'комнат')), d.kind === 'house' ? tile(d.floors || null, plural(d.floors, 'этаж', 'этажа', 'этажей')) : null),
     cond ? h('div.cond-row', h('span', 'Состояние'), h('b', d.condition > 75 ? 'отличное' : d.condition > 45 ? 'крепкое' : 'нужен ремонт'), bar(d.condition / 100, d.condition > 45 ? '#5c9430' : '#d8483c', 'cond')) : null,
     own ? null : h('dl.facts', h('dt', 'Продаёт'), h('dd', d.sellerName || 'Город'), forSale && d.furniture ? [h('dt', 'Мебель'), h('dd', 'остаётся в доме')] : null),
     forSale ? [lack > 0 ? h('div.row', P.wishBtn(`estate:${id}`, d.address || title(d), d.price)) : null, h('p.note', icon(d.kind === 'plot' ? 'hammer' : 'door'), d.kind === 'plot' ? 'На своём участке можно построить дом: заявку подают у таблички на участке или на доске объявлений.' : 'С 8 до 22 часов можно зайти и всё осмотреть. Пользоваться вещами можно после покупки.')] : null] });
 }
+/** Four steps from the plot to the house; `at` is the one that goes on now. */
+const STEPS = ['Покупка', 'Проект', 'Стройка', 'Новоселье'];
+function steps(p) {
+  const s = p.site; return h('div.plan', h('ol', STEPS.map((t, i) => h('li', { cls: i < p.at ? 'did' : i === p.at ? 'now' : '', 'aria-current': i === p.at ? 'step' : null }, h('i', i < p.at ? icon('check') : String(i + 1)), t))),
+    s ? [bar(s.progress || 0, '#5c9430'), h('p.muted.small', `Готово ${Math.round((s.progress || 0) * 100)} %${s.hours ? `, осталось около ${Math.ceil(s.hours)} ч городского времени` : ''}`)] : null, p.no ? h('p.say2', p.no) : null);
+}
 function manage(ui, w, P, x, again) {
+  const plan = x.status !== 'held' ? P.plan(x) : null, pin = ui.building(x.building) || ui.houseOf(x.building) || (x.x != null ? x : null), busy = plan?.wait || plan?.site, go2 = (t, main) => (pin ? btn(t, () => ui.locate({ x: x.x ?? pin.x, z: x.z ?? pin.z, label: x.address || title(x) }), { ic: 'pin', kind: main ? '' : 'quiet' }) : null), v = ui.view(), near = plan?.choose && pin && v && Math.hypot(v.x - pin.x, v.z - pin.z) < 0.7 * Math.sqrt(x.m2 || 300) + 3 && ui.h.homes?.()?.house(x.building); // the town hall asks for the same
+ 
   const rate = P.dealTax || 0, net = (n) => n - Math.floor(n * rate), early = x.resaleAt && x.resaleAt * 1000 > Date.now(), held = x.status === 'held'; let extra = null, foot = null;
   if (w.sure === 'sell') extra = sure('Продать городу?', `Город заплатит ${money(x.buyback)}${rate ? `, после налога вы получите ${money(net(x.buyback))}` : ''}. Продажу подтвердит губернатор.`, 'Продать', () => { ui.send('estate', { cmd: 'sell', id: x.id, op: w.op }); ui.send('city', { cmd: 'my' }); w.sure = null; again(); }, () => { w.sure = null; again(); });
   else if (w.offer) {
@@ -144,11 +173,12 @@ function manage(ui, w, P, x, again) {
   }
   if (!extra) {
     const go = (cmd) => ui.send('estate', { cmd, id: x.id, op: opId() });
-    extra = held ? null : h('div.acts2', x.kind === 'plot' ? btn('Построить дом', () => { ui.win.close(); ui.application({ open: true, buildingId: x.building }); }, { ic: 'hammer' }) : !x.lived ? btn('Жить здесь', () => go('live'), { ic: 'goldhome' }) : null,
-      x.listing ? btn('Снять с продажи', () => go('unoffer'), { kind: 'quiet', ic: 'close' }) : early ? null : btn('Выставить на продажу', () => { w.offer = true; again(); }, { kind: 'quiet', ic: 'coin' }),
-      x.listing || early ? null : btn(`Продать городу за ${fmt(x.buyback)}`, () => { w.sure = 'sell'; w.op = opId(); again(); }, { kind: 'quiet', ic: 'home' }));
-    if (early && !held) extra.append(h('p.muted.small', `Продать можно будет с ${day(x.resaleAt)}.`));
+    extra = held ? null : h('div.acts2', plan?.choose ? (near ? btn('Выбрать проект', () => { ui.win.close(); ui.application({ open: true, buildingId: x.building }); }, { ic: 'hammer' }) : [go2('Идти на участок', true), h('p.muted.small', 'Проект выбирают на самом участке: дом сразу видно на месте.')]) : plan?.wait ? btn('Мои заявки', () => { ui.win.close(); ui._office('claims'); }, { ic: 'clock' }) : plan?.site ? go2('Идти на стройку', true) : x.kind === 'plot' ? null : !x.lived ? btn('Жить здесь', () => go('live'), { ic: 'goldhome' }) : null,
+      busy ? null : x.listing ? btn('Снять с продажи', () => go('unoffer'), { kind: 'quiet', ic: 'close' }) : early ? null : btn('Выставить на продажу', () => { w.offer = true; again(); }, { kind: 'quiet', ic: 'coin' }),
+      busy || x.listing || early ? null : btn(`Продать городу за ${fmt(x.buyback)}`, () => { w.sure = 'sell'; w.op = opId(); again(); }, { kind: 'quiet', ic: 'home' }));
+    if (early && !held && !busy) extra.append(h('p.muted.small', `Продать можно будет с ${day(x.resaleAt)}.`));
   }
+  if (!foot && !w.sure && !busy && !(plan?.choose && !near)) { const g = go2('Показать на карте'); foot = g && h('div.row', g); }
   return { extra, foot };
 }
 
@@ -165,7 +195,7 @@ const flow = (L, sign) => { const top = Math.max(...L.map((x) => x.n), 1); retur
 const dayOf = (t) => { const d = new Date(t * 1000), n = new Date(), k = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return k === 0 ? 'Сегодня' : k === 1 ? 'Вчера' : day(t); };
 function sums(ui, P) {
   const m = P.page_, held = P.waiting.reduce((s, a) => s + a.amount, 0), B = P.bill, T = P.report?.taxes, W = m?.week, top = W ? Math.max(W.in, W.out, 1) : 1, side = (name, n, c, cls, sign) => h('div.flow.flow--big', h('span', name), h('b', { cls }, `${n ? sign : ''}${fmt(n)}`), bar(n / top, c)); let last = '';
-  return [h('div.purse', h('span', 'У вас'), coins(ui.money), held ? h('small', `и ещё ${fmt(held)} отложено по заявкам`) : null), ui.life.row(), P.wishEl(),
+  return [h('div.purse', h('span', 'У вас'), coins(ui.money), held ? h('small', `и ещё ${fmt(held)} отложено по заявкам`) : null), ui.life.row(), ui.fines.row(), P.wishEl(),
     W ? h('div.sum', h('h3', 'За неделю'), side('Пришло', W.in, '#5c9430', 'ok', '+'), side('Ушло', W.out, '#b06a3a', '', '−'), h('p.muted.small', [W.tax ? `Из расходов налоги: ${fmt(W.tax)}.` : null, m.today ? `Сегодня пришло ${fmt(m.today.in)}, ушло ${fmt(m.today.out)}.` : null].filter(Boolean).join(' '))) : null,
     m?.in?.length ? h('div.sum', h('h3', 'Откуда пришли'), flow(m.in, 1)) : null, m?.out?.length ? h('div.sum', h('h3', 'На что ушли'), flow(m.out, -1)) : null,
     B && (B.utilities || B.tax || B.debt) ? h('div.sum', h('h3', 'Счёт за жильё'), h('div.why', h('span', B.due ? `Спишут ${day(B.due)}` : 'Раз в неделю'), h('b', fmt(B.utilities + B.tax))), B.debt ? h('div.why', h('span', 'Долг'), h('b.bad', fmt(B.debt))) : null) : null,

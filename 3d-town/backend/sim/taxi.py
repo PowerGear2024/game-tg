@@ -17,7 +17,7 @@ import secrets
 import time
 from typing import Any, Optional
 
-from .ledger import Result, Store, fail, norm, ok, price_of
+from .ledger import Result, Store, fail, norm, ok, player_body, price_of
 from .roadnet import RoadNet, Route, signal
 
 COLOR = "#f2c230"
@@ -31,6 +31,7 @@ GAS, BRAKE = 2.0, 2.6
 HOLD, GONE = 90.0, 45.0            # s the car waits for the caller / an idle player driver loses the wheel
 QUOTE = 90.0
 PER_100 = 3
+RANKS = ("Стажёр за рулём", "Таксист", "Знаток улиц", "Водитель первого класса", "Легенда таксопарка")
 
 
 class Hull:
@@ -99,6 +100,7 @@ class Taxi:
         self.honked = 0.0
         self.free = 99.0
         self.hit: Any = None
+        self.past: tuple = (None, 0.0)                     # a tram that waits for this car, until when the car may drive by
         self.told: list = []
         self.told_at = 0.0
         self.side = self._kerb()
@@ -198,6 +200,8 @@ class Taxi:
                     for b in grid.get((p, q), ()):
                         if id(b) in seen:
                             continue
+                        if getattr(b, "of", None) is not None and b.of is self.past[0] and time.monotonic() < self.past[1]:
+                            continue
                         if b is self.parts[0] or b is self.parts[1] or getattr(b, "tramcar", None) is not None or getattr(b, "building", None) or abs(getattr(b, "y", self.y) - self.y) > 2.5:
                             continue
                         ox, oz, r = b.x - x, b.z - z, getattr(b, "r", 0.25)
@@ -292,6 +296,11 @@ class Taxi:
         k = max(0.12, min(1.1, self.v * 0.22)) * dt if self.v > 0.2 else 0.0
         self.side += max(-k, min(k, want - self.side))
 
+    def let_go(self, tram: Any) -> None:
+        """A tram rings because this car stands on the rails: if both wait for each other the car drives on."""
+        if getattr(self.hit, "of", None) is not None or self.blocked > 3.0:
+            self.past = (getattr(self.hit, "of", None) or tram, time.monotonic() + 12.0)
+
     def _clear(self) -> None:
         """Somebody is in the way: the horn, then he is led aside; two cars that wait for each other: one goes first."""
         now, b = time.monotonic(), self.hit
@@ -365,6 +374,23 @@ class Taxis:
         if self._names is None:
             self._names = {b["id"]: str(b.get("name") or b.get("address") or "Дом") for b in self.sim.world.get("buildings") or () if b.get("id")}
         return self._names.get(bid, "Дом")
+
+    def board_row(self, w: str, careers: Any) -> Optional[dict]:
+        """Line of the job board: the work has no house, the way leads to the nearest free car."""
+        b = player_body(self.sim, w)
+        if b is None or not self.cars:  # the quarter alone has no taxis
+            return None
+        L = [c for c in self.cars.values() if c.state == "idle" and c.driver is None and c.order is None]
+        c = min(L, key=lambda q: math.hypot(q.x - b.x, q.z - b.z), default=None)
+        r, n, m, need = careers.rank(w, self.job), careers.rec.get(w, {}).get(self.job, {}), careers.wages["playerJobs"][self.job], careers.wages["rankXpShifts"]
+        street = self.label(c.x, c.z) if c else ""
+        return {"id": "taxi_driver", "title": "Таксист", "icon": "taxi", "place": "taxi", "placeName": street or "Свободная машина", "places": len(L),
+                "x": round(c.x if c else b.x, 1), "z": round(c.z if c else b.z, 1), "car": c.id if c else None, "shut": None if c else "Все машины заняты, загляните позже",
+                "does": "Садитесь за руль свободного такси, забираете пассажиров и везёте их по адресу. Машина держит дорогу сама, вам остаются газ и тормоз.", "rank": r, "rankTitle": RANKS[r - 1], "ranks": list(RANKS),
+                "shifts": n.get("n", 0), "next": need[r] if r < len(need) else None, "best": n.get("best", 0), "perHour": round(m["perHour"] * careers.wages["ranks"][r - 1] * careers.demand(self.job)),
+                "shiftPay": careers.shift_pay(self.job, w), "tips": m["tips"] > 0, "demand": careers.demand(self.job), "hours": [0, 24], "open": c is not None,
+                "here": c is not None and math.hypot(c.x - b.x, c.z - b.z) <= 4.5, "service": m["payer"] == "city", "easy": False, "worker": None,
+                "tasks": [{"title": t, "rank": 1} for t in ("Подъехать к пассажиру", "Отвезти его по адресу", "Тормозить плавно, не пугать людей на дороге")]}
 
     def _free_car(self, x: float, z: float) -> Optional[Taxi]:
         L = [c for c in self.cars.values() if c.order is None and c.state in ("idle", "back") and not c.riders.keys() - ({c.driver.who} if c.driver else set())]
@@ -638,7 +664,7 @@ class Taxis:
                 for lz in (-0.5, 0.6, -1.5, 1.6):
                     x, y, z = c.world(sd * out, lz)
                     g = ph.ground(x, z, y + 0.4)
-                    if ph.can_stand(x, z, g + 0.05) and not any(math.hypot(o.x - x, o.z - z) < 0.4 for o in self.sim.bodies_near(x, z) if getattr(o, "tramcar", None) is None):
+                    if g is not None and ph.can_stand(x, z, g + 0.05) and not any(math.hypot(o.x - x, o.z - z) < 0.4 for o in self.sim.bodies_near(x, z) if getattr(o, "tramcar", None) is None):
                         return x, g, z
         return None
 
@@ -686,9 +712,9 @@ class Taxis:
         for sd in ((1, -1) if lx >= 0 else (-1, 1)):
             for m in (1.5, 2.1, 2.9):
                 x, z = c.x + ux * lz + uz * m * sd, c.z + uz * lz - ux * m * sd
-                if ph.can_stand(x, z, b.y + 0.3):
-                    b.x, b.z = x, z
-                    b.y = ph.ground(x, z, b.y + 0.3)
+                g = ph.ground(x, z, b.y + 0.3)
+                if g is not None and ph.can_stand(x, z, b.y + 0.3) and not self.tr.on_rails(x, z):
+                    b.x, b.y, b.z = x, g, z
                     if hasattr(b, "pid"):
                         self.tr._correct(b)
                     elif hasattr(b, "stop"):

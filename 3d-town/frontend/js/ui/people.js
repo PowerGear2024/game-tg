@@ -4,6 +4,7 @@ import { nick, itemInfo, mayorTitle, townNo, distText } from './data.js';
 import { normalizeLook } from './look.js';
 import { faceEl, pic } from './screens.js';
 import { showKnock } from './talk.js';
+import { patrolCard } from './fines.js';
 import { opId, numField, empty, sure } from './property.js';
 
 const rank = (p) => (p.mayor ? h('span.rank', icon('crest'), mayorTitle(p)) : null);
@@ -51,7 +52,7 @@ function online(ui, w, tab) {
     L = P.length ? P.map((p) => row(ui, p, p.online ? 'Сейчас в городе' : 'Спит дома')) : empty('heart', 'Друзей пока нет', 'Найдите друга по номеру и откройте его карточку.');
   } else {
     L = D.in.length || D.out.length ? [D.in.map((p) => h('div.ask-row', row(ui, p, 'Хочет дружить', h('span')), h('div.row', btn('Дружить', () => F.ask('accept', p.no), { cls: 'btn--sm', ic: 'heart' }), btn('Отказать', () => F.ask('decline', p.no), { cls: 'btn--sm', kind: 'quiet' })))),
-      D.out.map((p) => row(ui, p, 'Ещё не ответил', btn('Отозвать', () => F.ask('cancel', p.no), { cls: 'btn--sm', kind: 'quiet' })))] : empty('mail', 'Заявок нет', 'Здесь появятся те, кто хочет с вами дружить.');
+      D.out.map((p) => row(ui, p, 'Ждём ответа', btn('Отозвать', () => F.ask('cancel', p.no), { cls: 'btn--sm', kind: 'quiet' })))] : empty('mail', 'Заявок нет', 'Здесь появятся те, кто хочет с вами дружить.');
   }
   clear(w.rows, L);
   w.fill({ title: ui.online ? `В городе ${ui.online} ${plural(ui.online, 'игрок', 'игрока', 'игроков')}` : 'Кто в городе', tabs: D ? [['near', 'Рядом', 'users'], ['friends', 'Друзья', 'heart', D.friends.length || null], ['asks', 'Заявки', 'mail', D.in.length || null]] : null, body: w.boxEl });
@@ -61,11 +62,12 @@ function online(ui, w, tab) {
 /** Card of another player */
 export function player(ui, w, d) {
   const F = ui.people, no = townNo(d), L = normalizeLook(d.look || d.avatar), hb = ui.houseOf(d.home?.buildingId || d.homeId), online = d.online !== false, st = F.state(no), again = () => w.render(w, w.arg), self = no === F.me;
+  w.cop = !self && ui.onPatrol(`p:${no}`); if (w.patrol) return patrolCard(ui, w, d, no, again);
   if (w.gift) return present(ui, w, d, no, again);
   const act = (ic, text, fn) => h('button.do', { click: fn }, icon(ic), h('span', text));
   w.fill({ body: [h('div.card-top', faceEl(ui, L, { pane: true, emo: 'happy' }), h('div.grow', rank(d), h('h2', { cls: d.mayor ? 'gold' : '' }, nick(d)), idTag(d), h('p.win__sub', [d.level ? `Уровень ${d.level}` : null, online ? 'сейчас в городе' : 'спит дома'].filter(Boolean).join(', ')), d.family ? h('p.own', icon('family'), d.family.name) : st === 'friend' ? h('p.own', icon('heart'), 'Ваш друг') : null)),
     w.sure ? sure('Больше не дружить?', `${nick(d)} пропадёт из списка друзей.`, 'Убрать', () => { F.ask('remove', no); w.sure = false; again(); }, () => { w.sure = false; again(); }) : null,
-    self ? null : h('div.does', st ? act('gift', 'Подарить', () => { w.gift = { sel: null, n: 1, op: opId() }; again(); }) : null, st === 'friend' && online && ui.homeId ? act('home', 'Позвать к себе', () => ui.send('invite_home', { to: no })) : null, hb ? act('pin', 'К дому', () => ui.locate({ x: hb.x, z: hb.z, label: nick(d) })) : null,
+    self ? null : h('div.does', w.cop ? act('crest', 'Нарушение', () => { w.patrol = {}; ui.fines.rules = null; ui.send('svc', { cmd: 'rules', to: no }); again(); }) : null, st ? act('gift', 'Подарить', () => { w.gift = { sel: null, n: 1, op: opId() }; again(); }) : null, st === 'friend' && online && ui.homeId ? act('home', 'Позвать к себе', () => ui.send('invite_home', { to: no })) : null, hb ? act('pin', 'К дому', () => ui.locate({ x: hb.x, z: hb.z, label: nick(d) })) : null,
       online && ui.self.family && !d.family ? act('family', 'В семью', () => ui.send('family_invite', { targetId: no })) : null, st === 'friend' ? act('close', 'Не дружить', () => { w.sure = true; again(); }) : null),
     h('dl.facts', hb ? [h('dt', 'Дом'), h('dd', hb.address || hb.name)] : null, d.xp != null ? [h('dt', 'Опыт'), h('dd', fmt(d.xp))] : null)],
   foot: self ? null : h('div.row', btn('Написать', () => { w.close(); ui.chatUI.openDm({ telegramId: no, nickname: nick(d), avatar: d.look || d.avatar }); }, { ic: 'mail' }),

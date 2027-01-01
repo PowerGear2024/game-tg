@@ -333,7 +333,7 @@ User: «название пусть будет про Харьков». Name: **
 
 ## 24. Joining the big city to the game (1 Jan 2027 — binding, stage plan)
 Goal: a player walks from «Старый квартал» to Freedom Square in the real game, without a loading screen, on hills, past real buildings.
-- Switch: env `TOWN_WORLD=city|quarter` on the server (default `quarter` until the orchestrator has seen `city` work; then `city` becomes the default). `/api/health` returns `world`. Both must start at any moment.
+- Switch: env `TOWN_WORLD=city|quarter` on the server (default `city`; `quarter` = the small world for tests). `/api/health` returns `world`. Both must start at any moment.
 - SERVER: reads `shared/world/index.json` + all `c_*.json`, gives `Sim`/`Nav`/`City` one merged world (`blocks, plots, districts, buildings, lots, ...`); serves `/world/index.json`, `/world/<chunk>.json`, `/world/templates.json`, `/world/arch/<id>.json` gzip-compressed with content-hash ETag and long cache; sends entities only within ~120 m of the player.
 - NAV: `relief`, `y`, lazy interiors, routes over the city, server physics on hills.
 - CLIENT (app.js, new `frontend/js/stream.js`): loads `index.json`, then chunks around the player by distance and view direction with hysteresis; one chunk = `terrain`, `buildings`, `props`, `nature`, `landmarks`, `physics` add/remove, time-sliced through `ctx.perf.slice` / `ctx.jobs`; far = `cityfar` + impostors. Limits on a phone: ≤ 9 full chunks, ≤ 350 MB, ≤ 120k triangles on low.
@@ -366,3 +366,10 @@ User: «Если кто-то из людей не стал работать в �
 ## 27. Копии проекта для проверок
 `backend/dev-data/` — сохранение настоящего игрока. Никогда не копировать, не открывать, не менять. Копию `backend` делать только так:
 `tar cf - --exclude=dev-data --exclude='*.db*' --exclude=mayor_id.txt --exclude=__pycache__ backend frontend shared assets | (cd КУДА && tar xf -)`
+
+## 28. First days of a newcomer in the big city (1 Jan 2027)
+- `campaign` message, extra fields. Task: `now` (short text for the HUD line), `step` (why it is not possible now, or progress), `open: "bag"` (a tap on the line opens the bag), `tail` (the day it was left from), `target {x,y,z,label,near,lift,door,who,job,title}`: `door` = go in through the door, `who` = entity to follow, `job` = a shift can be started here. Message: `bed` (target), `asleep`, `care {text, open | target}` (drink or eat before bed), `tailMore`.
+- Unfinished side tasks stay in `state[pid].tail`; a save without `tail` is fine. Days 1–4 open right after sleep (`QUICK_DAYS`), later ones after `DAY_MIN_HOURS`.
+- `city` inside a day of `shared/campaign.json` replaces its fields in the big city. Places come from `sim/nearby.py`; starter flats of `economy.json → property.starterLast` are given last.
+- The first tram ride is free (`transport.fare` = 0 without a `tickets` row). The first hospital visit of story days 1–5 is free (`vitals.GIFT_DAYS`).
+- `frontend/js/wayout.js`: one `WayOut` per goal (way, quest, work); it returns `ax, az` for the arrow, `x, z` stay the goal.

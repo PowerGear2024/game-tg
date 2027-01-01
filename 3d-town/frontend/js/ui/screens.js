@@ -21,23 +21,28 @@ const idCopy = (ui) => { const n = townNo({ no: ui.self.no, id: ui.selfId }); re
 const empty = (ic, title, text, ...more) => h('div.empty', icon(ic), h('h3', title), h('p', text), more);
 const locate = (ui, t, label = 'Как пройти') => btn(label, () => { ui.locate(t); }, { kind: 'quiet', ic: 'pin' });
 
-export function rewardRow(r) {
-  if (!r) return null;
-  return h('div.reward', r.money ? coins(r.money) : null, r.xp ? h('span', icon('star3'), `${r.xp} опыта`) : null, r.rep ? h('span', icon('heart'), `+${r.rep} к репутации`) : null, Object.entries(r.items || {}).map(([id, n]) => h('span', pic(id), itemInfo(id).name, n > 1 ? ` × ${n}` : '')));
-}
 const coinsWord = (n) => `${fmt(n)} ${plural(n, 'монета', 'монеты', 'монет')}`;
-/** Who has not worked lately gets a part of the coins after his next shift. pay: null | {now, wait, held} */
+/** Who has not worked lately gets a part of the coins after his next shift. pay: null | {now, wait, held}; the sum on the coin is always what he really gets */
+const split = (r, pay) => { const M = r?.money || 0; if (!pay || !M) return { M, a: M, b: 0 }; const a = Math.min(M, pay.now || 0); return { M, a, b: Math.min(M - a, pay.wait || 0) }; };
+export function rewardRow(r, pay) {
+  if (!r) return null; const { a, b } = split(r, pay);
+  return h('div.reward', a + b ? coins(a + b) : null, r.xp ? h('span', icon('star3'), `${r.xp} опыта`) : null, r.rep ? h('span', icon('heart'), `+${r.rep} к репутации`) : null, Object.entries(r.items || {}).map(([id, n]) => h('span', pic(id), itemInfo(id).name, n > 1 ? ` × ${n}` : '')));
+}
 export function payNote(pay, r) {
-  const M = r?.money || 0; if (!pay || !M) return null;
-  const a = Math.min(M, pay.now || 0), b = Math.min(M - a, pay.wait || 0); if (a === M) return null;
-  const text = [a ? `${coinsWord(a)} сразу${b ? `, ещё ${fmt(b)} после любой смены` : ''}.` : b ? `${coinsWord(b)} после любой смены.` : '', a + b < M ? 'Сейчас откладывать больше некуда: выйдите на смену, и награды снова пойдут полностью.' : ''];
-  return h('p.later', icon('work'), h('span', text.filter(Boolean).join(' ')));
+  const { M, a, b } = split(r, pay); if (a === M) return null; const cut = a + b < M;
+  const text = a && b ? `Из ${fmt(a + b)} монет ${fmt(a)} дадут сразу, ${fmt(b)} после любой смены.` : b ? `${coinsWord(b)} дадут после любой смены.` : a ? `Сейчас дадут ${coinsWord(a)}.` : 'Монеты за это дадут, если сначала выйти на смену.';
+  return h('p.later', icon('work'), h('span', cut && a + b ? `${text} Если сначала выйти на смену, дадут все ${fmt(M)}.` : text));
 }
 /** Once at the top: what already waits for him. */
 export const heldNote = (pay) => (pay?.held > 0 ? h('div.own.sleep', icon('coin'), h('span.grow', `После смены вас ${pay.held % 10 === 1 && pay.held % 100 !== 11 ? 'ждёт' : 'ждут'} ${coinsWord(pay.held)}.`)) : null);
 export function relationEl(r, stage) {
   const v = readRelation(r, stage), i = h('i', { cls: v.value < 0 ? 'neg' : '' }); i.style.transform = `scaleX(${v.value / 100})`;
   return h('div.rel', h('span', v.label), h('span', v.value > 0 ? `+${v.value}` : v.value), h('div.rel__bar', { role: 'img', 'aria-label': `Отношения: ${v.value}` }, i));
+}
+/** The tasks of the day, below them what was left from earlier days */
+export function taskList(ui, c, opt) {
+  const L = c.tasks || [], old = L.filter((t) => t.tail != null), more = c.tailMore || 0;
+  return [L.filter((t) => t.tail == null).map((t) => taskEl(ui, t, opt)), old.length || more ? h('h4.tasks__old', 'Не успели раньше') : null, old.map((t) => taskEl(ui, t, opt)), more ? h('p.muted.small', `и ещё ${more}`) : null];
 }
 export function taskEl(ui, t, { locate: withPath = true } = {}) {
   const p = Array.isArray(t.progress) ? t.progress : null;
@@ -93,13 +98,13 @@ function journal(ui, w, tab) {
     const L = r?.look;
     return h('div.quest', { cls: open ? 'open' : '' },
       h('button.quest__h', { 'aria-expanded': String(open), click: () => { w.sel = open ? '' : q.id; w.render(w, w.arg); } }, L ? h('span.pic.face-pic', faceEl(ui, normalizeLook(L))) : h('span.pic.wood', icon(k[1])), h('span.grow', h('h4', q.title), h('p', offer ? `${k[0]}, просит ${q.giverName || r?.name || 'житель'}` : left ? `Осталось: ${left} ${plural(left, 'шаг', 'шага', 'шагов')}` : 'Готово, расскажите об этом')), icon('down')),
-      open ? h('div.quest__b', h('p', q.desc), (q.steps || []).map((s) => taskEl(ui, s, { locate: !offer })), rewardRow(q.reward), payNote(Q.pay, q.reward),
+      open ? h('div.quest__b', h('p', q.desc), (q.steps || []).map((s) => taskEl(ui, s, { locate: !offer })), rewardRow(q.reward, Q.pay), payNote(Q.pay, q.reward),
         offer ? btn('Взяться', () => ui.send('quest', { action: 'accept', id: q.id }), { kind: 'sm' }) : h('div.row', step?.target ? btn('Следить', () => { ui.pin(q.id); ui.locate(step.target); }, { cls: 'btn--sm' }) : null, btn('Отказаться', () => ui.send('quest', { action: 'drop', id: q.id }), { kind: 'quiet', cls: 'btn--sm' }))) : null);
   };
   const body = w.tab === 'story' ? (c ? [
     h('div.day', h('div.day__n', c.day), h('div.grow', h('p.muted.small', c.chapterTitle ? `Глава ${c.chapter}. ${c.chapterTitle}` : `День ${c.day} из ${c.total || 60}`), h('h3', c.title))),
     h('div.path', { style: { '--n': Math.min(30, c.total || 60) }, role: 'img', 'aria-label': `Пройдено ${c.day - 1} из ${c.total || 60} дней` }, Array.from({ length: c.total || 60 }, (_, i) => h('i', { cls: i + 1 < c.day || c.finished ? 'on' : i + 1 === c.day ? 'now' : '' }))),
-    c.finished && c.finale ? [h('h3', c.finale.title), finalePages(c.finale).map((t) => h('p.leaf', { style: { margin: '9px 0 0' } }, t)), h('dl.facts', { style: { marginTop: '12px' } }, h('dt', 'Друзей в городе'), h('dd', c.finale.friends ?? 0), h('dt', 'Добрых дел'), h('dd', c.finale.side ?? 0)), rewardRow(c.finale.reward)] : [h('p', c.story), c.canSleep ? h('div.own.sleep', icon('bed'), h('span.grow', 'Главное сделано, можно ложиться спать. Утром начнётся новый день.'), h('button.link', { click: () => ui.goHome() }, icon('pin'), 'Домой')) : null, c.nextAt != null && ui.left(c.nextAt) ? h('div.own.sleep', icon('clock'), h('span.grow', ui.hoursTo(c.nextAt) > 0 ? `Вы выспались. Новый день истории: ${ui.left(c.nextAt)}.` : 'Новый день истории вот-вот начнётся.')) : null, h('div', { style: { margin: '12px 0 14px' } }, (c.tasks || []).map((t) => taskEl(ui, t))), rewardRow(c.reward), payNote(c.pay, c.reward)], decisions(c), diary(w, c)]
+    c.finished && c.finale ? [h('h3', c.finale.title), finalePages(c.finale).map((t) => h('p.leaf', { style: { margin: '9px 0 0' } }, t)), h('dl.facts', { style: { marginTop: '12px' } }, h('dt', 'Друзей в городе'), h('dd', c.finale.friends ?? 0), h('dt', 'Добрых дел'), h('dd', c.finale.side ?? 0)), rewardRow(c.finale.reward)] : [h('p', c.story), c.canSleep ? h('div.own.sleep', icon('bed'), h('span.grow', 'Главное сделано, можно ложиться спать. Утром начнётся новый день.'), h('button.link', { click: () => ui.goHome() }, icon('pin'), 'Домой')) : null, c.nextAt != null && ui.left(c.nextAt) ? h('div.own.sleep', icon('clock'), h('span.grow', ui.hoursTo(c.nextAt) > 0 ? `Вы выспались. Новый день истории: ${ui.left(c.nextAt)}.` : 'Новый день истории вот-вот начнётся.')) : null, h('div', { style: { margin: '12px 0 14px' } }, taskList(ui, c)), rewardRow(c.reward, c.pay), payNote(c.pay, c.reward)], decisions(c), diary(w, c)]
     : empty('calendar', 'История ещё не началась', 'Осмотритесь в городе, первый день начнётся сам.'))
     : w.tab === 'active' ? (act.length ? act.map((q) => quest(q)) : empty('scroll', 'Поручений нет', 'Жители со знаком «!» над головой просят о помощи.', av.length ? btn('Кому помочь', () => { w.tab = 'offers'; w.render(w); }) : null))
       : av.length ? av.map((a) => quest({ ...a.quest, giver: a.quest.giver || a.npc }, true)) : empty('smile', 'Все справляются сами', 'Новые просьбы появятся в течение дня.');
@@ -156,13 +161,14 @@ function card(ui, w) {
   const fact = (k, v) => (v ? [h('dt', k), h('dd', v)] : null);
   const gift = w.gift && items(ui.items).filter(([i]) => itemInfo(i).kind !== 'quest');
   if (w.gift) return w.fill({ body: [h('h2', { style: { fontSize: '23px', margin: '0 44px 14px 0' } }, `Подарок: ${d.name || r.name}`), gift.length ? h('div.grid', gift.map(([i, n]) => cell(i, n, false, () => { ui.send('give', { npc: id, item: i }); w.close(); }))) : empty('gift', 'Дарить нечего', 'Букет можно купить в цветочной лавке, пирог испечь дома.')], foot: h('div.row', btn('Назад', () => { w.gift = false; w.render(w); }, { kind: 'quiet', ic: 'back' })) });
+  const at = ui.near('n:' + id), far = at ? at.d > 2.6 : null; w.far = far; // null: out of sight
   w.fill({ body: [
     h('div.card-top', faceEl(ui, L, { pane: true, emo: d.mood || d.emo }), h('div.grow', h('h2', d.name || r.name, r.surname ? ` ${r.surname}` : ''), h('p.win__sub', [d.job || r.job, d.age || r.age ? `${d.age || r.age} ${plural(d.age || r.age, 'год', 'года', 'лет')}` : null].filter(Boolean).join(', ')), h('p.own', icon(m.icon), m.text))),
     h('div', { style: { paddingBottom: '14px' } }, relationEl(d.relation, d.stage)),
-    h('dl.facts', fact('Сейчас', act), fact('Характер', char), fact('Увлечения', int), fact('Живёт', b ? b.address || b.name : H?.address), fact('Друзья', list(d.friends)), fact('Достаток', cash)),
+    h('dl.facts', fact('Сейчас', act), fact('Характер', char), fact('Увлечения', int), fact('Живёт', b?.address || H?.address || (b?.name !== 'Дом' && b?.name) || null), fact('Друзья', list(d.friends)), fact('Достаток', cash)),
     needs.length ? h('div.needs', needs.map(([k, v]) => h('div', NEEDS[k][0], bar(Number(v) / 100, NEEDS[k][1])))) : null,
     d.memories?.length ? h('div.mem', h('h3', 'Помнит о вас'), d.memories.slice().reverse().map((t) => h('p', typeof t === 'string' ? t : t.text))) : null],
-  foot: h('div.row', btn('Поговорить', () => { ui.send('talk', { npc: id }); w.close(); }, { ic: 'chat' }), btn('Подарить', () => { w.gift = true; w.render(w); }, { kind: 'quiet', ic: 'gift' }), b ? round('home', 'Показать дом', () => { ui.send('ask', { what: 'house', id: b.id }); }) : null) });
+  foot: h('div.row', far === false ? [btn('Поговорить', () => { ui.send('talk', { npc: id }); w.close(); }, { ic: 'chat' }), btn('Подарить', () => { w.gift = true; w.render(w); }, { kind: 'quiet', ic: 'gift' })] : far ? btn('Подойти и поговорить', () => { w.close(); ui.walkUp('n:' + id, d.name || r.name); }, { ic: 'walk' }) : h('p.muted.small.grow', 'Сейчас не рядом с вами. Ищите дома или на работе.'), b ? round('home', 'Показать дом', () => { ui.send('ask', { what: 'house', id: b.id }); }) : null) });
 }
 const starRow = (n) => h('span.stars', { role: 'img', 'aria-label': `Уют ${n} из 5` }, [1, 2, 3, 4, 5].map((i) => icon('star', i <= n ? 'on' : '')));
 const names = (o, id) => (o || []).map((x) => (id && x.id && townNo(x) && /^p:/.test(x.id) ? `${x.name}, ID ${townNo(x)}` : x.name || x)).filter(Boolean).join(', ');
@@ -221,7 +227,8 @@ function settings(ui, w) {
     h('div.set', 'Звуки города', tog),
     h('div.set.set--col', 'Камера', seg([['follow', 'За персонажем', 'walk'], ['free', 'Свободная', 'camera']], ui.cam === 'free' ? 'free' : 'follow', (m) => { if ((ui.cam || 'follow') !== m) H.onToggleCamera?.(); w.close(); }, 'Камера')),
     H.onFullscreen ? h('div.set', 'На весь экран', btn('Развернуть', () => H.onFullscreen(), { kind: 'quiet', cls: 'btn--sm', ic: 'expand' })) : null,
-    ui.fine ? h('div.keys', [['WASD', 'Идти, с Shift бежать'], ['E', 'Действие рядом'], ['Пробел', 'Прыжок'], ['F', 'Сменить камеру'], ['Esc', 'Закрыть окно']].map(([k, t]) => [h('kbd', k), h('span', t)])) : h('p.muted.small', { style: { marginTop: '14px' } }, 'Стик до края включает бег. Нажмите на землю, чтобы пойти туда. Двумя пальцами меняйте масштаб.')] });
+    ui.fine ? h('div.keys', [['WASD', 'Идти, с Shift бежать'], ['E', 'Действие рядом'], ['Пробел', 'Прыжок'], ['F', 'Сменить камеру'], ['Esc', 'Закрыть окно']].map(([k, t]) => [h('kbd', k), h('span', t)])) : h('p.muted.small', { style: { marginTop: '14px' } }, 'Стик до края включает бег. Нажмите на землю, чтобы пойти туда. Двумя пальцами меняйте масштаб.'),
+    w.out ? h('div.quit', h('h3', 'Выйти из игры?'), h('p', 'Персонаж пойдёт домой спать. Монеты, вещи и задания сохранятся.'), h('div.row', btn('Остаться', () => { w.out = false; w.render(w); }, { kind: 'quiet' }), btn('Выйти', () => ui.logout(), { ic: 'leave' }))) : h('div.set', h('div', 'Закончить игру', h('p', 'Персонаж ляжет спать дома')), btn('Выйти', () => { w.out = true; w.render(w); w.body.scrollTop = 1e6; }, { kind: 'quiet', cls: 'btn--sm', ic: 'leave' }))] });
 }
 
 export const SCREENS = { me, rename, journal, bag, chest, shop, cook, card, house, houses, family, menu, settings };

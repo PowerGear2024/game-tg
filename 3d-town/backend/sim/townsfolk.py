@@ -123,7 +123,7 @@ class Folk(Npc):
     def aside(self) -> None:
         """A driver honks."""
         if self.speed < 0.3 and not self.seated and self.dialog_pid is None and self.act_name != "aside":
-            x, y, z = self.sim.folk.free_near(self.rng, (self.x, self.y, self.z), 7.0)
+            x, y, z = self.sim.folk.beside(self.sim.folk.free_near(self.rng, (self.x, self.y, self.z), 7.0))
             self._drop()
             self.act = self._step_aside(x, y, z)
 
@@ -490,16 +490,44 @@ class Townsfolk:
         fn = getattr(self.sim.physics, "terrain", None)
         return (fn(x, z) if fn else 0.0) or 0.0
 
+    def on_rails(self, x: float, z: float) -> bool:
+        """Nobody waits or stands about where the trams run."""
+        t = getattr(self.sim, "transport", None)
+        return t is not None and t.on_rails(x, z)
+
     def free_near(self, rng: random.Random, p: tuple, r: float) -> tuple:
         for _ in range(5):
             a, d = rng.random() * 6.283, r * math.sqrt(rng.random())
             x, z = p[0] + math.sin(a) * d, p[2] + math.cos(a) * d
             q = self.sim.nav.nearest_free(x, self.ground(x, z), z, 2.0)
-            if q is not None and abs(q[1] - p[1]) < 4.0 and not self.sim.on_road(q[0], q[2]) and self.sim.where(*q[:3])[0] is None:
+            if q is not None and abs(q[1] - p[1]) < 4.0 and not self.sim.on_road(q[0], q[2]) and not self.on_rails(q[0], q[2]) and self.sim.where(*q[:3])[0] is None:
                 return tuple(q[:3])
         return p
 
+    def beside(self, p: tuple) -> tuple:
+        """This place, or the closest one that is not on the rails."""
+        if not self.on_rails(p[0], p[2]):
+            return p
+        for d in (1.5, 2.5, 3.5, 5.0, 7.0):
+            for k in range(12):
+                q = self.sim.nav.nearest_free(p[0] + d * math.sin(k * 0.5236), p[1], p[2] + d * math.cos(k * 0.5236), 0.6)
+                if q is not None and abs(q[1] - p[1]) < 1.5 and not self.on_rails(q[0], q[2]) and not self.sim.on_road(q[0], q[2]) and self.sim.where(*q[:3])[0] is None:
+                    return tuple(q[:3])
+        return p
+
+    def rails_known(self) -> None:
+        """The trams are made after the first timetables."""
+        self._spots.clear()
+        for m in self._list:
+            for s in m.stays:
+                if s.p and self.on_rails(s.p[0], s.p[2]) and not s.seat:
+                    s.p = self.beside(s.p)
+
     def _spot(self, rng: random.Random, act: str, place: str) -> Optional[tuple]:
+        got = self._place_for(rng, act, place)
+        return got and (got if got[1] else (self.beside(got[0]), None))
+
+    def _place_for(self, rng: random.Random, act: str, place: str) -> Optional[tuple]:
         """-> (point, seat | None). The choice is small, so that the ways between the places are found once."""
         sim = self.sim
         poi = sim.places.pois.get(place)

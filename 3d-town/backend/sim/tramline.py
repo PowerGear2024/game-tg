@@ -372,6 +372,74 @@ def lines_of(world: dict, ground: Any = None) -> list[Line]:
     return out
 
 
+class Zone:
+    """A piece of rails where only one of several cars can be: the single track at the end of a line, the junctions of two lines."""
+
+    def __init__(self, solo: bool) -> None:
+        self.solo = solo                                   # one car at all, otherwise one of every `pairs`
+        self.at: dict[tuple, list] = {}                    # (line, direction) -> [from, to] in metres of this line
+        self.pairs: set = set()
+        self.hold: dict[int, bool] = {}                    # cars that are in it or may not be stopped any more
+
+    def clash(self, a: tuple, b: tuple) -> bool:
+        return self.solo or (a, b) in self.pairs or (b, a) in self.pairs
+
+
+def zones_of(lines: list[Line], near: float = 2.75) -> list[Zone]:
+    """Where the rails of two ways come closer than two cars need, except where one simply follows the other."""
+    way, grid = {}, {}
+    for ln in lines:
+        for d in (0, 1):
+            k = 1 if d == 0 else -1
+            p = [ln.point(d, float(s)) for s in range(int(ln.track.len) + 1)]
+            out = []
+            for i, q in enumerate(p):
+                a, b = p[max(0, i - 1)], p[min(len(p) - 1, i + 1)]
+                u = _unit((a[0], a[2]), (b[0], b[2]))
+                out.append((q[0], q[2], k * u[0], k * u[1]))
+                grid.setdefault((int(q[0] // 3), int(q[2] // 3)), []).append((ln.id, d, i))
+            way[ln.id, d] = out
+    found: dict[tuple, dict] = {}                          # (way, way) -> {metre of the first: same rails?}
+    for A, pts in way.items():
+        for i, (x, z, hx, hz) in enumerate(pts):
+            best: dict = {}
+            for cx in (-1, 0, 1):
+                for cz in (-1, 0, 1):
+                    for l, d, j in grid.get((int(x // 3) + cx, int(z // 3) + cz), ()):
+                        if (l, d) != A:
+                            q = way[l, d][j]
+                            m = math.hypot(q[0] - x, q[1] - z)
+                            if m < near and m < best.get((l, d), (9.0,))[0]:
+                                best[l, d] = (m, hx * q[2] + hz * q[3] > 0.9)
+            for B, (m, along) in best.items():
+                found.setdefault((A, B), {})[i] = m < 0.6 and along
+    zones: list[Zone] = []
+    for (A, B), at in found.items():
+        up = 1 if A[1] == 0 else -1
+        bad = sorted(i for i, same in at.items() if not same)
+        runs: list[list[int]] = []
+        for i in bad:
+            if runs and i - runs[-1][1] <= 4:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i])
+        last = len(way[A]) - 1
+        for a, b in runs:
+            entry = a if up > 0 else b
+            if any(at.get(entry - up * k) for k in (1, 2, 3)):
+                continue                                   # the ways part here: who comes behind just follows
+            solo = a <= 2 or b >= last - 2
+            x, z = way[A][(a + b) // 2][:2]
+            zone = next((q for q in zones if q.solo == solo and any(math.hypot(way[W][(u + v) // 2][0] - x, way[W][(u + v) // 2][1] - z) < 25 for W, (u, v) in q.at.items())), None)
+            if zone is None:
+                zone = Zone(solo)
+                zones.append(zone)
+            u = zone.at.setdefault(A, [a, b])
+            u[0], u[1] = min(u[0], a), max(u[1], b)
+            zone.pairs.add((A, B))
+    return zones
+
+
 def nearest_pass(lines: list[Line], phase: list[float], step: float = 0.5, span: Optional[float] = None) -> tuple[float, tuple]:
     """Closest approach of any two cars that keep the timetable: (metres between the middle lines, who and when)."""
     span = span or HEADWAY

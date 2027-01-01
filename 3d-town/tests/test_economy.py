@@ -501,6 +501,7 @@ def test_services():
     sim.careers = NS(runs={"p:5": {"job": "police_helper"}})
     m = sim.players[6].money
     assert not v.fine(5, 6, "litter", 500) and not v.fine(5, 5, "litter", 5) and not v.fine(5, 6, "ugly", 5)
+    assert v.warn(5, 6, "litter") and not v.warn(5, 6, "litter") and not v.warn(6, 5, "litter") and not v.warn(5, 6, "ugly") and sim.players[6].money == m
     r = v.fine(5, 6, "litter", 30)
     assert r and sim.players[6].money == m - 30 and not v.fine(5, 6, "litter", 10)
     assert not v.appeal(5, r["id"]) and v.appeal(6, r["id"], "не я") and not v.judge(5, r["id"], True) and v.judge(MAYOR, r["id"], True)
@@ -795,7 +796,7 @@ def test_messages():
     m, rnd = sim.players[5].money, random.Random(3)
     junk = [None, True, -1, 0, 10 ** 30, 1.5, float("nan"), "", "x" * 5000, "house_40", [], {}, ["a"], {"a": 1}, "p:1", 1, 5]
     cmds = {"city": ["report", "my", "cancel", "apps", "approve", "bulk", "tax", "threshold", "grant", "deputy", "log"], "estate": ["list", "card", "buy", "sell", "offer", "live", "undo"],
-            "biz": ["list", "buy", "rent", "stock", "price", "deposit", "withdraw", "clerk", "hire", "purchase", "shop"], "svc": ["state", "fine", "appeal", "judge", "mine"],
+            "biz": ["list", "buy", "rent", "stock", "price", "deposit", "withdraw", "clerk", "hire", "purchase", "shop"], "svc": ["state", "rules", "warn", "fine", "appeal", "judge", "mine"],
             "goods": ["list", "buy", "sell", "renovate", "donate", "project", "wish"], "bank": ["state", "open", "close"], "money": ["mine"], "pay": [None]}
     logs = []
     em.log.exception = lambda *a, **k: logs.append((a, sys.exc_info()[1]))

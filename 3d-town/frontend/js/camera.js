@@ -20,6 +20,33 @@ const wrapPi = (a) => { a %= Math.PI * 2; return a > Math.PI ? a - Math.PI * 2 :
 const fade = (x, a, b) => { const t = clamp((b - x) / (b - a), 0, 1); return t * t * (3 - 2 * t); }; // 1 below a, 0 above b
 const SWINGS0 = [0], SWINGS = [0, 25, -25, 50, -50, 80, -80, 115, -115].map((d) => d * DEG);
 
+const BOOM = { gap: 0.22, near: 0.9, in: 20, fast: 16, soon: 7, soft: 2.2, out: 2.4, hold: 0.35, ahead: [0.22, 0.45] }; // the camera slides in front of what stands between it and the person: margin, shortest way, rates in and back out, fast = top speed m/s; ahead = seconds of the walk looked ahead, approached at the calmer rate `soon`, not nearer than `soft`
+
+/** Awnings, porch roofs and canopies hang over the pavement, walkers pass below: boxes in the house's own frame, as buildings/shell.js and blockface.js draw them. */
+function eavesOf(b) {
+  const out = [], add = (x, z, hw, hd, rot, y0, y1) => out.push({ x, z, hw, hd, cos: Math.cos(rot), sin: Math.sin(rot), y0, y1 });
+  if (b.access === 'flats') {
+    const fam = b.style?.family, deep = fam === 'khru' || fam === 'panel' ? 1.4 : fam === 'stalin' ? 0.36 : 1.05;
+    for (const d of b.doors || []) if (d.kind === 'entry') { if (/door_shop/.test(d.id)) for (const q of [-2.1, 2.1]) add(d.x + q, d.z + 0.45, 1.02, 0.45, 0, d.y + 1.82, d.y + 2.3); else add(d.x, d.z + deep / 2, 1.4, deep / 2, 0, d.y + 2.3, d.y + 2.9); }
+    return out;
+  }
+  for (const f of b.features || []) {
+    const rot = f.rotY ?? { front: 0, back: Math.PI, left: -Math.PI / 2, right: Math.PI / 2 }[f.side] ?? 0, turn = Math.abs(Math.sin(rot)) > 0.7 && f.kind === 'canopy', w = turn ? f.d : f.w, d = turn ? f.w : f.d, y = f.y ?? (b.y || 0) + 2.6;
+    if (f.kind === 'canopy') add(f.x, f.z, f.w / 2, f.d / 2, rot, y - 0.45 * f.d - 0.25, y + 0.05); else if ((f.kind === 'porch' || f.kind === 'veranda') && f.roof && f.roof !== 'none') { const r = f.roofY || y + 2.75; add(f.x, f.z, w / 2 + 0.25, d / 2 + 0.25, rot, r - 0.16, r + (f.roof === 'flat' ? 0.25 : 0.8)); }
+  }
+  return out;
+}
+/** Where a ray (unit direction) enters a box standing upright; len = never, or it starts inside. o, d: in the frame of the parent of q. */
+function enterBox(q, ox, oy, oz, dx, dy, dz, len, m) {
+  let a = 0, b = len; ox -= q.x; oz -= q.z;
+  for (let i = 0; i < 3; i++) {
+    const o = i === 0 ? ox * q.cos - oz * q.sin : i === 1 ? ox * q.sin + oz * q.cos : oy, d = i === 0 ? dx * q.cos - dz * q.sin : i === 1 ? dx * q.sin + dz * q.cos : dy, lo = (i === 0 ? -q.hw : i === 1 ? -q.hd : q.y0) - m, hi = (i === 0 ? q.hw : i === 1 ? q.hd : q.y1) + m;
+    if (Math.abs(d) < 1e-9) { if (o <= lo || o >= hi) return len; continue; }
+    const s = (lo - o) / d, t = (hi - o) / d; a = Math.max(a, Math.min(s, t)); b = Math.min(b, Math.max(s, t)); if (a >= b) return len;
+  }
+  return a > 0 ? a : len;
+}
+
 /** Coarse solids of a building for the camera: a box up to the eaves plus a sloped roof. */
 function volumeOf(b) {
   let x0 = -b.w / 2, x1 = b.w / 2, z0 = -b.d / 2, z1 = b.d / 2, eave = 3;
@@ -31,9 +58,10 @@ function volumeOf(b) {
   const p = s.roofPitch == null ? 0.7 : s.roofPitch > 3 ? s.roofPitch * DEG : s.roofPitch;
   const alongX = s.roofRidge !== 'z', half = (alongX ? z1 - z0 : x1 - x0) / 2;
   const roofH = flat ? 1 : clamp(half * Math.tan(Math.min(p, 1.2)), 0.8, 5);
-  return { id: b.id, b, x0, x1, z0, z1, cos: Math.cos(b.rotY), sin: Math.sin(b.rotY), eave, roofH, flat, alongX, half, r: Math.hypot(x1 - x0, z1 - z0) / 2 + 1 };
+  return { id: b.id, b, eaves: eavesOf(b), x0, x1, z0, z1, cos: Math.cos(b.rotY), sin: Math.sin(b.rotY), eave, roofH, flat, alongX, half, r: Math.hypot(x1 - x0, z1 - z0) / 2 + 1 };
 }
 
+const _e = new THREE.Vector3(), _g = new THREE.Vector3();
 export class CameraRig {
   constructor({ world, aspect = 1, reducedMotion = false }) {
     this.world = world;
@@ -58,6 +86,7 @@ export class CameraRig {
     this._place = { buildingId: '', level: 0 };
     this.levelOverride = null;
     this.pull = 0; this.up = 0; this.reach = 1e3; this._gaze0 = -10 * DEG; this.walls = null; this.floor = null; // looking up: drag past the limit, damped angle it gives, free room behind the person; walls(x0,y0,z0,x1,y1,z1) → clear?, floor(x,z,y) → height
+    this.view = null; this.trees = []; this.movers = null; this.cars = []; this.boom = Infinity; this._boomHold = 0; // view(x0,y0,z0,x1,y1,z1) → free part 0..1 of the line; trees: big firs {x, z, y0, y1, r, trunk}
     this.held = false;                      // a finger or button is on the view right now
     this.chase = true; this.chaseTurn = 0; this._hand = 0; this._walkT = 0; this._om = 0; this._chasing = false; this._covered = 0; this._hx = 0; this._hz = 0;
     this.effPitch = this.pitch;
@@ -194,7 +223,7 @@ export class CameraRig {
     if (yaw !== null) this.yaw = this.tYaw = yaw;
     this.chaseTurn = 0; this._om = 0; this._hand = 0; this.pull = this.up = 0; this._pin = false;
     this.pitch = this.tPitch; this.lift = this.tLift = 0; this.squeeze = this.tSqueeze = 1;
-    this.dist = intro && !this.reduced ? 30 : this.userDist;
+    this.dist = intro && !this.reduced ? 30 : this.userDist; this.boom = Infinity; this._probe = 0;
     this.settle = intro ? 0 : 1;
   }
 
@@ -207,13 +236,38 @@ export class CameraRig {
   }
 
   // ---- solids ----
-  _inside(v, x, y, z) {
+  _inside(v, x, y, z, m = 0.55) {
+    if (this.below) return false; // under the houses
     if (y > v.eave + v.roofH + 0.6) return false;
-    const dx = x - v.b.x, dz = z - v.b.z, lx = dx * v.cos - dz * v.sin, lz = dx * v.sin + dz * v.cos, m = 0.55;
+    const dx = x - v.b.x, dz = z - v.b.z, lx = dx * v.cos - dz * v.sin, lz = dx * v.sin + dz * v.cos;
     if (lx < v.x0 - m || lx > v.x1 + m || lz < v.z0 - m || lz > v.z1 + m) return false;
     if (v.flat || y < v.eave + 0.5) return true;
     const off = v.alongX ? Math.abs(lz - (v.z0 + v.z1) / 2) : Math.abs(lx - (v.x0 + v.x1) / 2);
     return y < v.eave + 0.6 + v.roofH * (1 - off / (v.half + m));
+  }
+  /** The same for what hangs or stands outside: awnings, porch roofs, kiosks, monuments, the New Year firs. (dx, dy, dz) = unit direction. */
+  _free(fx, fy, fz, dx, dy, dz, len, skip, m = BOOM.gap) {
+    if (this.below === 2) return len; if (this.below && this.view) { _e.set(fx + dx * len, fy + dy * len, fz + dz * len); _g.set(fx, fy, fz); this.roof?.(_e, _g); return len * this.view(fx, fy, fz, _e.x, _e.y, _e.z); } // the metro: only its own walls
+    for (const v of this._near) {
+      if (v.id === skip || !v.eaves.length) continue; const ox = fx - v.b.x, oz = fz - v.b.z, lx = ox * v.cos - oz * v.sin, lz = ox * v.sin + oz * v.cos, ex = dx * v.cos - dz * v.sin, ez = dx * v.sin + dz * v.cos;
+      for (const q of v.eaves) len = enterBox(q, lx, fy, lz, ex, dy, ez, len, m);
+    }
+    for (const t of this.trees) { // a cone; steps are enough, its side is never steep to the line
+      const ox = fx - t.x, oz = fz - t.z; if (ox * ox + oz * oz > (len + t.r + 1) ** 2) continue; const hit = (l) => { const y = fy + dy * l; if (y > t.y1) return false; const r = y < t.y0 - m ? t.trunk : t.r * (1 - Math.max(0, (y - t.y0) / (t.y1 - t.y0))); return Math.hypot(ox + dx * l, oz + dz * l) < r + m; };
+      if (!hit(0)) for (let l = 0.2; l <= len; l += 0.2) if (hit(l)) { let a = l - 0.2, b = l; for (let i = 0; i < 6; i++) { const c = (a + b) / 2; if (hit(c)) b = c; else a = c; } len = a; break; }
+    }
+    for (const q of this.cars) len = enterBox(q, fx, fy, fz, dx, dy, dz, len, m);
+    if (this.view && !this.place) len *= this.view(fx, fy, fz, fx + dx * len, fy + dy * len, fz + dz * len);
+    return len;
+  }
+  /** Free way from the person along a line, houses included: to the centimetre, for the camera itself. */
+  _way(fx, fy, fz, dx, dy, dz, len, skip) {
+    len = this._free(fx, fy, fz, dx, dy, dz, len, skip); const m = BOOM.gap;
+    for (const v of this._near) {
+      if (v.id === skip || this._inside(v, fx, fy, fz, m)) continue;
+      for (let l = 0.25; l < len + 0.25; l += 0.25) { const e = Math.min(l, len); if (this._inside(v, fx + dx * e, fy + dy * e, fz + dz * e, m)) { let a = l - 0.25, b = e; for (let i = 0; i < 6; i++) { const c = (a + b) / 2; if (this._inside(v, fx + dx * c, fy + dy * c, fz + dz * c, m)) b = c; else a = c; } len = a; break; } }
+    }
+    return len;
   }
   /** How far the view line stays free of foreign buildings, up to `len`. */
   _clear(fx, fy, fz, yaw, pitch, len, skip) {
@@ -222,7 +276,7 @@ export class CameraRig {
       if (v.id === skip) continue;
       for (let t = 0.8; t <= len + 0.01; t += 0.5) if (this._inside(v, fx + dx * t, fy + dy * t, fz + dz * t)) { len = t - 0.5; break; }
     }
-    return len;
+    return Math.max(0.3, this._free(fx, fy, fz, dx, dy, dz, len, skip, 0.3));
   }
   _indoorPitch(dist) { return Math.max(INDOOR_PITCH, Math.asin(clamp(2.55 / Math.max(2.6, dist), 0, 0.98))); }
 
@@ -244,11 +298,11 @@ export class CameraRig {
     const below = g - 0.27 * this.camera.fov * DEG, head = Math.max(0.85, 0.62 + EYE - eye - (this._slope || 0)); // the head a good quarter of the picture under its middle
     return [Math.min(d0, below > 0.02 ? Math.max(UP.near * clamp(0.6 / this.camera.aspect, 1, 1.35), head / Math.tan(below)) : 1e3), eye, g, k];
   }
-  _under(x, z, y) { const t = terrainHeight(this.world, x, z), g = this.floor ? this.floor(x, z, y + 0.6) : null; return g != null && g > t && g < y + 1.2 ? g : t; }
+  _under(x, z, y) { if (this.below) return this.floor?.(x, z, y + 0.6) ?? y - 0.6; const t = terrainHeight(this.world, x, z), g = this.floor ? this.floor(x, z, y + 0.6) : null; return g != null && g > t && g < y + 1.2 ? g : t; }
   /** How far back the camera may go at its low height before a wall. */
   _room() {
     const [d, eye, , k] = this._stand(this.dist * Math.cos(this.pitch)), f = this.focus, feet = f.y - EYE, sx = Math.sin(this.yaw), sz = Math.cos(this.yaw), y0 = f.y + 0.3;
-    const ok = (l) => { const x = f.x + sx * l, z = f.z + sz * l, y = (this._under(x, z, feet) + eye) * k + (f.y + Math.sin(this.pitch) * l) * (1 - k); if (this.walls && !this.walls(f.x, y0, f.z, x, y, z)) return false; for (const v of this._near) if (v.id !== this.place?.buildingId && this._inside(v, x, y, z)) return false; return true; };
+    const ok = (l) => { const x = f.x + sx * l, z = f.z + sz * l, y = (this._under(x, z, feet) + eye) * k + (f.y + Math.sin(this.pitch) * l) * (1 - k), L = Math.hypot(x - f.x, y - y0, z - f.z) || 1; if (this._free(f.x, y0, f.z, (x - f.x) / L, (y - y0) / L, (z - f.z) / L, L, this.place?.buildingId) < L - 0.01) return false; if (this.walls && !this.walls(f.x, y0, f.z, x, y, z)) return false; for (const v of this._near) if (v.id !== this.place?.buildingId && this._inside(v, x, y, z)) return false; return true; };
     let a = 0.3, b = d + 0.3; if (ok(b)) { this.reach = 1e3; return; } for (let i = 0; i < 6; i++) { const m = (a + b) / 2; if (ok(m)) a = m; else b = m; } this.reach = Math.max(0.3, a - 0.3);
   }
   /** Places the camera low behind the person and raises the gaze; continuous with the ordinary view at up = 0. */
@@ -336,17 +390,17 @@ export class CameraRig {
       if (this.up > 0) this._room();
       for (const v of this.volumes) if (Math.hypot(v.b.x - this.focus.x, v.b.z - this.focus.z) < v.r + this.dist + 1) this._near.push(v);
       const skip = this.place?.buildingId || (this.mode === 'free' ? this._freeB : null), { x, y, z } = this.focus;
-      let best = -1, bl = 0, bs = 1, by = 0;
-      if (this._near.length && this.up < 0.05) for (const yo of (this._idle > 1.5 && this.mode !== 'free' && (!(this.chase && this.mode === 'follow') || this._covered > 1) ? SWINGS : SWINGS0)) {
+      let best = -1, bl = 0, bs = 1, by = 0, hl = 0, hs = 1;
+      if ((this._near.length || this.trees.length || this.view) && this.up < 0.05) for (const yo of (this._idle > 1.5 && this.mode !== 'free' && (!(this.chase && this.mode === 'follow') || this._covered > 1) ? SWINGS : SWINGS0)) {
         for (const l of LIFTS) {
           const pp = Math.min(this.pitch + l, 82 * DEG), c = this._clear(x, y, z, this.tYaw + yo, pp, this.dist + 0.8, skip) - 0.8;
-          const s = clamp(c / this.dist, 0, 1), score = s - l * 0.5 - (yo ? 0.12 + Math.abs(yo) * 0.2 : 0);
+          const s = clamp(c / this.dist, 0, 1), score = s - l * 0.5 - (yo ? 0.12 + Math.abs(yo) * 0.2 : 0) - 0.8 * (1 - clamp(c / 2.6, 0, 1)); // nose to nose with the person is worse than a view from above
           if (score > best + 1e-4) { best = score; bl = pp - this.pitch; bs = s; by = yo; }
           if (pp >= 82 * DEG) break;
         }
-        if (!yo && best > 0.93) break;
+        if (!yo) { hl = bl; hs = bs; if (best > 0.93) break; }
       }
-      this._swing = by;
+      this._swing = by; if (Math.abs(by) > 12 * DEG) { bl = hl; bs = hs; } // until it has come round, the best view from here
       // Chasing leaves the view alone while standing, unless a wall or porch hides the player for good.
       const still = this.mode === 'follow' && this._walkT === 0;
       if (by) this._covered = still ? 2 : 0; else this._covered = still && (bl > 30 * DEG || bs < 0.5) ? this._covered + 0.08 : 0;
@@ -361,8 +415,23 @@ export class CameraRig {
 
     const pitch = Math.min(this.pitch + this.lift, 84 * DEG); let d = this.dist * this.squeeze;
     const cp = Math.cos(pitch), pos = this.camera.position, f = this.focus;
+    this.cars = (this.mode !== 'free' && !this.place && this.movers?.(f)) || []; // trams beside the person, from outside
+    if (this.mode !== 'free' && this._near) { // what still stands in between: stop before it, quickly but not in one frame; go back slowly
+      const skip = this.place?.buildingId || null, sp = Math.sin(pitch), floor = BOOM.near, ray = (x, z, yaw) => Math.max(floor, this._way(x, f.y, z, Math.sin(yaw) * cp, sp, Math.cos(yaw) * cp, d, skip));
+      const kv = 1 - Math.exp(-10 * dt), vx = (f.x - (this._fx ?? f.x)) / Math.max(dt, 1e-3), vz = (f.z - (this._fz ?? f.z)) / Math.max(dt, 1e-3), jump = vx * vx + vz * vz > 400; // a jump of the view is no walk
+      this._vx = jump ? 0 : (this._vx || 0) + (vx - (this._vx || 0)) * kv; this._vz = jump ? 0 : (this._vz || 0) + (vz - (this._vz || 0)) * kv;
+      const now = this.up > 0.05 ? d : ray(f.x, f.z, this.yaw); let soon = now;
+      if (this.up <= 0.05 && !skip) { const moves = Math.hypot(this._vx, this._vz) > 0.3, turn = wrapPi(this.tYaw - this.yaw); if (moves || Math.abs(turn) > 0.02) for (const t of BOOM.ahead) { const x = f.x + this._vx * t, z = f.z + this._vz * t; if (moves && this._near.some((v) => this._inside(v, x, f.y, z, 0.25))) break; soon = Math.min(soon, Math.max(BOOM.soft, ray(x, z, this.yaw + turn * t * 2))); } }
+      if (soon >= d - 0.01 && this.boom >= d - 0.02) this.boom = Infinity; else {
+        if (this.boom > d) this.boom = d;
+        if (soon < this.boom) { const a = damp(this.boom, soon, BOOM.soon, dt), b = now < this.boom ? Math.max(damp(this.boom, now, BOOM.in, dt), this.boom - BOOM.fast * dt) : a; this.boom = Math.min(a, b); this._boomHold = BOOM.hold; } else if ((this._boomHold -= dt) <= 0) this.boom = damp(this.boom, soon, BOOM.out, dt);
+        d = Math.min(d, this.boom);
+      }
+    } else this.boom = Infinity;
+    this._fx = f.x; this._fz = f.z;
     pos.set(f.x + Math.sin(this.yaw) * cp * d, f.y + Math.sin(pitch) * d, f.z + Math.cos(this.yaw) * cp * d);
-    const ground = terrainHeight(this.world, pos.x, pos.z) + 0.9;
+    if (this.below !== 2) this.roof?.(pos, f); // stairs and halls of the metro: under the ceiling, not out in the street
+    const ground = this.below ? (this.floor?.(pos.x, pos.z, Math.min(f.y - 0.5 + Math.hypot(pos.x - f.x, pos.z - f.z) * 0.62, Math.max(pos.y, f.y - 1.2))) ?? f.y - 1.6) + (this.below === 2 ? 0.2 : 0.8) : terrainHeight(this.world, pos.x, pos.z) + 0.9;
     if (pos.y < ground) pos.y = ground;
     // Look a little above the subject: more street ahead, the figure sits in the lower half as on a stage.
     this._look.copy(f); if (this.mode !== 'free') this._look.y += d * 0.075 * (1 - i01 * 0.6);

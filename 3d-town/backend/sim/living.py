@@ -125,7 +125,7 @@ class Living:
             self.s.edit("live", w, held=r["held"] + wait)
         if pay < n:
             self.eco.toast(w, (f"{money_text(wait)} ждут вас: их выдадут после первой рабочей смены" if wait else
-                               "Больше откладывать некуда: выйдите на смену, и награды снова пойдут полностью"), "info")
+                               f"Вас уже ждут {money_text(int(r['held']))}: их выдадут после первой смены"), "info")
         return pay, wait
 
     def _book(self, a: str, b: str, n: int, why: str) -> None:

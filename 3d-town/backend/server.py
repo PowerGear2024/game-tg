@@ -33,7 +33,7 @@ import auth
 import backup
 from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
-from database import TownDatabase
+from database import TIDY, TownDatabase
 from cityworld import load as load_city
 from interest import Interest, View
 from sim.actions import Actions, Bucket
@@ -53,7 +53,7 @@ ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 DEV_DIR = os.path.join(BASE_DIR, "dev")
 WORLD_DIR = os.path.join(SHARED_DIR, "world")
 SERVER_ONLY = {"townspeople.json"}             # of shared/, read by the simulation, never sent to a client
-TOWN_WORLD = os.environ.get("TOWN_WORLD", "quarter").strip().lower()      # quarter = shared/world.json, city = shared/world/ (CONTRACT §24)
+TOWN_WORLD = os.environ.get("TOWN_WORLD", "city").strip().lower()      # city = shared/world/, quarter = shared/world.json, the small one for tests (CONTRACT §24)
 if TOWN_WORLD not in ("quarter", "city"):
     raise SystemExit(f"TOWN_WORLD={TOWN_WORLD!r}: only city or quarter")
 
@@ -70,7 +70,10 @@ MAX_BACKLOG, MAX_BACKLOG_BYTES = 600, 16_000_000       # messages waiting for te
 SESSION_TTL = float(os.environ.get("SESSION_TTL", "86400"))      # unused this long = a new login by Telegram
 MAX_MSG = 16384
 MAX_CONNECTIONS = int(os.environ.get("MAX_CONNECTIONS", "1200"))
-MAX_PER_IP = int(os.environ.get("MAX_PER_IP", "1000" if DEV_MODE else "40"))
+MAX_PER_IP = int(os.environ.get("MAX_PER_IP", "1000" if DEV_MODE else "400"))           # players in the town: a phone network puts many behind one address
+MAX_PER_IP_NEW = int(os.environ.get("MAX_PER_IP_NEW", "1000" if DEV_MODE else "40"))    # those who have not entered yet (no character)
+MAX_PARKED = 8                 # more windows of one account are closed, the oldest first: one account may not fill the town
+TIDY_EVERY, TIDY_PAUSE = 86400.0, 0.2
 LOGINS_PER_MIN = float(os.environ.get("LOGINS_PER_MIN", "6000" if DEV_MODE else "40"))
 ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
 # Per player parts of these modules travel with the character, the listed shared ones with every purchase
@@ -109,6 +112,7 @@ class Session:
         self.who = ""
         self.user: Dict[str, Any] = {}
         self.active = False
+        self.seats: Optional[Dict[str, int]] = None        # where the socket is counted, see TownServer.seat
         self.half, self.turn = -1, 0         # which of the two kinds of ticks is his; -1 (creating a character) = both
         self.view = View()
         self.flood = Bucket(45.0, 150.0)
@@ -256,6 +260,8 @@ class TownServer:
         self.passive: List[Session] = []              # same account opened elsewhere: waits, gets a toast
         self.leaving: Dict[int, float] = {}           # pid -> when the body goes home
         self.per_ip: Dict[str, int] = {}
+        self.per_ip_new: Dict[str, int] = {}
+        self._tidy_task: Optional[asyncio.Task] = None
         self.logins: Dict[str, Bucket] = {}
         self.complaints = Bucket(0.2, 20)
         self.speed = 1.0
@@ -570,6 +576,8 @@ class TownServer:
                 self.stats["gc_ms"] = round(max(self.stats.get("gc_ms", 0.0) * 0.99, (time.perf_counter() - t1) * 1000), 1)
             if n % 600 == 300 and (self._backup_task is None or self._backup_task.done()):
                 self._backup_task = asyncio.create_task(self.backups())
+                if self._tidy_task is None or self._tidy_task.done():
+                    self._tidy_task = asyncio.create_task(self.tidy())
 
     last_parts: Dict[str, float] = {}
 
@@ -647,6 +655,23 @@ class TownServer:
         except Exception:
             logger.exception("Backup failed")
 
+    async def tidy(self) -> None:
+        """Once a day: old chat, read letters and finished operations, a small portion at a time in a worker thread, so that no tick waits."""
+        try:
+            if time.time() - float(self.db.get_state("tidied", 0) or 0) < TIDY_EVERY:
+                return
+            gone = {}
+            for table in TIDY:
+                at: Optional[int] = 0
+                while at is not None:
+                    at, n = await asyncio.to_thread(self.db.tidy, table, at)
+                    gone[table] = gone.get(table, 0) + n
+                    await asyncio.sleep(TIDY_PAUSE)
+            self.db.set_state("tidied", time.time())
+            logger.info("Old rows removed: %s", gone)
+        except Exception:
+            logger.exception("Cleaning of the database failed")
+
     async def start(self, app: web.Application) -> None:
         self.actions.restore(self.saved["players"], self.away_seconds, MAX_AWAY_HOURS)
         self.saved = {}
@@ -672,6 +697,8 @@ class TownServer:
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
+        if self._tidy_task is not None:
+            self._tidy_task.cancel()                       # every portion is complete in itself
         for t in (self._save_task, self._backup_task):
             if t and not t.done():
                 await asyncio.gather(t, return_exceptions=True)
@@ -791,13 +818,14 @@ class TownServer:
         if account is None or account["banned"] > time.time():
             return web.Response(status=401, text="Unauthorized")
         ip = self.client_ip(request)
-        if self.per_ip.get(ip, 0) >= MAX_PER_IP or sum(self.per_ip.values()) >= MAX_CONNECTIONS:
+        seats, most = (self.per_ip, MAX_PER_IP) if account["created"] else (self.per_ip_new, MAX_PER_IP_NEW)
+        if seats.get(ip, 0) >= most or sum(self.per_ip.values()) + sum(self.per_ip_new.values()) >= MAX_CONNECTIONS:
             return web.Response(status=503, text="Too many connections")
         # Compression pays off for a few dozen players; for hundreds it would eat the processor
         ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=MAX_MSG, compress=len(self.sessions) < 100)
         await ws.prepare(request)
-        self.per_ip[ip] = self.per_ip.get(ip, 0) + 1
         s = Session(tg, ws, ip, request.transport, self.pending)
+        self.seat(s, seats)
         try:
             if account["created"]:
                 self.come_in(s)
@@ -821,13 +849,22 @@ class TownServer:
                     logger.warning("WS error for %s: %s", s.pid, ws.exception())
                     break
         finally:
-            self.per_ip[ip] -= 1
-            if not self.per_ip[ip]:
-                del self.per_ip[ip]
+            self.seat(s, None)
             self.deactivate(s)
             self.release_soon()
             await s.close()
         return ws
+
+    @staticmethod
+    def seat(s: Session, seats: Optional[Dict[str, int]]) -> None:
+        """Counts the socket of an address among the new ones or among the players; None = it is gone."""
+        old, s.seats = s.seats, seats
+        if old is not None:
+            old[s.ip] -= 1
+            if not old[s.ip]:
+                del old[s.ip]
+        if seats is not None:
+            seats[s.ip] = seats.get(s.ip, 0) + 1
 
     def on_text(self, s: Session, raw: str) -> None:
         d = parse_message(raw)
@@ -845,6 +882,8 @@ class TownServer:
                 self.flush_outbox()
             elif d["type"] == "create" and self.creation.handle(s, d):
                 del self.creating[s.tg]
+                if s.seats is not None:
+                    self.seat(s, self.per_ip)
                 self.come_in(s, first=True)
         except Exception:
             self.complain("Action failed: %r %r", str(d["type"])[:20], str(d.get("cmd", ""))[:20])
@@ -864,6 +903,9 @@ class TownServer:
         self.passive.append(old)
         old.send({"type": "replaced", "text": "Игра открыта в другом окне"})
         old.send({"type": "toast", "text": "Игра открыта в другом окне", "kind": "warn"})
+        mine = [p for p in self.passive if p.tg == old.tg and not p.ws.closed]
+        if len(mine) > MAX_PARKED:
+            asyncio.ensure_future(mine[0].ws.close(code=1008, message=b"too many windows"))
 
     def come_in(self, s: Session, first: bool = False) -> None:
         s.enter(self.db.get_user(self.db.no_of(s.tg)))
@@ -1045,7 +1087,7 @@ def create_app() -> web.Application:
 
 
 if __name__ == "__main__":
-    host = os.environ.get("HOST", "127.0.0.1" if DEV_MODE else "0.0.0.0")
+    host = os.environ.get("HOST", "").strip() or "127.0.0.1"      # nginx on the same machine is the way in; another address only on purpose
     auth.check_environment(host)
     port = int(os.environ.get("PORT", "8080"))
     if hasattr(signal, "SIGBREAK"):          # Windows: Ctrl+Break / service managers -> the same graceful stop as Ctrl+C

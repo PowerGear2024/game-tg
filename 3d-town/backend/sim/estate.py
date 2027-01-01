@@ -94,6 +94,8 @@ class Estate:
                     out.append(uid)
         small = [u for u in out if self.units[u]["type"] in ("studio", "one")]
         self._pool += small[:round(len(out) * share)]
+        late = P.get("starterLast", ())                      # further than 250 m on foot to a shop, a canteen or a tram: given out when nothing else is left
+        self._pool.sort(key=lambda u: self.units[u]["building"] in late)
         for r in self.s.rows("starter"):
             self.tenants[r["unit"]] = r["who"]
         return out
@@ -296,6 +298,7 @@ class Estate:
 
     def _release(self, app: dict) -> None:
         self.s.drop("held", app["data"]["unit"])
+        self.eco.city._after(lambda: self._sign(app["data"]["unit"]))        # everybody sees that it waits no longer
 
     def _deal(self, app: dict) -> Result:
         """Coins, ownership and rights change together. Runs inside of an operation; the coins of a buyer lie in 'reserve'."""
@@ -357,6 +360,8 @@ class Estate:
         def done() -> None:
             self.reconcile()
             self._sign(uid)
+            if self.homes and self.kind(uid) != "plot":
+                self.homes._plate_changed(uid if self.kind(uid) == "flat" else self.units[uid]["building"])       # everybody's door knows that it is no longer free
             self.bus.emit("property_sold", id=uid, building=self.units[uid]["building"], seller=seller, buyer=buyer, price=price)
             if seller and buyer:
                 self.eco.toast(seller, f"Продано: {self.title(uid)}, {price} монет", "success")

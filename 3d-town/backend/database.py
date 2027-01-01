@@ -29,6 +29,14 @@ from accounts import HOLD_SECONDS, NICK_MAX, Names, nick_key, tidy
 log = logging.getLogger("db")
 
 SCHEMA_VERSION = 4
+# What the daily cleaning may remove: table -> (column with the time, days, condition). Ledger, property and purchases are not here.
+# Finished operations: the same id can come again only while the page that made it is open and its token alive (24 h), or after a crash
+# within the time since the last save (half a minute); shifts, fares, bills and days of a business carry their moment in the id. So 30 days
+# is far beyond any replay. Ids that guard something given once for ever (start:, quest:camp:, holiday:, chest_init:) or a numbered row
+# (bank_close:, judge:, undo:) are not in the list and stay. A new kind of id stays too until it is added here.
+SHORT_OPS = ("trade", "things", "gift", "bank", "biz", "home", "goods", "estate", "shift", "drive", "cab", "tram", "taxi", "taxi-back", "live", "bill", "bizday", "bots")
+TIDY = {"chat_messages": ("created_at", 30, "1"), "direct_messages": ("created_at", 90, "is_read = 1"),
+        "done_ops": ("at", 30, "substr(op, 1, instr(op, ':') - 1) IN (%s)" % ", ".join(f"'{k}'" for k in SHORT_OPS))}
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,23}$")
 
@@ -642,6 +650,18 @@ class TownDatabase:
                 out.append({"peer": {k: p[k] for k in ("id", "no", "telegramId", "nickname", "level", "avatar")},
                             "lastTimestamp": float(r["last_ts"]), "unread": int(r["unread"] or 0)})
         return out
+
+    def tidy(self, table: str, after: int, now: Optional[float] = None, portion: int = 200) -> tuple[Optional[int], int]:
+        """One portion of the daily cleaning behind row `after` -> (where to go on or None at the end, rows removed). Rows are in order of time."""
+        col, days, rule = TIDY[table]
+        old = (time.time() if now is None else now) - days * 86400
+        with self._lock:
+            rows = self._conn.execute(f"SELECT rowid, {col}, {rule} FROM {table} WHERE rowid > ? ORDER BY rowid LIMIT ?", (after, portion)).fetchall()
+        dead = [(r[0],) for r in rows if r[1] < old and r[2]]
+        if dead:
+            with self._tx() as c:
+                c.executemany(f"DELETE FROM {table} WHERE rowid = ?", dead)
+        return (int(rows[-1][0]) if len(rows) == portion and rows[-1][1] < old else None), len(dead)
 
     # -- world ----------------------------------------------------------------------------
     def get_state(self, key: str, default: Any = None) -> Any:

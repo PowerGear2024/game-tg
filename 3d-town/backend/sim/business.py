@@ -9,9 +9,12 @@ Emits: business_opened(id, owner) · business_closed(id, owner, why)
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Optional
 
-from .ledger import DAY, TABLE, Result, Store, fail, money_text, is_int, is_player, norm, ok
+from .ledger import DAY, TABLE, Result, Store, fail, money_text, is_int, is_player, norm, ok, player_body
+
+COUNTER = 1.8 + 1.2              # m to the counter in the street, as Actions._near_shop
 
 T = TABLE["business"]
 P = TABLE["property"]
@@ -22,6 +25,7 @@ class Business:
     MSG = "biz"
 
     def __init__(self, eco: Any) -> None:
+        self._svc: Optional[list] = None                        # canteens, water, toilets for the map
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
         self.s = Store(eco, "business", ("biz", "held"))
         self.units: dict[str, dict] = {u["id"]: u for u in T["units"]}
@@ -219,9 +223,25 @@ class Business:
         b = self.s.get("biz", uid)
         return max(1, round(self.eco.items[item]["price"] * (b["k"].get(item, 1.0) if b else 1.0)))
 
-    def shop_msg(self, uid: str) -> dict:
+    def counter(self, it: dict) -> Optional[str]:
+        """The shop of a player that this counter belongs to."""
+        uid = f"{it.get('b')}/{it['id'].rpartition('~')[2]}" if "~" in it["id"] else next((k for k, u in self.units.items() if u["at"] == it["id"]), None)
+        return uid if uid in self.units and self.s.get("biz", uid) else None
+
+    def here(self, who: Any, uid: Any) -> bool:
+        """The same rule as in the shops of the city: inside of this very shop, or at the counter of a kiosk in the street. Looking at the goods is free from anywhere."""
+        b, u = player_body(self.sim, who), self.units.get(uid) if isinstance(uid, str) else None
+        if b is None or u is None:
+            return False
+        if u.get("building"):                                # a block has several shops, the rooms of the second one end in ~2
+            at = getattr(b, "location", None) or (None, 0, None)
+            return at[0] == u["building"] and str(at[2] or "").rpartition("~")[2] == uid.rpartition("/")[2]
+        w = self._way(u)
+        return w["x"] is not None and math.hypot(b.x - w["x"], b.z - w["z"]) <= COUNTER
+
+    def shop_msg(self, uid: str, who: Any = None) -> dict:
         b = self.s.get("biz", uid)
-        return {"type": "biz_shop", "id": uid, "name": b["name"], "owner": b["owner"], "open": self.is_open(uid), "items": [
+        return {"type": "biz_shop", "id": uid, "here": self.here(who, uid), **self._way(self.units.get(uid) or {}), "name": b["name"], "owner": b["owner"], "open": self.is_open(uid), "items": [
             {"id": i, "name": self.eco.items[i]["name"], "icon": self.eco.items[i].get("icon"), "price": self.price(uid, i), "stock": n} for i, n in b["stock"].items() if n > 0]}
 
     def purchase(self, who: Any, uid: Any, item: Any, qty: Any, op: Optional[str] = None) -> Result:
@@ -345,7 +365,21 @@ class Business:
             if b["id"].startswith("pub_"):
                 q = self.eco.entrance(b["id"])
                 out.append([b["id"], b.get("kind") or "public", b.get("name") or "", round(q["x"]), round(q["z"]), 0])
-        return {"type": "biz_map", "places": out}
+        return {"type": "biz_map", "places": out, "services": self._services()}
+
+    def _services(self) -> list:
+        """What everybody looks for, [kind, name, x, z]: every free canteen, water and toilets open to all."""
+        if self._svc is None:
+            from .actions import classify
+            live, aid = getattr(self.sim, "living", None), getattr(getattr(self.sim, "vitals", None), "aid", None)
+            out = [["canteen", q["name"], q["x"], q["z"]] for q in (live._places() if live is not None else ())]
+            out += [["water", q[3], q[0], q[2]] for q in (aid.water() if aid is not None else ())]
+            for b in (aid.pubs().values() if aid is not None else ()):
+                if any(classify(i) == "toilet" for i in b.get("interact", ())):
+                    at = self.eco.entrance(b["id"])
+                    out.append(["toilet", f"Туалет: {b.get('name') or 'здание рядом'}", at["x"], at["z"]])
+            self._svc = [[k, n, round(x), round(z)] for k, n, x, z in out if x is not None]
+        return self._svc
 
     def _way(self, u: dict) -> dict:
         if u.get("building"):
@@ -365,7 +399,7 @@ class Business:
             return self.eco.tell(pid, self.map_msg())
         if cmd == "shop":
             if isinstance(uid, str) and self.s.get("biz", uid):
-                self.eco.tell(pid, self.shop_msg(uid))
+                self.eco.tell(pid, self.shop_msg(uid, pid))
             return
         if cmd in ("buy", "rent"):
             r = self.buy(pid, uid, cmd == "rent", op)
@@ -380,9 +414,10 @@ class Business:
         elif cmd in ("clerk", "hire", "fire"):
             r = self.staff(pid, uid, cmd, d)
         elif cmd == "purchase":
-            r = self.purchase(pid, uid, d.get("item"), d.get("qty"), op)
-            if r:
-                self.eco.tell(pid, self.shop_msg(uid))
+            near = self.here(pid, uid)
+            r = self.purchase(pid, uid, d.get("item"), d.get("qty"), op) if near else fail("Купить можно только в самой лавке. Подойдите к прилавку")
+            if r or not near and self.s.get("biz", uid if isinstance(uid, str) else ""):
+                self.eco.tell(pid, self.shop_msg(uid, pid))
         else:
             r = fail("Неизвестная команда")
         if r.get("dup"):

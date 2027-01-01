@@ -88,7 +88,7 @@ TERRAIN relief, parapets, railways, steps, plazas with `pattern`. PROPS city kin
 - `tb2` Троллейбус 2 Проспект Победы — Госпром — площадь Конституции: Улица Ахсарова — Проспект Победы - Улица Ахсарова - Улица 23 Августа - Тобольская улица - Улица 23 Августа — Проспект Науки - Улица Отакара Яроша - Северный корпус - Канцелярия губернатора - Зеркальная струя - Госбанк - Театр Шевченко
 - `metro` Метро : Вокзальная - Площадь Конституции - Университет - Ботанический сад - Академика Барабашова - Салтовская - Центральный рынок - Спортивная
 - `cable` Канатная дорога Парк — Саржин Яр — Павлово Поле: Канатка «Парк» - Канатка «Павлово Поле»
-24 new bridges, seven old ones. The real network is much larger; lines were chosen by the real direction of trams 6, 20, 12 and three metro lines with their real transfers (merged where the stations lie together).
+26 new bridges, seven old ones. The real network is much larger; lines were chosen by the real direction of trams 6, 20, 12 and three metro lines with their real transfers (merged where the stations lie together).
 
 ## 5. Governor
 `lm_oda` = office «Канцелярия губернатора» on Freedom Square; `lm_university_old` = residence, the former governor's palace on University hill.

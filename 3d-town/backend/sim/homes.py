@@ -119,7 +119,7 @@ class Homes:
         doors = getattr(sim, "doors", None)
         if doors is not None and hasattr(doors, "access_rules"):
             doors.access_rules += [self.lives_in, self.owns, self.can_view, self.is_common]
-            doors.unit_of, doors.inside_unit = self.unit_of, self._unit_inside
+            doors.unit_of, doors.inside_unit, doors.has_key = self.unit_of, self._unit_inside, self.has_key
         eco = getattr(sim, "economy", None)
         self.store = Store(eco, "homes", ("chest",)) if hasattr(eco, "stores") else None     # сундуки сохраняются вместе с монетами
         sim.bus.on("building_state", self._on_building)
@@ -400,6 +400,32 @@ class Homes:
         """Купленный дом, даже если игрок живёт в другом."""
         return str(who).startswith("p:") and self.deed_of(building) == str(who)
 
+    def has_key(self, who: Any, premises: str) -> bool:
+        """Помещение многоэтажки: хозяин дела и его работники входят в любой час, а кто на смене, тот не останется за дверью после закрытия."""
+        biz = getattr(getattr(self.sim, "economy", None), "business", None)
+        b = biz.s.get("biz", premises) if biz is not None else None
+        work = getattr(self.sim, "careers", None)
+        return bool(b) and (b["owner"] == str(who) or str(who) in b["staff"]) or work is not None and work.works_in(who, premises)
+
+    def keys(self) -> Dict[str, Tuple[List[str], List[str]]]:
+        """Кто куда входит кроме своего дома: (купленное жильё и своё дело; дома, где его ждут как гостя). Одним проходом для всех игроков; по этому дверь у клиента решает, «Войти» или «Постучать»."""
+        eco, doors, out = getattr(self.sim, "economy", None), getattr(self.sim, "doors", None), {}
+        est, biz = getattr(self.sim, "estate", None), getattr(eco, "business", None)
+        for r in est.s.rows("props") if est is not None else ():
+            out.setdefault(r["owner"], ([], []))[0].append(str(r["id"]))
+        for b in biz.s.rows("biz") if biz is not None else ():
+            for w in {b["owner"], *b["staff"]}:
+                out.setdefault(w, ([], []))[0].append(b["id"])
+        for w, r in getattr(getattr(self.sim, "careers", None), "runs", {}).items():
+            if r["place"] not in (L := out.setdefault(w, ([], []))[0]):
+                L.append(r["place"])
+        for w, b in list(getattr(doors, "guests", ())):
+            if w.startswith("p:") and doors.is_guest(w, b):
+                out.setdefault(w, ([], []))[1].append(b)
+        for a, b in out.values():
+            a.sort(), b.sort()
+        return out
+
     def lives_in(self, who: Any, building: str) -> bool:
         """Дом или квартира, где он живёт. Для многоэтажки целиком — всегда нет: соседи не хозяева друг другу."""
         s = str(who)
@@ -413,10 +439,12 @@ class Homes:
         return [self.name_of(w) for w in self.owners_of(building, living)]
 
     def labels(self) -> Dict[str, List[str]]:
-        """Таблички: дом или заселённая квартира -> имена. Гостиница в список не входит."""
+        """Таблички: дом, заселённая или купленная квартира -> имена. Гостиница в список не входит."""
         ids = [b for b in (self.buildings or dict.fromkeys(self.player_houses)) if not b.startswith("pub_") and b not in self.blocks]
         living = self._living()
-        return {b: self.owner_names(b, living) for b in ids + sorted(f for f in living if self.is_flat(f))}
+        est = getattr(self.sim, "estate", None)
+        flats = {f for f in living if self.is_flat(f)} | {str(r["id"]) for r in (est.s.rows("props") if hasattr(est, "s") else ()) if self.is_flat(r["id"])}
+        return {b: self.owner_names(b, living) for b in ids + sorted(flats)}
 
     def plate(self, building: str) -> str:
         names = self.owner_names(building)

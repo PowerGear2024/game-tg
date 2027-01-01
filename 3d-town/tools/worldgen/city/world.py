@@ -453,6 +453,17 @@ class World:
         wat = c.L['water'] & ~c.L['quarter']
         c.L['deck'] = np.zeros((NZ, NX), bool)
         self.bridge_of = {}
+        # the pavement in front of every house wall with doors: no arch rises there, it would bury the doorstep
+        fronts = [l2w(q['x'], q['z'], q['rotY'], i, q.get('d', 11) / 2 + d) for q in c.buildings if q['style'] != 'industry' for i in range(int(2 - q['w'] / 2), int(q['w'] / 2 - 2) + 1) for d in (.1, 1.0, 1.9)]
+
+        def under(x, z, hw, hd, rot):
+            co, si, out = math.cos(rot), math.sin(rot), set()
+            for px, pz in fronts:
+                u, v = (px - x) * co - (pz - z) * si, (px - x) * si + (pz - z) * co
+                if abs(u) < hw and abs(v) < hd:
+                    out.add(1 if u > 0 else -1)
+            return out
+
         inw = lambda x, z: bool(wat[min(max(int((z - Z0) / RES), 0), NZ - 1), min(max(int((x - X0) / RES), 0), NX - 1)])
         for s in list(c.st.values()) + list(c.paths.values()):
             ln, hw = s['line'], s['w'] / 2 + s.get('sw', 0)
@@ -477,28 +488,49 @@ class World:
                     b += .5
                 wa, wb = a, b
                 a, b = max(a - 2.2, 0), min(b + 2.2, ln.len)
-                p, q = ln.at(a), ln.at(b)
-                L = math.dist(p, q)
-                rot = rot_to(*p, *q)
-                cx, cz = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
-                dev = [(ln.at(a + (b - a) * i / 12)[0] - cx) * math.cos(rot) - (ln.at(a + (b - a) * i / 12)[1] - cz) * math.sin(rot) for i in range(13)]
-                sh = (max(dev) + min(dev)) / 2
-                cx, cz = l2w(cx, cz, rot, sh, 0)
-                width = 2 * hw + (max(dev) - min(dev)) + .5
-                rise = R2(min(1.3, .035 * L + .28)) if s.get('cls') else R2(min(1.25, .05 * L + .3))
-                y = max(self.h(*p), self.h(*q))
-                i = 'br_' + s['id'] + ('' if ('br_' + s['id']) not in self.bridge_of else f'_{len(self.bridge_of)}')
-                self.bridge_of[i] = dict(street=s['id'], a=a, b=b, y=y, dy=abs(self.h(*p) - self.h(*q)), L=L)
-                stone = bool(s.get('cls')) or s['w'] >= 5
-                span = max(2.0, (wb - wa) + 1.4) / 2
-                rails = []
-                for k in (-1, 1):
-                    e, f = l2w(cx, cz, rot, k * (width / 2 - .1), -span), l2w(cx, cz, rot, k * (width / 2 - .1), span)
-                    self.col('b', (e[0] + f[0]) / 2, (e[1] + f[1]) / 2, .06, span, rot, -.6, y + rise + 1.05, 'stone' if stone else 'wood', 'rail', i)
-                    rails.append(dict(ax=R2(e[0]), az=R2(e[1]), bx=R2(f[0]), bz=R2(f[1])))
-                w['bridges'].append(dict(id=i, name=s['name'], x=R2(cx), z=R2(cz), rotY=R3(norm_a(rot)), width=R2(width), length=R2(L), rise=rise, material='stone' if stone else 'wood', rails=rails, **({'y': R2(y)} if y else {}), road=s['id']))
-                w['supports'].append(dict(id='sup_' + i, x=R2(cx), z=R2(cz), hw=R2(width / 2), hd=R2(L / 2), rotY=R3(norm_a(rot)), kind='arch', y=R2(.05 + y), rise=rise, tag=i))
-                c.mark('deck', c.obb(cx, cz, width / 2, L / 2, rot))
+                def place(a, b):
+                    p, q = ln.at(a), ln.at(b)
+                    L, rot = math.dist(p, q), rot_to(*p, *q)
+                    cx, cz = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+                    dev = [(ln.at(a + (b - a) * i / 12)[0] - cx) * math.cos(rot) - (ln.at(a + (b - a) * i / 12)[1] - cz) * math.sin(rot) for i in range(13)]
+                    return p, q, L, rot, *l2w(cx, cz, rot, (max(dev) + min(dev)) / 2, 0), 2 * hw + (max(dev) - min(dev)) + .5
+
+                def hit(a, b):
+                    _, _, L, rot, cx, cz, width = place(a, b)
+                    return under(cx, cz, width / 2, L / 2, rot)
+                parts = [(a, b, False)]
+                if hit(a, b):
+                    for a1, b1 in ((a, wb + .3), (wa - .3, b), (wa - .3, wb + .3)):      # the ramp on dry land is shortened first
+                        if not hit(a1, b1):
+                            parts = [(a1, b1, False)]
+                            break
+                    else:                                                  # a street along the bank: level quay before the house, the arch begins after it
+                        t, u = a, b
+                        while t < b - 8 and hit(t, b):
+                            t += .5
+                        while u > a + 8 and hit(a, u):
+                            u -= .5
+                        parts = [(a, t + 3, True), (t, b, False)] if b - t >= u - a else [(a, u, False), (u - 3, b, True)]      # 3 m over each other: no gap in the bend
+                    self.log.append(f"bridge of {s['id']} keeps off the doors: {[(R2(x), R2(y), z) for x, y, z in parts]}")
+                for a, b, quay in parts:
+                    p, q, L, rot, cx, cz, width = place(a, b)
+                    rise = .05 if quay else R2(min(1.3, .035 * L + .28)) if s.get('cls') else R2(min(1.25, .05 * L + .3))
+                    y = max(self.h(*p), self.h(*q))
+                    i = 'br_' + s['id'] + ('' if ('br_' + s['id']) not in self.bridge_of else f'_{len(self.bridge_of)}')
+                    if quay:
+                        i = f"br_{s['id']}_quay"
+                    else:
+                        self.bridge_of[i] = dict(street=s['id'], a=a, b=b, y=y, dy=abs(self.h(*p) - self.h(*q)), L=L)
+                    stone = bool(s.get('cls')) or s['w'] >= 5
+                    span = L / 2 if len(parts) > 1 else max(2.0, (wb - wa) + 1.4) / 2
+                    rails = []
+                    for k in sorted({-1, 1} - (hit(a, b) if quay else set())):
+                        e, f = l2w(cx, cz, rot, k * (width / 2 - .1), -span), l2w(cx, cz, rot, k * (width / 2 - .1), span)
+                        self.col('b', (e[0] + f[0]) / 2, (e[1] + f[1]) / 2, .06, span, rot, -.6, y + rise + 1.05, 'stone' if stone else 'wood', 'rail', i)
+                        rails.append(dict(ax=R2(e[0]), az=R2(e[1]), bx=R2(f[0]), bz=R2(f[1])))
+                    w['bridges'].append(dict(id=i, name=s['name'], x=R2(cx), z=R2(cz), rotY=R3(norm_a(rot)), width=R2(width), length=R2(L), rise=rise, material='stone' if stone else 'wood', rails=rails, **({'y': R2(y)} if y else {}), road=s['id']))
+                    w['supports'].append(dict(id='sup_' + i, x=R2(cx), z=R2(cz), hw=R2(width / 2), hd=R2(L / 2), rotY=R3(norm_a(rot)), kind='arch', y=R2(.05 + y), rise=rise, tag=i))
+                    c.mark('deck', c.obb(cx, cz, width / 2, L / 2, rot))
         wet = wat & ~c.L['deck']
         self.wet = {}
         for s in list(c.st.values()) + list(c.paths.values()):
@@ -1244,7 +1276,7 @@ class World:
             ('picnic_table', 470, -452, 0), ('gazebo', 480, -470, 0), ('fishing_spot', 1064, 468, 0), ('gazebo', 1100, 470, 0), ('swing_set', 1024, 520, 0), ('slide', 1032, 528, 0), ('kiosk', 1086, 440, 0), ('statue', 1088, 462, 0), ('notice_board_out', 1040, 470, 0),
             ('gazebo', 940, -120, 0), ('picnic_table', 884, -180, 0), ('fishing_spot', 916, -170, 0), ('kiosk', 878, -230, 0), ('swing_set', 960, -160, 0), ('statue', 950, -90, 0),
             ('gazebo', 60, -390, 0), ('picnic_table', 20, -420, 0), ('swing_set', 100, -410, 0), ('kiosk', 120, -380, 0), ('statue', 60, -430, 0), ('notice_board_out', 140, -400, 0),
-            ('gazebo', 580, 550, 0), ('picnic_table', 556, 552, 0), ('statue', 392, 468, 0), ('gazebo', 404, 474, 0), ('campfire', -150, -260, 0), ('log', -148, -257, 0), ('campfire', 660, -574, 0), ('log', 663, -574, 0), ('campfire', -120, -520, 0),
+            ('gazebo', 580, 550, 0), ('picnic_table', 556, 552, 0), ('statue', 392, 468, 0), ('gazebo', 404, 474, 0), ('campfire', 30, -432, 0), ('log', 32, -429, 0), ('campfire', 660, -574, 0), ('log', 663, -574, 0), ('campfire', -120, -520, 0),
             ('kiosk', 1070, 100, 0), ('kiosk', 1110, 98, 0), ('notice_board_out', 1090, 99, 0), ('fountain_small', 1100, 101, 0), ('kiosk', 862, 454, .7), ('statue', 872, 446, .7), ('notice_board_out', 850, 466, .7), ('fountain_small', 634, 98, 0),
             ('well', -40, 190, 0), ('statue', 1030, -160, 0), ('notice_board_out', 1040, -120, 0), ('statue', 20, -528, 0), ('notice_board_out', 60, -528, 0), ('notice_board_out', -190, 440, 0), ('notice_board_out', 850, -340, 0), ('notice_board_out', 1110, -350, 0), ('notice_board_out', 150, 540, 0)]
         items += [('notice_board_out', 524, 99, 0), ('bench_city', 529, 81, 0), ('bench_city', 541, 82, 0)]     # Victory Square

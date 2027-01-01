@@ -20,13 +20,15 @@ from auth import DEV_MODE
 from accounts import nick_key, tidy
 from friends import Friends
 from database import OUTFIT_KEYS, clean_text, sanitize_look
+from .homes import VIEW_HOURS
+from .objects import OPENING_HOURS, PREMISE_HOURS
 from world.physics import JUMP_COST, JUMP_G, JUMP_REST, JUMP_V
 
 log = logging.getLogger("actions")
 
 REACH = 1.8
 REACH_Y = 1.3
-TALK_REACH = 2.8
+TALK_REACH = 3.6       # кнопка появляется с 2.3 м: запас на то, что оба идут, а сеть опаздывает
 PLAYER_WALK, PLAYER_RUN = 3.0, 5.2
 SPEED_SLACK = 1.18            # network jitter + frame rounding
 BUDGET_MAX = 1.6              # seconds of running that may arrive in one burst after a network stall
@@ -179,6 +181,7 @@ class Actions:
         self.bus.on("doze", self._on_doze)
         self.bus.on("worked", self._on_worked)
         self.homes_at: Dict[int, Optional[str]] = {}
+        self.keys_sent: Dict[int, tuple] = {}
         self._texts: Dict[str, Tuple[float, bool, str]] = {}
         self.careers = getattr(self.sim, "careers", None)
         if self.careers is not None:
@@ -193,7 +196,7 @@ class Actions:
             "family_create": self.on_family_create, "family_invite": self.on_family_invite, "family_respond": self.on_family_respond,
             "family_leave": self.on_family_leave, "family_upgrade": self.on_family_upgrade, "dev": self.on_dev,
             "apply": self.on_mayor, "mayor": self.on_mayor, "rename": self.on_rename, "jump": self.on_jump,
-            "job": self.on_job, **{m.MSG: self.on_economy for m in getattr(self.economy, "modules", ())},
+            "logout": lambda *_: None, "job": self.on_job, **{m.MSG: self.on_economy for m in getattr(self.economy, "modules", ())},
         }
         self.friends = Friends(self)
         self.handlers.update(self.friends.handlers)
@@ -497,6 +500,7 @@ class Actions:
         self.campaign.join(pid)
         self._first_look(pid, b, user)
         self.homes_at[pid] = (self.homes.home_of(pid) or {}).get("building")
+        keys = self.keys_sent[pid] = self.homes.keys().get(f"p:{pid}", ([], []))
         q = getattr(self.sim, "quests", None)
         ev = getattr(self.sim, "events", None)
         me = self.public(pid)
@@ -505,7 +509,7 @@ class Actions:
                 "doors": self.doors.snapshot(), "objects": self.objects.snapshot(), "slots": self.slots.snapshot(),
                 "quests": self.quests_msg(pid) if q else {"active": [], "available": [], "done": 0},
                 "events": self.events_list(ev), "recentChat": self.db.get_recent_chat(40), "online": self.server.online(),
-                "vitals": self.vitals.payload(pid), "home": self.homes.payload(pid), "campaign": self.campaign.payload(pid),
+                "vitals": self.vitals.payload(pid), "home": self.homes.payload(pid), "keys": keys[0], "guest": keys[1], "hours": {"places": OPENING_HOURS, "uses": PREMISE_HOURS, "view": VIEW_HOURS}, "campaign": self.campaign.payload(pid),
                 **self.town_state(), "resumed": resumed, "devMode": DEV_MODE}
 
     def arrival(self, pid: int, name: str) -> Optional[dict]:
@@ -805,9 +809,14 @@ class Actions:
             for pid, b in self.sim.players.items():
                 if b.carry == "umbrella" and self.economy.count(f"p:{pid}", "umbrella") < 1:
                     b.carry = None                      # sold or given away while open
+            keys = self.homes.keys()
             for pid in list(self.homes_at):
+                if pid in self.ctl and (k := keys.get(f"p:{pid}", ([], []))) != self.keys_sent.get(pid):
+                    self.keys_sent[pid] = k             # the client decides «enter» or «knock» at a door by these
+                    self.server.send_to(pid, {"type": "keys", "keys": k[0], "guest": k[1]})
                 if pid not in self.ctl:
                     del self.homes_at[pid]
+                    self.keys_sent.pop(pid, None)
                 elif (now_at := (self.homes.home_of(pid) or {}).get("building")) != self.homes_at[pid]:
                     self.homes_at[pid] = now_at         # moved: everybody's plate over his head and on his house
                     self.server.broadcast({"type": "player_updated", "player": self.public(pid)}, exclude=pid)
@@ -837,9 +846,12 @@ class Actions:
             ctl.ops.append(op)
         if kind not in SELF_SENT and (kind != "move" or isinstance(d.get("a"), str) and d["a"] in MOVE_ANIMS and d["a"] != "idle") and self.vitals.touch(s.pid) and b.emo == "sleepy" and not b.slot:
             b.emo = "neutral"                     # real input: awake again
-        if self.vitals.ensure(s.pid)["dead"] and kind not in ("respawn", "chat", "dm", "ask", "dev", "family_leave", "family_respond"):
+        if self.vitals.ensure(s.pid)["dead"] and kind not in ("respawn", "chat", "dm", "ask", "dev", "family_leave", "family_respond", "logout"):
             if kind != "move":
                 self.toast(s.pid, "Сначала придите в себя", "warn")
+            return
+        if kind == "logout":                      # the button «Выйти»: home to bed at once, without the minute of grace
+            self.server._away.append(s.who)
             return
         tram = getattr(self.sim, "transport", None) if getattr(b, "tramcar", None) is not None else None
         if tram is not None and tram.take(s.pid, kind, d):       # aboard a tram (transport.py)
@@ -1234,8 +1246,8 @@ class Actions:
         self.start(s.pid, ctl, b, "cook", "cook", sec, done, label=f"Готовим: {rec['name']}", on_cancel=stop)
 
     def use_coffee(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
-        if it["b"] and it["b"].startswith("pub_"):
-            return self.use_shop(s, ctl, b, it, slot) if it["b"] in self.economy.shops else self.use_simple(s, ctl, b, it, slot, "examine")
+        if it["b"] and (it["b"].startswith("pub_") or self.economy.branch(it["b"], it["id"])):
+            return self.use_shop(s, ctl, b, it, slot) if it["b"] in self.economy.shops or self.economy.branch(it["b"], it["id"]) else self.use_simple(s, ctl, b, it, slot, "examine")
         if it["b"] and not self.mine(s.who, it):
             return self.toast(s.pid, "Это кухня хозяев", "warn")
 
@@ -1403,6 +1415,14 @@ class Actions:
     def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         shop = it["shop"] if it.get("shop") in self.economy.shops else it["b"] if it["b"] in self.economy.shops else {"stall": "market", "kiosk": "pub_shop"}.get(it["kind"])
         job = self.economy.station(it["id"])
+        own = self.economy.business.counter(it)
+        if own is not None:                              # the shop of a player: his goods, his prices
+            s.send(self.economy.business.shop_msg(own, s.pid))
+            return self._emit_used(s.who, it, "shop")
+        branch = None if shop else self.economy.branch(it["b"], it["id"])
+        if branch:
+            s.send(self.economy.branch_view(branch))
+            return self._emit_used(s.who, it, "shop")
         if shop is None:
             return self.use_work(s, ctl, b, it, slot) if job else self.use_simple(s, ctl, b, it, slot, "examine")
         if not self.economy.is_open(shop) and shop == "market":
@@ -1447,7 +1467,7 @@ class Actions:
             self.careers.handle(s.pid, d)
 
     def _near_shop(self, b: Any, shop: str) -> bool:
-        if b.location and b.location[0] == shop:
+        if b.location and (b.location[0] == shop or (self.economy.branch(b.location[0], b.location[2]) or ("",))[0] == shop):
             return True
         kind = {"market": "stall", "pub_shop": "kiosk"}.get(shop, "stall")
         return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.find(kind) if i.get("shop", shop if kind == "kiosk" or shop == "market" else None) == shop)
@@ -1478,7 +1498,8 @@ class Actions:
             return self.toast(s.pid, r["error"], "warn")
         name = self.items[item]["name"]
         self.toast(s.pid, f"{'Куплено' if fn == self.economy.buy else 'Продано'}: {name}{f' × {qty}' if qty > 1 else ''} · {r['price']} монет", "good")
-        s.send(self.economy.shop_view(shop))
+        at = self.economy.branch(b.location[0], b.location[2]) if b.location else None
+        s.send(self.economy.branch_view(at) if at and at[0] == shop else self.economy.shop_view(shop))
 
     # -- eating, chest, outfit
     def on_eat(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
@@ -1583,7 +1604,7 @@ class Actions:
                 self.doors.close(did)
             return
         if not self.doors.open(did, s.who):
-            self.toast(s.pid, self.homes.enter_refusal(s.who, self.unit(did) or door["building"]) or "Закрыто", "warn")
+            self.toast(s.pid, self.doors.closed_text(did) or self.homes.enter_refusal(s.who, self.unit(did) or door["building"]) or "Закрыто", "warn")
 
     def on_knock(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         bid = d.get("buildingId")

@@ -167,11 +167,13 @@ export function roadBridge(out, b, hi) {
     const z0 = -HL + b.length * k / S, z1 = -HL + b.length * (k + 1) / S, x = s * (W2 + 0.05), q = [at(x, deckY(b, z0) + 0.1, z0), at(x, arch(z0 + 1e-3), z0), at(x, arch(z1 - 1e-3), z1), at(x, deckY(b, z1) + 0.1, z1)]; face(s < 0 ? q : [q[3], q[2], q[1], q[0]], [dir[0] * s, 0, dir[1] * s], s < 0 ? [z0, z0, z1, z1] : [z1, z1, z0, z0]);
     if (s > 0) { const v = (z) => Math.max(-1.99, arch(z)), u = [at(W2, v(z0 + 1e-3), z0), at(-W2, v(z0 + 1e-3), z0), at(-W2, v(z1 - 1e-3), z1), at(W2, v(z1 - 1e-3), z1)]; if (u[0][1] > base - 1.9 || u[2][1] > base - 1.9) face([u[3], u[2], u[1], u[0]].reverse(), [0, -1, 0], [z0, z0, z1, z1]); }
   }
-  // balustrade
-  for (const s of [-1, 1]) {
-    const line = Array.from({ length: NZ + 1 }, (_, k) => { const z = -HL + 0.1 + (b.length - 0.2) * k / NZ, p = at(s * (W2 - 0.12), deckY(b, z), z); return { x: p[0], y: p[1], z: p[2], nx: dir[0], nz: dir[1] }; });
+  // balustrade where the world data has a railing (none in front of house doors), the same length as its collider
+  const loc = (x, z) => { const dx = x - b.x, dz = z - b.z, c = Math.cos(b.rotY), q = Math.sin(b.rotY); return [dx * c - dz * q, dx * q + dz * c]; }, sides = b.rails ? b.rails.filter((r) => 'ax' in r).map((r) => { const p = loc(r.ax, r.az), q = loc(r.bx, r.bz); return [p[0] + q[0] < 0 ? -1 : 1, Math.max(-HL, Math.min(p[1], q[1])) + 0.1, Math.min(HL, Math.max(p[1], q[1])) - 0.1]; }) : [[-1, 0.1 - HL, HL - 0.1], [1, 0.1 - HL, HL - 0.1]];
+  for (const [s, z0, z1] of sides) {
+    const L = z1 - z0; if (L < 0.5) continue;
+    const line = Array.from({ length: NZ + 1 }, (_, k) => { const z = z0 + L * k / NZ, p = at(s * (W2 - 0.12), deckY(b, z), z); return { x: p[0], y: p[1], z: p[2], nx: dir[0], nz: dir[1] }; });
     sweep(out, line, [[-0.14, 0.03], [-0.12, 0.2], [0.12, 0.2], [0.14, 0.03]], 7); sweep(out, line, [[-0.15, 0.84], [-0.15, 0.98], [0.15, 0.98], [0.15, 0.84], [-0.15, 0.84]], 7);
-    const n = Math.round(b.length / (hi ? 0.62 : 1.3)); for (let k = 0; k <= n; k++) { const z = -HL + 0.2 + (b.length - 0.4) * k / n, y = deckY(b, z), p = at(s * (W2 - 0.12), y, z), big = k % 6 === 0 || k === n, w = big ? 0.17 : 0.07; box(out, p[0], p[1] + 0.1, p[1] + (big ? 1.08 : 0.86), p[2], w, w, dir[0], dir[1], 7); }
+    const n = Math.max(1, Math.round(L / (hi ? 0.62 : 1.3))); for (let k = 0; k <= n; k++) { const z = z0 + 0.1 + (L - 0.2) * k / n, y = deckY(b, z), p = at(s * (W2 - 0.12), y, z), big = k % 6 === 0 || k === n, w = big ? 0.17 : 0.07; box(out, p[0], p[1] + 0.1, p[1] + (big ? 1.08 : 0.86), p[2], w, w, dir[0], dir[1], 7); }
   }
 }
 

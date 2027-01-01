@@ -81,7 +81,7 @@ export function mountJobs(ui) {
         h('div', { style: { height: '10px' } }),
         L.length ? h('div.jobs__grid', L.map((j) => h('button.jb', { cls: j.open ? '' : 'shut', click: () => { J.pick = j.id; w.body.scrollTop = 0; w.render(w); } }, h('span.jb__ic', drawn(j.icon)),
           h('h4', j.title), h('span.jb__pay', coins(j.shiftPay), 'за смену'),
-          h('p', j.open ? [j.placeName, ', ', j.here ? 'вы на месте' : distText(dist(j))] : `Закрыто, смены с ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, h('br'), j.shifts ? j.rankTitle : j.easy ? 'Возьмут сразу' : 'Без опыта', mood(j.demand) ? [', ', mood(j.demand)] : null))))
+          h('p', j.open ? [j.placeName, ', ', j.here ? 'вы на месте' : distText(dist(j))] : j.shut || `Закрыто, смены с ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, h('br'), j.shifts ? j.rankTitle : j.easy ? 'Возьмут сразу' : 'Без опыта', mood(j.demand) ? [', ', mood(j.demand)] : null))))
           : h('div.empty', icon('scroll'), h('h3', 'Пока пусто'), h('p', J.tab === 'mine' ? 'Отработайте первую смену, и работа появится здесь.' : 'Сейчас всё закрыто. Загляните утром.')),
       ],
     });
@@ -97,7 +97,7 @@ export function mountJobs(ui) {
         h('div.ladder', j.ranks.map((r, i) => h('span', { cls: i < j.rank ? 'on' : '' }, r))),
         h('h3', 'Что вы будете делать'), h('div', j.tasks.map((t) => h('div.jtask', { cls: t.rank > j.rank ? 'lock' : '' }, icon(t.rank > j.rank ? 'lock' : 'check'), t.title, t.rank > j.rank ? h('small', `с ранга ${t.rank}`) : null))),
       ],
-      foot: h('div.row', btn('Назад', () => { J.pick = null; w.render(w); }, { kind: 'quiet' }), J.board.busy ? btn('Вы на смене', null, { disabled: true }) : !j.open ? btn('Закрыто', null, { disabled: true }) : j.here ? btn('Начать смену', () => { send('start', { id: j.id }); ui.win.close(); }, { ic: 'check' }) : btn('Показать дорогу', () => ui.locate({ x: j.x, z: j.z, label: j.placeName }), { ic: 'pin' })),
+      foot: h('div.row', btn('Назад', () => { J.pick = null; w.render(w); }, { kind: 'quiet' }), J.board.busy ? btn('Вы на смене', null, { disabled: true }) : !j.open ? btn(j.shut ? 'Машин нет' : 'Закрыто', null, { disabled: true }) : j.here ? btn('Начать смену', () => { if (j.car) ui.send('transport', { cmd: 'taxi', do: 'shift', car: j.car }); else send('start', { id: j.id }); ui.win.close(); }, { ic: 'check' }) : btn('Показать дорогу', () => ui.locate({ x: j.x, z: j.z, label: j.car ? 'Свободное такси' : j.placeName }), { ic: 'pin' })),
     });
   }
 
@@ -105,11 +105,12 @@ export function mountJobs(ui) {
   const bits = { ic: icon('tool'), name: h('b'), left: h('span.shift__t'), done: h('i'), who: h('div.shift__c'), says: h('span'), pat: h('i') };
   bits.patBox = h('div.shift__p', bits.pat); bits.who.append(bits.says, bits.patBox);
   const strip = h('button.shift', { click: () => showShift(), 'aria-label': 'Моя смена' }, h('div.shift__r', bits.ic, bits.name, bits.left), h('div.shift__p', bits.done), bits.who);
+  const side = ui.hud.tSide || h('span'), sideT = h('b'), sideP = h('i'), sideBox = h('span.shift__p', sideP); clear(side, sideT, sideBox); // on a short phone the clock of the shift and the patience of the client stand in the task line
   let undock = null, clock = 0;
   function setShift(m) {
-    const was = J.shift; J.shift = m && { ...m, at: at() };
-    if (!m) { undock?.(); undock = null; strip.remove(); clearInterval(clock); clock = 0; if (was) ui._track?.(); if (['task', 'shift'].includes(ui.win.name)) ui.win.close(); return; }
-    if (!undock) { ui.el.append(strip); undock = ui.lay ? ui.lay.dock(strip, { want: 330, min: 176, prio: 2, fit: false }) : () => {}; clock = setInterval(tick, 500); }
+    const was = J.shift; if (m && !was) ui.unguide(); J.shift = m && { ...m, at: at() };
+    if (!m) { side.hidden = true; undock?.(); undock = null; strip.remove(); clearInterval(clock); clock = 0; if (was) ui._track?.(); if (['task', 'shift'].includes(ui.win.name)) ui.win.close(); return; }
+    if (!undock) { ui.el.append(strip); undock = ui.lay ? ui.lay.dock(strip, { want: 330, min: 176, prio: 2, fit: false, panel: true, key: 'strip', fuse: (on) => { side.hidden = !on; } }) : () => {}; clock = setInterval(tick, 500); }
     clear(bits.ic.parentNode, bits.ic = drawn(m.icon), bits.name, bits.left); setText(bits.name, m.title); bits.done.style.transform = `scaleX(${m.done})`;
     const c = m.client, o = m.order; bits.who.hidden = !c; bits.who.style.display = c ? '' : 'none';
     if (c) { clear(bits.says, h('em', c.name), o ? `: ${o.join(', ')}` : c.says ? `: ${c.says}` : ''); bits.patBox.style.display = c.left == null ? 'none' : ''; }
@@ -117,13 +118,14 @@ export function mountJobs(ui) {
     tick(); track(); ui.lay?.request(); if (ui.win.name === 'shift') ui.win.refresh('shift');
   }
   function tick() {
-    const m = J.shift; if (!m || document.hidden) return; const gone = (at() - m.at) / 1000, left = m.left - gone; setText(bits.left, time(left)); bits.left.classList.toggle('hot', left < 45);
-    if (m.client?.left != null) { const k = clamp((m.client.left - gone) / m.client.max, 0, 1); bits.pat.style.transform = `scaleX(${k})`; bits.patBox.classList.toggle('hot', k < 0.3); }
+    const m = J.shift; if (!m || document.hidden) return; const gone = (at() - m.at) / 1000, left = m.left - gone; setText(bits.left, time(left)); bits.left.classList.toggle('hot', left < 45); setText(sideT, time(left)); sideT.classList.toggle('hot', left < 45); sideBox.style.visibility = m.client?.left != null ? '' : 'hidden';
+    if (m.client?.left != null) { const k = clamp((m.client.left - gone) / m.client.max, 0, 1); bits.pat.style.transform = `scaleX(${k})`; bits.patBox.classList.toggle('hot', k < 0.3); sideP.style.transform = bits.pat.style.transform; sideBox.classList.toggle('hot', k < 0.3); }
   }
   /** The tracker leads to the spot of the step; the quest line comes back after the shift. */
   function track() {
-    const m = J.shift; if (!m) return false; const s = m.step, t = s.target;
-    ui.hud.setTrack({ text: s.text, target: t && { x: t.x, z: t.z, label: '' }, note: s.wait ? 'клиент уже идёт' : `${s.i} из ${s.n}`, sub: s.wait ? 'Клиент уже идёт' : s.find ? `Найдите: ${m.client?.name || ''}` : `Шаг ${s.i} из ${s.n}` }); return true;
+    const m = J.shift; if (!m) return false; if (ui.goal) { quests(); return true; } // the player chose a way himself (water, food): it wins, a tap on the line returns to the work
+    const s = m.step, t = s.target;
+    ui.hud.setTrack({ tap: showShift, text: s.text, target: t && { x: t.x, z: t.z, label: '' }, note: s.wait ? 'клиент уже идёт' : `${s.i} из ${s.n}`, sub: s.wait ? 'Клиент уже идёт' : s.find ? `Найдите: ${m.client?.name || ''}` : `Шаг ${s.i} из ${s.n}` }); return true;
   }
   const quests = ui._track.bind(ui); ui._track = () => { if (!track()) quests(); };
   function showShift() {
@@ -171,7 +173,7 @@ export function mountJobs(ui) {
       return { body: [h('div.mq', m.label || 'Куда это положить?', left), show, h('div.mgrid.mgrid--3', bins)] };
     },
     bar({ m, say, key, loop, press, now }) {
-      const ptr = h('s'), zones = m.zones.map(([a, b]) => h('u', { style: { left: `${a * 100}%`, width: `${(b - a) * 100}%` } })), box = h('div.mbar', zones, ptr), a = [], go = btn('Жми', null, { cls: 'mbig' }), turn = () => zones.forEach((z, i) => { z.classList.toggle('on', i === a.length); z.style.visibility = i > a.length ? 'hidden' : ''; });
+      const ptr = h('s'), zones = m.zones.map(([a, b]) => h('u', { style: { left: `${a * 100}%`, width: `${(b - a) * 100}%` } })), box = h('div.mbar', zones, ptr), a = [], go = btn('Нажмите', null, { cls: 'mbig' }), turn = () => zones.forEach((z, i) => { z.classList.toggle('on', i === a.length); z.style.visibility = i > a.length ? 'hidden' : ''; });
       const pos = (t) => { const p = (t / m.ms) % 2; return p > 1 ? 2 - p : p; };
       const hit = () => { const t = now(), k = a.length; if (k >= m.zones.length || t - (a[k - 1] ?? -200) < 120) return; a.push(Math.round(t)); const p = pos(t), [x, y] = m.zones[k]; if (p >= x && p <= y) zones[k].classList.add('hit'); turn(); if (a.length === m.zones.length) say(a); };
       turn(); press(go, hit); key((k) => (k === ' ' ? hit() : false)); loop(() => { if (a.length < m.zones.length) ptr.style.left = `${pos(now()) * 100}%`; });
@@ -240,7 +242,7 @@ export function mountJobs(ui) {
   return {
     open, track, shift: showShift, busy: () => Boolean(J.shift), spot: () => { const t = J.shift?.step?.target; return t ? { x: t.x, z: t.z, title: J.shift.title } : null; },
     msg(m) {
-      if (m.what === 'board') { J.board = m; if (m.place) J.pick = null; if (J.wait || m.place || !['jobs'].includes(ui.win.name)) showBoard(); else ui.win.refresh('jobs'); J.wait = false; }
+      if (m.what === 'board') { J.board = m; if (m.place) J.pick = null; if (ui.jobPick) { J.pick = ui.jobPick; ui.jobPick = null; J.wait = true; } if (J.wait || m.place || !['jobs'].includes(ui.win.name)) showBoard(); else ui.win.refresh('jobs'); J.wait = false; }
       else if (m.what === 'shift') setShift(m);
       else if (m.what === 'mini') showMini(m);
       else if (m.what === 'step') { if (m.text) ui.toast(m.text, m.q >= 0.65 ? 'success' : m.q >= 0.4 ? 'info' : 'warn'); }

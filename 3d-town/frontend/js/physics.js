@@ -253,6 +253,18 @@ function fill(poly, rim, rect) {
   return full;
 }
 
+/** Where a segment enters a collider, 0..1; 2 = never, or it starts inside. */
+function segmentEnters(q, x0, y0, z0, dx, dy, dz, r) {
+  let t0 = -1e9, t1 = 1e9; const ox = x0 - q[0], oz = z0 - q[1];
+  const slab = (o, d, lo, hi) => { if (abs(d) < 1e-9) { if (o <= lo || o >= hi) t0 = 1e9; return; } const a = (lo - o) / d, b = (hi - o) / d; t0 = max(t0, min(a, b)); t1 = min(t1, max(a, b)); };
+  if (q[2] < 0) {
+    const a = dx * dx + dz * dz, b = ox * dx + oz * dz, c = ox * ox + oz * oz - (q[3] + r) * (q[3] + r), k = b * b - a * c;
+    if (a < 1e-9 ? c >= 0 : k <= 0) return 2; if (a >= 1e-9) { t0 = (-b - sqrt(k)) / a; t1 = (-b + sqrt(k)) / a; }
+  } else { const c = q[4], s = q[5]; slab(ox * c - oz * s, dx * c - dz * s, -q[2] - r, q[2] + r); slab(ox * s + oz * c, dx * s + dz * c, -q[3] - r, q[3] + r); }
+  slab(y0, dy, q[6] - r, q[7] + r);
+  return t0 < t1 && t0 >= 0 && t0 <= 1 ? t0 : 2;
+}
+
 function segmentHits(q, x0, y0, z0, dx, dy, dz, r) {
   const ox = x0 - q[0], oz = z0 - q[1];
   let t0, t1;
@@ -455,6 +467,7 @@ export class Physics {
   * _addThings(part, area) {
     let n = 0;
     for (const c of part.colliders || NONE) {
+      if (this.skip?.(c)) continue;
       this._addCollider(c, 0, 0, 1, 0, 0, ownerOf(c) || area);
       if (++n % 40 === 0) yield;
     }
@@ -845,6 +858,12 @@ export class Physics {
     return out.map((e) => e[1]);
   }
 
+  /** Is the point inside a big outdoor wall (a landmark)? Posts, trees and benches do not count. */
+  wallAt(x, y, z) {
+    for (const q of this.cells.get(floor(x) * KEY + floor(z)) || NONE) if (q[2] > 0.4 && q[3] > 0.4 && q[7] - q[6] > 3 && y > q[6] && y < q[7] && dist(q, x, z) <= 0) return true;
+    return false;
+  }
+
   lineClear(x0, y0, z0, x1, y1, z1, r = 0, doors = true) {
     const dx = x1 - x0, dz = z1 - z0, dy = y1 - y0;
     const n = floor(sqrt(dx * dx + dz * dz) / 0.5) + 1;
@@ -862,6 +881,16 @@ export class Physics {
       }
     }
     return true;
+  }
+
+  /** For the camera: how far (0..1) a view line gets before something big: kiosks, sheds, monuments, landmarks. Posts, fences, glass, trunks and furniture do not count. */
+  viewClear(x0, y0, z0, x1, y1, z1, r = 0.2) {
+    const dx = x1 - x0, dz = z1 - z0, dy = y1 - y0, n = floor(sqrt(dx * dx + dz * dz) / 0.5) + 1; let prev = null, best = 1;
+    for (let i = 0; i <= n && i / n < best + 1 / n; i++) {
+      const key = floor(x0 + dx * i / n) * KEY + floor(z0 + dz * i / n); if (key === prev) continue; prev = key;
+      for (const q of this.cells.get(key) || NONE) if (q[7] - q[6] >= 1.7 && (q[2] < 0 ? q[3] >= 0.5 : min(q[2], q[3]) >= 0.12 && max(q[2], q[3]) >= 0.55)) best = min(best, segmentEnters(q, x0, y0, z0, dx, dy, dz, r));
+    }
+    return best;
   }
 
   // ---------------------------------------------------------------- movement

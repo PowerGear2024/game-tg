@@ -66,6 +66,8 @@ python backend/server.py
 DEV_MODE=1 PORT=8080 python3 backend/server.py
 ```
 
+Сервер открывает большой город; после его изменения первый запуск до 2 минут строит карту проходов. Маленький старый квартал для проверок: `TOWN_WORLD=quarter`.
+
 Откройте `http://localhost:8080` в двух вкладках браузера (для разных гостевых аккаунтов используйте обычную и приватную вкладки) — вы увидите живую синхронизацию персонажей, чата, погоды, дверей, лавочек и интерьеров!
 
 ## Развёртывание на VPS (Telegram Mini App + HTTPS + Nginx)
@@ -84,6 +86,7 @@ DEV_MODE=1 PORT=8080 python3 backend/server.py
    DEV_MODE=0
    HOST=127.0.0.1
    PORT=8080
+   TOWN_WORLD=city
    TOWN_DB_PATH=/opt/3d-town/backend/town.db
    TOWN_TZ_OFFSET=2
    ```

@@ -3,6 +3,7 @@ import { h, icon, btn, clear, plural, fmt } from './dom.js';
 import { closeDialog } from './talk.js';
 
 const CALM_MS = 20000;            // the first, mild warning goes away by itself
+const READ_S = 8, REST_S = { 3: 60, 4: 30 }; // a banner over the task line folds after 8 seconds in sight and comes back later; the red ring stays
 const many = (n, a, b, c) => `${fmt(n)} ${plural(n, a, b, c)}`;
 const far = (m) => (m < 1000 ? `${Math.max(1, m)} м` : `${(m / 1000).toFixed(1).replace('.', ',')} км`);
 
@@ -10,7 +11,7 @@ const GOAL = { thirst: 'до воды', hunger: 'до еды', energy: 'до п�
 
 /** need {key, level 0|2|3|4, text, minutes?, hint?: {label, x, z, dist} | {label, item}} */
 export class NeedBanner {
-  constructor(ui) { this.ui = ui; this.list = new Map(); this.el = null; }
+  constructor(ui) { this.ui = ui; this.list = new Map(); this.el = null; this.top = ''; this.seen = 0; }
 
   show(m) {
     if (m.level) this.list.set(m.key, m); else this.list.delete(m.key);
@@ -20,18 +21,31 @@ export class NeedBanner {
 
   clear() { this.list.clear(); this.draw(); }
 
+  _show() { this.rest = 0; this.seen = 0; this.el.hidden = false; this.ui.lay.request(); }
+  /** Twice a second: counts the time in sight and steps aside when it stands on the way of the player. */
+  _fold() {
+    const el = this.el, ui = this.ui, now = performance.now(); if (!el || document.hidden) return;
+    if (el.hidden) { if (ui.goal) this.rest = Math.max(this.rest, now + 10000); else if (now > this.rest) this._show(); return; } // on the way to the water the arrow is the help
+    if (el.classList.contains('off') || ui.el.dataset.open) return; const over = ui.el.querySelector('.hud > .veil, .shift.veil');
+    if ((this.seen += 0.5) < READ_S || !over) return; const level = Number(el.dataset.level);
+    if (level < 3) { for (const [k, m] of this.list) if (m.level < 3) this.list.delete(k); return this.draw(); }
+    this._rest(level);
+  }
+  _rest(level) { this.rest = performance.now() + (REST_S[level] || 60) * 1000; this.el.hidden = true; this.ui.lay.request(); }
+
   draw(fresh) {
     clearTimeout(this._t);
     let m = null; for (const x of this.list.values()) if (!m || x.level >= m.level) m = x;
-    if (!m) { this.off?.(); this.off = null; this.el?.remove(); this.el = null; return; }
-    if (!this.el) { this.el = h('div.need'); this.ui.el.append(this.el); this.off = this.ui.lay.dock(this.el, { want: 420, min: 190, prio: 1 }); }
+    if (!m) { clearInterval(this._tick); this._tick = 0; this.top = ''; this.off?.(); this.off = null; this.el?.remove(); this.el = null; return; }
+    if (!this.el) { this.el = h('div.need'); this.ui.el.append(this.el); this.off = this.ui.lay.dock(this.el, { want: 420, min: 190, prio: 1, deep: 9 /* without room it takes the place of the clock and the small map for its 8 seconds */ }); this._tick = setInterval(() => this._fold(), 500); }
+    if (this.top !== `${m.key}${m.level}`) { this.top = `${m.key}${m.level}`; this._show(); } // something new or worse: at once
     const t = m.hint, el = this.el; clear(el); el.dataset.level = m.level; el.setAttribute('role', m.level > 2 ? 'alert' : 'status');
     const worst = m.level === 4 && m.minutes, near = worst && t && !t.item && GOAL[m.key]; // in danger: few words, or the banner hides the person on a small phone
     const say = worst ? `До больницы ${m.minutes} мин${near ? `, ${near} ${far(t.dist)}` : ''}. ` : m.minutes ? `До больницы примерно ${many(m.minutes, 'минута', 'минуты', 'минут')}. ` : '';
     const way = near ? '' : t ? t.item ? `${worst ? t.label.replace(' у вас ', ' ') : t.label}.` : `${t.label}, ${far(t.dist)}.` : '';
     el.append(icon(m.key), h('p', h('b', m.text), h('span', say + way)));
     if (t?.item) el.append(btn('Открыть', () => { const w = this.ui.win; this.ui.open('bag'); if (w.name === 'bag') { w.cur.sel = t.item; w.refresh(); } }, { cls: 'btn--sm' }));
-    else if (t) el.append(btn('Путь', () => this.ui.guide({ x: t.x, y: t.y, z: t.z, label: t.label }), { cls: 'btn--sm' }));
+    else if (t) el.append(btn('Путь', () => { this.ui.guide({ x: t.x, y: t.y, z: t.z, label: t.label }); this._rest(m.level); }, { cls: 'btn--sm' }));
     if (m.level === 2) this._t = setTimeout(() => { this.list.delete(m.key); this.draw(); }, CALM_MS);
     if (fresh === m.key) { el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); }
     this.ui.lay.request();
@@ -62,4 +76,13 @@ export function showAway(ui, text, back) {
   ui.away_ = h('section.death.away', { role: 'alertdialog', 'aria-label': title, click: () => go.click() }, h('div.away__in', icon('bed'), h('h2', title), h('p', `${rest.join('. ')}.`), go));
   go.addEventListener('click', (e) => e.stopPropagation());
   ui.el.append(ui.away_); go.focus({ preventScroll: true }); ui.syncOpen();
+}
+
+/** After «Выйти»: the splash again (a copy made at the start), with the way back. */
+export function showLeft(ui) {
+  ui.win.close(); closeDialog(ui, true); ui.hud.stopJoy(); ui.need_?.clear(); const p = ui.plate, back = () => location.reload();
+  if (!p?.querySelector('.bs-btn')) return showAway(ui, 'Вы вышли. Персонаж спит дома', back);
+  p.classList.remove('gone'); p.classList.add('err', 'retry'); p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Вы вышли из игры'); for (const a of ['aria-valuemin', 'aria-valuemax', 'aria-valuenow']) p.removeAttribute(a);
+  const q = (s) => p.querySelector(s); q('#splash-status').textContent = 'До встречи в Харькове!'; q('.bs-tip').textContent = 'Персонаж спит дома, всё сохранено.'; q('.bs-tip').classList.remove('off'); for (const i of p.querySelectorAll('.bs-cam img')) i.classList.add('on');
+  const b = q('.bs-btn'); b.textContent = 'Войти в игру'; b.addEventListener('click', back); ui.away_ = p; document.body.append(p); b.focus({ preventScroll: true }); ui.syncOpen();
 }

@@ -190,8 +190,9 @@ class Vehicles(dict):
         return [p for v in self.values() for p in v.parts] + (t.parts() if t is not None else [])
 
     def tick(self, dt: float) -> None:
-        for v in self.values():
-            v.tick(dt)
+        run = self.sim.guard.run                           # a fault in one car costs its own turn only
+        for v in list(self.values()):
+            run(v.id, v.tick, dt)
 
     def to_state(self) -> dict:
         return {k: {"s": v.s, "wait": v.wait, "next": v.next["s"] if v.next else None} for k, v in self.items()}

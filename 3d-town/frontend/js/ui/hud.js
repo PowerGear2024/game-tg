@@ -40,7 +40,7 @@ export class Hud {
     for (const [k, name, c] of VITALS) { const r = ring(14, 32), el = h('span.vit__i', { style: { '--c': c }, title: name }, r, icon(k)); this.vit[k] = { el, r }; this.vitBar.append(el); }
     // tracker
     this.arrow = icon('arrow'); this.tText = h('span.track__txt'); this.tSub = h('span.track__sub');
-    this.track = h('button.track', { hidden: true, click: () => ui.unguide() || ui.open('journal') }, h('span.track__dial', this.arrow), h('span.grow', this.tText, this.tSub));
+    this.track = h('button.track', { hidden: true, click: () => ui.unguide() || (this.t?.tap ? this.t.tap() : ui.open(this.t?.open || 'journal')) }, h('span.track__dial', this.arrow), h('span.grow', this.tText, this.tSub), this.tSide = h('span.track__side', { hidden: true }));
     // actions
     this.main = h('button.act.act--main', { click: () => H.onInteract?.(), 'aria-label': 'Действие' }, icon('hand'));
     this.jump = h('button.act.act--jump', { click: () => (this.sitting ? H.onStand?.() : this.weak ? ui.toast('Нет сил прыгать. Поспите в своей кровати', 'warn') : H.onJump?.()), 'aria-label': 'Прыжок', title: ui.fine ? 'Прыжок, пробел' : null }, icon('jump'));
@@ -103,16 +103,16 @@ export class Hud {
 
   setTrack(t) {
     this.t = t; this.track.hidden = !t; if (!t) return;
-    setText(this.tText, t.text); this.track.classList.toggle('done', Boolean(t.done)); setIcon(this.arrow, t.done ? 'check' : t.target ? 'arrow' : 'scroll'); if (!t.target || t.done) { this.arrow.style.transform = ''; setText(this.tSub, this._sub(t, t.sub || '')); } else this.compass();
+    setText(this.tText, t.text); this.track.classList.toggle('done', Boolean(t.done)); setIcon(this.arrow, t.done ? 'check' : t.target ? 'arrow' : 'scroll'); if (!t.target || t.done) { this._a = null; this.arrow.style.transform = ''; setText(this.tSub, this._sub(t, t.sub || '')); } else this.compass();
   }
   _sub(t, text) { const l = t.until != null && !t.done ? this.ui.left(t.until) : ''; this.track.classList.toggle('late', Boolean(l) && this.ui.hoursTo(t.until) < 1); return [l, text].filter(Boolean).join(', '); }
   /** 5 Hz: arrow, distance and time left only */
   compass() {
-    const t = this.t, v = this.ui.view(); if (t && !t.target && t.until != null) setText(this.tSub, this._sub(t, t.sub || '')); if (!t?.target || t.done || !v) return;
-    const dx = t.target.x - v.x, dz = t.target.z - v.z, d = Math.hypot(dx, dz), f = v.heading, fx = Math.sin(f), fz = Math.cos(f);
-    const a = Math.round(Math.atan2(-dx * fz + dz * fx, dx * fx + dz * fz) * 57.3);
+    const t = this.t, v = this.ui.view(); if (t && !t.target && t.until != null) setText(this.tSub, this._sub(t, t.sub || '')); if (!t?.target || t.done || !v) return; const T = this.ui.h.step?.(t.target) || t.target; // behind a wall: first the next door
+    const dx = T.x - v.x, dz = T.z - v.z, d = Math.hypot(dx, dz), up = T.via ? '' : T.lift > 0 ? 'выше' : T.lift < 0 ? 'ниже' : '' /* another floor: the server knows it */, f = v.heading, fx = Math.sin(f), fz = Math.cos(f);
+    const ax = (T.ax ?? T.x) - v.x, az = (T.az ?? T.z) - v.z /* the corner to walk to now */, a = Math.round(Math.atan2(-ax * fz + az * fx, ax * fx + az * fz) * 57.3);
     if (this._a !== a) { this._a = a; this.arrow.style.transform = `rotate(${a}deg)`; }
-    setText(this.tSub, this._sub(t, `${t.note ? t.note + ', ' : ''}${d < 3 ? 'вы на месте' : `${t.target.label && !t.note ? t.target.label + ', ' : ''}${distText(d)}`}`));
+    setText(this.tSub, this._sub(t, `${t.note ? t.note + ', ' : ''}${d < 3 && !up ? (T.via ? T.label || 'дверь рядом' : T.who ? 'совсем рядом' : 'вы на месте') : `${T.label && (!t.note || T.near || T.via || T.label.length < 12) ? T.label + ', ' : ''}${d < 3 ? '' : distText(d)}${up ? (d < 3 ? '' : ', ') + up : ''}`}`));
   }
 
   setPrompt(p) {
@@ -132,7 +132,9 @@ export class Hud {
     if (!text) return; let pic = ''; text = String(text).replace(/^(\p{Extended_Pictographic})[\uFE0F\u200D]*\s+/u, (_, e) => { pic = glyph(e, ''); return ''; }); // the server may put an emoji first: our own picture stands for it
     if (this.lastToast?.isConnected && this.lastToast._k === text) return;
     const el = this.lastToast = h('div.toast', { cls: `toast--${kind}` }, icon(pic || { success: 'check', warn: 'alert', warning: 'alert', danger: 'alert', error: 'alert', mail: 'mail', money: 'coin' }[kind] || 'info'), h('span', text)); el._k = text;
-    this.toasts.append(el); this.ui.lay?.request(); while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 2600 + Math.min(3200, text.length * 34));
+    this.toasts.append(el); while (this.toasts.children.length > 4) this.toasts.children[1].remove(); // one after another: layout.js calls start() when a notice gets its place
+    const gone = () => { if (el._out) return; el._out = true; el.classList.add('out'); setTimeout(() => { el.remove(); this.ui.lay?.request(); }, 260); }, full = 2600 + Math.min(3200, text.length * 34);
+    el.start = () => { if (el._at) return; el._at = performance.now(); setTimeout(gone, full); }; el.hurry = () => { if (el._at) setTimeout(gone, Math.max(0, Math.min(1700, full) - (performance.now() - el._at))); };
+    setTimeout(el.start, 7000); this.toasts.firstChild !== el && this.toasts.firstChild.hurry?.(); this.ui.lay?.request();
   }
 }

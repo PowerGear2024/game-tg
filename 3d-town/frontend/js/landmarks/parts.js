@@ -23,7 +23,7 @@ export function block(P, x, z, w, d, o) {
 }
 /** Classical column: base, shaft with a slight swelling, capital. */
 export function column(k, x, z, r, y0, y1, col, o = {}) {
-  const h = y1 - y0, n = o.n || 10; if (o.sq) { k.box(x, z, r * 2, r * 2, y0, y1, col, { top: false, glow: o.glow }); k.box(x, z, r * 2.5, r * 2.5, y0, y0 + r * 0.7, col, { glow: o.glow }); k.box(x, z, r * 2.6, r * 2.6, y1 - r * 0.7, y1, col, { bot: true }); return; }
+  const h = y1 - y0, n = o.n || 10; if (k.far) { k.cyl(x, z, r, r * 0.9, y0, y1, n, col, { top: false, glow: o.glow }); return; } if (o.sq) { k.box(x, z, r * 2, r * 2, y0, y1, col, { top: false, glow: o.glow }); k.box(x, z, r * 2.5, r * 2.5, y0, y0 + r * 0.7, col, { glow: o.glow }); k.box(x, z, r * 2.6, r * 2.6, y1 - r * 0.7, y1, col, { bot: true }); return; }
   if (o.lite || k.q < 1) { const g = o.glow || [0, 0], p = { top: false, glow: [g[0], g[0]] }; if (k.q === 1) k.box(x, z, r * 2.6, r * 2.6, y0, y0 + r * 0.8, col, { glow: [g[0], g[0]] }); k.cyl(x, z, r, r * 0.86, k.q === 1 ? y0 + r * 0.8 : y0, y1 - r * 0.9, n, col, { top: false, glow: g }); k.box(x, z, r * 2.5, r * 2.5, y1 - r * 0.9, y1, col, { ...p, glow: [g[1], g[1]], bot: true }); return; }
   k.box(x, z, r * 2.7, r * 2.7, y0, y0 + r * 0.5, col, { glow: o.glow }); k.lathe(x, z, [[r * 1.22, y0 + r * 0.5], [r * 1.22, y0 + r * 0.8], [r, y0 + r * 1.05], [r * 0.99, y0 + h * 0.35], [r * 0.84, y1 - r * 1.5], [r * 1.0, y1 - r * 1.3], [r * 0.9, y1 - r * 1.2], [r * 1.3, y1 - r * 0.4]], n, col, { glow: o.glow ? o.glow[0] * 0.8 : 0 }); k.box(x, z, r * 2.8, r * 2.8, y1 - r * 0.42, y1, col, { bot: true });
 }
@@ -39,7 +39,7 @@ export function balustrade(P, x0, x1, z, y, h, col, step = 0.42) {
   const k = Math.round(w / step); for (let i = 0; i < k; i++) { const x = x0 + (i + 0.5) * w / k; f.box(x, z, 0.13, 0.13, y + 0.1, y + h - 0.12, col, { top: false }); }
 }
 /** Steps going down towards +z; the top step ends at z. */
-export function steps(k, x, z, w, n, y, col = '#a59d97', o = {}) { const h = y / n; for (let i = 0; i < n; i++) k.box(x, z + (i + 1) * 0.17, w + (o.wide || 0) * i, (i + 1) * 0.34, y - (i + 1) * h, y - i * h, col, { s: 'granite', topS: 'granite' }); }
+export function steps(k, x, z, w, n, y, col = '#a59d97', o = {}) { if (k.far) { const g = Math.ceil(n / 4), L = n * 0.34 / g; for (let i = 0; i < g; i++) k.box(x, z + (i + 1) * L / 2, w + (o.wide || 0) * (i + 1) * n / g, (i + 1) * L, y - (i + 1) * y / g, y - i * y / g, col, { s: 'granite' }); return; } const h = y / n; for (let i = 0; i < n; i++) k.box(x, z + (i + 1) * 0.17, w + (o.wide || 0) * i, (i + 1) * 0.34, y - (i + 1) * h, y - i * h, col, { s: 'granite', topS: 'granite' }); }
 /** Door leaf with a frame and a lantern on both sides. */
 export function door(P, x, z, w, h, y, trim, o = {}) {
   const { shell: k, core: c } = P; k.wall(x - w / 2, z + 0.03, x + w / 2, z + 0.03, y, y + h, '#6b4a30', { s: o.s || 'door', n: 1, m: 1 }); for (const s of [-1, 1]) c.box(x + s * (w / 2 + 0.14), z + 0.08, 0.3, 0.2, y, y + h + 0.1, trim, { top: false }); c.box(x, z + 0.12, w + 0.8, 0.32, y + h + 0.08, y + h + 0.36, trim, { bot: true });

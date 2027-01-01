@@ -12,6 +12,8 @@ export const VITALS = [
 ];
 export const MOOD = { neutral: ['Спокоен', 'neutral'], happy: ['Рад', 'smile'], laugh: ['Веселится', 'laugh'], surprised: ['Удивлён', 'info'], sad: ['Грустит', 'sad'], angry: ['Сердится', 'angry'], sleepy: ['Хочет спать', 'sleepy'], love: ['Влюблён', 'heart'], worried: ['Тревожится', 'sad'] };
 export const MOOD_F = { neutral: 'Спокойна', happy: 'Рада', surprised: 'Удивлена', love: 'Влюблена' };
+/** nobody knows who it is: words without gender */
+const MOOD_ANY = { neutral: 'Спокойствие', happy: 'Радость', surprised: 'Удивление', love: 'Влюблённость' };
 export const STAGE = { stranger: 'Незнакомцы', acquaintance: 'Знакомые', friend: 'Друзья', bestfriend: 'Лучшие друзья', conflict: 'В ссоре', enemy: 'Враждуют' };
 export const KIND = { house: 'Жилой дом', shop: 'Магазин', cafe: 'Кафе', bakery: 'Пекарня', clinic: 'Клиника', school: 'Школа', garage: 'Гараж', police: 'Полиция', post: 'Почта', farm: 'Ферма', flowers: 'Цветочная лавка', hall: 'Ратуша', inn: 'Гостиница' };
 export const KIND_ICON = { house: 'home', shop: 'basket', cafe: 'pot', bakery: 'it-bread', clinic: 'health', school: 'book', garage: 'hammer', police: 'star', post: 'mail', farm: 'leaf', flowers: 'it-flowers', hall: 'scroll', inn: 'bed' };
@@ -25,7 +27,7 @@ export function readRelation(r, stage) {
   const s = r?.stage || stage || (v >= 75 ? 'bestfriend' : v >= 35 ? 'friend' : v >= 8 ? 'acquaintance' : v <= -60 ? 'enemy' : v <= -20 ? 'conflict' : r?.met || v ? 'acquaintance' : 'stranger');
   return { value: Math.max(-100, Math.min(100, Math.round(v))), stage: s, label: STAGE[s] || s };
 }
-export const mood = (m, gender) => { const d = MOOD[m] || MOOD.neutral; return { text: (gender === 'f' && MOOD_F[m || 'neutral']) || (gender === 'f' && !MOOD[m] ? MOOD_F.neutral : d[0]), icon: d[1] }; };
+export const mood = (m, gender) => { const d = MOOD[m] || MOOD.neutral; const key = MOOD[m] ? m : 'neutral'; if (gender !== 'f' && gender !== 'm') return { text: MOOD_ANY[key] || d[0], icon: d[1] }; return { text: (gender === 'f' && MOOD_F[m || 'neutral']) || (gender === 'f' && !MOOD[m] ? MOOD_F.neutral : d[0]), icon: d[1] }; };
 export const nick = (p) => p?.name || p?.nickname || 'Горожанин';
 export const xpLevel = (p) => ({ level: p?.level || 1 + Math.floor((p?.xp || 0) / 100), frac: p?.xpNext ? (p.xp || 0) / p.xpNext : ((p?.xp || 0) % 100) / 100, left: 100 - ((p?.xp || 0) % 100) });
 export const clockText = (c) => { const t = (((c.hour ?? 0) % 24) + 24) % 24, hh = Math.floor(t), mm = Math.floor((t - hh) * 60 / 5) * 5; return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; };

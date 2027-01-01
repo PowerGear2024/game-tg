@@ -149,8 +149,16 @@ def fines(town: Town) -> None:
     town.body(victim).x += 500.0
     town.send(cop, {"type": "svc", "cmd": "fine", "to": no, "reason": "litter", "amount": 20})
     check(eco.balance(no) == purse, "no fine from the other end of the town")
+    town.send(cop, {"type": "svc", "cmd": "warn", "to": no, "reason": "noise"})
+    check(not sv.warned, "no warning from the other end of the town either")
+    far = [m for m in heard(town, cop, {"type": "svc", "cmd": "rules", "to": no}) if m["type"] == "svc"]
+    check(far and not far[0]["patrol"]["rules"], "from afar the officer does not learn how often somebody was fined")
     town.body(victim).x -= 500.0
+    told = [m for _ in range(5) for m in heard(town, cop, {"type": "svc", "cmd": "warn", "to": f"p:0{no}", "reason": "noise"})]
+    check(len([m for m in told if m["to"] == victim.who]) == 1 and eco.balance(no) == purse, "a warning costs nothing and cannot be repeated to pester")
     sv.is_officer = keep
+    peek = [m for c in ("rules", "warn") for m in heard(town, victim, {"type": "svc", "cmd": c, "to": cop.pid, "reason": "litter"})]
+    check(all(m["to"] == victim.who and not m["patrol"]["rules"] for m in peek), "an ordinary player neither warns nor sees the list")
     mine = eco.balance(cop.pid)
     town.send(victim, {"type": "svc", "cmd": "fine", "to": cop.pid, "reason": "litter", "amount": 20})
     town.send(victim, {"type": "city", "cmd": "grant", "to": f"p:0{no}", "amount": 100, "reason": "себе"})
@@ -159,6 +167,126 @@ def fines(town: Town) -> None:
     mine = eco.balance(boss.pid)
     town.send(boss, {"type": "city", "cmd": "grant", "to": f"p:0{boss.pid}", "amount": 100, "reason": "себе"})
     check(eco.balance(boss.pid) == mine, "the governor cannot take from the budget under another spelling")
+
+
+def heard(town: Town, s: Any, m: dict) -> list[dict]:
+    """What the message makes the economy tell to anybody."""
+    out: list[dict] = []
+    tell = town.eco.tell
+    town.eco.tell = lambda who, x: (out.append({"to": norm(who), **x}), tell(who, x))[1]
+    try:
+        town.send(s, m)
+    finally:
+        del town.eco.tell
+        if town.eco.tell != tell:
+            town.eco.tell = tell
+    return out
+
+
+def journal(town: Town) -> None:
+    """A fine is seen by the governor, the fined player gets it with everything the button of appeal needs."""
+    print("Fines: journal and appeal")
+    boss, cop, victim = town.people
+    sv, eco = town.eco.services, town.eco
+    keep, sv.is_officer = sv.is_officer, lambda w: norm(w) == cop.who
+    for f in sv.s.rows("fines"):
+        sv.s.edit("fines", f["id"], t=f["t"] - 2 * DAY)
+    town.side(cop, victim)
+    purse = eco.balance(victim.pid)
+    out = heard(town, cop, {"type": "svc", "cmd": "fine", "to": victim.pid, "reason": "litter", "amount": 15})
+    sv.is_officer = keep
+    got = next((m for m in out if m["type"] == "svc_fines" and m["to"] == victim.who), {})
+    f = max(got.get("fines") or [{}], key=lambda x: x.get("id", 0))
+    check(got.get("fresh") and got.get("appealHours") and f.get("status") == "paid" and f.get("paid") == 15 and f.get("name") and f.get("byName"), "the fined player is shown the fine and may appeal", got)
+    log = next(m for m in heard(town, boss, {"type": "city", "cmd": "log"}) if m["type"] == "city_log")["log"]
+    line = next((x["text"] for x in reversed(log) if x["cmd"] == "fine"), "")
+    check(all(w in line for w in (f"ID {victim.pid}", f"ID {cop.pid}", "15 монет", "мусор")), "the governor's journal says who fined whom, why and how much", line)
+    check(not heard(town, victim, {"type": "city", "cmd": "log"}) or all(m["type"] != "city_log" for m in heard(town, victim, {"type": "city", "cmd": "log"})), "the journal is only for the governor")
+    out = heard(town, victim, {"type": "svc", "cmd": "appeal", "id": f["id"], "text": "не я\x00\u202e" + "я" * 500})
+    case = next((x for m in out if m["type"] == "svc_fines" and m["to"] == boss.who for x in m["fines"] if x["id"] == f["id"]), {})
+    check(case.get("status") == "appeal" and "\u202e" not in case["text"] and len(case["text"]) <= 200, "the governor gets the complaint at once", case)
+    own = next((x for m in out if m["type"] == "svc_fines" and m["to"] == victim.who for x in m["fines"] if x["id"] == f["id"]), {})
+    check(own.get("status") == "appeal" and own.get("text"), "the player sees his complaint as the server wrote it down", own)
+    sv.s.edit("fines", f["id"], status="upheld")
+    again = heard(town, victim, {"type": "svc", "cmd": "appeal", "id": f["id"], "text": "ещё раз"})
+    sv.s.edit("fines", f["id"], status="appeal")
+    check(any(x["id"] == f["id"] and x["status"] == "upheld" for m in again if m["type"] == "svc_fines" for x in m["fines"]), "a refused complaint is not shown as sent")
+    town.send(cop, {"type": "svc", "cmd": "judge", "id": f["id"], "cancel": False})
+    check(sv.s.get("fines", f["id"])["status"] == "appeal", "the officer does not judge his own fine")
+    for _ in range(3):
+        town.send(boss, {"type": "svc", "cmd": "judge", "id": f["id"], "cancel": True})
+    check(eco.balance(victim.pid) == purse, "cancelled: the coins are back, once")
+
+
+def shops(town: Town) -> None:
+    print("Shop of another player")
+    a, b = town.people[1:]
+    eco, z = town.eco, town.eco.business
+    for s in (a, b):
+        town.rich(s)
+    z.s.put("biz", "kiosk_1", {"id": "kiosk_1", "owner": a.who, "name": "Киоск", "rent": False, "since": 0, "stock": {"coffee": 9}, "k": {}, "clerk": True, "staff": {}, "due": round(eco.now()) + DAY,
+                               "day": {"d": int(eco.now() // DAY), "rev": 0, "cost": 0, "npc": 0, "out": 0}, "broke": 0, "shift": 0, "last": 0})
+    keep, z.is_open = z.is_open, lambda uid: True
+    me, at = town.body(b), z._way(z.units["kiosk_1"])
+    buy = {"type": "biz", "cmd": "purchase", "id": "kiosk_1", "item": "coffee", "qty": 1}
+    me.x, me.z, me.location = at["x"] + 60, at["z"], (None, 0, None)
+    purse = eco.balance(b.pid)
+    look = [m for m in heard(town, b, {"type": "biz", "cmd": "shop", "id": "kiosk_1"}) if m["type"] == "biz_shop"]
+    check(look and look[0]["items"] and look[0]["here"] is False, "the goods can be seen from afar", look)
+    out = heard(town, b, buy)
+    check(eco.balance(b.pid) == purse and any("в самой лавке" in m.get("text", "") for m in out) and any(m["type"] == "biz_shop" and m["here"] is False and m["x"] == at["x"] for m in out),
+          "but not bought: a clear word and the way there", out)
+    me.x = at["x"] + 1.5
+    out = heard(town, b, buy)
+    check(eco.balance(b.pid) < purse and any(m["type"] == "biz_shop" and m["here"] for m in out), "at the counter it is sold", out)
+    spot = town.t.sim.slots.interact(z.units["kiosk_1"]["at"])
+    p = spot["slots"][0] if spot["slots"] else {"ax": spot["x"], "ay": spot["y"], "az": spot["z"]}
+    me.x, me.y, me.z = p["ax"], p["ay"], p["az"]
+    got: list[dict] = []
+    b.send = got.append
+    town.send(b, {"type": "use", "id": z.units["kiosk_1"]["at"]})
+    del b.send
+    check(any(m["type"] == "biz_shop" and m["id"] == "kiosk_1" and m["here"] for m in got) and not any(m["type"] == "shop" for m in got), "the counter opens the shop of its owner", got)
+    z.units["b_x/2"] = {"id": "b_x/2", "kind": "cafe", "name": "Кафе", "at": "", "building": "b_x", "door": "door_shop~2"}
+    was, seen = me.location, []
+    for place in ((None, 0, None), ("b_x", 0, "b_x/hall"), ("b_x", 0, "b_x/sales~1"), ("b_y", 0, "b_y/sales~2"), ("b_x", 0, "b_x/sales~2")):
+        me.location = place
+        seen.append(z.here(b.pid, "b_x/2"))
+    me.location = was
+    del z.units["b_x/2"]
+    check(seen == [False] * 4 + [True], "in a block only inside of that very shop, not in the one next door", seen)
+    z.is_open = keep
+    z.s.drop("biz", "kiosk_1")
+
+
+def cleaning(town: Town) -> None:
+    print("Daily cleaning")
+    db, now, day = town.t.db, time.time(), 86400
+    a, b = town.people[1].pid, town.people[2].pid
+    with db._tx() as c:
+        for t in ("chat_messages", "direct_messages", "done_ops"):
+            c.execute(f"DELETE FROM {t}")
+        c.executemany("INSERT INTO chat_messages (room_id, sender_id, sender_name, text, created_at) VALUES ('town', ?, 'x', ?, ?)", [(a, str(d), now - d * day) for d in range(400, -1, -1)])
+        c.executemany("INSERT INTO direct_messages (sender_id, recipient_id, text, created_at, is_read) VALUES (?, ?, ?, ?, ?)", [(a, b, str(d), now - d * day, d % 2) for d in range(400, -1, -1)])
+        c.executemany("INSERT INTO done_ops VALUES (?, '{}', ?)", [(k, now - 200 * day) for k in ("start:p:2", "quest:camp:d1:p:2", "holiday:ny:2026:p:2", "chest_init:p:2", "bank_close:1", "judge:1", "undo:1", "new_kind:1",
+                                                                                                "trade:p:2:x", "taxi-back:2-1", "shift:p:2:5", "bizday:kiosk_1:0:1")] + [("trade:p:2:y", now - 29 * day), ("gift:p:2:z", now)])
+    kept = {t: db._conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("operations", "coins", "users", "characters")}
+    longest = 0.0
+    for t in server.TIDY:
+        at: Optional[int] = 0
+        while at is not None:
+            t0 = time.perf_counter()
+            at, n = db.tidy(t, at)
+            longest = max(longest, time.perf_counter() - t0)
+            assert n <= 200
+    rows = lambda q: [r[0] for r in db._conn.execute(q)]                            # noqa: E731
+    check(sorted(map(int, rows("SELECT text FROM chat_messages"))) == list(range(30)), "public chat: thirty days stay")
+    left = set(map(int, rows("SELECT text FROM direct_messages")))
+    check(left == set(range(90)) | set(range(90, 401, 2)), "read letters go after ninety days, unread ones stay")
+    check(set(rows("SELECT op FROM done_ops")) == {"start:p:2", "quest:camp:d1:p:2", "holiday:ny:2026:p:2", "chest_init:p:2", "bank_close:1", "judge:1", "undo:1", "new_kind:1", "trade:p:2:y", "gift:p:2:z"},
+          "what is given once for ever is remembered for ever", rows("SELECT op FROM done_ops"))
+    check(kept == {t: db._conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in kept}, "the ledger and the characters are not touched")
+    check(longest < 0.05, "one portion is short", f"{longest * 1000:.0f} ms")
 
 
 def wrong_types(town: Town, ears: Ears) -> None:
@@ -266,6 +394,9 @@ async def inside() -> None:
     one_name(town)
     allow, Ctl.allow = Ctl.allow, lambda s, k: True                   # the limits of speed are not what is tested here
     fines(town)
+    journal(town)
+    shops(town)
+    cleaning(town)
     wrong_types(town, ears)
     await storm(town, ears, 30000)
     Ctl.allow = allow
@@ -331,7 +462,8 @@ def taxi() -> None:
 
         def test_shift_without_work(self) -> None:
             X, eco, w = self.T.taxis, self.eco, f"p:{BOB}"
-            b, m0 = self.sim.players[BOB], eco.balance(w)
+            b, paid = self.sim.players[BOB], []
+            eco.on_book.append(lambda src, to, n, why: paid.append((why, n)) if to == w and why != "кампания" else None)  # a story task may be done on the way
             car = X.cars["v:taxi1"]
             b.x, b.z = car.x + 50.0, car.z
             self.cab(BOB, "shift", car=car.id)
@@ -341,7 +473,7 @@ def taxi() -> None:
                 self.cab(BOB, "shift", car=car.id)
                 self.cabs(30)
                 self.say(BOB, "leave")
-            check(eco.balance(w) == m0 and car.driver is None, "no pay for a shift without a passenger", eco.balance(w) - m0)
+            check(not paid and car.driver is None, "no pay for a shift without a passenger", paid)
 
         def test_storm(self) -> None:
             X, eco, rng = self.T.taxis, self.eco, random.Random(11)
@@ -445,7 +577,7 @@ class Player:
 
 async def production(http: aiohttp.ClientSession) -> None:
     print("A server as in production")
-    srv = Real("prod", DEV_MODE="0", TELEGRAM_BOT_TOKEN=TOKEN, INIT_DATA_MAX_USES="3")
+    srv = Real("prod", DEV_MODE="0", TELEGRAM_BOT_TOKEN=TOKEN, INIT_DATA_MAX_USES="3", LOGINS_PER_MIN="1000")
     try:
         h = await srv.ready(http)
         check(set(h) <= {"status", "playersOnline", "devMode", "world", "worldHash"}, "the health page tells nothing of the computer", h)
@@ -504,14 +636,41 @@ async def production(http: aiohttp.ClientSession) -> None:
         for w in (a, b):
             await w.ws.close()
         many = []
-        for _ in range(60):
+        for i in range(50):
+            async with http.post(srv.base + "/api/auth/session", json={"initData": sign(800000000 + i)}) as r:
+                token = (await r.json())["token"]
             try:
-                many.append(await http.ws_connect(srv.socket(b.token)))
+                many.append(await http.ws_connect(srv.socket(token)))
             except aiohttp.ClientError:
-                break
-        check(10 < len(many) <= 40, "one address cannot take all places", len(many))
+                pass
+        check(len(many) == 40, "forty from one address may stand at the gate", len(many))
+        c = await Player(srv, http, sign(900100002)).enter("")
+        check(c.me["no"] == b.me["no"], "a player of the same address still enters the town")
+        await many[0].send_json({"type": "create", "cmd": "finish", "name": "Третий гость"})
+        await asyncio.sleep(0.5)
+        async with http.post(srv.base + "/api/auth/session", json={"initData": sign(800000049)}) as r:
+            token = (await r.json())["token"]
+        try:
+            many.append(await http.ws_connect(srv.socket(token)))
+        except aiohttp.ClientError:
+            pass
+        check(len(many) == 41, "who has entered frees the place at the gate", len(many))
         for w in many:
             await w.close()
+        windows = [await http.ws_connect(srv.socket(a.token)) for _ in range(20)]
+        ends = [asyncio.create_task(w.receive()) for w in windows]
+
+        async def drain(w: Any) -> None:
+            async for _ in w:
+                pass
+        await asyncio.gather(*ends)
+        reading = [asyncio.create_task(drain(w)) for w in windows]
+        await asyncio.sleep(1.5)
+        check(sum(not w.closed for w in windows) == 9 and not windows[-1].closed, "one account keeps nine windows, the newest plays", sum(not w.closed for w in windows))
+        for w in (*windows, c.ws):
+            await w.close()
+        for t in reading:
+            t.cancel()
         log = srv.log.read_text("utf-8", "replace")
         check("900100001" not in log and a.token not in log, "neither Telegram ids nor tokens in the log")
     finally:
@@ -530,8 +689,22 @@ async def behind_proxy(http: aiohttp.ClientSession) -> None:
         srv.stop()
 
 
+def address() -> None:
+    """Without HOST the server listens only for nginx on the same machine."""
+    print("Where the server listens")
+    code = "import sys,runpy;sys.path.insert(0,'.');from aiohttp import web;web.run_app=lambda *a,**k:print('HOST',k['host']);runpy.run_path('server.py',run_name='__main__')"
+    for host, want in ((None, "127.0.0.1"), ("", "127.0.0.1"), ("0.0.0.0", "0.0.0.0")):
+        env = {**os.environ, **CLEAN, "DEV_MODE": "0", "TELEGRAM_BOT_TOKEN": TOKEN, "TOWN_DB_PATH": str(Path(TMP.name) / "h.db")}
+        env.pop("HOST", None)
+        if host is not None:
+            env["HOST"] = host
+        p = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "backend", env=env, capture_output=True, text=True, timeout=90)
+        check(f"HOST {want}" in p.stdout, f"HOST {'not set' if host is None else repr(host)} -> {want}", p.stdout[-200:] + p.stderr[-300:])
+
+
 async def main() -> int:
     t = time.time()
+    address()
     await inside()
     async with aiohttp.ClientSession() as http:
         await production(http)

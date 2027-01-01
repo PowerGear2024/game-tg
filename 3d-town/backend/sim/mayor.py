@@ -417,7 +417,7 @@ class Mayor:
         return self._estate.owner_of(bid) if self._estate is not None else None
 
     def at_office(self, pid: Any, bid: Any = None) -> bool:
-        """Заявки принимают в ратуше, у доски объявлений и у таблички самого участка."""
+        """Заявки принимают в ратуше, у доски объявлений у таблички участка, а хозяин — где угодно на своём участке."""
         b = self._body(pid)
         if b is None:
             return False
@@ -427,7 +427,12 @@ class Mayor:
         if any(i["kind"] == "board" and near(i["x"], i["z"], 3.5) for i in self.sim.slots.items.values()):
             return True
         q = self._spots.get(bid) if isinstance(bid, str) else None
-        return q is not None and near(q[0], q[1], 4.0)
+        if q is not None and near(q[0], q[1], 4.0):
+            return True
+        if not isinstance(bid, str) or bid not in self.buildings or self._owner(bid) != f"p:{_pid(pid)}":
+            return False
+        c, lot = self.buildings[bid], (self._estate.units.get(bid) or {}).get("lot") or 300
+        return near(c["x"], c["z"], 0.7 * math.sqrt(lot) + 4.0)
 
     def _apply(self, pid: Any, d: Dict[str, Any]) -> None:
         kind = d.get("kind")

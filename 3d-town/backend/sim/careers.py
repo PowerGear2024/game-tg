@@ -59,6 +59,7 @@ GRACE = 45.0               # seconds the shift survives a lost connection
 START_R = 14.0
 LIVED = {f"house_{r[2]:02d}" for r in RESIDENTS.values()}
 GONE = 60.0                 # m: a customer this far away who has waited long enough is not chased through the city
+AWAY = 60.0                 # m from where he was asked: that customer has business elsewhere, nobody runs after him
 FAR = 250.0                 # m from the work place beyond which nobody is sent
 COINS = (1, 2, 5, 10, 20, 50)
 CLIENT_TEXT = {"happy": "praise", "ok": "meh", "late": "late"}
@@ -353,6 +354,8 @@ class Careers:
                 L = [p for p in self._candidates(k, j) if self._fits(j, p)]
                 if L:
                     self.jobs[k], self.where[k] = j, L
+        if hasattr(getattr(sim, "doors", None), "access_rules"):
+            sim.doors.access_rules.append(self.works_in)
         self.bus.on("died", lambda who="", **_: self.finish(norm(who), "вам стало плохо") if norm(who) in self.runs else None)
 
     # -- places --------------------------------------------------------------------------------------
@@ -362,12 +365,12 @@ class Careers:
         for i, q in [*self.b.items(), *self.pois.items(), *self.units.items()]:
             if i in self.blocks:
                 continue
-            if job in (q.get("jobs") or ()) or any(i.startswith(x) for x in j.get("where", ())):
+            if job in (q.get("jobs") or ()) or i in j.get("yards", ()) or any(i.startswith(x) for x in j.get("where", ())):
                 L.append(i)
         return [i for i in dict.fromkeys(L) if i in self.b or i in self.pois or i in self.units]
 
     def _fits(self, j: dict, place: str) -> bool:
-        """Is there everything here for at least two tasks of a beginner?"""
+        """Is there everything here for at least two tasks of a beginner that need no customer? So whatever is offered starts at any hour."""
         x, z = self.at(place)
         near = [i for i in self.outer if math.hypot(i["x"] - x, i["z"] - z) <= max(j.get("area", 60), 60)]
         names = [i["id"].partition("/")[2] for i in self.inner.get(place, ())]
@@ -380,13 +383,18 @@ class Careers:
                 return any(i["id"].startswith("w/" + arg[1:]) if arg[0] == "#" else i["kind"] == arg for i in near)
             if kind == "p":
                 return any(math.hypot(p["x"] - x, p["z"] - z) <= FAR for k in arg.split(",") for p in self.props.get(k, ()))
-            return bool(arg) or sel[0] in "@=" or any(n.startswith(sel) for n in names)
+            return bool(arg) or sel[0] == "=" or sel[0] != "@" and any(n.startswith(sel) for n in names)
         return sum(all(any(ok(a) for a in s["at"].split("|") if a) for s in t["steps"]) for t in self._tasks(j, place) if t.get("rank", 1) == 1) >= 2
 
     def _tasks(self, j: dict, place: str) -> list[dict]:
         """Tasks `for` the use of these premises (a clothes shop sells no milk), otherwise the common ones."""
         use = self.units.get(place, {}).get("use")
         return [t for t in j["tasks"] if use in t.get("for", ())] or [t for t in j["tasks"] if "for" not in t]
+
+    def works_in(self, who: Any, place: Any) -> bool:
+        """His shift runs there: the door stays open for him, also when the shop closes in the middle of it."""
+        run = self.runs.get(str(who))
+        return run is not None and run["place"] == place
 
     def place_for(self, w: str, job: str, only: Optional[str] = None) -> str:
         """The nearest place with this work."""
@@ -559,7 +567,8 @@ class Careers:
         if n is None or not hasattr(self.sim, "order"):
             return
         job, place, x, y, z = self.jobs[run["job"]], run["place"], n.x, n.y, n.z
-        task["from"] = (x, z)
+        task["from"], task["again"] = (x, z), self.now() + 3.0
+        task.setdefault("met", (x, z))
         others = [r["task"] for r in self.runs.values() if r is not run and r.get("task") and r["task"].get("client")]
         if any(o["client"] == task["client"] and o.get("called") for o in others):
             return                                          # already waits for a colleague
@@ -574,6 +583,18 @@ class Careers:
                 if place in self.units and getattr(self.sim, "doors", None) is not None:      # the way finder lets residents into a block only by name
                     self.sim.doors.grant_guest(task["client"], self.units[place]["b"], self.sim.clock.abs_hours + task["patience"] * 1.3 / self.hour_sec, "job")
         task["called"] = self.sim.order(task["client"], "goto", x=x, y=y, z=z, hours=task["patience"] * 1.3 / self.hour_sec, label="Ждёт свой заказ" if "counter" in job else "Остановился поговорить" if getattr(n, "g", "m") == "m" else "Остановилась поговорить")
+
+    def _recall(self, run: dict, t: dict) -> None:
+        """Hunger or a plan of his own took the customer away before his turn: he is asked again, so that nobody runs after him through the town."""
+        n, t["again"] = self._body(t["client"]), self.now() + 3.0
+        if n is None or getattr(n, "act_name", "order") in ("order", "follow") or getattr(n, "asleep", False) or getattr(n, "dialog_pid", None) is not None:
+            return
+        if self.now() - t["t0"] > t["patience"] * 1.3 or not any("@client" in s["at"] or s.get("with") or s.get("person") for s in t["steps"][t["k"]:]):
+            return
+        if t.get("led"):
+            t["called"] = self.sim.order(t["client"], "follow", who=run["w"], hours=1.6, label="Идёт на экскурсию")
+        else:
+            self._summon(run, t, True)
 
     def _release(self, task: Optional[dict]) -> None:
         if task and task.get("called") and hasattr(self.sim, "order"):
@@ -648,10 +669,10 @@ class Careers:
         return a <= t < b - (1 if (a, b) != (0, 24) else 0), [int(a), int(b)]
 
     def _hours(self, place: str, job: str) -> tuple[float, float]:
-        from .objects import OPENING_HOURS
-        if place in self.units:                             # a cafe in a block works as long as the cafe of the old quarter
-            return OPENING_HOURS.get(self.wages["playerJobs"][job]["place"], (8, 21))
-        a, b = OPENING_HOURS.get(place) or self.b.get(place, {}).get("hours") or (0, 24)
+        from .objects import hours_of
+        if place in self.units:                             # the hours of its door
+            return self.sim.doors.hours(place)
+        a, b = self.b.get(place, {}).get("hours") or hours_of(place)
         s = getattr(getattr(self.sim, "economy", None), "shops", {}).get(place)
         if s and "open" in s:
             a, b = max(a, s["open"][0]), min(b, s["open"][1])
@@ -702,6 +723,10 @@ class Careers:
                         "rank": r, "rankTitle": j["ranks"][r - 1], "ranks": j["ranks"], "shifts": n.get("n", 0), "next": need[r] if r < len(need) else None, "best": n.get("best", 0),
                         "perHour": round(per), "shiftPay": round(per * PLAN_SEC / self.hour_sec), "tips": m["tips"] > 0, "demand": self.demand(k), "hours": hours, "open": opened,
                         "here": self._here(w, place), "service": m["payer"] == "city", "easy": k in EASY, "worker": work.worker(place, k) if work is not None else None, "tasks": [{"title": t["title"], "rank": t.get("rank", 1)} for t in self._tasks(j, place)]})
+        cabs = getattr(getattr(self.sim, "transport", None), "taxis", None)
+        row = cabs.board_row(w, self) if cabs is not None and only is None else None
+        if row:
+            out.append(row)
         return {"jobs": out, "place": only, "today": self.today(w), "max": self.wages["maxGameMinutesPerDay"], "busy": w in self.runs}
 
     def shift_pay(self, job: str, w: str) -> int:
@@ -849,7 +874,7 @@ class Careers:
         fit = self._tasks(job, run["place"])
         L = [i for i, t in enumerate(job["tasks"]) if t.get("rank", 1) <= run["rank"] and t in fit]
         self.rng.shuffle(L)
-        L.sort(key=lambda i: run["kind"].count(i))
+        L.sort(key=lambda i: run["kind"].count(i) + job["tasks"][i].get("spare", 0))      # spare = work without a customer, for the quiet hours
         if run["kind"] and len(L) > 1 and L[0] == run["kind"][-1]:
             L[0], L[1] = L[1], L[0]
         rest = run["limit"] - (self.now() - run["t0"])
@@ -1071,7 +1096,7 @@ class Careers:
             b.carry = run["carry"] = s["carry"]
         self._effect(run, s, spot, q)
         if s.get("follow") and t.get("client") and hasattr(self.sim, "order"):
-            t["called"] = self.sim.order(t["client"], "follow", who=w, hours=1.6, label="Идёт на экскурсию")
+            t["called"], t["led"], t["again"] = self.sim.order(t["client"], "follow", who=w, hours=1.6, label="Идёт на экскурсию"), True, self.now() + 3.0
         t["k"] += 1
         t["at"] = self.now()
         run["last"] = self._pos(spot) or run["last"]
@@ -1083,7 +1108,7 @@ class Careers:
         if run["par"] >= PLAN_SEC or self.now() - run["t0"] >= run["limit"]:
             return self.finish(w, "все дела сделаны")
         if not self._next(run):
-            return self.finish(w, "дела закончились")
+            return self.finish(w, "все дела сделаны" if run["par"] >= PLAN_SEC * 0.6 else "дела закончились")      # the rest of the time is too short for one more
         if self.rng.random() < 0.35:
             self.say(self._colleague(run["place"]), self.rng.choice(job["cheer"]))
         self._view(w)
@@ -1251,7 +1276,8 @@ class Careers:
             if q is None or doors and q.get("who") and q["b"] and not self._may_enter(w, q["b"]):      # left the town or went home
                 self._skip(run)
                 continue
-            if doors and q.get("who") and q["who"] == t.get("client") and now - t["t0"] > t["patience"] and math.hypot(q["x"] - b.x, q["z"] - b.z) > GONE:
+            if doors and q.get("who") and q["who"] == t.get("client") and not t.get("led") and (
+                    now - t["t0"] > t["patience"] and math.hypot(q["x"] - b.x, q["z"] - b.z) > GONE or "met" in t and math.hypot(q["x"] - t["met"][0], q["z"] - t["met"][1]) > AWAY):
                 self.toast(w, f"{self._name(t['client'])}: пора идти, дождаться не получилось", "info")
                 self._skip(run)
                 continue
@@ -1262,6 +1288,8 @@ class Careers:
             n = self._body(t["client"]) if t.get("client") and not t.get("called") else None
             if n is not None and "from" in t and math.hypot(n.x - t["from"][0], n.z - t["from"][1]) > 3:
                 self._summon(run, t, True)                       # was busy here and is about to go away: asked to wait
+            elif t.get("called") and now >= t.get("again", 0):
+                self._recall(run, t)
             near, late = self._near(w, q), self._waiting(run)
             if near and late and t.get("waited", 0) < WAIT:      # not his fault
                 t["waited"] = t.get("waited", 0) + now - run["t"]

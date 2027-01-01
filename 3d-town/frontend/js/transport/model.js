@@ -8,7 +8,11 @@ import { G, weatherize } from '../lib/shared.js';
 
 export const PART = { body: 0, roof: 1, left: 2, right: 3, front: 4, door: 5, head: 6, tail: 7, inner: 8, pane: 9, cabin: 10, leaf: 11 };
 export const FLOOR = 0.36;
-const P = PART, RED = '#b8342a', CREAM = '#f0e4cb', DARK = '#2b2f35', GREY = '#8f959b', INNER = '#e6e1d4', LINO = '#6d7276', SEAT = '#2f5f9e', YELLOW = '#f2b21c';
+const P = PART, DARK = '#2b2f35', GREY = '#8f959b';
+/** Two dresses of one body: the tram of the streets, and the train of the metro with a flat face, wheels below the platform and no collector. */
+const DRESS = { tram: ['#b8342a', '#f0e4cb', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false], metro: ['#2a6a9c', '#dfe6ea', '#e9e4d6', '#7b6a5c', '#8c4a34', '#c3c8cc', true] };
+let [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO] = DRESS.tram;
+export function dress(name, make) { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO] = DRESS[name]; try { return make(); } finally { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO] = DRESS.tram; } }
 const SIDE = [[0.24, 1.15], [0.42, 1.2], [1.05, 1.2], [2.15, 1.175], [2.44, 1.1]], ROOF = [[2.44, 1.1], [2.6, 0.93], [2.7, 0.62], [2.75, 0]];
 const _c = new THREE.Color();
 
@@ -102,10 +106,11 @@ function room(B, z0, z1) {
 
 const NOSE = 1.05, seg = (low) => (low ? 4 : 12);
 /** Point of the nose: a = 0 (left) .. 1 (right) round the front, at height y; flat = how far forward at this height. */
-const nose = (a, y, half, front) => { const t = a * Math.PI, c = Math.cos(t), s = Math.sin(t); return [Math.sign(c) * half * Math.sqrt(Math.abs(c)), y, NOSE + (front - NOSE) * s ** 0.72]; };
+const nose = (a, y, half, front) => { const t = a * Math.PI, c = Math.cos(t), s = Math.sin(t); return METRO ? [Math.sign(c) * half * Math.abs(c) ** 0.32, y, NOSE + (Math.min(front, 2.5) - NOSE) * s ** 0.16] : [Math.sign(c) * half * Math.sqrt(Math.abs(c)), y, NOSE + (front - NOSE) * s ** 0.72]; };
+const FLAT = [[0.24, 1.15, 2.46], [0.42, 1.2, 2.5], [1.02, 1.2, 2.5], [1.12, 1.2, 2.5], [2.1, 1.177, 2.46], [2.44, 1.1, 2.4], [2.6, 0.93, 2.32], [2.7, 0.62, 2.2], [2.75, 0.02, 2.0]];
 const LEVELS = [[0.24, 1.15, 2.42], [0.42, 1.2, 2.56], [1.02, 1.2, 2.6], [1.12, 1.2, 2.58], [2.1, 1.177, 2.24], [2.44, 1.1, 2.06], [2.6, 0.93, 1.86], [2.7, 0.62, 1.6], [2.75, 0.02, 1.1]];
 function front(B, W, low) {
-  const col = [DARK, RED, CREAM, 'glass', CREAM, '#d9d2c2', '#d9d2c2', '#d9d2c2'], n = seg(low), L = low ? [LEVELS[0], LEVELS[2], LEVELS[4], LEVELS[5], LEVELS[7]] : LEVELS, C = low ? [RED, '#39434f', CREAM, '#d9d2c2'] : col;
+  const col = [DARK, RED, CREAM, 'glass', CREAM, '#d9d2c2', '#d9d2c2', '#d9d2c2'], n = seg(low), Q = METRO ? FLAT : LEVELS, L = low ? [Q[0], Q[2], Q[4], Q[5], Q[7]] : Q, C = low ? [RED, '#39434f', CREAM, '#d9d2c2'] : col;
   const grid = L.map(([y, h, f]) => Array.from({ length: n + 1 }, (_, i) => nose(i / n, y, h, f)));
   const N = grid.map((row, j) => row.map((_, i) => { const a = row[Math.max(0, i - 1)], b = row[Math.min(n, i + 1)], d = grid[Math.max(0, j - 1)][i], u = grid[Math.min(L.length - 1, j + 1)][i], t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [u[0] - d[0], u[1] - d[1], u[2] - d[2]], q = [w[1] * t[2] - w[2] * t[1], w[2] * t[0] - w[0] * t[2], w[0] * t[1] - w[1] * t[0]], l = Math.hypot(...q) || 1; return q.map((v) => v / l); }));
   for (let j = 0; j + 1 < L.length; j++) for (let i = 0; i < n; i++) {
@@ -116,6 +121,7 @@ function front(B, W, low) {
   if (low) { for (const a of [0.34, 0.66]) { const [p, k] = on(a, 0.74, 1.2, 2.5, 0.03); B.disc(p, k, 0.13, '#fff6dd', P.head, 6); p[0] *= 1.35; p[2] -= 0.1; B.disc(p, k, 0.08, '#c41f1a', P.tail, 5); } return; }
   for (const a of [0.415, 0.585]) { const [p, k] = on(a, 0.74, 1.2, 2.585, 0.012); B.disc(p, k, 0.15, '#31353a', 0, 14); p[0] += k[0] * 0.008; p[2] += k[2] * 0.008; B.disc(p, k, 0.115, '#fff6dd', P.head, 14); }
   for (const a of [0.3, 0.7]) { const [p, k] = on(a, 0.74, 1.2, 2.585, 0.012); B.disc(p, k, 0.075, '#c41f1a', P.tail, 10); }
+  if (METRO) { B.box(-0.2, 0.2, -0.1, 0.16, 1.9, 2.98, '#2c3036', 0); B.box(-0.34, 0.34, 0.5, 2.06, 2.49, 2.525, CREAM, P.front, 0, 'k'); return; } // coupling; the door in the face
   B.box(-0.42, 0.42, 0.3, 0.46, 2.45, 2.72, '#3a3e44', 0); // coupling behind a cover
   B.rod([0.16, 1.14, 2.62], [0.62, 1.72, 2.42], 0.012, '#1d2024', P.front, 4);
 }
@@ -126,8 +132,8 @@ export function cab() {
   for (const s of [-1, 1]) { wall(B, W, s, -2.1, NOSE, -0.15, [[-2.02, -0.85], [0.55, 0.98]], false); wall(F, null, s, -2.1, NOSE, -0.15, [], true); }
   for (const [b, l] of [[B, false], [F, true]]) { roof(b, -2.1, NOSE, l); front(b, W, l); }
   room(B, -2.1, NOSE); B.box(-1.0, 1.0, 0.28, FLOOR, NOSE, 2.1, '#4a4e52', P.inner); B.quad([1.05, 2.44, NOSE], [0.8, 2.44, 2.0], [-0.8, 2.44, 2.0], [-1.05, 2.44, NOSE], '#cfc8b8', P.roof, 1);
-  for (const [b, l] of [[B, 0], [F, 1]]) { b.box(-0.85, 0.85, 0.13, 0.28, -1.9, 1.9, '#22252a', 0); b.box(-0.58, 0.58, 2.7, 2.93, -1.75, -0.45, '#c9c3b4', l ? 0 : P.roof, 0, 'b'); }
-  for (const x of [-0.76, 0.76]) for (const z of [-1.2, 0.3]) B.wheel(x, z);
+  for (const [b, l] of [[B, 0], [F, 1]]) { b.box(-0.85, 0.85, 0.13, 0.28, -1.9, 1.9, '#22252a', 0); if (!METRO) b.box(-0.58, 0.58, 2.7, 2.93, -1.75, -0.45, '#c9c3b4', l ? 0 : P.roof, 0, 'b'); }
+  if (METRO) under(B, [-1.3, 0.7]); else for (const x of [-0.76, 0.76]) for (const z of [-1.2, 0.3]) B.wheel(x, z);
   for (const z of [-1.85, -1.2]) { seat(B, -0.82, z, -1); seat(B, 0.82, z, 1); }
   pole(B, -0.56, -0.82); pole(B, 0.56, -0.82); pole(B, -0.56, 0.52); pole(B, 0.56, 0.52);
   // the driver's place behind a half-high partition
@@ -137,6 +143,8 @@ export function cab() {
   portal(B, -2.1, -1); shut(B, -2.1, -1, false); shut(F, -2.1, -1, true);
   return { near: B.geometry(), glass: W.geometry(), far: F.geometry() };
 }
+/** Running gear of the metro cars, below the edge of the platform. */
+function under(B, Z) { for (const z of Z) for (const x of [-0.76, 0.76]) { const s = Math.sign(x); B.disc([x + s * 0.07, -0.32, z], [s, 0, 0], 0.42, '#4a4e54', 0, 14); B.disc([x + s * 0.09, -0.32, z], [s, 0, 0], 0.15, '#8b9096', 0, 8); } for (const s of [-1, 1]) B.box(s * 0.98 - 0.05, s * 0.98 + 0.05, -0.38, -0.12, Z[0] - 0.55, Z[1] + 0.55, '#2b2f35', 0); B.box(-0.7, 0.7, -0.3, 0.13, Z[0] - 0.4, Z[1] + 0.4, '#1c1f23', 0); }
 /** End of a section at the coupling: a frame to walk through. */
 function portal(B, z, d) {
   for (const s of [-1, 1]) { const a = Math.min(s * 0.78, s * 1.11), b = Math.max(s * 0.78, s * 1.11); B.box(a, b, FLOOR, 1.05, z, z + 0.04, INNER, P.inner); B.box(a, b, 1.05, 2.5, z, z + 0.04, INNER, s > 0 ? P.left : P.right); }
@@ -157,6 +165,7 @@ export function middle() {
     }
     if (s > 0) for (const b of [B, F]) { if (b === F) { b.box(-1.06, 1.06, 0.26, 2.52, e * 2.1 - 0.4, e * 2.1 + 0.4, '#43474d', 0, 0, 'fkb'); continue; } roof(b, e * 2.1 - 0.42, e * 2.1 + 0.42, false, '#3d4147', 0.95); b.disc([0, FLOOR + 0.003, e * 2.1], [0.0001, 1, 0], 0.72, '#555a5f', P.inner, 20); b.box(-1.06, 1.06, 0.24, FLOOR, e * 2.1 - 0.38, e * 2.1 + 0.38, '#3a3d42', P.inner); }
   }
+  if (METRO) { for (const s of [-1, 1]) B.box(s * 0.8 - 0.25, s * 0.8 + 0.25, -0.35, 0.13, -1.5, 1.5, '#262a2f', 0); return { near: B.geometry(), glass: W.geometry(), far: F.geometry() }; }
   // current collector up to the wire
   for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.45, 0.45, 2.74, 2.9, -1.1, 0.2, '#b6b1a4', r, 0, 'b'); for (const x of [-0.2, 0.2]) { b.rod([x, 2.9, -0.9], [x * 0.5, 4.25, 0.75], 0.03, '#a9332a', r, n); b.rod([x * 0.5, 4.25, 0.75], [x * 1.2, 5.68, -0.35], 0.022, '#a9332a', r, n); } b.rod([-0.62, 5.7, -0.35], [0.62, 5.7, -0.35], 0.03, '#2b2f35', r, n); }
   return { near: B.geometry(), glass: W.geometry(), far: F.geometry() };

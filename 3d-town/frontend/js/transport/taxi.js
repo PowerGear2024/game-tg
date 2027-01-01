@@ -66,7 +66,7 @@ export class Taxi {
     else if (m.what === 'no') { ui.toast(m.error, 'warn'); if (this.shown === 'quote') this.close(); }
     else if (m.what === 'state') {
       const was = this.state?.state; this.state = m.state === 'none' ? null : m; if (m.pos) this.map.get(m.car).far = m.pos; if (this.state) { this.state.t = performance.now(); if (!was) { ui.toast(`Такси ${m.no} едет к вам`, 'success'); app.audio.play('coin'); } else if (was === 'coming' && m.state === 'here') { ui.toast('Такси ждёт вас', 'success'); app.tg?.haptic?.('success'); } }
-      if (was !== this.state?.state) app._psig = ''; if (!this.job && (this.state || was)) this._show();
+      if (was !== this.state?.state) app._psig = null; if (!this.job && (this.state || was)) this._show();
     } else if (m.what === 'done') ui.toast(m.back ? `${m.why}. Вернулось: ${coins(m.back)}` : m.why, 'info');
     else if (m.what === 'job') {
       const was = this.job; this.job = m; m.t = performance.now(); if (!was) this._show('job'); const o = m.order;
@@ -76,7 +76,7 @@ export class Taxi {
   }
 
   // ---- panel
-  close() { this.q = null; this.shown = ''; this.box.hidden = true; document.body.classList.remove('cab-open', 'tram-drive'); this.app._psig = ''; if (this.state || this.job) this._show(); }
+  close() { this.q = null; this.shown = ''; this.box.hidden = true; document.body.classList.remove('cab-open', 'tram-drive'); this.app._psig = null; if (this.state || this.job) this._show(); }
   _b(name, f, c = '') { const b = el('button', `tb ${c}`, name); b.type = 'button'; b.onclick = f; return b; }
   _hold(name, v) { const b = this._b(name, null), off = () => { if (this.press === v) this.press = 0; }; b.onpointerdown = (e) => { b.setPointerCapture?.(e.pointerId); this.press = v; }; b.onpointerup = b.onpointercancel = b.onlostpointercapture = off; return b; }
   _show(what) {

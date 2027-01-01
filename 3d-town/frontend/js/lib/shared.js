@@ -14,6 +14,9 @@ export const G = {
   spring: { value: 0 }, summer: { value: 1 }, autumn: { value: 0 }, winter: { value: 0 }, // blend weights, sum = 1
 };
 
+/** Clock of the traffic lights, seconds: app.js sets it to the clock of the server. */
+export const signalClock = { now: () => Date.now() / 1000 };
+
 /**
  * Patch a Standard/Physical/Lambert material: snow on upward faces, darker+glossier when wet, optional wind sway.
  * opts: { snow:0..1 amount, wet:0..1, sway:metres (needs attribute-free: uses local y), swayBase:y where sway starts }

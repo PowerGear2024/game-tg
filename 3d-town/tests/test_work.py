@@ -586,7 +586,7 @@ def test_whole_city():
     assert m["open"] and {"sparkler", "glass_ball", "toy_bear"} <= {x["id"] for x in m["items"]}, m
     had = b.money
     r = e.buy("p:1", "fair_5", "sparkler", 2)
-    assert r and b.items["sparkler"] == 2 and had - b.money == r["price"] and e.balance("fair_5") > 0, r
+    assert r and b.items["sparkler"] == 2 and had - r["balance"] == r["price"] and e.balance("fair_5") > 0, r
     assert not e.sell("p:1", "fair_5", "sparkler", 1) and e.shop_for("sparkler")
     assert w._now(1)["cust"].get("fair_5", 0) > 0
     # the governor sends the sellers home: nobody sells; then a player stands there

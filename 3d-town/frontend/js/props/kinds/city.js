@@ -1,4 +1,5 @@
 /** Big-city street furniture: lamps and masts, tram / trolley stops and wires, metro pavilion, kiosks, signals, billboards, garages. */
+import { signalClock } from '../../lib/shared.js';
 import { def, KINDS } from '../registry.js';
 import { stone, iron, paint, plain, glow, glass, cloth, mat } from '../kit.js';
 import { T, planks } from '../parts.js';
@@ -67,25 +68,24 @@ def('tram_stop', (k, p) => transitStop(k, { kind: 'tram', ...p }, 4.2, 1.6), { v
 { const old = KINDS.bus_stop.fn; KINDS.bus_stop.fn = (k, p) => (/tram|trolley/.test(p.kind || '') ? transitStop(k, p, 3.4, 1.5) : old(k, p)); }
 
 const LINES = { 1: '#c8402f', 2: '#2f6fb0', 3: '#3f8f4f' };
-def('metro_entrance', (k, p) => { // street pavilion, doors towards +z: open porch z 1.1 … 3.5, lit lobby behind the glass
-  const C = LINES[p.line] || p.color || LINES[2], W = 4.2, D = 7, H = 3.1, lite = k.lod === 2, WALL = plain('#e9ddc4', { r: 0.6, e: 0.1, always: 1, j: 0.02 });
-  k.box(W, 0.1, D, GRAN, { at: [0, 0, 0], b: 0.02, keep: true }); for (const s of [-1, 1]) k.box(0.32, 0.55, D - 0.1, GRAND, { at: [s * 1.94, 0.05, 0], b: 0.02, keep: true }); k.box(W, H, 0.3, GRAND, { at: [0, 0.05, -D / 2 + 0.15], b: 0.02, keep: true });
+def('metro_entrance', (k, p) => { // street pavilion, open towards +z: a porch z 0.9 … 3.5, behind it the stairs of js/transport/hall.js go down
+  const C = LINES[p.line] || p.color || LINES[2], W = 4.2, D = 7, H = 3.1, lite = k.lod === 2;
+  k.box(W, 0.03, 2.6, GRAN, { at: [0, 0, 2.2], b: 0, keep: true }); for (const s of [-1, 1]) k.box(0.32, 0.55, D - 0.1, GRAND, { at: [s * 1.94, 0.05, 0], b: 0.02, keep: true }); k.box(W, H, 0.3, GRAND, { at: [0, 0.05, -D / 2 + 0.15], b: 0.02, keep: true });
   const n = lite ? 2 : 5, L = D - 0.45; for (const s of [-1, 1]) { k.box(0.02, H - 0.75, L, GLASS, { at: [s * 1.95, 0.6, 0.1], b: 0, keep: true }); for (let i = 0; i <= n; i++) k.box(0.09, H - 0.5, 0.09, GRAPH, { at: [s * 1.95, 0.55, 0.1 - L / 2 + (L * i) / n], keep: true }); k.box(0.07, 0.06, L, GRAPH, { at: [s * 1.95, 1.75, 0.1] }); }
   // roof: a low vault with a lit rim
   k.sheet((u, v) => { const a = (u - 0.5) * 2; return [a * (W / 2 + 0.22), H + 0.62 - 0.42 * a * a, (v - 0.5) * (D + 0.5)]; }, 10, 1, GRAPH, { flip: true, keep: true, minU: 5 }); k.sheet((u, v) => { const a = (u - 0.5) * 2; return [a * (W / 2 + 0.2), H + 0.55 - 0.42 * a * a, (v - 0.5) * (D + 0.46)]; }, 10, 1, WHITE, { keep: true, minU: 5 });
   for (const s of [-1, 1]) k.box(0.14, 0.16, D + 0.5, GRAPH, { at: [s * (W / 2 + 0.17), H + 0.08, 0], b: 0.02, keep: true }); for (const s of [-1, 1]) for (const e of [D / 2 + 0.2, -D / 2 - 0.2]) if (s > 0) k.slab(Array.from({ length: 9 }, (_, i) => { const a = 1 - i / 4; return [a * (W / 2 + 0.2), H + 0.6 - 0.42 * a * a]; }).concat([[-W / 2 - 0.2, H + 0.06], [W / 2 + 0.2, H + 0.06]]), 0.06, e > 0 ? paint(C) : GRAND, { at: [0, 0, e], keep: true });
   k.text(p.text || p.name || 'Метро', 2.9, 0.3, { at: [0.3, H + 0.27, D / 2 + 0.2315], bg: C, fg: '#ffffff', style: 'flat', res: 104 }); k.text('М', 0.34, 0.34, { at: [-1.42, H + 0.27, D / 2 + 0.232], style: 'metro', bg: C, res: 128 });
-  // lobby: doors at z 1.1, warm wall, ticket gates
-  const z = 1.08; for (const x of [-1.86, -0.93, 0, 0.93, 1.86]) k.box(0.08, 2.3, 0.1, GRAPH, { at: [x, 0.1, z], keep: true }); k.box(3.8, 0.6, 0.1, GRAPH, { at: [0, 2.4, z], keep: true }).text('ВХОД', 1.2, 0.3, { at: [0, 2.7, z + 0.052], bg: '#3b4149', fg: '#ffe9bd', style: 'flat', res: 72 });
-  for (let i = 0; i < 4; i++) { const x = -1.395 + i * 0.93; k.box(0.82, 2.22, 0.02, GLASS, { at: [x, 0.14, z], b: 0, keep: true }); if (k.lod < 2) k.box(0.035, 0.5, 0.06, T.brass, { at: [x + (i % 2 ? -0.32 : 0.32), 0.95, z + 0.04] }); }
-  k.box(3.8, 2.9, 0.05, WALL, { at: [0, 0.1, -1.6], keep: true }).box(3.7, 0.03, 0.5, STRIP, { at: [0, H - 0.12, -0.3], b: 0, keep: true }); if (k.lod < 2) { for (const x of [-1.2, -0.4, 0.4, 1.2]) k.box(0.2, 0.95, 0.9, T.steel, { at: [x, 0.1, -0.5], b: 0.03 }).box(0.12, 0.02, 0.3, glow('#6fe08a', 0.5, { always: 1 }), { at: [x, 1.05, -0.2], b: 0 }); k.box(3.7, 0.5, 0.02, paint(C), { at: [0, 0.6, -1.57], b: 0 }).text('Схема метро', 1.3, 1.0, { at: [-1.0, 1.75, -1.57], style: 'metromap', res: 256 }).text('М', 0.8, 0.8, { at: [1.0, 1.75, -1.57], style: 'metro', bg: C, res: 128 }); }
+  // the way in: frame, leaves folded to the sides
+  const z = 3.4; for (const x of [-1.86, 1.86]) k.box(0.08, 2.3, 0.1, GRAPH, { at: [x, 0.1, z], keep: true }); k.box(3.8, 0.6, 0.1, GRAPH, { at: [0, 2.4, z], keep: true }).text('ВХОД', 1.2, 0.3, { at: [0, 2.7, z + 0.052], bg: '#3b4149', fg: '#ffe9bd', style: 'flat', res: 72 });
+  for (const s of [-1, 1]) { k.box(0.02, 2.22, 0.8, GLASS, { at: [s * 1.78, 0.14, 2.95], b: 0, keep: true }); if (k.lod < 2) k.box(0.06, 0.5, 0.035, T.brass, { at: [s * 1.74, 0.95, 3.2] }); } k.box(3.7, 0.03, 0.5, STRIP, { at: [0, H - 0.12, -0.3], b: 0, keep: true });
   // the letter on the roof
   k.box(0.1, 0.5, 0.1, GRAPH, { at: [0, H + 0.55, D / 2 - 0.5], keep: true }).box(0.86, 0.86, 0.2, WHITE, { at: [0, H + 1.0, D / 2 - 0.5], b: 0.03, keep: true }); for (const s of [1, -1]) k.text('М', 0.8, 0.8, { at: [0, H + 1.43, D / 2 - 0.5 + s * 0.102], rot: [0, s > 0 ? 0 : PI, 0], style: 'metro', bg: C, res: 128, e: 0.35 });
   k.light([0, 2.7, 2.2], { range: 9, intensity: 1.1, halo: 0 }); k.light([0, 2.5, -0.3], { range: 6, intensity: 0.7, halo: 0, always: true });
 }, { bake: true });
 
-/** Shared clock of the signals: 24 s cycle, the crossing directions take turns. → 'red' | 'redyellow' | 'yellow' | 'green' */
-export function signalPhase(rotY, t = Date.now() / 1000) { const a = Math.abs(Math.sin(rotY)) > 0.7071 ? 12 : 0, c = (t + a) % 24; return c < 9 ? 'green' : c < 11 ? 'yellow' : c < 22.6 ? 'red' : 'redyellow'; }
+/** Shared clock of the signals: 24 s cycle, the crossing directions take turns; same rule as backend/sim/tramline.py signal(). the clock is the server's, so lamps, trams and all players agree. → 'red' | 'redyellow' | 'yellow' | 'green' */
+export function signalPhase(rotY, t = signalClock.now()) { const a = Math.abs(Math.sin(rotY)) > 0.7071 ? 12 : 0, c = (t + a) % 24; return c < 9 ? 'green' : c < 11 ? 'yellow' : c < 22.6 ? 'red' : 'redyellow'; }
 def('traffic_light', (k) => { // faces +z (drivers), pedestrian head on the back; state/param light: red | yellow | green | off, otherwise the shared clock
   const H = 3.3; k.cyl(0.13, 0.12, 0.08, T.concrete, { seg: 10 }).lathe([[0.075, 0.05], [0.07, 0.8], [0.05, 0.84], [0.045, H]], GRAPH, { seg: 10, crease: 0.4, keep: true });
   const lens = (y, on, c, z, x = 0, r = 0.095) => { k.mover('sig', [x, y, z + 0.004], () => k.cyl(r * 0.97, r * 0.97, 0.022, glow(c, 0.95, { always: 1 }), { at: [0, 0, 0], rot: [PI / 2, 0, 0], seg: 14, b: 0, keep: true }), { on, range: 60, own: true }); k.cyl(r, r, 0.02, plain(c === '#ff3b2a' ? '#4c1512' : c === '#ffc02e' ? '#4b3a10' : '#123c22', { r: 0.2 }), { at: [x, y, z], rot: [PI / 2, 0, 0], seg: 14, b: 0, keep: true }); if (k.lod < 2) k.lathe([[r + 0.012, 0], [r + 0.016, 0.13], [r + 0.006, 0.13], [r + 0.004, 0]], GRAPH, { at: [x, y, z], rot: [PI / 2, 0, 0], seg: 12, arc: PI * 1.1, a0: PI * 0.45 }); };

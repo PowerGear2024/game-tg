@@ -36,7 +36,7 @@ export class Kit {
   _n(n, min = 5) { return this.q === 1 ? n : Math.max(Math.min(n, min), Math.round(n * this.q)); }
   /** Any quad, corners counter-clockwise from outside. uv in cells: uv = [u0, v0, u1, v1]. */
   quad(p, col, o = {}) {
-    const [a, b, c, d] = p, ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    const [a, b, c, d] = p, e = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) < 1e-5 ? c : d /* corners fall together at the end of an arch */, ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = e[0] - a[0], vy = e[1] - a[1], vz = e[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     const w = Math.hypot(ux, uy, uz), h = Math.hypot(vx, vy, vz), st = STYLE[o.s || 'plain'], C = rgb(col), g = o.glow || [0, 0], uv = o.uv || [0, 0, w, h], dw = o.cell ? o.cell[0] : 1, dh = o.cell ? o.cell[1] : 1;
     const i = this._v(...a, nx, ny, nz, uv[0], uv[1], dw, dh, st, C, g[0]); this._v(...b, nx, ny, nz, uv[2], uv[1], dw, dh, st, C, g[0]); this._v(...c, nx, ny, nz, uv[2], uv[3], dw, dh, st, C, g[1]); this._v(...d, nx, ny, nz, uv[0], uv[3], dw, dh, st, C, g[1]);
     if (o.xy) { const F = this.F.a, e = this.F.n - 36; p.forEach((v, j) => { F[e + j * 9 + 3] = v[0]; F[e + j * 9 + 4] = v[1]; }); }

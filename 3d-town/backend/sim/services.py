@@ -3,13 +3,15 @@
 Every service has a level 0..100. City crews hold it near 60 at normal funding; shifts of players lift it, neglect lets it fall.
   level(id) · effects() -> what others may show (litter on streets, dark lamps, late mail) · worked(job, minutes) is called by pay_shift
 Fines: only a player on a patrol shift or the governor, only for a listed reason, within the limit; appeal to the governor.
-C->S {type:'svc', cmd:'state'|'fine'|'appeal'|'judge'|'mine', ...}   S->C {type:'svc', levels, effects} · {type:'svc_fines', fines}
+C->S {type:'svc', cmd:'state'|'rules'|'warn'|'fine'|'appeal'|'judge'|'mine', ...}   S->C {type:'svc', levels, effects} · {type:'svc', patrol:{to, rules, left, dayMax, did?, ok?, text?}} · {type:'svc_fines', fines}
 Emits: service_changed(id, level, band) · fined(who, by, amount, reason)
 """
 from __future__ import annotations
 
 import math
 from typing import Any, Optional
+
+from database import clean_text
 
 from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok, player_body
 
@@ -38,6 +40,7 @@ class Services:
         for k in SERVICES:
             self.s.t["levels"][k] = 60.0
         self._day: Any = None
+        self.warned: dict[tuple[str, str, str], float] = {}  # (officer, player, reason) -> when
 
     def level(self, sid: str) -> float:
         return float(self.s.get("levels", sid, 60.0))
@@ -107,7 +110,54 @@ class Services:
             self.eco.emit("fined", who=w, by=a, amount=paid, reason=reason)
             self.eco.toast(w, f"Штраф {paid} монет: {rule['title'].lower()}. Можно обжаловать у губернатора", "warn")
             return ok(id=n, amount=paid, text="Штраф выписан")
-        return self.eco.run(None, "fine", w, go)
+        r = self.eco.run(None, "fine", w, go)
+        if r:
+            name = self.eco.name_of
+            self.eco.city._log(a, "fine", f"Штраф №{r['id']}: {name(w)} (ID {w[2:]}), {rule['title'].lower()}, {r['amount']} монет. Выписал: {name(a)} (ID {a[2:]})")
+            self.send_fines(w, fresh=True)
+        return r
+
+    def warn(self, by: Any, to: Any, reason: Any) -> Result:
+        """The friendly way: a word instead of a fine. Once a day for one reason, so that it cannot be used to pester."""
+        a, w, now = norm(by), norm(to), self.eco.now()
+        rule = T["fines"].get(reason) if isinstance(reason, str) else None
+        if not (self.is_officer(a) or self.eco.city.is_governor(a)):
+            return fail("Предупреждает только патрульный на смене")
+        if rule is None:
+            return fail("Выберите причину из правил")
+        if a == w or not is_player(w) or self.eco._holder(w) is None:
+            return fail("Такого игрока нет")
+        self.warned = {k: t for k, t in self.warned.items() if now - t < DAY}
+        if (a, w, reason) in self.warned:
+            return fail("Об этом вы сегодня уже предупреждали")
+        self.warned[(a, w, reason)] = now
+        name = self.eco.name_of
+        self.eco.toast(w, f"Патруль, {name(a)}: предупреждение, {rule['title'].lower()}. Монеты не сняты", "warn")
+        self.eco.city._log(a, "warn", f"Предупреждение: {name(w)} (ID {w[2:]}), {rule['title'].lower()}. Патрульный: {name(a)} (ID {a[2:]})")
+        return ok(text="Предупреждение передано, монеты не сняты")
+
+    def _patrol(self, by: Any, to: Any, **more: Any) -> None:
+        """What the officer may do with this player today, and how his last step ended."""
+        a, w, now = norm(by), norm(to), self.eco.now()
+        out: dict = {"to": w, "rules": [], "left": 0, "dayMax": T["finesPerDayMax"], **more}
+        if (self.is_officer(a) or self.eco.city.is_governor(a)) and self._in_sight(a, w) is None:
+            day = [f for f in self.s.rows("fines") if f["who"] == w and now - f["t"] < DAY]
+            out["left"] = max(0, T["finesPerDayMax"] - sum(f["amount"] for f in day))
+            out["rules"] = [{"id": k, "title": r["title"], "max": r["max"], "fined": any(f["by"] == a and f["reason"] == k for f in day),
+                             "warned": now - self.warned.get((a, w, k), -DAY) < DAY} for k, r in T["fines"].items()]
+        self.eco.tell(by, {"type": "svc", "patrol": out})
+
+    def send_fines(self, pid: Any, fresh: bool = False) -> None:
+        """His own fines; those who decide on complaints see all. fresh = the window opens by itself: he has just been fined."""
+        w, name = norm(pid), self.eco.name_of
+        seen = [f for f in self.s.rows("fines") if f["who"] == w or "appeals" in self.eco.city.rights(w)]
+        keep = {f["id"] for f in seen[-60:]} | {f["id"] for f in seen if f["status"] == "appeal"}
+        self.eco.tell(pid, {"type": "svc_fines", "fines": [{**f, "name": name(f["who"]), "byName": name(f["by"])} for f in seen if f["id"] in keep], "appealHours": T["appealHours"], **({"fresh": True} if fresh else {})})
+
+    def _tell_judges(self) -> None:
+        for no in list(getattr(self.eco.sim, "players", None) or {}):
+            if "appeals" in self.eco.city.rights(no):
+                self.send_fines(no)
 
     def appeal(self, who: Any, n: Any, text: str = "") -> Result:
         f = self.s.get("fines", n)
@@ -115,7 +165,8 @@ class Services:
             return fail("Этот штраф нельзя обжаловать")
         if self.eco.now() - f["t"] > T["appealHours"] * 3600:
             return fail("Срок обжалования прошёл")
-        self.s.edit("fines", n, status="appeal", text=str(text)[:200])
+        self.s.edit("fines", n, status="appeal", text=clean_text(str(text), 200))
+        self._tell_judges()
         return ok(text="Жалоба отправлена губернатору")
 
     def judge(self, by: Any, n: Any, cancel: bool) -> Result:
@@ -132,7 +183,10 @@ class Services:
             self.eco.toast(f["who"], "Штраф отменён, монеты вернулись" if cancel else "Губернатор оставил штраф в силе", "success" if cancel else "warn")
             return ok(text="Решение принято")
         r = self.eco.run(f"judge:{n}", "fine", f["who"], go)
-        self.eco.city._log(by, "judge", f"штраф {n}: {'отменён' if cancel else 'оставлен'}")
+        self.eco.city._log(by, "judge", f"Жалоба на штраф №{n}: {'штраф отменён, монеты вернулись' if cancel else 'штраф оставлен'}" if r else f"Жалоба на штраф №{n}: {r['error']}")
+        if r:
+            self.send_fines(f["who"])
+            self._tell_judges()
         return r
 
     def _in_sight(self, by: Any, to: Any) -> Optional[Result]:
@@ -148,13 +202,18 @@ class Services:
         if cmd == "state":
             return self.eco.tell(pid, {"type": "svc", "levels": self.summary(), "effects": self.effects()})
         if cmd == "mine":
-            seen = self.s.rows("fines") if "appeals" in self.eco.city.rights(pid) else [f for f in self.s.rows("fines") if f["who"] == norm(pid)]
-            return self.eco.tell(pid, {"type": "svc_fines", "fines": seen[-60:]})
-        if cmd == "fine" and isinstance(d.get("to"), (int, str)):
+            return self.send_fines(pid)
+        if cmd in ("rules", "warn", "fine") and isinstance(d.get("to"), (int, str)):
+            if not (self.is_officer(pid) or self.eco.city.is_governor(pid)):
+                return self._patrol(pid, d["to"], did=cmd, ok=False, text="Смена в патруле закончилась" if cmd != "rules" else "Это может только патрульный на смене")
             far = self._in_sight(pid, d["to"])              # a refusal is a falsy Result, so «or» would not do
-            r = far if far is not None else self.fine(pid, d["to"], d.get("reason"), d.get("amount"), d.get("note") if isinstance(d.get("note"), str) else "")
+            if cmd == "rules":
+                return self._patrol(pid, d["to"], **({} if far is None else {"did": cmd, "ok": False, "text": far["error"]}))
+            r = far if far is not None else self.warn(pid, d["to"], d.get("reason")) if cmd == "warn" else self.fine(pid, d["to"], d.get("reason"), d.get("amount"), d.get("note") if isinstance(d.get("note"), str) else "")
+            return self._patrol(pid, d["to"], did=cmd, ok=bool(r), text=r.get("text") or r.get("error"))  # his window says it, no second notice
         elif cmd == "appeal" and is_int(n, 1):
             r = self.appeal(pid, n, d.get("text") if isinstance(d.get("text"), str) else "")
+            self.send_fines(pid)                             # accepted or not, his window shows what is really written
         elif cmd == "judge" and is_int(n, 1):
             r = self.judge(pid, n, d.get("cancel") is True)
         else:

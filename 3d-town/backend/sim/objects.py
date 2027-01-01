@@ -6,6 +6,7 @@ Construction (by Sim):  doors = Doors(world, physics, bus, clock); objects = Obj
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Callable, Iterable, Optional
 
 DOOR_TIME = 0.45          # s for a full swing
@@ -18,6 +19,23 @@ OPENING_HOURS: dict[str, tuple[float, float]] = {
     "pub_school": (8, 18), "pub_garage": (8, 20), "pub_police": (0, 24), "pub_post": (8, 19),
     "pub_farm": (6, 21), "pub_flowers": (9, 20), "pub_hall": (8, 21), "pub_inn": (0, 24),
 }
+# Shops on the ground floor of blocks of flats (`premises`, id 'b_172/2') keep the hours of the people who work there.
+PREMISE_HOURS: dict[str, tuple[float, float]] = {
+    "cafe": (8, 23), "bakery": (7, 20), "flowers": (9, 20), "salon": (9, 20), "workshop": (8, 20), "cinema": (8, 21),
+    "grocery": (8, 21), "clothes": (8, 21), "furniture": (8, 21),
+}
+SHOP_DOOR = re.compile(r"^([^/]+)/door_shop~(\d+)$")
+
+
+def hours_of(place: str, use: Optional[str] = None) -> tuple[float, float]:
+    """The same table goes to the client (`welcome.hours`), whose rule is frontend/js/access.js; tests/test_access.py compares both."""
+    if use is not None:
+        return PREMISE_HOURS.get(use, (8, 21))
+    return OPENING_HOURS.get(place) or OPENING_HOURS.get(re.sub(r"_\d+$", "", place), (0, 24))     # pub_shop_5 keeps the hours of pub_shop
+
+
+def hours_text(h: tuple[float, float]) -> str:
+    return f"Откроется в {int(h[0])}:00, работает до {int(h[1])}:00"
 
 
 def to_world(b: dict, lx: float, lz: float, rot: float = 0.0) -> tuple[float, float, float]:
@@ -132,6 +150,8 @@ class Doors:
         self.unit_of: Optional[Callable[[str], Optional[str]]] = None         # door id -> home (homes.py): a block has many
         self.inside_unit: Optional[Callable[[str], Optional[str]]] = None     # who -> the home he stands in
         self.access_rules: list[Callable[[str, str], bool]] = []
+        self.has_key: Optional[Callable[[str, str], bool]] = None             # (who, premises) -> his own business: in at any hour
+        self.premises: dict[str, str] = {p["id"]: p["use"] for b in world.get("buildings", ()) for p in b.get("premises", ())}
         self.doors: dict[str, dict] = Things(blocks_of(world), lambda b, at, flat: ((d["id"], self._door(b, d)) for d in _part(b, at, flat, "doors")))        # static info with WORLD x,y,z,rotY
         self.buildings: dict[str, dict] = {}
         self.members: dict[str, set[str]] = {}  # building -> who (owners + family)
@@ -161,8 +181,23 @@ class Doors:
     def is_public(self, building_id: str) -> bool:
         return building_id.startswith("pub_") or self.buildings.get(building_id, {}).get("access") == "public"
 
+    def hours(self, place: str) -> tuple[float, float]:
+        return hours_of(place, self.premises.get(place))
+
+    def premise_of(self, door_id: str) -> Optional[str]:
+        """'b_172/door_shop~2' -> 'b_172/2'."""
+        m = SHOP_DOOR.match(door_id)
+        p = f"{m[1]}/{m[2]}" if m else None
+        return p if p in self.premises else None
+
+    def closed_text(self, door_id: str) -> str:
+        """Why a shop or a public building does not open now; empty for homes and for what is open."""
+        d = self.doors.get(door_id)
+        place = self.premise_of(door_id) or (d["building"] if d and self.is_public(d["building"]) else None)
+        return "" if place is None or self.is_open_hours(place) else f"Сейчас закрыто. {hours_text(self.hours(place))}"
+
     def is_open_hours(self, building_id: str) -> bool:
-        a, b = OPENING_HOURS.get(building_id, (0, 24))
+        a, b = self.hours(building_id)
         if self.clock is None or (a <= 0 and b >= 24):
             return True
         return a <= self.clock.hour < b
@@ -217,6 +252,9 @@ class Doors:
             return True
         if self.whereis is not None and self.whereis(by) == d["building"]:
             return True
+        shop = self.premise_of(door_id)
+        if shop and by.startswith("p:") and not self.is_open_hours(shop) and not (self.has_key is not None and self.has_key(by, shop)):
+            return False
         return self.can_enter(by, d["building"])
 
     def open(self, door_id: str, by: Optional[str] = None) -> bool:

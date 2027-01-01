@@ -16,7 +16,7 @@ from world.areas import load as load_areas, split  # noqa: E402
 from world.physics import (Physics, Jump, BODY_R, STEP_UP, MAX_DROP, LIFT, HEAD, JUMP_COYOTE, JUMP_REST,  # noqa: E402
                            TOOK_OFF, LANDED, _dist, _segment_hits)
 
-WORLD = os.environ.get('TOWN_WORLD') or os.path.join(ROOT, 'shared', 'world.json')
+WORLD = os.environ.get('WORLD_JSON') or os.path.join(ROOT, 'shared', 'world.json')
 
 
 # ------------------------------------------------------------------ fixture

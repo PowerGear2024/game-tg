@@ -105,6 +105,7 @@ LAST_MINUTES = 300.0       # секунд активной игры от пер�
 BILL_SHARE = float(TABLE.get("living", {}).get("hospitalShare", 0.2))
 BILL_MAX = int(TABLE.get("living", {}).get("hospitalMax", 300))
 BILL_MIN = int(TABLE.get("living", {}).get("hospitalMin", 40))
+GIFT_DAYS, GIFT_WHY = 5, "первое лечение новичка"
 BILL_WHY = "счёт из больницы"
 WAKE_VALUES = (60.0, 45.0, 30.0)     # все нужды после больницы, суп уже посчитан: первый раз, второй и дальше за VISIT_HOURS
 WAKE_HEALTH = 60.0
@@ -143,7 +144,7 @@ NEED_TEXT = {
     "energy": ("Вы клюёте носом", "Силы на исходе, ложитесь спать", "Вы валитесь с ног, срочно в кровать"),
     "warmth": ("Вы озябли", "Вы сильно замёрзли", "Вы коченеете, срочно в тепло"),
 }
-STATUS_TEXT = {"hunger": "голоден", "thirst": "жажда", "energy": "устал", "warmth": "замёрз"}
+STATUS_TEXT = {"hunger": "голод", "thirst": "жажда", "energy": "усталость", "warmth": "холод"}
 WARN_TEXT = {
     "hunger": ("Пора поесть: кафе, пекарня или своя кухня.", "Вы очень голодны. Срочно поешьте, иначе здоровье начнёт падать!"),
     "thirst": ("Хочется пить: подойдёт любой кран, колодец или кафе.", "Сильная жажда! Найдите воду прямо сейчас."),
@@ -566,6 +567,9 @@ class Vitals:
         return float(t)
 
     def _indoors(self, p: Any) -> bool:
+        metro = getattr(getattr(self.sim, "transport", None), "metro", None)
+        if metro is not None and metro.below(pget(p, "x", 0.0), pget(p, "y", 0.0), pget(p, "z", 0.0)):
+            return True                                # neither frost nor rain down there
         loc = pget(p, "location")
         if isinstance(loc, dict) and ("building" in loc or "buildingId" in loc):
             return bool(loc.get("building") or loc.get("buildingId"))
@@ -684,7 +688,7 @@ class Vitals:
             self.sim.bus.emit("drank", who=who_of(pid), item=item, source="item")
         else:
             self.sim.bus.emit("ate", who=who_of(pid), item=item)
-        return {"ok": True, "text": ("Стало легче" if medicine else "Жажда утолена" if drink else "Вкусно!") + (f": {name}" if name else "")}
+        return {"ok": True, "text": (f"{name}: " if name else "") + (lambda t: t if name else t.capitalize())("стало легче" if medicine else "жажда утолена" if drink else "вкусно!")}
 
     def drink(self, pid: Any, item: Optional[str] = None, source: Optional[str] = None) -> Dict[str, Any]:
         return self.eat(pid, item) if item else self.use_object(pid, source or "drink")
@@ -731,7 +735,7 @@ class Vitals:
         if st["hygiene"] <= DIRTY_ON:
             out.append("грязный")
         if st["sick"] > 0:
-            out.append("болен")
+            out.append("болезнь")
         return out
 
     def speed_mult(self, pid: Any) -> float:
@@ -860,7 +864,7 @@ class Vitals:
                 {"label": "Выполнено дел", "value": s["quests"] + s["deliveries"] + s["repairs"]},
                 {"label": "Ночей дома", "value": s["nights"]}, {"label": "Пройдено, км", "value": round(s["km"], 1)},
             ],
-            **self._pay_hospital(pid, p),
+            **self._pay_hospital(pid, p, st["life"] <= 1 and 0 < story_day <= GIFT_DAYS),
             "epitaph": self._epitaph(st),
         }
         now = self._own_time(pid)
@@ -879,8 +883,11 @@ class Vitals:
         push(self.sim, pid, {"type": "death", "summary": summary})
         return summary
 
-    def _pay_hospital(self, pid: Any, p: Any) -> Dict[str, Any]:
-        """Цена гибели списывается сразу и одной операцией: закрыть игру на этом экране или умереть дважды ничего не меняет."""
+    def _pay_hospital(self, pid: Any, p: Any, gift: bool = False) -> Dict[str, Any]:
+        """Цена гибели списывается сразу и одной операцией: закрыть игру на этом экране или умереть дважды ничего не меняет.
+        gift: первый раз в первые дни истории новичка лечат бесплатно и ничего не отбирают."""
+        if gift:
+            return {"bill": {"coins": 0, "debt": 0, "text": GIFT_WHY}, "lost": {"money": 0, "items": {}}, "xp": 0}
         eco, who, things = getattr(self.sim, "economy", None), who_of(pid), pget(p, "items")
         food = {i: n for i, n in things.items() if n > 0 and (self.items.get(i) or {}).get("kind") == "food"} if isinstance(things, dict) else {}
         purse, living = balance(self.sim, pid), getattr(eco, "living", None)

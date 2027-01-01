@@ -243,7 +243,7 @@
   "upkeepPerM2Week": {"flat": 0.4, "house": 0.35, "plot": 0.03},
   "starterUpkeepPerWeek": 25,
   "townSaleToBudget": 0.3,
-  "starterShare": 0.5,
+  "starterShare": 0.5, "starterLast": ["b_020", "b_142", "b_236", "b_239", "b_339", "b_340", "b_031", "b_346", "b_347", "b_350", "b_488"],
   "flatTypes": {
    "studio": {
     "name": "Студия",
@@ -483,6 +483,7 @@
    "clinic_treatment": 60,
    "bus_ride": 6,
    "tram_ride": 6,
+   "metro_ride": 10,
    "boat_trip": 35,
    "ferris_wheel": 25,
    "cable_car": 20,

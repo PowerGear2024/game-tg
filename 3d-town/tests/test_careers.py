@@ -321,6 +321,23 @@ def part_rules():
     for _ in range(240):
         step(sim, 0.25)
     check("p:9" not in c.runs, "ушёл из города: смена закрывается сама")
+    # a customer who wanders off before his turn is asked again; one who is suddenly far away is not chased
+    newcomer(sim, 10, "pub_hall")
+    err = c.start("p:10", "bus_guide")
+    run = c.runs.get("p:10")
+    n = c._body(run["task"]["client"]) if run and run["task"].get("client") else None
+    if n is not None:
+        c._summon(run, run["task"], True)
+        n.end_act()
+        for _ in range(20):
+            step(sim, 0.25)
+        check(c.runs["p:10"]["task"] is run["task"] and n.act_name == "order", "гостя, который отвлёкся, зовут снова", n.act_name)
+        was, n.x = run["task"], n.x + 300
+        for _ in range(8):
+            step(sim, 0.25)
+        check(c.runs["p:10"]["task"] is not was, "за тем, кто вдруг далеко, не бегают")
+    check(not err and n is not None, "экскурсия началась с гостем", err)
+    c.finish("p:10", "тест")
     d = [c.demand(k) for k in c.jobs]
     lim = c.wages["demand"]
     check(min(d) >= lim["min"] and max(d) <= lim["max"] and max(d) - min(d) > 0.1, "спрос дня разный и в пределах таблицы", (min(d), max(d)))

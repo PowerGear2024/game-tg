@@ -45,6 +45,7 @@ PACE = 1.6                  # m/s, how riding compares with walking
 TILE = 32                   # metres, whole clusters: what is compared with the last cache file
 COMFORT = 0.36              # clearance below this is allowed but not liked
 WIDE = 0.62                 # clearance that needs no physics check on shortcuts
+LEAF_R = 0.36               # half a diagonal step: nearer to an open door leaf is dear
 STEP_NAV = 0.40
 C_PATH, C_LAWN, C_JUNCTION, C_ROAD = 10, 16, 18, 32
 HARD_SOFT = 25.0            # cost factor of an occupied cell when the walker already stands in it
@@ -1155,8 +1156,8 @@ class Nav:
                                 d = _dist(q, ox + (ix + 0.5) * cs, oz + (iz + 0.5) * cs)
                                 if d < WIDE:
                                     wide[i] = 0
-                                    if d < BODY_R:
-                                        cost[i] = max(cost[i], 200)
+                                    if d < LEAF_R:                  # a diagonal step between two free cells may cut through the thin leaf
+                                        cost[i] = max(cost[i], 200 if d < BODY_R else 120)
 
     def _open_gaps(self, la):
         steps = self._gap_steps(la)

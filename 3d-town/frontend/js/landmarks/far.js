@@ -16,7 +16,7 @@ const EXTRA = {
 };
 
 /** The best `most` triangles of a shape: whole connected parts, large and high ones first (domes and spires make the outline). */
-function* pick(k, most) {
+export function* pick(k, most, pay = 0.5) {
   const F = k.F.a, I = k.I.a, n = k.I.n, n9 = k.F.n / 9, root = Int32Array.from({ length: n9 }, (_, i) => i), top = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; }, at = new Map();
   for (let i = 0; i < n9; i++) { const o = i * 9, key = `${Math.round(F[o] * 50)},${Math.round(F[o + 1] * 50)},${Math.round(F[o + 2] * 50)}`, j = at.get(key); if (j === undefined) at.set(key, i); else root[top(i)] = top(j); if (i % 1500 === 0) yield; }
   for (let i = 0; i < n; i += 3) { root[top(I[i])] = top(I[i + 1]); root[top(I[i + 2])] = top(I[i + 1]); } yield;
@@ -24,8 +24,47 @@ function* pick(k, most) {
     const [a, b, c] = [I[i] * 9, I[i + 1] * 9, I[i + 2] * 9], ux = F[b] - F[a], uy = F[b + 1] - F[a + 1], uz = F[b + 2] - F[a + 2], vx = F[c] - F[a], vy = F[c + 1] - F[a + 1], vz = F[c + 2] - F[a + 2], s = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2, r = top(I[i]);
     let q = parts.get(r); if (!q) parts.set(r, q = { tri: [], area: 0, y: 0 }); q.tri.push(i); q.area += s; q.y = Math.max(q.y, F[a + 1], F[b + 1], F[c + 1]); if (i % 6000 === 0) yield;
   }
-  const H = Math.max(...[...parts.values()].map((q) => q.y)), worth = (q) => q.area / Math.sqrt(q.tri.length) * (1 + 3 * q.y / H), list = [...parts.values()].sort((p, q) => worth(q) - worth(p)), out = []; let left = most;
+  const keep = new Set(); for (const [a, b] of k.must || []) for (let i = a; i < b; i += 3) keep.add(top(I[i])); // drums and domes carry the outline
+  for (const [r, q] of parts) if (keep.has(r)) q.area *= 100;
+  const H = Math.max(...[...parts.values()].map((q) => q.y)), worth = (q) => q.area / q.tri.length ** pay * (1 + 3 * q.y / H), list = [...parts.values()].sort((p, q) => worth(q) - worth(p)), out = []; let left = most;
   for (const q of list) if (q.tri.length <= left) { left -= q.tri.length; for (const i of q.tri) out.push(I[i], I[i + 1], I[i + 2]); } return out;
+}
+
+/** Profile without the points that stand out less than e from the line between their neighbours. */
+function thin(prof, e, a = 0, b = prof.length - 1, out = [prof[0]]) {
+  const [x0, y0] = prof[a], dx = prof[b][0] - x0, dy = prof[b][1] - y0, l = Math.hypot(dx, dy) || 1; let far = e, at = -1;
+  for (let i = a + 1; i < b; i++) { const d = Math.abs((prof[i][0] - x0) * dy - (prof[i][1] - y0) * dx) / l; if (d > far) { far = d; at = i; } }
+  if (at < 0) out.push(prof[b]); else { thin(prof, e, a, at, out); thin(prof, e, at, b, out); } return out;
+}
+/** Kit of the coarse shapes: the number of sides follows the radius, mouldings are smoothed away. k.far = helpers leave out what nobody sees from there. */
+export class FarKit extends Kit {
+  constructor(id) { super(id, 0.99); this.far = true; this.must = []; }
+  _n(n) { return Math.min(n, this.sides || 4); }
+  _r(r, fn) { this.sides = r > 3 ? 12 : r > 1.6 ? 8 : r > 0.9 ? 6 : r > 0.6 ? 5 : r > 0.25 ? 4 : 3; const a = this.I.n; fn(); this.sides = 0; if (r > 0.9) this.must.push([a, this.I.n]); return this; }
+  /** What fn draws belongs to the outline and stays. */
+  hold(fn) { const a = this.I.n; fn(); this.must.push([a, this.I.n]); }
+  /** Takes out the triangles smaller than a pixel from there. */
+  clean() {
+    const F = this.F.a, I = this.I.a, was = this.must; let n = 0; this.must = [];
+    for (let i = 0; i < this.I.n; i += 3) {
+      const p = I[i] * 9, q = I[i + 1] * 9, r = I[i + 2] * 9, ux = F[q] - F[p], uy = F[q + 1] - F[p + 1], uz = F[q + 2] - F[p + 2], vx = F[r] - F[p], vy = F[r + 1] - F[p + 1], vz = F[r + 2] - F[p + 2];
+      if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) < 0.1) continue; if (was.some((w) => i >= w[0] && i < w[1])) this.must.push([n, n + 3]); I[n++] = I[i]; I[n++] = I[i + 1]; I[n++] = I[i + 2];
+    } this.I.n = n;
+  }
+  box(x, z, w, d, y0, y1, col, o = {}) { return super.box(x, z, w, d, y0, y1, col, y0 > 3 && Math.min(w, d) < 1.6 ? { ...o, top: false } : o); } // nobody stands above it
+  flat(poly, y, col, o = {}) { return o.down && Math.max(...poly.map((p) => p[0])) - Math.min(...poly.map((p) => p[0])) < 28 ? this : super.flat(poly, y, col, o); }
+  lathe(x, z, prof, n, col, o = {}) {
+    const R = Math.max(...prof.map((p) => p[0])), a = prof[0], b = prof[prof.length - 1]; if (b[1] - a[1] < 1 && Math.min(a[0], b[0]) > R * 0.7) return this.cyl(x, z, R, R, a[1], b[1], n, col, { ...o, glow: [o.glow || 0, o.glow || 0], top: false }); // a moulding
+    return o.cols ? super.lathe(x, z, prof, n, col, o) : this._r(R, () => super.lathe(x, z, thin(prof, Math.max(0.12, R * 0.08)), n, col, o));
+  }
+  cyl(x, z, r0, r1, y0, y1, n, col, o = {}) { return this._r(Math.max(r0, r1), () => super.cyl(x, z, r0, r1, y0, y1, n, col, o)); }
+  loft(rings, n, col, o = {}) { const R = Math.max(...rings.map((r) => Math.max(r[3], r[4]))); const a = rings[0], b = rings[rings.length - 1]; if (R < 0.5 && Math.min(a[3], b[3]) > 0.1) rings = [a, b]; return R < 0.1 ? this : this._r(R, () => super.loft(rings, n, col, o)); }
+}
+/** Coarse whole of a landmark whose silhouette is heavy: at most `most` triangles, only the vertices that are used. It replaces the real shape beyond the distance of the details. */
+export function* coarse(mod, P, most) {
+  const mk = () => new FarKit(P.shell.id), k = mk(); yield* mod.build({ ...P, shell: k, core: mk(), fine: mk() }); k.clean(); const all = k.tris; const I = yield* pick(k, most, 1), F = new Float32Array(I.length * 9), B = new Uint8Array(I.length * 8), map = new Map(); let v = 0;
+  const ix = new Uint32Array(I.length); for (let i = 0; i < I.length; i++) { let j = map.get(I[i]); if (j === undefined) { map.set(I[i], j = v++); F.set(k.F.a.subarray(I[i] * 9, I[i] * 9 + 9), j * 9); B.set(k.B.a.subarray(I[i] * 8, I[i] * 8 + 8), j * 8); } ix[i] = j; }
+  yield; k.v = v; k.F.a = F; k.F.n = v * 9; k.B.a = B; k.B.n = v * 8; k.I.a = ix; k.I.n = ix.length; k.all = all; return k;
 }
 
 export class FarMarks {

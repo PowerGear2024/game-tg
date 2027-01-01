@@ -98,6 +98,7 @@ export class Layout {
     // 9. where I am, when the first row had no room
     if (pl && !pair) this.placeAt = () => { const L = this._lane(pl.w, small ? 190 : 110, pl.h, 'place', S && S.y === B.t ? S.y + S.h : B.t); if (L && L.y < B.t + hh * (small ? 0.42 : 0.3)) { H.placePill.style.maxWidth = `${L.w}px`; shrink(pl.w, L.w); put(H.placePill, { ...L, w: Math.min(pl.w, L.w), x: L.x + (L.w - Math.min(pl.w, L.w)) / 2 }, 'place'); } else H.placePill.classList.add('off'); };
     else this.placeAt = null;
+    { const a = W > Hh ? 46 : 50, y = Hh * 0.42; P.push({ x: W / 2 - a, y, w: a * 2, h: Hh * (W > Hh ? 0.3 : 0.26), key: 'hero' }); } // the player's own figure: nothing may lie on it
     this.placeAt?.();
     this._docks(); this._pop();
     hud.classList.add('laid');
@@ -152,27 +153,40 @@ export class Layout {
     const s = this.size(el), r = this._scan(s.w, s.h, { x: 1, y: 0.8 }, this.fits); if (r) this.put(el, r, 'prompt'); else el.classList.add('off');
   }
 
-  /** Visitors: offline, event, toasts, a knock. If there is no free lane, the least important neighbours step aside while they are here. */
+  /** Visitors. One banner at a time (the most important one, the others wait), one notice at a time on a phone; the person in the middle stays in sight. */
   _docks() {
-    const { P, B } = this; for (const q of P) q.el?.classList.remove('veil');
-    for (const d of this.docks) {
-      const el = d.el; if (el.hidden || !el.isConnected || !el.childNodes.length) continue;
-      const wide = Math.min(d.want, B.r - B.l), kids = d.el === this.ui.hud.toasts ? [...el.children] : []; let done = false;
-      for (const k of kids) k.style.display = ''; const yields = ['', 'place', 'track', 'chat', 'tools', 'vit', 'prompt', 'sky', 'mini', 'joy', 'acts', 'corner', 'me'];
-      for (let y = 0; y < yields.length && !done; y++) {
-        const skip = yields.slice(1, y + 1); if (y && !P.some((q) => q.key === yields[y])) continue; if (d.must !== true && y > 5) break;
-        for (let n = 0; n <= Math.max(0, kids.length - 1) && !done; n++) {
-          if (n) kids[n - 1].style.display = 'none'; let w = wide; // older toasts wait their turn
-          for (let i = 0; i < 5; i++) {
-            el.style.width = d.fit === false ? `${w}px` : 'max-content'; el.style.maxWidth = `${w}px`; const s = { w: el.offsetWidth, h: el.offsetHeight }, L = this._lane(Math.min(w, s.w + 1), Math.min(d.min, s.w), s.h, '', B.t, skip);
-            if (L && L.w >= s.w - 1) { L.x += (L.w - s.w) / 2; Object.assign(el.style, { left: `${Math.round(L.x)}px`, top: `${Math.round(L.y)}px` }); el.classList.remove('off'); const r = { x: L.x, y: L.y, w: s.w, h: s.h }; for (const q of P) if (skip.includes(q.key) && hit(r, q, 1)) q.el?.classList.add('veil'); this.P = P.filter((q) => !q.el?.classList.contains('veil')); this.P.push({ ...r, el, key: 'dock' }); done = true; break; }
-            if (!L || L.w >= w) break; w = L.w;
-          }
-        }
-        if (!done) for (const k of kids) k.style.display = '';
-      }
-      if (!done) el.classList.add('off'); if (done) P.splice(0, P.length, ...this.P); this.P = P;
+    const P = this.P, T = this.ui.hud.toasts; for (const q of P) q.el?.classList.remove('veil');
+    for (const d of this.docks) if (d.panel) { // the strip of the shift is no visitor. It never hides the task line: without room its clock moves into that line
+      d.el.classList.remove('veil'); const fit = !d.el.hidden && this._dock(d); if (d.fused !== !fit) { d.fused = !fit; d.fuse?.(d.fused); this.request(); } }
+    const base = this.P.slice(), on = (d) => !d.el.hidden && d.el.isConnected && d.el.childNodes.length, live = this.docks.filter((d) => !d.panel && on(d)), note = live.find((d) => d.el === T);
+    const reset = () => { for (const q of base) q.el?.classList.remove('veil'); this.P = base.slice(); }; reset();
+    let top = null; for (const d of live) if (d !== note) { if (!top && this._dock(d)) top = d; else d.el.classList.add('off'); }
+    if (note && !this._dock(note) && top && !top.must && !(top.el.dataset.level > 2)) { reset(); top.el.classList.add('off'); this._dock(note); } // a short notice goes before a banner that can wait
+    P.splice(0, P.length, ...this.P.filter((q) => q.key !== 'hero')); this.P = P;
+    const tr = this.ui.hud.track; this._task = tr.hidden || tr.classList.contains('veil') ? 0 : this._task || performance.now(); // since when the task line can be read
+  }
+  /** One visitor into the best free lane. If there is none, the least important neighbours step aside while it is here. */
+  _dock(d) {
+    const { B } = this, P = this.P, el = d.el, board = el.classList.contains('tram--stop'), kids = el === this.ui.hud.toasts ? [...el.children] : board ? [...el.querySelectorAll('li')] : [], wide = Math.min(d.want, B.r - B.l), most = board ? 9 : this.ui.small() ? 1 : 3, yields = d.panel ? ['', 'place'] : ['', 'place', 'strip', 'track', 'chat', 'tools', 'vit', 'prompt', 'sky', 'mini', 'joy', 'acts', 'corner', 'me'];
+    const was = el._spot, first = el.firstChild, key = d.key || 'dock', keep = (rect) => { this.P = [...P, { ...rect, el, key }]; kids.forEach((k, i) => { if (i < was.n) k.start?.(); }); return true; };
+    if (was && was.first === first && was.W === this.W && !el.classList.contains('off')) { // still there and still free: nothing jumps while it is read
+      kids.forEach((k, i) => { k.style.display = i < was.n ? '' : 'none'; }); const q = { x: was.x, y: was.y, w: el.offsetWidth, h: el.offsetHeight }; if (Math.abs(q.w - was.w) < 2 && Math.abs(q.h - was.h) < 2 && !P.some((p) => hit(q, p, 1))) return keep(q);
     }
+    for (let y = 0; y < yields.length; y++) {
+      const skip = yields.slice(1, y + 1); if (y && !P.some((q) => q.key === yields[y])) continue; if (d.must !== true && y > (d.deep || 6)) break; if (yields[y] === 'track' && el.classList.contains('event') && this._task && performance.now() - this._task < 8000) break;
+      for (let n = Math.min(most, kids.length) || 1; n > 0; n--) {
+        kids.forEach((k, i) => { k.style.display = i < n ? '' : 'none'; }); let w = wide; // newer notices wait their turn
+        for (let i = 0; i < 5; i++) {
+          el.style.width = d.fit === false ? `${w}px` : 'max-content'; el.style.maxWidth = `${w}px`; el.classList.toggle('slim', w < 300); const s = { w: el.offsetWidth, h: el.offsetHeight }, L = this._lane(Math.min(w, s.w + 1), Math.min(d.min, s.w), s.h, '', B.t, skip);
+          if (L && L.w >= s.w - 1) {
+            L.x += (L.w - s.w) / 2; Object.assign(el.style, { left: `${Math.round(L.x)}px`, top: `${Math.round(L.y)}px` }); el.classList.remove('off'); const r = { x: L.x, y: L.y, w: s.w, h: s.h }; for (const q of P) if (skip.includes(q.key) && hit(r, q, 1)) q.el?.classList.add('veil');
+            this.P = P.filter((q) => !q.el?.classList.contains('veil')); this.P.push({ ...r, el, key }); el._spot = { ...r, n, first, W: this.W }; for (let k = 0; k < n; k++) kids[k]?.start?.(); return true;
+          }
+          if (!L || L.w >= w) break; w = L.w;
+        }
+      }
+    }
+    el.classList.add('off'); return false;
   }
 
   /** Open popovers sit at their button; what is under them is not shown until they close. */

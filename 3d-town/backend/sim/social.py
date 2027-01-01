@@ -26,6 +26,7 @@ def nid(who: Any) -> str:
         return f"p:{who}"
     w = str(who)
     return w if ":" in w else f"p:{w}" if w.lstrip("-").isdigit() else f"n:{w}"
+WAIT = 9.0                  # с прохожий ждёт того, кто к нему идёт (wait_for)
 
 
 class Relations:
@@ -809,7 +810,7 @@ class Social:
     def tick_dialog(self, n: Any, dt: float) -> None:
         p = self.sim.body_of(n.dialog_pid)
         n.dialog_t -= dt
-        if p is None or n.dialog_t <= 0 or math.hypot(p.x - n.x, p.z - n.z) > 4.0 or not getattr(p, "online", True):
+        if p is None or n.dialog_t <= 0 or math.hypot(p.x - n.x, p.z - n.z) > (14.0 if n.dialog_t <= WAIT and ("w", n.id) in self.dialogs else 4.0) or not getattr(p, "online", True):
             self.end_dialog(n)
             return
         if not n.seated:
@@ -819,7 +820,18 @@ class Social:
             n.talk = n.dialog_t > 34.0
             n.anim = ("sit_talk" if n.seated else "talk") if n.talk else ("sit" if n.seated else "idle")
 
+    def wait_for(self, n: Any, who: str) -> bool:
+        """Прохожий заметил новичка, который к нему идёт: остановился и ждёт несколько секунд."""
+        if n.dialog_pid is not None or not self.available(n):
+            return False
+        self.dialogs[("p", n.id)] = {"saved": (n.path, n.pi, n.pace, n.anim, n.prop)}
+        self.dialogs[("w", n.id)] = {}
+        n.path, n.pi, n.speed = [], 0, 0.0
+        n.dialog_pid, n.dialog_t = who, WAIT
+        return True
+
     def end_dialog(self, n: Any) -> None:
+        self.dialogs.pop(("w", n.id), None)
         n.dialog_pid = None
         n.talk = False
         n.look_at = None
@@ -848,6 +860,7 @@ class Social:
                 n.path, n.pi, n.speed = [], 0, 0.0
             n.dialog_pid = who
         n.dialog_t = 38.0
+        self.dialogs.pop(("w", n.id), None)
         n.overlay = None
         st = self.dialogs.setdefault((who, n.id), {"asked": {}, "t": sim.clock.abs_hours, "gain": 0.0})
         if sim.clock.abs_hours - st["t"] > 6:

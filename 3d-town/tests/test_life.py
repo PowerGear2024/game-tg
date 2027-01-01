@@ -246,7 +246,7 @@ class VitalsTest(unittest.TestCase):
         self.fill()
         self.sim.advance(5, stroll(self.p))
         self.assertLess(self.st["warmth"], 12)
-        self.assertIn("замёрз", self.sim.vitals.statuses(1))
+        self.assertIn("холод", self.sim.vitals.statuses(1))
         self.p.outfit = {"top": "coat", "bottom": "trousers", "shoes": "boots", "hat": "beanie", "scarf": "#aa0000", "gloves": True}
         self.p.items["jacket_warm"] = 1
         self.fill()
@@ -266,11 +266,11 @@ class VitalsTest(unittest.TestCase):
         self.st.update(warmth=5.0, risk=0.99)
         self.sim.weather.temp = -10.0
         self.sim.advance(0.5, stroll(self.p))
-        self.assertIn("болен", self.sim.vitals.statuses(1))
+        self.assertIn("болезнь", self.sim.vitals.statuses(1))
         self.assertLess(self.sim.vitals.speed_mult(1), 0.9)
         self.assertLess(self.sim.vitals.reward_mult(1), 1.0)
         self.assertTrue(self.sim.vitals.eat(1, "syrup")["ok"])
-        self.assertNotIn("болен", self.sim.vitals.statuses(1))
+        self.assertNotIn("болезнь", self.sim.vitals.statuses(1))
 
     def test_fireplace_warms(self) -> None:
         b = self.sim.world["buildings"][0]
@@ -317,6 +317,7 @@ class VitalsTest(unittest.TestCase):
         s.bus.emit("talked", who="p:1", npc="maria")
         p.xp, keep = 500, {i: n for i, n in p.items.items() if i != "bread"}
         self.assertEqual((p.money, p.items["bread"]), (180, 3))         # за первые дела кампании уже капнула награда
+        self.st["life"] = 2                                             # первый раз новичка лечат бесплатно: test_newbie
         s.vitals.die(1, "thirst")
         s.vitals.die(1, "thirst")                                       # второй раз за то же не берут
         death = next(m for sc, m in s.bus.drain() if m["type"] == "death")["summary"]
@@ -680,9 +681,9 @@ class HomesTest(unittest.TestCase):
         self.assertEqual(other.home_of(1), self.h.home_of(1))
 
 
-EVENT_VERBS = {"talk", "buy", "sell", "eat", "drink", "cook", "sleep_own", "earn", "work", "quest_done", "deliver", "repair", "water", "gather", "give",
+EVENT_VERBS = {"talk", "buy", "sell", "eat", "drink", "cook", "sleep_own", "earn", "work", "tram", "meal", "quest_done", "deliver", "repair", "water", "gather", "give",
                "donate", "knock", "use", "choose", "apply"}
-STATE_VERBS = {"go", "visit_home", "meet_count", "relation", "friends", "have", "vitals", "saved", "money", "near_pet", "comfort", "home_condition", "attend_event", "pages"}
+STATE_VERBS = {"go", "visit_home", "meet_count", "relation", "friends", "have", "vitals", "saved", "money", "near_pet", "comfort", "home_condition", "attend_event", "pages", "outside"}
 FILTERS = {"do", "n", "unique", "npc", "item", "cat", "shop", "building", "poi", "home", "hours", "key", "kind", "source", "event", "pet", "id", "key", "options"}
 
 
@@ -881,7 +882,7 @@ class CampaignTest(unittest.TestCase):
             day = st["day"]
             d = self.c.day_data(st)
             msg = self.c.payload(1)
-            self.assertEqual((msg["day"], msg["title"], len(msg["tasks"]), msg["total"]), (day, d["title"], 1 + len(d["side"]), 60))
+            self.assertEqual((msg["day"], msg["title"], len([x for x in msg["tasks"] if "tail" not in x]), msg["total"]), (day, d["title"], 1 + len(d["side"]), 60))
             self.assertNotRegex(msg["story"], r"[{}]")
             for t in d["side"] if sides else []:
                 self.solver.run(t)
@@ -1058,19 +1059,19 @@ class CampaignTest(unittest.TestCase):
             self.assertIn(w, data["days"][0]["story"] + data["arrival"][1]["text"])
 
     def test_story_day_is_not_rushed(self) -> None:
-        self.jump(3)
-        self.solver.run(self.c.days[3]["main"])
+        self.jump(5)
+        self.solver.run(self.c.days[5]["main"])
         self.solver.sleep(wait=False)
         msg = self.c.payload(1)
-        self.assertEqual((msg["day"], msg["canSleep"], msg["nextDayIn"] > 14), (3, False, True))
+        self.assertEqual((msg["day"], msg["canSleep"], msg["nextDayIn"] > 14), (5, False, True))
         self.assertTrue(any("откроется через" in m.get("text", "") for _, m in self.sim.bus.drain()))
         self.sim.clock.abs_hours += 15
         self.c.tick(1.0)
-        self.assertEqual(self.c.day_of(1), 4)                       # второй раз спать не нужно
-        self.solver.run(self.c.days[4]["main"])
+        self.assertEqual(self.c.day_of(1), 6)                       # второй раз спать не нужно
+        self.solver.run(self.c.days[6]["main"])
         self.sim.clock.abs_hours += 20
         self.c.tick(1.0)
-        self.assertEqual(self.c.day_of(1), 4)                       # а без сна день не меняется
+        self.assertEqual(self.c.day_of(1), 6)                       # а без сна день не меняется
 
     def test_choice_is_final_and_changes_relations(self) -> None:
         self.jump(40)
@@ -1738,6 +1739,7 @@ class AwayTest(unittest.TestCase):
         chest = s.homes.chest(760, "put", money=100)
         treasury, was = s.economy.balance("treasury"), dict(p.items)
         p.x, p.y, p.z = 0.0, 0.0, 0.0
+        s.vitals.ensure(760)["life"] = 2                                                             # первый раз новичка лечат бесплатно: test_newbie
         d = s.vitals.die(760, "thirst")
         self.assertEqual((d["bill"]["coins"], s.economy.balance(w), s.economy.balance("treasury") - treasury), (180, 720, 180))
         self.assertEqual((d["wake"]["place"], set(was) - set(p.items)), ("clinic", {"bread", "apple"}), d)

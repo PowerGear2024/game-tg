@@ -172,9 +172,9 @@ function shopFront(m, C, o, ops, e, unit, rank, off) {
 /** Ledge around the whole house: y0..y1 above the ground floor, p = projection. */
 function ledge(m, C, y0, y1, p, sides = [0, 1, 2, 3]) { for (const s of sides) { toFace(m, C, s); const len = s < 2 ? C.W : HD * 2, q = s < 2 ? p : 0; m.box(-q, y0, 0, len + q, y1, p, { skip: s < 2 ? 'k' : 'klr', grain: 'x' }); m.pop(); } }
 
-/** Blind windows on the gables, as on many old houses of the city. */
-export function niches(m, C, len) {
-  for (const x of [len * 0.27, len * 0.73]) { paint(m, C, 0.84, 0); Q(m, x - 0.45, 0.9, x + 0.45, 2.25, 0.02, 0, 0, 0.8, 0.62); plain(m, C, L.PLAIN, C.trim); const J = { skip: C.D ? 'kbt' : 'kbtlr' }; m.box(x - 0.57, 0.9, 0, x - 0.45, 2.25, 0.05, J); m.box(x + 0.45, 0.9, 0, x + 0.57, 2.25, 0.05, J); m.box(x - 0.57, 2.25, 0, x + 0.57, 2.37, 0.06, { skip: 'k' }); m.box(x - 0.6, 0.8, 0, x + 0.6, 0.9, 0.1, { skip: 'k' }); }
+/** Windows on the gables. f = storey; lit or dark by the same hash as the far view (both gables are face 2 there). */
+export function niches(m, C, len, f = 0) {
+  for (const [k, x] of [len * 0.27, len * 0.73].entries()) { const hh = C.bake ? 0 : bh1(f * 11 + 10 + k, C.seed + 5), white = hh < 0.6, r = tileRank(2, k); pane(m, x - 0.45, 0.9, x + 0.45, 2.25, 0.02, code(FRAME.WING, white ? TINT.WHITE : hh < 0.8 ? TINT.BROWN : TINT.CREAM), C.bake ? r : Math.max(0.004, fract(r * 5.17 + bh1(f * 17 + 14, C.seed)))); plain(m, C, L.PLAIN, C.trim); const J = { skip: C.D ? 'kbt' : 'kbtlr' }; m.box(x - 0.57, 0.9, 0, x - 0.45, 2.25, 0.05, J); m.box(x + 0.45, 0.9, 0, x + 0.57, 2.25, 0.05, J); m.box(x - 0.57, 2.25, 0, x + 0.57, 2.37, 0.06, { skip: 'k' }); m.box(x - 0.6, 0.8, 0, x + 0.6, 0.9, 0.1, { skip: 'k' }); }
 }
 
 /** Everything that belongs to the house as a whole: gables, plinth, ledges, cornice, roof, plates. */
@@ -184,7 +184,7 @@ export function* trimAll(m, C) {
     toFace(m, C, s); const len = HD * 2; if (fam === 'center' || fam === 'stalin' || (fam === 'center2' && v !== 1)) { plain(m, C, L.PLASTER, C.stone, PAT.RUST); Q(m, 0, -0.7, len, base * STO, 0); paint(m, C); Q(m, 0, base * STO, len, top, 0); } else { paint(m, C); Q(m, 0, -0.7, len, top, 0); }
     if (fam === 'panel') { const c2 = mixc(C.accent, '#f0ece0', 0.6), R = (x0, y0, x1, y1, col) => { plain(m, C, L.PLAIN, col, PAT.TILE); Q(m, x0, y0, x1, y1, 0.02); }; if (v === 0) { for (let i = 0; i < n; i++) R(i % 2 ? 3 : 0, i * 3, i % 2 ? len : 8, i * 3 + 1.5, i % 3 ? C.accent : c2); } else if (v === 1) { R(4, 0, 7, top, C.accent); R(3, top * 0.55, 8, top * 0.55 + 6, c2); } else if (v === 2) { for (let i = 0; i < n; i++) R(((i * 5) % 9), i * 3, ((i * 5) % 9) + 2, i * 3 + 3, i % 2 ? c2 : C.accent); } else { R(0, top - 6, len, top - 3, C.accent); R(0, top - 9, len, top - 7.5, c2); } }
     else if (fam === 'khru' && D && s === 3) { plain(m, C, L.PLAIN, '#a9b0b2'); m.box(5.2, 0.4, 0, 5.3, top, 0.12, { skip: 'k' }); }
-    if (/^center|stalin/.test(fam)) for (let f = 0; f < n; f++) { m.push().move(0, f * STO, 0); niches(m, C, HD * 2); m.pop(); }
+    if (/^center|stalin/.test(fam)) for (let f = 0; f < n; f++) { m.push().move(0, f * STO, 0); niches(m, C, HD * 2, f); m.pop(); }
     m.pop();
   }
   for (const s of [0, 1]) { // plinth, pipes

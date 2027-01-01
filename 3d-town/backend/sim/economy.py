@@ -103,6 +103,11 @@ def all_npcs(sim: Any) -> Iterable[Any]:
     return list(ns.values()) if isinstance(ns, dict) else list(ns)
 
 
+# what a shop on the ground floor of a block sells: the goods of this shop of the town
+BRANCHES = {"cafe": "pub_cafe", "bakery": "pub_bakery", "flowers": "pub_flowers", "grocery": "pub_shop", "clothes": "pub_shop", "furniture": "pub_shop",
+            "workshop": "pub_garage", "cinema": "pub_shop"}
+
+
 def now_h(sim: Any) -> float:
     return float(getattr(getattr(sim, "clock", None), "abs_hours", 0.0) or 0.0)
 
@@ -429,6 +434,25 @@ class Economy(Ledger):
         return {"x": round(q["x"], 1), "z": round(q["z"], 1)} if q else {"x": None, "z": None}
 
     # -- shops -------------------------------------------------------------
+    def branch(self, building: Any, thing: Any) -> Optional[tuple[str, str, Optional[dict]]]:
+        """A shop in a block or a shop of another district sells the goods of the town's shop of its trade: (shop, its own name, which goods or None = all).
+        thing: id of a counter or a room in it. None = no shop, or the shop of a player (business.py)."""
+        if not isinstance(building, str):
+            return None
+        if building.startswith("pub_"):
+            shop = building.rstrip("0123456789").rstrip("_")
+            return (shop, (self.sim.doors.buildings.get(building) or {}).get("name") or self.shops[shop]["name"], None) if building not in self.shops and shop in self.shops else None
+        uid = f"{building}/{str(thing or '').rpartition('~')[2]}"
+        use = self.sim.doors.premises.get(uid)
+        if use not in BRANCHES or self.business.s.get("biz", uid):
+            return None
+        u, rule = self.business.units.get(uid), TABLE["business"]["assort"].get(use)
+        return BRANCHES[use], (u or {}).get("name") or "Магазин", rule if use in ("clothes", "furniture", "cinema") else None
+
+    def branch_view(self, b: tuple[str, str, Optional[dict]]) -> dict:
+        m, rule = self.shop_view(b[0]), b[2]
+        return {**m, "name": b[1], "items": [i for i in m["items"] if rule is None or self.items[i["id"]]["kind"] in rule["kinds"] or i["id"] in rule.get("items", ())]}
+
     def is_open(self, shop: str) -> bool:
         s = self.shops.get(shop)
         if not s:

@@ -50,7 +50,7 @@ def pick_port(want: int) -> int:
 
 PORT = pick_port(int(os.environ.get("TEST_PORT", "8307")))
 BASE = f"http://127.0.0.1:{PORT}"
-CITY = os.environ.get("TOWN_WORLD") == "city"                                        # the same checks in the big city
+CITY = os.environ.setdefault("TOWN_WORLD", "quarter") == "city"                      # small world unless asked for; the same checks in the big city
 if CITY:
     from cityworld import load as load_city
     SOLID, WORLD = load_city(str(ROOT / "shared" / "world"))
@@ -843,6 +843,14 @@ async def work_and_life(http: aiohttp.ClientSession, a: Client) -> None:
     await c.send("dev", cmd="vitals", zero=299)
     m = await c.wait("death", timeout=25)
     check(m and m["summary"], "no food and water -> death", m)
+    now = await c.where()
+    check(m and m["summary"]["bill"]["coins"] == m["summary"]["bill"]["debt"] == 0 and (now["money"], now["items"]) == (had["money"], had["items"]), "the first treatment of a newcomer is free and nothing is lost",
+          (had, now, m))
+    check(await c.ask("respawn", "respawned"), "awake again")
+    had, n0 = await c.where(), len(c.msgs)
+    await c.send("dev", cmd="vitals", health=0.01, hunger=0, thirst=0, zero=299)
+    m = await c.wait("death", timeout=25, since=n0)
+    check(m and m["summary"], "the second time", m)
     bill = max(40, min(300, int(had["money"] * 0.2)))
     now = await c.where()
     check(m and bill > 0 and m["summary"]["bill"]["coins"] == bill == had["money"] - now["money"] and m["summary"]["lost"]["items"].get("bread", 0) >= 2, "the hospital takes a fifth and the food", (had["money"], now["money"], m))
@@ -854,7 +862,7 @@ async def work_and_life(http: aiohttp.ClientSession, a: Client) -> None:
     m = await c.ask("respawn", "respawned")
     check(m and "pub_clinic" in str(PHYS.locate(*m["pos"])[0]), "wakes up in the clinic", m)
     now = await c.where()
-    check(all(58 <= now["vitals"][k] <= 62 for k in ("hunger", "thirst", "energy", "hygiene", "warmth", "health")) and now["money"] == had["money"] - bill, "with 60 in all needs, paid once", now["vitals"])
+    check(all(43 <= now["vitals"][k] <= 47 for k in ("hunger", "thirst", "energy", "hygiene", "warmth")) and 58 <= now["vitals"]["health"] <= 62 and now["money"] == had["money"] - bill, "the second time with 45 in all needs, paid once", now["vitals"])
     n0 = len(c.msgs)
     await c.walk(*(v * 1.0 for v in free_dir(c.pos, 1.0)), stop_on_correct=False)
     check(dist(c.pos, m["pos"]) > 0.3 and not any(x["type"] == "correct" for x in c.msgs[n0:]), "and can walk at once")

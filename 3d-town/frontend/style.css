@@ -78,7 +78,7 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.1
 /* Places and sizes of the groups come from js/ui/layout.js: it measures them and fits them into the free space. */
 .hud { position: absolute; inset: 0; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); transition: opacity .2s; --mini: 92px; --joy: 122px; --act: 78px; --act2: 54px; }
 .hud > * { position: absolute; width: max-content; }
-.hud > .off, #ui > .off, .hud > .veil, .hud.sheet > :not(.chat) { visibility: hidden; pointer-events: none !important; animation: none; }
+.hud > .off, #ui > .off, .hud > .veil, #ui > .veil, .hud.sheet > :not(.chat) { visibility: hidden; pointer-events: none !important; animation: none; }
 .hud > *, .hud button { pointer-events: auto; } .hud > .off *, .hud > .veil *, .hud.sheet > :not(.chat) * { pointer-events: none !important; }
 .pill, .round, .me, .vit, .track, .chat__box, .prompt { background: var(--night); box-shadow: inset 0 0 0 1px var(--night-line); }
 .pill { min-height: 44px; white-space: nowrap; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; font-weight: 700; font-size: 14.5px; font-variant-numeric: tabular-nums; }
@@ -183,7 +183,7 @@ h1, h2, h3, h4 { font-family: var(--display); font-weight: 800; line-height: 1.1
 .chat__tabs button.on { background: var(--blue); color: #fff; }
 .chat__tabs .chat__min { margin-left: auto; flex: none; width: 46px; padding: 0; display: grid; place-items: center; }
 .chat__log { flex: 1; min-height: 0; padding: 8px 12px; font-size: 14px; line-height: 1.38; scrollbar-color: rgba(255, 255, 255, .3) transparent; }
-.chat__log > p { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; margin-bottom: 3px; }
+.chat__log p { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; margin-bottom: 3px; }
 .chat__log button.who { margin-right: 4px; }
 .chat__log button.who, .chat__last b { font-weight: 700; color: var(--c); }
 .chat__log p.sys { color: var(--fog); font-size: 13px; }
@@ -547,3 +547,17 @@ div.sum > .muted + .btn.wide { margin-top: 10px; }
 /* next trams at a stop on the city map */
 .map__rides { grid-column: 1 / -1; display: grid; gap: 5px; margin: 8px 0 2px; } .map__ride { display: grid; grid-template-columns: 30px 1fr auto; gap: 9px; align-items: center; font-size: 14px; } .map__ride b { background: var(--c, var(--timber)); color: #fff; border-radius: 7px; text-align: center; line-height: 22px; } .map__ride span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .map__ride i { font-style: normal; font-weight: 700; }
 @container ui (max-height: 480px) and (min-width: 520px) { .death__after--job { flex-wrap: wrap; gap: 10px 12px; } .death__after--job p { flex: 1 0 100%; } .death__after--job .btn { flex: 1; } }
+/* from the plot to the house */
+.plan { margin: 4px 0 14px; } .plan ol { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); } .plan li { position: relative; text-align: center; font-size: 12.5px; font-weight: 600; color: var(--ink-2); } .plan li + li::before { content: ''; position: absolute; top: 13px; right: calc(50% + 17px); left: calc(-50% + 17px); height: 3px; border-radius: 2px; background: #cfae7c; } .plan li i { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 auto 4px; border-radius: 50%; font-style: normal; font-weight: 800; background: var(--plaster-hi); box-shadow: inset 0 0 0 2px #cfae7c; } .plan li i .ic { width: 17px; height: 17px; } .plan .did i { background: #5c9430; box-shadow: none; color: #fff; } .plan li.did + li::before { background: #5c9430; } .plan .now { color: var(--ink); font-weight: 800; } .plan .now i { background: #ffc53d; box-shadow: inset 0 0 0 2px var(--timber); } .plan .say2 { margin-top: 8px; }
+/* quick questions in the search of the map; leaving the game */
+.map__ask { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; padding: 4px 2px; } .map__hits .map__ask button { min-height: 46px; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 11px; padding: 6px 10px; background: #ffe7b0; font-weight: 700; font-size: 14.5px; text-align: left; } .map__ask .ic { width: 24px; height: 24px; flex: none; }
+.quit { margin-top: 14px; padding: 14px; border-radius: 13px; background: #ffe7b0; } .quit h3 { font-size: 17px; } .quit p { margin: 4px 0 12px; }
+.tram--stop.off { visibility: hidden; }
+.tasks__old { margin: 14px 0 2px; font-size: 15px; }
+.event.slim > .ic { display: none; }
+@media (max-width: 379px) { .pm .seg button { padding: 0 3px; font-size: 13.5px; flex: 1 1 auto; overflow-wrap: normal; white-space: nowrap; } }
+/* patrol: reasons and sums */
+.fine__n { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 14px; } .why { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 7px 12px; margin: 0 0 6px; border-radius: 12px; text-align: left; background: var(--plaster-hi); box-shadow: inset 0 0 0 2px var(--line); } .why[aria-checked="true"] { background: #ffdf8a; box-shadow: inset 0 0 0 2px #c98a1c; } .fine__n .why { justify-content: center; margin: 0; } .fine__why { font-weight: 700; margin-bottom: 10px; }
+.refuse { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 10px 12px; border-radius: 11px; background: #f7cfc4; color: #7c1f10; font-weight: 700; } .refuse .ic { width: 22px; height: 22px; flex: none; }
+.gift__h + .muted { margin-bottom: 8px; } @media (max-width: 345px) { .fine__foot .btn { padding: 0 6px; font-size: 14px; } .fine__foot .btn .ic { display: none; } }
+.track__side { flex: none; display: grid; justify-items: end; gap: 5px; align-self: center; font-variant-numeric: tabular-nums; font-size: 13.5px; } .track__side b.hot { color: #ff9f8f; } .track__side .shift__p { display: block; width: 40px; margin: 0; }

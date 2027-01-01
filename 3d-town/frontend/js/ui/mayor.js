@@ -105,7 +105,7 @@ export class MayorPanel {
     return this.crewView ? this.crewView(this, w) : empty('clock', 'Открываем книгу', 'Секунду.');
   }
   _dot() { const n = this._waiting(), d = this.ui.hud?.cdot; if (d) { setText(d, n); d.hidden = !n; } }
-  _waiting() { return this.apps.filter((a) => a.status === 'pending').length + (this.buys || []).filter((a) => a.status === 'wait').length; }
+  _waiting() { return this.apps.filter((a) => a.status === 'pending').length + (this.buys || []).filter((a) => a.status === 'wait').length + (this.ui.fines?.cases.length || 0); }
   /** New data must not take the field away from somebody who is typing. */
   _soft(name) { const w = this.ui.win.cur; if (!w || w.name !== name) return; const a = document.activeElement; if (w.body?.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'range') { w.stale = true; return; } this.ui.win.refresh(name); }
   _again() { this.ui.win.refresh(this.ui.win.name); }
@@ -114,7 +114,7 @@ export class MayorPanel {
   _win(name, arg, wide) {
     const w = this.ui.win; if (w.name === name) { w.cur.page = w.cur.tab = arg; w.cur.sub = null; w.cur.body.scrollTop = 0; w.refresh(name); return; }
     const render = { board: this._board, permit: this._permit, mayor: this._cabinet }[name].bind(this);
-    if (name === 'board') this._ask('my'); if (name === 'mayor') { if (this.boss) { this.ui.send('mayor', { cmd: 'list' }); this._crewAsk(); } this._ask('apps'); this._ask('report'); }
+    if (name === 'board') this._ask('my'); if (name === 'mayor') { if (this.boss) { this.ui.send('mayor', { cmd: 'list' }); this._crewAsk(); } this._ask('apps'); this._ask('report'); this.ui.fines?.ask(); }
     w.open(name, (q, a) => { q.page ??= a; q.tab ??= a; render(q); }, arg, { wide: wide ?? name === 'mayor' });
   }
   _ask(cmd) { this.asked[cmd] = Date.now(); this.ui.send('city', { cmd }); }
@@ -139,6 +139,9 @@ export class MayorPanel {
       a.comment ? h('p.say', `Ответ: ${a.comment}`) : null);
   }
 
+  /** From the card of a plot: what the town hall says to my requests. */
+  claims() { this._win('board', 'mine'); }
+
   // ── application form ──
   _form({ kind = 'build', id } = {}) { this.f = { kind, id: id || null, at: id || null, style: {}, cash: false, design: null }; if (this.ui.win.name === 'permit') this._again(); else this._win('permit', 'form', false); if (!this.rules) this.ui.send('apply', { kind: 'list' }); }
   _palette(style, again) {
@@ -150,21 +153,22 @@ export class MayorPanel {
     const ui = this.ui, f = this.f, R = this.rules, again = () => w.render(w, w.arg), lot = (p) => this.lots[p.id] || { own: false, sale: false }, plots = [...this.states.values()].filter((s) => s.state === 'plot' && this.lots[s.id]), mine = ui.homeId && (this.states.get(ui.homeId)?.state || 'built') === 'built' ? ui.homeId : null;
     if (!R) return void w.fill({ title: 'Заявка в мэрию', body: empty('scroll', 'Достаём бланк', 'Секунду.') });
     if (f.kind !== 'build') f.id = mine; else { const rank = (p) => (p.id === f.at ? 0 : lot(p).own ? 1 : 2); /* the plot at whose sign he stands comes first and stays there */ plots.sort((p, q) => rank(p) - rank(q) || (lot(p).price || 0) - (lot(q).price || 0)); if (!plots.some((p) => p.id === f.id)) f.id = plots.find((p) => lot(p).own)?.id || null; }
+    const short = f.kind === 'build' && !f.all && f.id && lot({ id: f.id }).own; /* his own plot is chosen: the house comes next, not 250 other plots */
     const near = () => f.id && (f.kind === 'build' ? ui.h.homes?.()?.house(f.id) : ui.building(f.id)), b = near(), far = f.kind === 'build' && f.id && !b && lot({ id: f.id }); clearTimeout(this._farT); if (far) this._farT = setTimeout(() => { if (w.el?.isConnected !== false && near()) again(); }, 1200); const c = R.costs[f.kind], have = (i) => Math.min(c.items[i], ui.items[i] || 0), lack = Object.keys(c.items).filter((i) => have(i) < c.items[i]);
     const extra = Math.ceil(lack.reduce((s, i) => s + R.prices[i] * (c.items[i] - have(i)), 0) * R.markup), total = c.money + (f.cash ? extra : 0);
     const L = f.kind === 'build' && f.id ? lot({ id: f.id }) : null, buy = L && !L.own;
     const why = buy ? (L.wait ? 'Покупку рассматривает мэрия' : !L.sale ? 'Участок занят' : ui.money < L.price ? 'Не хватает монет на участок' : '') : !f.id ? (f.kind === 'build' ? 'Выберите участок' : 'Сначала нужен свой дом') : f.kind === 'repaint' && !Object.keys(f.style).length ? 'Выберите цвет' : f.kind === 'build' && !f.design ? 'Сначала выберите дом' : lack.length && !f.cash ? 'Не хватает материалов' : ui.money < total ? 'Не хватает монет' : '';
     w.fill({ title: 'Заявка в мэрию', body: h('div.pm', seg(Object.entries(KIND).map(([k, v]) => [k, v[0]]), f.kind, (k) => { f.kind = k; f.style = {}; again(); }, 'Что сделать'),
-      f.kind === 'build' ? [h('h3.gv__sec', 'Участок'), plots.length ? h('div', { role: 'radiogroup', 'aria-label': 'Участок' }, plots.map((p) => { const q = { ...(ui.building(p.id) || {}), ...lot(p) }; return h('button.pick', { role: 'radio', 'aria-checked': String(f.id === p.id), click: () => { if (f.id !== p.id) f.design = null; f.id = p.id; again(); } }, houseIcon(q), h('span.grow', h('h4', q.address || p.id), h('p.muted.small', lot(p).own ? 'Ваш участок' : lot(p).wait ? 'Покупка ждёт ответа' : lot(p).sale ? `Продаётся за ${fmt(lot(p).price)} монет` : 'Занят')), h('span.link', { click: (e) => { e.stopPropagation(); ui.locate({ x: q.x, z: q.z, label: q.address }); } }, icon('pin'), 'Путь')); })) : empty('home', 'Свободных участков нет', 'Загляните позже: участки освобождаются.')]
+      f.kind === 'build' ? [h('h3.gv__sec', 'Участок'), plots.length ? h('div', { role: 'radiogroup', 'aria-label': 'Участок' }, (short ? plots.filter((p) => p.id === f.id) : plots).map((p) => { const q = { ...(ui.building(p.id) || {}), ...lot(p) }; return h('button.pick', { role: 'radio', 'aria-checked': String(f.id === p.id), click: () => { if (f.id !== p.id) f.design = null; f.id = p.id; again(); } }, houseIcon(q), h('span.grow', h('h4', q.address || p.id), h('p.muted.small', lot(p).own ? 'Ваш участок' : lot(p).wait ? 'Покупка ждёт ответа' : lot(p).sale ? `Продаётся за ${fmt(lot(p).price)} монет` : 'Занят')), h('span.link', { click: (e) => { e.stopPropagation(); ui.locate({ x: q.x, z: q.z, label: q.address }); } }, icon('pin'), 'Путь')); }), short && plots.length > 1 ? h('button.link', { click: () => { f.all = true; again(); } }, 'Выбрать другой участок') : null) : empty('home', 'Свободных участков нет', 'Загляните позже: участки освобождаются.')]
         : mine ? h('p', { style: { margin: '14px 0 4px' } }, f.kind === 'demolish' ? 'Ваш дом снесут, участок станет свободным. Вам сразу дадут другое жильё.' : 'Бригада покрасит ваш дом, жить в нём можно как обычно.') : empty('home', 'Своего дома пока нет', 'Сносить и красить можно только свой дом.'),
       buy ? h('p.say', { style: { margin: '14px 0 4px' } }, L.wait ? 'Мэрия решает, продать ли участок. Ответ придёт в «Мои заявки».' : `Строить можно на своём участке. Он стоит ${fmt(L.price)} монет, покупку подтверждает мэрия. При отказе монеты вернутся.`) : null,
       far?.own ? h('div.kr', { style: { margin: '14px 0 4px' } }, h('span.grow', 'Дом выбирают на самом участке. Подойдите к нему и откройте заявку у таблички.'), btn('Путь', () => { ui.win.close(); ui.locate({ x: far.x, z: far.z, label: far.address }); }, { ic: 'pin', kind: 'quiet' })) : null,
       b && f.kind !== 'demolish' && !buy ? [h('div.house-hero', { style: { margin: '12px 0', borderRadius: '12px' } }, this._look(b, f.kind === 'build' && f.design ? { ...f.design.colors, wall: f.design.wall } : f.style)),
-        f.kind !== 'build' ? this._palette(f.style, again) : [h('div.kr', h('span.grow', f.design ? [h('b', `Проект «${f.design.name}»`), h('p.muted.small', `${f.design.m2} м², ${f.design.rooms} ${plural(f.design.rooms, 'комната', 'комнаты', 'комнат')}`)] : 'Выберите проект, крышу, стены и цвета. Дом сразу появится на участке, только для вас.')), h('div.row', btn(f.design ? 'Изменить проект' : 'Выбрать дом', () => this._design(), { ic: 'home', kind: 'quiet' }))]] : null,
+        f.kind !== 'build' ? this._palette(f.style, again) : [h('div.kr', h('span.grow', f.design ? [h('b', `Проект «${f.design.name}»`), h('p.muted.small', `${f.design.m2} м², ${f.design.rooms} ${plural(f.design.rooms, 'комната', 'комнаты', 'комнат')}`)] : 'Выберите проект, крышу, стены и цвета. Дом сразу появится на участке, только для вас.')), f.design ? h('div.row', btn('Изменить проект', () => this._design(), { ic: 'home', kind: 'quiet' })) : null]] : null,
       f.id && !buy ? [h('h3.gv__sec', 'Что понадобится'), h('div.bill', icon('coin'), h('span', 'Монеты'), h('b', { cls: ui.money < total ? 'no' : '' }, fmt(total)), Object.entries(c.items).map(([i, n]) => [pic(i), h('span', itemInfo(i).name), h('b', { cls: have(i) < n && !f.cash ? 'no' : '' }, `${have(i)} из ${n}`)])),
         lack.length ? h('div.kr', h('span.grow', `Докупить недостающее через мэрию: ещё ${fmt(extra)} ${plural(extra, 'монета', 'монеты', 'монет')}`), this._tog(f.cash, 'Докупить материалы', (v) => { f.cash = v; again(); })) : null,
         h('p.muted.small', 'Если мэрия откажет, монеты и материалы вернутся.')] : null),
-      foot: h('div.row', btn(why || (buy ? `Купить участок за ${fmt(L.price)}` : 'Отправить'), () => { if (buy) { ui.send('estate', { cmd: 'buy', id: f.id }); ui.send('apply', { kind: 'list' }); this._win('board', 'mine'); this._ask('my'); return; } ui.send('apply', { kind: f.kind, buildingId: f.id, ...(f.kind === 'build' && f.design ? { design: (({ name, m2, rooms, ...q }) => q)(f.design) } : {}), ...(Object.keys(f.style).length ? { style: f.style } : {}), ...(f.cash ? { cash: true } : {}) }); this._win('board', 'mine'); }, { disabled: Boolean(why), ic: why ? null : buy ? 'coin' : 'send' })) });
+      foot: b && f.kind === 'build' && !f.design && !buy ? h('div.row', btn('Выбрать дом', () => this._design(), { ic: 'home' })) : h('div.row', btn(why || (buy ? `Купить участок за ${fmt(L.price)}` : 'Отправить'), () => { if (buy) { ui.send('estate', { cmd: 'buy', id: f.id }); ui.send('apply', { kind: 'list' }); this._win('board', 'mine'); this._ask('my'); return; } ui.send('apply', { kind: f.kind, buildingId: f.id, ...(f.kind === 'build' && f.design ? { design: (({ name, m2, rooms, ...q }) => q)(f.design) } : {}), ...(Object.keys(f.style).length ? { style: f.style } : {}), ...(f.cash ? { cash: true } : {}) }); this._win('board', 'mine'); }, { disabled: Boolean(why), ic: why ? null : buy ? 'coin' : 'send' })) });
   }
   /** The window closes, the house is chosen on the lot itself (js/builder/design.js), then the form comes back. */
   _design() {
@@ -175,7 +179,7 @@ export class MayorPanel {
 
   // ── cabinet ──
   _pages() {
-    const p = this.apps.filter((a) => a.status === 'pending').length, b = (this.buys || []).filter((a) => a.status === 'wait').length, S = [...this.states.values()].filter((s) => s.state !== 'plot' && s.label).length, r = this.report;
+    const p = this.apps.filter((a) => a.status === 'pending').length, b = (this.buys || []).filter((a) => a.status === 'wait').length + (this.ui.fines?.cases.length || 0), S = [...this.states.values()].filter((s) => s.state !== 'plot' && s.label).length, r = this.report;
     if (this.deputy) return [['apps', 'Заявки', 'hammer', b ? `Ждут решения: ${b}` : this.rights.map((k) => (BUY[k] || BUY.shop)[0]).join(', '), b], ['budget', 'Бюджет', 'coin', r ? `${fmt(r.balance)} монет` : 'Доходы и расходы']];
     const c = this.crew_;
     return [['apps', 'Заявки', 'hammer', p + b ? `Ждут решения: ${p + b}` : 'Стройка, жильё, покупки', p + b], ['houses', 'Дома и участки', 'home', S ? `Идут работы: ${S}` : 'Стройка, снос, покраска'], ['news', 'Объявление', 'scroll', this.news?.title || 'Доска пуста'],
@@ -204,9 +208,10 @@ export class MayorPanel {
   // applications: permits of mayor.py and purchases of city.py in one list, those that wait first
   _apps(w) {
     const buys = this.buys || [], all = [...this.apps.map((a) => ({ a, t: a.t, wait: a.status === 'pending', sort: 'work' })), ...buys.map((a) => ({ a, buy: true, t: a.t, wait: a.status === 'wait', sort: a.kind === 'property' ? 'home' : 'shop' }))];
-    if (!all.length) return this.buys ? empty('hammer', 'Заявок нет', 'Стройка, снос, покраска, жильё, бизнес и дорогие покупки жителей появятся здесь.') : this._late('apps', 'Заявки жителей сейчас появятся.');
+    const cases = this.ui.fines?.office() || null;
+    if (!all.length) return cases || (this.buys ? empty('hammer', 'Заявок нет', 'Стройка, снос, покраска, жильё, бизнес и дорогие покупки жителей появятся здесь.') : this._late('apps', 'Заявки жителей сейчас появятся.'));
     w.show = ['work', 'home', 'shop'].includes(w.show) ? w.show : 'all'; const W = buys.filter((a) => a.status === 'wait'), again = () => w.render(w, w.arg);
-    return [all.length > 4 ? this._filter(w, 'Имя, адрес или ID игрока') : null, this.deputy ? null : seg([['all', 'Все'], ['work', 'Стройка'], ['home', 'Жильё'], ['shop', 'Покупки']], w.show, (v) => { w.show = v; w.paint(); }, 'Показать'),
+    return [cases, all.length > 4 ? this._filter(w, 'Имя, адрес или ID игрока') : null, this.deputy ? null : seg([['all', 'Все'], ['work', 'Стройка'], ['home', 'Жильё'], ['shop', 'Покупки']], w.show, (v) => { w.show = v; w.paint(); }, 'Показать'),
       W.length > 1 && !w.all ? h('div.gv__rows', btn(`Одобрить все покупки: ${W.length}`, () => { w.all = true; again(); }, { kind: 'quiet', ic: 'check' })) : null,
       W.length && w.all ? h('div.ask', h('h3', `Одобрить ${W.length} ${plural(W.length, 'покупку', 'покупки', 'покупок')}?`), h('p', `Всего на ${fmt(W.reduce((n, a) => n + a.amount, 0))} монет. Стройку и снос это не затронет.`), h('div.gv__rows', btn('Не сейчас', () => { w.all = false; again(); }, { kind: 'quiet' }), btn('Одобрить', () => { w.all = false; this._city({ cmd: 'bulk', ids: W.map((a) => a.id), ok: true }); again(); }))) : null,
       this._list(w, () => {
@@ -270,7 +275,7 @@ export class MayorPanel {
 
   // taxes and rules (data of city.py)
   _slider(w, key, name, { value, min, max, step = 0.01, note, send, show = pct }) {
-    w.val ||= {}; const cur = w.val[key] ?? value, b = h('b', show(cur)), go = btn('Сохранить', () => { delete w.val[key]; send(cur0()); }, { cls: 'btn--sm' }), cur0 = () => w.val[key] ?? value; go.hidden = Math.abs(cur - value) < 1e-6;
+    w.val ||= {}; const cur = w.val[key] ?? value, b = h('b', show(cur)), go = btn('Сохранить', () => { const v = cur0(); delete w.val[key]; go.hidden = true; send(v); } /* read first, then forget the draft */, { cls: 'btn--sm' }), cur0 = () => w.val[key] ?? value; go.hidden = Math.abs(cur - value) < 1e-6;
     return h('div.tax', h('div.tax__h', h('span', name), b), h('input.slide', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(cur), 'aria-label': name, on: { input: (e) => { const v = Number(e.target.value); w.val[key] = v; setText(b, show(v)); go.hidden = Math.abs(v - value) < 1e-6; if (go.hidden) delete w.val[key]; } } }), note ? h('p', note) : null, go);
   }
   _taxes(w) {

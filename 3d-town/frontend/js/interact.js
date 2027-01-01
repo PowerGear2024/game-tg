@@ -1,5 +1,7 @@
 /** Everything the player can do nearby: best target search, Russian prompts, access explanations, tap picking and tap-to-walk paths. */
 
+import { doorAccess, flatOf, premiseOf } from './access.js';
+
 const REACH = 1.55;          // client limit; the server allows 1.8 m
 const TALK_REACH = 2.3;
 const CELL = 4;
@@ -62,7 +64,7 @@ const OWN_WHY = [
 
 export class Interactions {
   /**
-   * o: { world, physics, residents: Map id→resident, home(): {buildingId, bed, owners}|null, doorState(id)→{open,locked}, object(id)→state,
+   * o: { world, physics, residents: Map id→resident, home(): {buildingId, unit, bed, owners}|null, keys(), guests() → ids, hour(), hours() → welcome.hours, doorState(id)→{open,locked}, object(id)→state,
    *      entities(): Map id→entity{x,y,z,kind,name,anim}, selfId() }
    */
   constructor(o) {
@@ -192,7 +194,7 @@ export class Interactions {
     for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) {
       const list = this.grid.get(key(i, j));
       if (list) for (const o of list) {
-        if (o.off || Math.abs(o.y - p.y) > 1.1 || (o.building && this.absent.has(o.building))) continue;
+        if (o.off || o.kind === 'metro' || Math.abs(o.y - p.y) > 1.1 || (o.building && this.absent.has(o.building))) continue;
         if (o.type === 'door') {
           const d = Math.hypot(o.x - p.x, o.z - p.z);
           if (d < REACH + 0.1) rate(o, d, o.x, o.z, this.doorState(o.id).open ? 0.75 : -0.06, REACH);
@@ -202,7 +204,7 @@ export class Interactions {
             const ds = Math.min(Math.hypot(s.ax - p.x, s.az - p.z), Math.hypot(s.x - p.x, s.z - p.z));
             if (ds < d) { d = ds; tx = s.x; tz = s.z; }
           }
-          if (d < REACH) rate(o, d, tx, tz, isLight(o.kind) ? 0.34 : o.quest ? -0.25 : 0, REACH);
+          if (d < REACH) rate(o, d, tx, tz, isLight(o.kind) ? 0.34 : o.quest ? -0.7 : 0, REACH);
         }
       }
     }
@@ -266,43 +268,62 @@ export class Interactions {
   }
 
   _door(o, p, r) {
-    const st = this.doorState(o.id), outer = o.d.kind === 'entry' || o.d.kind === 'back', inside = p.building === o.building;
+    const st = this.doorState(o.id), outer = o.d.kind === 'entry' || o.d.kind === 'back', inside = p.building === o.building, a = this.access(o, p), flat = a.zone === 'home' && o.b.access === 'flats', own = /\/door_flat$/.test(o.id) ? flatOf(o.id) : null, leaves = Boolean(own) && inside && flatOf(p.room) === own; // leaves: stands in the flat, at its front door
     r.icon = 'door'; r.sound = null; r.send = 'door'; r.payload = { id: o.id };
-    if (outer && inside && !st.open) r.icon = 'exit';
-    r.hint = outer && !inside ? this.houseTitle(o.building) : '';
-    r.label = st.open ? 'Закрыть дверь' : outer && inside ? 'Выйти на улицу' : outer ? 'Войти' : 'Открыть дверь';
-    if (!outer || inside || st.open) return r;
-    if (o.b.access === 'public') {
-      if (st.locked) { r.icon = 'lock'; r.label = 'Закрыто'; r.allowed = false; r.why = `${o.b.name || 'Здание'}: сейчас закрыто, приходите в рабочие часы`; }
-      return r;
-    }
-    if (this.isFree(o.building)) { r.hint = 'Свободный дом, можно осмотреть'; return r; }
-    if (!this.mayEnter(o.building)) {
-      const names = this.ownerNames(o.building);
-      r.icon = 'knock'; r.label = 'Постучать'; r.sound = 'knock'; r.send = 'knock'; r.payload = { buildingId: o.building };
-      r.hint = names.length ? `Дом: ${names.join(', ')}` : o.b.address || 'Чужой дом';
-    }
+    if ((leaves || (outer && inside)) && !st.open) r.icon = 'exit';
+    r.hint = (flat && !leaves) || (outer && !inside) ? this.placeTitle(o, a) : '';
+    r.label = st.open ? 'Закрыть дверь' : leaves ? 'Выйти в подъезд' : outer && inside ? 'Выйти на улицу' : outer || flat ? 'Войти' : 'Открыть дверь';
+    if (st.open) return r;
+    if (a.why === 'hours' || (a.zone === 'public' && st.locked)) {
+      r.icon = 'lock'; r.label = 'Закрыто'; r.allowed = false; r.hint = a.hours ? `Работает с ${a.hours[0]}:00 до ${a.hours[1]}:00` : r.hint;
+      r.why = `${this.placeTitle(o, a) || 'Здание'}: сейчас закрыто.${a.hours ? ` Откроется в ${a.hours[0]}:00` : ' Приходите в рабочие часы'}`;
+    } else if (a.why === 'view') {
+      r.icon = 'lock'; r.label = 'Закрыто'; r.allowed = false; r.why = `${flat ? 'Квартира свободна' : 'Дом свободен'}. Осмотр с ${a.hours[0]} до ${a.hours[1]} часов`;
+    } else if (a.why === 'knock') {
+      const names = this.ownerNames(a.place);
+      r.icon = 'knock'; r.label = 'Постучать'; r.sound = 'knock'; r.send = 'knock'; r.payload = { buildingId: a.place };
+      r.hint = names.length ? `${flat ? `Кв. ${a.place.split('/')[1]}` : 'Дом'}: ${names.join(', ')}` : o.b.address || 'Чужой дом';
+    } else if (a.zone === 'home' && this.isFree(a.place)) r.hint = flat ? `Свободная квартира ${a.place.split('/')[1]}, можно осмотреть` : 'Свободный дом, можно осмотреть';
     return r;
   }
-  /** Built, nobody's: anyone may walk in and look around by day, nothing inside may be used. */
-  isFree(bid) {
-    const b = this.buildings.get(bid);
-    return Boolean(b) && b.access !== 'public' && /^house_/.test(bid) && !this.absent.has(bid) && this.home()?.buildingId !== bid && !this.ownerNames(bid).length;
+  /** The rule of access.js for one door and the person p {building, room}. */
+  access(o, p) {
+    const h = this.home();
+    return doorAccess({ id: o.id, kind: o.d.kind, building: o.b, at: p, home: h?.unit || h?.buildingId, keys: this.keys?.(), guest: this.guests?.(), hour: this.hour?.(), hours: this.hours?.(), free: (place) => this.isFree(place) });
   }
-  mayEnter(bid) {
-    const b = this.buildings.get(bid);
-    return this.isFree(bid) || !b || b.access === 'public' || this.home()?.buildingId === bid || Boolean(this.isGuest?.(bid));
+  placeTitle(o, a) {
+    if (a.zone === 'shop') return premiseOf(o.id, o.b)?.name || o.b.address || '';
+    if (a.zone === 'stairs') { const n = /~e(\d+)/.exec(o.id); return `${o.b.address || ''}${n && o.b.entrances > 1 ? `, подъезд ${n[1]}` : ''}`; }
+    if (a.zone === 'home' && o.b.access === 'flats') { const no = a.place.split('/')[1], n = this.ownerNames(a.place); return this.home()?.unit === a.place ? 'Ваша квартира' : `Квартира ${no}${n.length ? `: ${n.join(', ')}` : ''}`; }
+    return this.houseTitle(o.building);
+  }
+  /** The home a thing, room or door belongs to: a flat of a block, else the house itself. */
+  placeOf(bid, id) { return (this.buildings.get(bid)?.access === 'flats' && flatOf(id)) || bid; }
+  mine(place) { const h = this.home(); return Boolean(place) && ((h?.unit || h?.buildingId) === place || Boolean(this.keys?.()?.includes(place))); }
+  /** Built, nobody's: anyone may walk in and look around by day, nothing inside may be used. */
+  isFree(place) {
+    const [bid, no] = place.split('/'), b = this.buildings.get(bid);
+    return Boolean(b) && (no ? b.access === 'flats' && !b.shops?.[no] : b.access !== 'public' && /^house_/.test(bid)) && !this.absent.has(bid) && !this.mine(place) && !this.ownerNames(place).length;
+  }
+  /** The shut door between the person and a point on the map; null = he may walk there. */
+  barrier(at, room, p) {
+    const b = this.buildings.get(at); if (!b) return null; const flat = b.access === 'flats' && flatOf(room), shop = b.access === 'flats' && premiseOf(room, b);
+    const o = flat ? this.doors.get(`${flat}/door_flat`) : shop ? this.doors.get(`${at}/door_shop~${shop.id.split('/')[1]}`) : b.access === 'flats' ? null : [...this.doors.values()].find((d) => d.building === at && d.d.kind === 'entry');
+    return o && !this.passable(o, p) ? o : null;
   }
 
   _use(o, p, r) {
     const [, icon, label, sound] = style(o.act), st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
     r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = 'Задание'; return r; }
+    if (label === 'Купить' && o.building && (/^pub_(inn|post)/.test(o.building) || premiseOf(o.id, this.buildings.get(o.building))?.use === 'salon')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
     if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; r.label = o.label || 'Участок'; r.hint = o.hint || 'Участок под дом'; return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
     if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления мэру'; r.hint = 'Стройка, снос, покраска'; return r; }
-    if (o.building && o.indoor && this.isFree(o.building)) {
-      r.allowed = false; r.icon = 'lock'; r.label = 'Свободный дом'; r.hint = 'Можно только осмотреть'; r.why = 'Дом свободен. Можно осмотреть, пользоваться можно после покупки';
+    const place = o.building ? this.placeOf(o.building, o.id) : null;
+    if (place && o.indoor && this.isFree(place)) {
+      const flat = place !== o.building;
+      r.allowed = false; r.icon = 'lock'; r.label = flat ? 'Свободная квартира' : 'Свободный дом'; r.hint = 'Можно только осмотреть'; r.why = `${flat ? 'Квартира свободна' : 'Дом свободен'}. Можно осмотреть, пользоваться можно после покупки`;
       return r;
     }
     if (isLight(o.kind)) {
@@ -312,8 +333,8 @@ export class Interactions {
       r.label = st.on ? `Выключить ${thing}` : `Включить ${thing}`;
     }
     if (st.broken) { r.icon = 'hammer'; r.sound = 'hammer'; r.label = `Починить: ${(o.label || 'поломка').toLowerCase()}`; r.hint = 'Сломано'; }
-    if ((o.own || bed) && this.home()?.buildingId !== o.building) {
-      const names = this.ownerNames(o.building), why = (OWN_WHY.find((w) => w[0].test(o.act)) || [0, 'Этим пользуются только хозяева'])[1];
+    if ((o.own || bed) && !this.mine(place)) {
+      const names = place ? this.ownerNames(place) : [], why = (OWN_WHY.find((w) => w[0].test(o.act)) || [0, 'Этим пользуются только хозяева'])[1];
       r.allowed = false; r.icon = 'lock'; r.hint = 'Только для хозяев';
       r.why = bed && names.length ? `Здесь спят: ${names.join(', ')}. ${why}` : why;
     }
@@ -377,9 +398,8 @@ export class Interactions {
     return best;
   }
   passable(o, p) {
-    if (this.doorState(o.id).open) return true;
-    if (o.d.kind !== 'entry' && o.d.kind !== 'back') return true;
-    return p.building === o.building || (this.mayEnter(o.building) && !(o.b.access === 'public' && this.doorState(o.id).locked));
+    const st = this.doorState(o.id); if (st.open) return true;
+    const a = this.access(o, p); return a.may && !(a.zone === 'public' && st.locked);
   }
 }
 
