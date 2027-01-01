@@ -257,3 +257,13 @@ node tests/walks.mjs "J:\мета верс\game-tg\3d-town" 60   # 73/73 ok, arr
 ## Примітки для мержу / рев'ю
 - Відомі старі нюанси поза цією гілкою: `tests/test_jobs_anytime.py:94` має синтаксис Python 3.12+ (nested quotes у f-string) на Python 3.10; `tests/test_townsfolk.py:21` посилається на відсутній `area_svobody_flat.json`.
 - Перед продом у `.env` потрібно задати: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_APP_SHORT_NAME`, `TELEGRAM_WEBHOOK_SECRET`, `MAYOR_TG_ID`, і зареєструвати Telegram webhook на `POST /api/telegram/webhook` із тим самим `secret_token`.
+
+
+## Виправлення схеми зупинок після харківського оновлення
+
+- Додано відсутні сталі ID десяти зупинок `t27` (`stop_k39`–`stop_k48`) та чотирьох нових станцій метро (`m_kholodna`, `m_levada`, `m_yarmud`, `m_naukova`), висоти зупинок і номери ліній нових станцій метро.
+- Некоректний `t27.legs = [[0, 67]]` замінено дев'ятьма перегонами між сусідніми зупинками; час розраховано за формулою генератора міста (відстань / 8 + 6 секунд).
+- Нові станції метро підключено до графа навігації. Для розділених старих перегонів збережено сумарний час; перегін Холодна Гора — Вокзальна має ігрову оцінку 16 секунд.
+- Додано `tests/test_transit_data.py`: непорожні й унікальні ID, узгоджені координати спільних зупинок, правильний формат перегонів і досяжність усіх зупинок.
+- `python -X utf8 tests/test_transit_data.py`: OK. Початкове падіння навігації `KeyError: 'id'` усунуто.
+- `python -X utf8 tests/test_transport.py`: 34 перевірки, 27 пройшли, 7 падінь: `test_01_timetable`, `test_02_cars_never_meet`, `test_04_same_place_for_all` (65908 > 64000 байтів), `test_40_cost` (часова межа), `test_52_taxi_trouble`, `test_52b_led_out_of_the_way`, `test_60_nobody_waits_on_the_rails`. Ці результати не означають повністю успішного транспортного прогону.
