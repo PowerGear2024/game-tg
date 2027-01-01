@@ -1,0 +1,744 @@
+{
+  "cityId": "kharkiv",
+  "checkedOn": "2027-01-01",
+  "coverage": "research-register-39",
+  "places": [
+    {
+      "id": "khv_central_market",
+      "name": "Центральний Ринок",
+      "kind": "market",
+      "address": "Харків, Харківська область, 61000",
+      "lat": 49.9940455,
+      "lon": 36.2237699,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0fba6979a15%3A0xf677df1ef6d4d812",
+      "checkedOn": "2027-01-01",
+      "website": "http://centralrinok.kh.ua/",
+      "map": {
+        "x": 301.9,
+        "z": 238.4,
+        "approximate": true
+      },
+      "game": {
+        "landmark": "lm_market",
+        "x": 244.0,
+        "z": 300.0
+      },
+      "poi": "poi_market"
+    },
+    {
+      "id": "khv_sumsky_market",
+      "name": "Сумський ринок",
+      "kind": "market",
+      "address": "вулиця Культури, 8, Харків, Харківська область, 61000",
+      "lat": 50.011558099999995,
+      "lon": 36.2385622,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0d88d1109d9%3A0x665db5a63a08b288",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 589.3,
+        "z": -263.9,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_180",
+        "address": "Проспект Независимости, 6",
+        "x": 573.64,
+        "z": -279.07,
+        "unit": "b_180/2"
+      },
+      "poi": "poi_sumsky_market"
+    },
+    {
+      "id": "khv_osnoviansky_market",
+      "name": "Основ´янський ринок",
+      "kind": "market",
+      "address": "Харків, Харківська область, 61000",
+      "lat": 49.9365938,
+      "lon": 36.2426117,
+      "source": "https://maps.firecrawl.dev/place/0x41270ab3fb507b5d%3A0xef94874fe0c22635",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 556.3,
+        "z": 923.4,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_komunalny_market",
+      "name": "Комунальний ринок",
+      "kind": "market",
+      "address": "просп. Байрона, 161, Харків, Харківська область, 61000",
+      "lat": 49.943489,
+      "lon": 36.3036119,
+      "source": "https://maps.firecrawl.dev/place/0x41270ae2d8c635a9%3A0x7e41a2359b9bff4b",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 989.7,
+        "z": 764.5,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_kinny_market",
+      "name": "Кінний ринок",
+      "kind": "market",
+      "address": "майдан Захисників України, 1, Харків, Харківська область, 61000",
+      "lat": 49.9859242,
+      "lon": 36.2632912,
+      "source": "https://maps.firecrawl.dev/place/0x4127a09a7f33c5d3%3A0x798c4c7177503088",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 894.0,
+        "z": 386.4,
+        "approximate": true
+      },
+      "poi": "poi_kinny_market",
+      "sourceNote": "Адреса адміністрації ринку"
+    },
+    {
+      "id": "khv_heroiv_market",
+      "name": "Ринок Героїв праці",
+      "kind": "market",
+      "address": "вул. Нескорених, Харків, Харківська область, 61000",
+      "lat": 50.0258537,
+      "lon": 36.3354555,
+      "source": "https://maps.firecrawl.dev/place/0x4127a763698e4ec3%3A0x8a48ee1cf7762ebb",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1138.7,
+        "z": -127.9,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_105",
+        "address": "Улица Нескорених, 6",
+        "x": 1052.92,
+        "z": -207.97,
+        "unit": "b_105/38"
+      },
+      "poi": "poi_heroiv_market"
+    },
+    {
+      "id": "khv_market_256",
+      "name": "Ринок на проспекті Героїв Харкова, 256",
+      "kind": "market",
+      "address": "проспект Героїв Харкова, 256, Харків, Харківська область, 61000",
+      "lat": 49.9564944,
+      "lon": 36.3608817,
+      "source": "https://maps.firecrawl.dev/place/0x41270bbf2b9c70d9%3A0x692f4e002a342355",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1178.0,
+        "z": 509.0,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_htz_market",
+      "name": "Ринок ХТЗ",
+      "kind": "market",
+      "address": "вулиця Бекетова, 21, Харків, Харківська область, 61000",
+      "lat": 49.9419225,
+      "lon": 36.3747621,
+      "source": "https://maps.firecrawl.dev/place/0x41270b857d2dac6f%3A0xbeb0c0c8d77ba3d4",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1186.8,
+        "z": 593.5,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_malyshev_market",
+      "name": "Малишевський ринок",
+      "kind": "market",
+      "address": "вулиця Георгія Тарасенка, 121, Харків, Харківська область, 61000",
+      "lat": 49.976049,
+      "lon": 36.2811346,
+      "source": "https://maps.firecrawl.dev/place/0x41270b00195307dd%3A0x7541cf2d484e6e6",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 975.7,
+        "z": 492.3,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_flea_market",
+      "name": "Ринок старих речей",
+      "kind": "market",
+      "address": "Рогатинський провулок, 19, Харків, Харківська область, 61000",
+      "lat": 49.997164899999994,
+      "lon": 36.2198745,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0fcddb5cb11%3A0x9839d7264f6164d7",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 222.4,
+        "z": 139.4,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_timi",
+      "name": "Кав'ярня TIMI",
+      "kind": "cafe",
+      "address": "майдан Конституції, 1, Харків, Харківська область, 61000",
+      "lat": 49.9890292,
+      "lon": 36.2323562,
+      "source": "https://maps.firecrawl.dev/place/0x4127a1d59d406457%3A0xf3bc85ec720cdb87",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 477.3,
+        "z": 397.6,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_455",
+        "address": "Площадь Конституции, 1",
+        "x": 479.69,
+        "z": 264.63,
+        "unit": "b_455/2"
+      }
+    },
+    {
+      "id": "khv_gingerbread",
+      "name": "Імбирний пряник",
+      "kind": "cafe",
+      "address": "вулиця Сумська, 36/38, Харків, Харківська область, 61000",
+      "lat": 49.999871299999995,
+      "lon": 36.2346918,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0e689a33a25%3A0x54aa57fd561b9994",
+      "checkedOn": "2027-01-01",
+      "website": "https://kavataprianyk.choiceqr.com/",
+      "map": {
+        "x": 525.0,
+        "z": 53.5,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_049",
+        "address": "Сумская улица, 38",
+        "x": 541.94,
+        "z": 17.5,
+        "unit": "b_049/1"
+      }
+    },
+    {
+      "id": "khv_coffee_co",
+      "name": "Coffee co",
+      "kind": "cafe",
+      "address": "Центральний ринок, вулиця Різдвяна, 30, Харків, Харківська область, 61000",
+      "lat": 49.994383799999994,
+      "lon": 36.2226113,
+      "source": "https://maps.firecrawl.dev/place/0x4127a1d28e0d35c9%3A0xc5e54930a34fcf70",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 278.3,
+        "z": 227.6,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_215",
+        "address": "Благовещенская улица, 2",
+        "x": 267.61,
+        "z": 334.62,
+        "unit": "b_215/1"
+      }
+    },
+    {
+      "id": "khv_department_coffee",
+      "name": "Департамент кави",
+      "kind": "cafe",
+      "address": "вулиця Григорія Сковороди, 1, Харків, Харківська область, 61000",
+      "lat": 49.9915345,
+      "lon": 36.233441899999995,
+      "source": "https://maps.firecrawl.dev/place/0x4127a1538ce56643%3A0xd751eac5d73d4be4",
+      "checkedOn": "2027-01-01",
+      "website": "https://expz.menu/8b75f4ab-ca81-4188-8f47-0ba6253ce7b7",
+      "map": {
+        "x": 499.4,
+        "z": 318.1,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_091",
+        "address": "Улица Григория Сковороды, 1",
+        "x": 490.16,
+        "z": 280.76,
+        "unit": "b_091/1"
+      }
+    },
+    {
+      "id": "khv_lala_kava",
+      "name": "LALA KAVA",
+      "kind": "cafe",
+      "address": "проспект Архітектора Альошина, 3а, Харків, Харківська область, 61009",
+      "lat": 49.9515028,
+      "lon": 36.3767746,
+      "source": "https://maps.firecrawl.dev/place/0x41270b7f49842bdd%3A0x7cbeb396511a3f8c",
+      "checkedOn": "2027-01-01",
+      "website": "https://www.instagram.com/lalakava.kh?igsh=MXIwaTBhYWozMXY1dA==",
+      "map": {
+        "x": 1199.5,
+        "z": 520.0,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_dim_kavy",
+      "name": "Дім Кави",
+      "kind": "cafe",
+      "address": "вулиця Кооперативна, 6/8, Харків, Харківська область, 61003",
+      "lat": 49.9863125,
+      "lon": 36.233722,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0f46ca9a4bf%3A0x1fcb294f88c47803",
+      "checkedOn": "2027-01-01",
+      "website": "https://domkofe.com.ua/ua/",
+      "map": {
+        "x": 505.2,
+        "z": 483.8,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_coffeedoor",
+      "name": "CoffeeDoor Brewbar & Coffeeshop",
+      "kind": "cafe",
+      "address": "вулиця Григорія Сковороди, 50/52, Харків, Харківська область, 61000",
+      "lat": 49.999444999999994,
+      "lon": 36.242241,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0e860c023d9%3A0x78847db31f0d7cb1",
+      "checkedOn": "2027-01-01",
+      "website": "http://coffeedoor.kh.ua/",
+      "map": {
+        "x": 679.1,
+        "z": 67.0,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_459",
+        "address": "Каплуновский переулок, 2",
+        "x": 684.5,
+        "z": 64.47,
+        "unit": "b_459/1"
+      }
+    },
+    {
+      "id": "khv_avanturist",
+      "name": "Авантюрист Coffee Spot",
+      "kind": "cafe",
+      "address": "вулиця Григорія Сковороди, 25, Харків, Харківська область, 61000",
+      "lat": 49.996528399999995,
+      "lon": 36.2374363,
+      "source": "https://maps.firecrawl.dev/place/0x4127a199d44af551%3A0x66843985345d7fd2",
+      "checkedOn": "2027-01-01",
+      "website": "https://instagram.com/avanturist.coffeespot?igshid=MzRlODBiNWFlZA==",
+      "map": {
+        "x": 581.0,
+        "z": 159.6,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_094",
+        "address": "Улица Григория Сковороды, 7",
+        "x": 557.52,
+        "z": 173.7,
+        "unit": "b_094/5"
+      }
+    },
+    {
+      "id": "khv_b18",
+      "name": "Кав'ярня B18",
+      "kind": "cafe",
+      "address": "вулиця Біблика, 18, Харків, Харківська область, 61000",
+      "lat": 49.946740299999995,
+      "lon": 36.3748697,
+      "source": "https://maps.firecrawl.dev/place/0x41270b9e31b8bb71%3A0x9139fda24d04e3a4",
+      "checkedOn": "2027-01-01",
+      "website": "https://www.instagram.com/b18_cofeeroom/",
+      "map": {
+        "x": 1192.0,
+        "z": 558.4,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_kava_pryanyk",
+      "name": "Кава та Пряник",
+      "kind": "cafe",
+      "address": "вулиця Григорія Сковороди, 54, Харків, Харківська область, 61000",
+      "lat": 50.0004348,
+      "lon": 36.2437057,
+      "source": "https://maps.firecrawl.dev/place/0x4127a11515f574e7%3A0x390bba9a3afa9898",
+      "checkedOn": "2027-01-01",
+      "website": "https://kava-ta-pryanik.choiceqr.com/",
+      "map": {
+        "x": 709.0,
+        "z": 35.6,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_french_boulevard",
+      "name": "ТРЦ \"Французький бульвар\"",
+      "kind": "mall",
+      "address": "вулиця Академіка Павлова, 44-Б, Харків, Харківська область, 61038",
+      "lat": 49.9903821,
+      "lon": 36.2904062,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0a0ad64df05%3A0xbe4c2a55c43a0dbe",
+      "checkedOn": "2027-01-01",
+      "website": "http://mall.com.ua/",
+      "map": {
+        "x": 1012.8,
+        "z": 254.0,
+        "approximate": true
+      },
+      "game": {
+        "building": "pub_shop_7",
+        "address": "Искринская улица, 3",
+        "x": 1020.49,
+        "z": 240.72
+      },
+      "poi": "poi_french_blvd"
+    },
+    {
+      "id": "khv_dafi",
+      "name": "ТРЦ Дафі (Харків)",
+      "kind": "mall",
+      "address": "9, вул. Нескорених, Харків, Харківська область, 61168",
+      "lat": 50.0277639,
+      "lon": 36.3313811,
+      "source": "https://maps.firecrawl.dev/place/0x4127a764515738c7%3A0xa76145d1f27dd8ad",
+      "checkedOn": "2027-01-01",
+      "website": "http://kharkov.dafi.ua/",
+      "map": {
+        "x": 1123.7,
+        "z": -152.7,
+        "approximate": true
+      },
+      "game": {
+        "building": "pub_shop_8",
+        "address": "Улица Академика Павлова, 7",
+        "x": 1148.75,
+        "z": -95.21
+      },
+      "poi": "poi_dafi"
+    },
+    {
+      "id": "khv_nikolsky",
+      "name": "Нікольський",
+      "kind": "mall",
+      "address": "вулиця Григорія Сковороди, 2а, Харків, Харківська область, 61000",
+      "lat": 49.991579599999994,
+      "lon": 36.2344063,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0f1b04aa383%3A0x95193f4aa08177cb",
+      "checkedOn": "2027-01-01",
+      "website": "https://nikolsky.com.ua/?utm_source=google&utm_medium=GMB",
+      "map": {
+        "x": 519.1,
+        "z": 316.6,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_079",
+        "address": "Улица Григория Сковороды, 2",
+        "x": 534.85,
+        "z": 264.04,
+        "unit": "b_079/5"
+      },
+      "poi": "poi_nikolsky"
+    },
+    {
+      "id": "khv_sunmall",
+      "name": "SUNMALL",
+      "kind": "mall",
+      "address": "Аерокосмічний проспект, 181, Харків, Харківська область, 61109",
+      "lat": 49.945119899999995,
+      "lon": 36.2620873,
+      "source": "https://maps.firecrawl.dev/place/0x41270abe545cb07b%3A0xe04f614e0fb56382",
+      "checkedOn": "2027-01-01",
+      "website": "http://sunmall.com.ua/",
+      "map": {
+        "x": 732.7,
+        "z": 863.0,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_proton",
+      "name": "Торговий центр \"Протон\"",
+      "kind": "mall",
+      "address": "майдан Захисників України, 7/8, Харків, Харківська область, 61000",
+      "lat": 49.9861483,
+      "lon": 36.2595525,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0905011f415%3A0x480576c2d39f2ddf",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 875.0,
+        "z": 399.6,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_epos",
+      "name": "Епос",
+      "kind": "mall",
+      "address": "майдан Захисників України, 2, Харків, Харківська область, 61000",
+      "lat": 49.9845207,
+      "lon": 36.2593779,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0901d0ff2b5%3A0x9edbf5fb098ec4f",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 875.8,
+        "z": 439.1,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_sun_city",
+      "name": "Sun Сity Plaza",
+      "kind": "mall",
+      "address": "проспект Героїв Харкова, 199-Б, Харків, Харківська область, 61037",
+      "lat": 49.9719361,
+      "lon": 36.3053453,
+      "source": "https://maps.firecrawl.dev/place/0x41270a69eab7d8c3%3A0xab94d67cda0bfda9",
+      "checkedOn": "2027-01-01",
+      "website": "https://www.suncity.ua/",
+      "map": {
+        "x": 1062.3,
+        "z": 474.5,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_underground_mall",
+      "name": "ПІДЗЕМНЕ МІСТО, ТЦ",
+      "kind": "mall",
+      "address": "вулиця Полтавський Шлях, 56/58, Харків, Харківська область, 61000",
+      "lat": 49.9872911,
+      "lon": 36.2073146,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0543482b869%3A0x15f1b5e9bcdf40e",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 38.2,
+        "z": 412.2,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_gagarina_mall",
+      "name": "Торговий Центр «На Гагаріна»",
+      "kind": "mall",
+      "address": "Аерокосмічний проспект, 20а, Харків, Харківська область, 61000",
+      "lat": 49.9813464,
+      "lon": 36.245183399999995,
+      "source": "https://maps.firecrawl.dev/place/0x4127a08bd84a7621%3A0xbf26a5d7729b29f",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 704.1,
+        "z": 579.8,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_ukraina",
+      "name": "ТРК \"Україна\"",
+      "kind": "mall",
+      "address": "проспект Тракторобудівників, 59/56, Харків, Харківська область, 61153",
+      "lat": 49.9957588,
+      "lon": 36.3390685,
+      "source": "https://maps.firecrawl.dev/place/0x412709c6c21dfb13%3A0x568a00b6749a0da",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1193.7,
+        "z": 174.6,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_barabashovo",
+      "name": "Барабашово",
+      "kind": "market",
+      "address": "вулиця Академіка Павлова, 165, Харків, Харківська область, 61000",
+      "lat": 50.0026935,
+      "lon": 36.2995839,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0de6da556e3%3A0x9ef00b69907b366e",
+      "checkedOn": "2027-01-01",
+      "website": "https://barabashovo.ua/",
+      "map": {
+        "x": 1044.2,
+        "z": 84.3,
+        "approximate": true
+      },
+      "game": {
+        "landmark": "lm_foma",
+        "x": 1094.0,
+        "z": 124.0
+      },
+      "poi": "poi_foma"
+    },
+    {
+      "id": "khv_vostorg",
+      "name": "Восторг",
+      "kind": "grocery",
+      "address": "вулиця Клочківська, 134-Б, Харків, Харківська область, 61145",
+      "lat": 50.0095136,
+      "lon": 36.2190493,
+      "source": "https://maps.firecrawl.dev/place/0x4127a13ceece8847%3A0x282cef2ccd488089",
+      "checkedOn": "2027-01-01",
+      "website": "https://www.kharkiv.in.ua/",
+      "map": {
+        "x": 233.4,
+        "z": -208.0,
+        "approximate": true
+      },
+      "game": {
+        "building": "pub_shop_2",
+        "address": "Пойменная улица, 2",
+        "x": 68.68,
+        "z": -223.46
+      },
+      "poi": "poi_vostorg"
+    },
+    {
+      "id": "khv_tavria",
+      "name": "Таврія В",
+      "kind": "grocery",
+      "address": "Аерокосмічний проспект, 30, Харків, Харківська область, 61001",
+      "lat": 49.976791899999995,
+      "lon": 36.2500973,
+      "source": "https://maps.firecrawl.dev/place/0x4127a087e46e0bf1%3A0xd5497d58945f21c",
+      "checkedOn": "2027-01-01",
+      "website": "https://tavriav.ua/",
+      "map": {
+        "x": 761.0,
+        "z": 655.0,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_465",
+        "address": "Улица Руставели, 1",
+        "x": 612.01,
+        "z": 448.14,
+        "unit": "b_465/1"
+      }
+    },
+    {
+      "id": "khv_rost",
+      "name": "Рост Центральний",
+      "kind": "grocery",
+      "address": "вулиця Клочківська, 65, Харків, Харківська область, 61000",
+      "lat": 49.9989005,
+      "lon": 36.2216449,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0e2edb2eeb5%3A0xd4c6fc7440af4628",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 258.5,
+        "z": 84.3,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_043",
+        "address": "Клочковская улица, 9",
+        "x": 258.88,
+        "z": -70.14,
+        "unit": "b_043/1"
+      },
+      "poi": "poi_rost_central"
+    },
+    {
+      "id": "khv_klass_295",
+      "name": "Клас",
+      "kind": "grocery",
+      "address": "проспект Героїв Харкова, 295, Харків, Харківська область, 61000",
+      "lat": 49.9450316,
+      "lon": 36.4004595,
+      "source": "https://maps.firecrawl.dev/place/0x41270c0ab4642e8d%3A0x4b3f33eb715abc6f",
+      "checkedOn": "2027-01-01",
+      "website": "https://klassmarket.ua/",
+      "map": {
+        "x": 1209.3,
+        "z": 519.0,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_opti",
+      "name": "OPTI маркет",
+      "kind": "grocery",
+      "address": "вулиця Ярослава Мудрого, 37, Харків, Харківська область, 61000",
+      "lat": 50.0043945,
+      "lon": 36.2466414,
+      "source": "https://maps.firecrawl.dev/place/0x4127a15dc459ffb1%3A0x1cc37fe8c65b8850",
+      "checkedOn": "2027-01-01",
+      "website": "https://www.instagram.com/opti_market_/",
+      "map": {
+        "x": 756.9,
+        "z": -79.5,
+        "approximate": true
+      },
+      "game": {
+        "building": "b_140",
+        "address": "Улица Ярослава Мудрого, 7",
+        "x": 750.84,
+        "z": -136.74,
+        "unit": "b_140/16"
+      }
+    },
+    {
+      "id": "khv_silpo",
+      "name": "Сільпо",
+      "kind": "grocery",
+      "address": "вулиця Академіка Павлова, 44 б, Харків, Харківська область, 61000",
+      "lat": 49.990664599999995,
+      "lon": 36.2903553,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0a0ad658d13%3A0x6c0ef4d0e71a4060",
+      "checkedOn": "2027-01-01",
+      "website": "https://silpo.ua/",
+      "map": {
+        "x": 1013.0,
+        "z": 250.0,
+        "approximate": true
+      },
+      "game": {
+        "building": "pub_shop_7",
+        "address": "Искринская улица, 3",
+        "x": 1020.49,
+        "z": 240.72
+      }
+    },
+    {
+      "id": "khv_kharkiv_supermarket",
+      "name": "Харків супермаркет",
+      "kind": "grocery",
+      "address": "проспект Героїв Харкова, 274В, Харків, Харківська область, 61000",
+      "lat": 49.9442794,
+      "lon": 36.3997545,
+      "source": "https://maps.firecrawl.dev/place/0x41270c75393e8899%3A0x21e82b7ff776b0d8",
+      "checkedOn": "2027-01-01",
+      "website": "https://www.kharkiv.in.ua/",
+      "map": {
+        "x": 1208.0,
+        "z": 525.0,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_klass_salt",
+      "name": "Клас",
+      "kind": "grocery",
+      "address": "Салтівське шосе, 248, Харків, Харківська область, 61010",
+      "lat": 49.9886424,
+      "lon": 36.351572999999995,
+      "source": "https://maps.firecrawl.dev/place/0x4127098860adcb0d%3A0x2d574acbee9a0925",
+      "checkedOn": "2027-01-01",
+      "website": "https://klassmarket.ua/",
+      "map": {
+        "x": 1207.1,
+        "z": 242.4,
+        "approximate": true
+      },
+      "poi": "poi_klass_salt"
+    }
+  ]
+}

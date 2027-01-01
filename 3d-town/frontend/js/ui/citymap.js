@@ -10,6 +10,8 @@ import { MK, COL, angle } from './map.js';
 import { t, cityName, getLang } from '../i18n.js';
 import { drawAtlasPin, localizeKharkiv } from './citymap-kharkiv.js';
 import { KHARKIV_TRANSIT } from './kharkiv-transit.js';
+import { makeCityCatalogue, hasMapPosition, normalizeSearch, catalogueSearchText } from './kharkiv-catalog.js';
+import { openCityDirectory, catalogueStatus } from './city-directory.js';
 const ml = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 
 const TILE = 512, LEVELS = [2.4, 4.8, 9.6, 19.2, 38.4], KEEP = 56, FONT = '"Trebuchet MS","Segoe UI",Roboto,sans-serif';
@@ -18,6 +20,7 @@ const CATS = [
   ['canteen', 'Бесплатная еда', 'it-soup', '#3f8a3a', []], ['water', 'Вода', 'thirst', '#2b7fc4', []],
   ['sight', 'Что посмотреть', 'star', '#8a4fb5', []], ['cafe', 'Кафе', 'it-coffee', '#a5502a', ['cafe']], ['food', 'Продукты', 'basket', '#2f7fb8', ['grocery', 'shop', 'kiosk']], ['bakery', 'Выпечка', 'it-bread', '#c07a1e', ['bakery']],
   ['clothes', 'Одежда', 'hanger', '#c2437a', ['clothes']], ['flowers', 'Цветы', 'it-flowers', '#5c8a2c', ['flowers']], ['furniture', 'Мебель', 'it-armchair', '#8d5c36', ['furniture']],
+  ['market', 'Рынки', 'basket', '#7b792b', ['market']], ['mall', 'ТРЦ', 'basket', '#71519a', ['mall']],
   ['workshop', 'Мастерские', 'hammer', '#6b6f78', ['workshop', 'garage']], ['city', 'Службы', 'health', '#c0392b', ['clinic', 'school', 'hall', 'inn', 'post', 'police', 'farm', 'depot']],
   ['ride', 'Транспорт', 'it-tram', '#b8322a', []], ['work', 'Работа рядом', 'briefcase', '#7a4a10', []], ['plots', 'Участки', 'home', '#4d8b2f', []], ['free', 'Помещения', 'key', '#936012', []], ['people', 'Игроки', 'users', '#1f6fc4', []],
 ];
@@ -38,6 +41,8 @@ const CAT_L = {
   plots: ['Ділянки', 'Участки', 'Plots'],
   free: ['Приміщення', 'Помещения', 'Spaces'],
   people: ['Гравці', 'Игроки', 'Players'],
+  market: ['Ринки', 'Рынки', 'Markets'],
+  mall: ['ТРЦ', 'ТРЦ', 'Malls'],
 };
 const catLabel = (id, fallback) => { const row = CAT_L[id]; return row ? ml(row[0], row[1], row[2]) : fallback; };
 const CAT = Object.fromEntries(CATS.map((c) => [c[0], c])), OF = {}; for (const c of CATS) for (const k of c[4]) OF[k] = c[0];
@@ -46,6 +51,7 @@ const PLACE = { ...KIND, grocery: 'Продукты', clothes: 'Одежда', h
 const PLOT = { free: 'Свободный участок', sale: 'Участок продаёт житель', mine: 'Ваш участок', building: 'Идёт стройка', taken: 'Участок занят', built: 'Дом построен' };
 /** What people type → what the town has. The whole beginning of a word is enough: «столов», «больниц», «трамва». */
 const WORDS = {
+  market: 'ринок ринки рынок рынки базар market', mall: 'трц тц торговий торговый центр mall',
   canteen: 'бесплатно бесплатная бесплатный столовая столовка еда еду поесть есть кушать покушать обед обедать голод голодный каша суп безкоштовно безкоштовна їдальня їжа їсти обід обідати free canteen food meal soup',
   water: 'вода воду попить пить напиться жажда кран колодец фонтанчик попити пити спрага криниця фонтан drink water tap well',
   toilet: 'туалет уборная wc вбиральня restroom',
@@ -88,7 +94,7 @@ const ASK_L = {
   post: ['Пошта', 'Почта', 'Post'],
   home: ['Мій дім', 'Мой дом', 'My home'],
 };
-const plain = (t) => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[«».,]/g, ' ').replace(/\s+/g, ' ').trim();
+const plain = normalizeSearch;
 
 // round signs: an icon of the sprite on a coloured disc, drawn once per size
 const signs = new Map();
@@ -109,7 +115,10 @@ export class CityMap {
   /** Things that never move, sorted out once per world. */
   _world() {
     const P = this.ui.mapUI.P; if (!P || this.P === P) return P; this.P = P; this.tiles.clear(); this._index = null; const w = P.w;
+    this.catalogue = makeCityCatalogue(w);
+    const covered = new Set(this.catalogue.places.map((p) => p.poi).filter(Boolean));
     this.sights = (w.pois || []).filter((p) => /landmark|viewpoint|memorial|beach|pier|lake/.test(p.kind)).map((p) => ({ ...p, cat: 'sight' }));
+    this.sights = this.sights.filter((p) => !covered.has(p.id));
     const metro = (w.pois || []).filter((p) => p.kind === 'metro').map((p) => ({ ...p, cat: 'ride', metro: true })), seen = new Set(), stops = []; // both sides of the street share one sign
     for (const p of (w.pois || [])) if (p.kind === 'busstop') { const k = `${p.name}|${Math.round(p.x / 70)}|${Math.round(p.z / 70)}`; if (!seen.has(k)) { seen.add(k); stops.push({ ...p, cat: 'ride' }); } }
     this.ride = [...metro, ...stops]; this.parks = (w.pois || []).filter((p) => /^(park|square|plaza|forest|garden|farm|sport)$/.test(p.kind) && (p.kind !== 'garden' || !/^Сад/.test(p.name)) && p.name !== 'Дворовый сад'); this.areas = (w.districts || []).map((d) => { const X = d.poly.map((p) => p[0]), Z = d.poly.map((p) => p[1]); return { id: d.id, name: d.name, x: (Math.min(...X) + Math.max(...X)) / 2, z: (Math.min(...Z) + Math.max(...Z)) / 2, big: (Math.max(...X) - Math.min(...X)) * (Math.max(...Z) - Math.min(...Z)) }; }).sort((a, b) => b.big - a.big).filter((d, i, L) => !L.slice(0, i).some((o) => o.name === d.name && Math.hypot(o.x - d.x, o.z - d.z) < 400));
@@ -122,28 +131,26 @@ export class CityMap {
   }
   _initKharkivTransit(simMetro) {
     const mkPath = (pts) => { if (!pts || pts.length < 2) return null; const p = new Path2D(); pts.forEach(([x, z], i) => (i ? p.lineTo(x, z) : p.moveTo(x, z))); return p; };
-    const metroLines = [], khMetro = [], allMetro = [];
-    for (const line of KHARKIV_TRANSIT.metro || []) {
-      const inW = (line.stations || []).filter((st) => st.inWorld && st.x != null && st.z != null);
-      const p = mkPath(inW.map((st) => [st.x, st.z]));
-      if (p) metroLines.push({ id: line.id, n: line.n, name: line.name, nameRu: line.nameRu, color: line.color, p });
-      for (const st of line.stations || []) {
-        const rec = { ...st, x: st.x ?? 1140, z: st.z ?? 306, cat: 'ride', metro: true, khMetro: true, lineId: line.id, lineName: line.name, lineNameRu: line.nameRu, lineColor: line.color };
-        allMetro.push(rec);
-        if (st.inWorld && st.x != null && !simMetro.some((m) => Math.hypot(m.x - st.x, m.z - st.z) < 35)) khMetro.push(rec);
-      }
-    }
-    const prep = (list, kind, prefix) => (list || []).map((r) => {
-      const pts = r.path || [], mid = pts.length ? pts[Math.floor(pts.length / 2)] : [460, 318];
-      const at = pts.length >= 2 ? [pts[Math.floor((pts.length - 1) * 0.5)]] : [];
-      return { ...r, kind, khRoute: true, cat: 'ride', badge: `${prefix}${r.n}`, p: mkPath(pts), x: mid[0], z: mid[1], at };
-    });
-    this.khTransit = {
-      metroLines, khMetro, allMetro,
-      tram: prep(KHARKIV_TRANSIT.trams, 'tram', 'Т'),
-      trolley: prep(KHARKIV_TRANSIT.trolleys, 'trolley', 'Тб'),
-      bus: prep(KHARKIV_TRANSIT.buses, 'bus', 'А'),
-    };
+    const metroLines = this.catalogue.routes.filter((r) => r.metroLine).map((r) => ({ ...r, p: mkPath(r.path) }));
+    const allMetro = this.catalogue.stations, khMetro = allMetro.filter((s) => s.mapped && !simMetro.some((m) => Math.hypot(m.x - s.x, m.z - s.z) < 35));
+    const prep = (kind, prefix) => this.catalogue.routes.filter((r) => r.kind === kind).map((r) => ({ ...r,
+      badge: `${prefix}${r.n}`, p: mkPath(r.path), at: r.path?.length >= 2 ? [r.path[Math.floor((r.path.length - 1) / 2)]] : [] }));
+    this.khTransit = { metroLines, khMetro, allMetro, tram: prep('tram', 'Т'), trolley: prep('trolley', 'Тб'), bus: prep('bus', 'А') };
+    this.catalogue.routes = [...metroLines, ...this.khTransit.tram, ...this.khTransit.trolley, ...this.khTransit.bus];
+  }
+  get listedPlaces() {
+    const real = this.catalogue?.places || [], units = new Set(real.map((p) => p.game?.unit).filter(Boolean));
+    const buildings = new Set(real.filter((p) => p.game?.building && !p.game.unit).map((p) => p.game.building));
+    return [...this.places.filter((p) => !units.has(p.id) && !buildings.has(p.id)), ...real];
+  }
+  get mappedPlaces() { return this.listedPlaces.filter(hasMapPosition); }
+  directory(mode = 'places', kind = '') { if (this.find && this.catalogue?.places.length) openCityDirectory(this, mode, kind); }
+  selectCatalogue(p) {
+    this.only = p.khRoute || p.khMetro ? 'ride' : null;
+    this.rideMode = p.khMetro || p.metroLine ? 'metro' : p.khRoute ? p.kind : 'all';
+    this.activeRoute = p.khRoute ? p : null; this._chips();
+    if (hasMapPosition(p)) this.fly(p.x, p.z, p.khRoute ? 1.3 : 2.2);
+    this.say(p, { mark: false });
   }
   /** Trams of TRANSPORT (app.transport): rails, stops and the cars of this moment. Without them the lines of the world are drawn. */
   _trams() {
@@ -167,7 +174,7 @@ export class CityMap {
   open(focus) {
     const ui = this.ui, P = this._world(), cv = this.cv = h('canvas', { tabindex: '0', 'aria-label': t('map.title', { city: cityName(ui.city) }) }), tip = this.tip = h('div'), wrap = h('div.map', cv, h('div.map__z', round('plus', ml('Ближче', 'Ближе', 'Zoom in'), () => this.zoom(1.8)), round('minus', ml('Далі', 'Дальше', 'Zoom out'), () => this.zoom(1 / 1.8)), round('target', ml('Де я', 'Где я', 'Where am I'), () => this.center())), this.find = h('div.map__find', { hidden: true }), tip);
     this.bar = h('div.map__f', { role: 'toolbar', 'aria-label': ml('Що показати', 'Что показать', 'Filter places') });
-    const w = ui.win.open('map', (win) => { win.fill({ title: t('map.title', { city: cityName(ui.city) }), extra: h('button.round.map__s', { 'aria-label': t('map.search'), click: () => this._search() }, icon('search')), flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
+    const w = ui.win.open('map', (win) => { win.fill({ title: t('map.title', { city: cityName(ui.city) }), extra: [this.catalogue?.places.length ? h('button.round', { 'aria-label': ml('Довідник міста', 'Справочник города', 'City directory'), title: ml('Довідник міста', 'Справочник города', 'City directory'), click: () => this.directory() }, icon('book')) : null, h('button.round.map__s', { 'aria-label': t('map.search'), click: () => this._search() }, icon('search'))], flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
     w.el.classList.add('mapwin'); w.frozen = true; this.ro = { disconnect() {} };
     if (!P) { clear(wrap, h('div.empty', icon('map'), h('h3', 'Карта ещё рисуется'), h('p', 'Откройте её через пару секунд.'))); return; }
     if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
@@ -294,7 +301,7 @@ export class CityMap {
     }
     // the player's own things keep their room, whatever else is there
     const keep = (q, up, r) => { const px = X(q.x), py = Y(q.z); used.push([px - r, py - up, px + r, py + r * 0.6]); }; for (const q of T) keep(q, 30, 11); if (hb) keep(hb, 13, 13); if (me) keep(me, 12, 11); if (this.flag) keep(this.flag, 34, 10); if (job) keep(job, 14, 14);
-    if (this.sel && !this.flag && this.tip.firstChild) { const px = X(this.sel.x), py = Y(this.sel.z); g.beginPath(); g.arc(px, py, 19, 0, 7); g.fillStyle = 'rgba(255,197,61,.35)'; g.fill(); g.strokeStyle = '#3a2112'; g.lineWidth = 2.5; g.stroke(); }
+    if (hasMapPosition(this.sel) && !this.flag && this.tip.firstChild) { const px = X(this.sel.x), py = Y(this.sel.z); g.beginPath(); g.arc(px, py, 19, 0, 7); g.fillStyle = 'rgba(255,197,61,.35)'; g.fill(); g.strokeStyle = '#3a2112'; g.lineWidth = 2.5; g.stroke(); }
     if (me && this.flag) { g.setLineDash([7, 7]); g.lineWidth = 3; g.strokeStyle = 'rgba(31,111,196,.75)'; g.beginPath(); g.moveTo(X(me.x), Y(me.z)); g.lineTo(X(this.flag.x), Y(this.flag.z)); g.stroke(); g.setLineDash([]); }
     if (only === 'work') for (const j of ui.life.jobs || []) pin({ ...j, name: j.title, cat: 'work', job: j }, 'briefcase', 30, { label: 0.5, dot: true });
     if (only === 'plots') for (const p of this.plots) if (/free|sale|mine/.test(p.status)) pin(p, p.status === 'mine' ? 'star' : 'home', s < 0.8 ? 16 : 24, { dot: true });
@@ -302,10 +309,10 @@ export class CityMap {
     if (on('canteen') && (only || s > 0.9)) for (const p of this._svc('canteen')) pin(p, 'it-soup', s < 0.8 ? 22 : 30, { label: only ? 0.5 : 2.2, dot: true });
     if (only === 'water') for (const p of this._svc('water')) pin(p, 'thirst', s < 0.8 ? 18 : 26, { label: 2.2, dot: true });
     if (on('sight')) for (const p of this.sights) pin(p, 'star', s < 0.5 ? 20 : 26, { label: s < 0.5 ? 9 : 0.85, dot: only === 'sight' });
-    if (only && this.places.length) for (const p of this.places) if (p.cat === only) pin(p, SIGN[p.kind] || CAT[p.cat][2], s < 0.8 ? 18 : 26, { dot: true, label: 3 });
+    if (only) for (const p of this.mappedPlaces) if (p.cat === only) pin(p, SIGN[p.kind] || CAT[p.cat][2], s < 0.8 ? 18 : 26, { dot: true, label: 3 });
     if (on('ride')) for (const p of this.ride) if (p.metro ? s > 0.4 || only : s > 2.6 || only) pin(p, p.metro ? 'metro' : 'it-tram', p.metro ? 24 : 20, { label: p.metro ? 1.2 : 2.6, dot: Boolean(only) });
     if (!only && s < 1.15) for (const d of this.areas) word(localizeKharkiv(d.id, d.name).toUpperCase(), X(d.x), Y(d.z), s < 0.5 ? 10.5 : 12.5, { ink: '#5b3a22', weight: 800 });
-    if (!only && s > 1.9) for (const p of this.places) pin(p, SIGN[p.kind] || CAT[p.cat][2], s > 3.5 ? 26 : 22, { label: 4.2 });
+    if (!only && s > 1.9) for (const p of this.mappedPlaces) pin(p, SIGN[p.kind] || CAT[p.cat][2], s > 3.5 ? 26 : 22, { label: 4.2 });
     if (!only && s > 3) for (const p of this.plots) if (/free|sale|mine/.test(p.status)) pin(p, 'home', 20);
     if (s > 1) for (const r of this.streets) if (r.w >= 7.9 || s > 2.4) word(localizeKharkiv(null, r.name), X(r.x), Y(r.z), s > 4 ? 13 : 11.5, { a: r.a, ink: '#4f4a44', weight: 600 });
     if (s > 1.4 && !only) for (const p of this.parks) word(localizeKharkiv(p.id, p.name), X(p.x), Y(p.z), 12, { ink: '#2f5a1c' });
@@ -331,13 +338,16 @@ export class CityMap {
     this.say(hit || { x, z });
   }
   card(p) {
-    const ui = this.ui, at = this._at(p.x, p.z, 1), ask = (what, id) => () => ui.send('ask', { what, id });
+    const ui = this.ui, at = hasMapPosition(p) ? this._at(p.x, p.z, 1) : null, ask = (what, id) => () => ui.send('ask', { what, id });
+    if (p.catalogPlace) return { title: p.name, text: [p.address, catalogueStatus(p), p.game?.address ? `${ml('У грі', 'В игре', 'In game')}: ${p.game.address}` : '', p.approximate && p.mapped ? ml('Положення орієнтовне', 'Положение ориентировочное', 'Approximate position') : ''].filter(Boolean).join(' · '), source: p.source,
+      more: p.game?.unit ? [ml('Приміщення', 'Помещение', 'Premises'), () => ui.open('premise', p.game.unit)] : null };
+    if (p.metroLine) return { title: ml(p.name, p.nameRu || p.name, p.name), text: `${p.to} · ${p.stationCount} ${ml('станцій', 'станций', 'stations')}`, more: [ml('Станції лінії', 'Станции линии', 'Line stations'), () => this.directory('stations', p.id)] };
     if (p.ent) { const e = p.ent; return { title: e.name, text: e.kind === 'npc' ? 'Житель города' : 'Игрок', more: ['Подробнее', e.kind === 'npc' ? ask('card', e.id) : () => ui.playerCard({ telegramId: e.id.replace('p:', ''), name: e.name, id: e.id })] }; }
     if (p.job) return { title: p.job.title, text: `${p.job.placeName}, около ${fmt(p.job.shiftPay)} за смену` };
     if (p.cat === 'plots') return { title: PLOT[p.status] || 'Участок', text: p.address || this._plotName(p.id), more: /free|sale|mine/.test(p.status) ? ['Посмотреть', () => ui.prop.open(p.id)] : null };
     if (p.owner != null) return { title: p.name, text: [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z), p.owner === 1 ? 'дело игрока' : ''].filter(Boolean).join(', '), more: p.owner === 2 ? ['Открыть дело', () => ui.open('premise', p.id)] : p.owner === 1 ? ['Товары', () => { ui.biz_.S = null; ui.open('bizshop', p.id); }] : null };
     if (p.svc === 'canteen') { const M = this.ui.life.s?.meals; return { title: p.name, text: [p.text, M ? (M.today ? 'сегодня вы уже обедали' : M.left <= 0 ? 'накормят снова после смены' : `осталось обедов: ${M.left}`) : ''].filter(Boolean).join(', ') }; }
-    if (p.khRoute) { const k = p.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : p.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : ml('Автобус', 'Автобус', 'Bus'); const note = p.sim3d ? ml('3D-маршрут у місті', '3D-маршрут в городе', 'Live 3D route') : p.p ? ml('на мапі Харкова', 'на карте Харькова', 'Kharkiv map') : ml('поза межами 3D-зони', 'вне 3D-зоны', 'outer Kharkiv'); return { title: `${k} №${p.n}`, text: `${p.to} · ${note}` }; }
+    if (p.khRoute) { const k = p.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : p.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : ml('Автобус', 'Автобус', 'Bus'); const note = p.sim3d ? ml('3D-маршрут у місті', '3D-маршрут в городе', 'Live 3D route') : p.p ? ml('на мапі Харкова', 'на карте Харькова', 'Kharkiv map') : ml('у довіднику', 'в справочнике', 'directory entry'); return { title: `${k} №${p.n}`, text: `${p.to} · ${note}` }; }
     if (p.khMetro) return { title: ml(p.name, p.nameRu || p.name, p.name), text: [ml(p.lineName, p.lineNameRu || p.lineName, p.lineName), p.transfer ? `${ml('пересадка', 'пересадка', 'transfer')}: ${p.transfer}` : '', p.sim3d ? ml('3D-станція', '3D-станция', '3D station') : p.inWorld ? ml('на мапі Харкова', 'на карте Харькова', 'Kharkiv metro map') : ml('поза межами 3D-зони', 'вне 3D-зоны', 'outer Kharkiv')].filter(Boolean).join(' · ') };
     if (p.metro || p.cat === 'ride') return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.metro ? ml('Метро (3D-станція)', 'Метро (3D-станция)', 'Metro (3D station)') : p.tram ? ml('Зупинка трамвая', 'Остановка трамвая', 'Tram stop') : ml('Зупинка', 'Остановка', 'Stop') };
     if (p.name) return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? ['Подробнее', ask('house', p.house)] : null };
@@ -348,11 +358,21 @@ export class CityMap {
   /** Puts the flag and the way marker of the game on the place. */
   say(p, { mark = true } = {}) {
     if (!this.P) return; this.sel = p;
-    const ui = this.ui, v = ui.view(), c = this.card(p), rides = this._next(p), d = v ? distText(Math.hypot(p.x - v.x, p.z - v.z)).replace(' ', '\u00a0') : '', go = { x: p.x, z: p.z, label: c.title === 'Метка на карте' ? 'Метка' : c.title };
-    const T = this._taxi(), taxi = T?.to && !T.state && (!v || Math.hypot(p.x - v.x, p.z - v.z) > 60) ? T : null; // a few steps need no car
-    const set = () => { this.flag = { x: p.x, z: p.z }; ui.way(go); }; if (mark) set();
-    clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))), h('button.x', { 'aria-label': mark ? 'Убрать метку' : 'Закрыть', click: () => (mark ? this.clear() : clear(this.tip)) }, icon('close')), rides?.length ? h('div.map__rides', rides) : null,
-      h('div.map__do', { cls: taxi && c.more ? 'map__do--3' : '' }, c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null, taxi ? btn(ml('Таксі', 'Такси', 'Taxi'), () => { ui.win.close(); taxi.to(p.x, p.z, go.label); }, { kind: 'quiet', cls: 'btn--sm', ic: 'it-taxi' }) : null, btn(ml('Йти', 'Идти', 'Go'), () => { set(); ui.win.close(); }, { cls: 'btn--sm', ic: 'pin' })))); this._clearOf(p); this.draw();
+    const mapped = hasMapPosition(p), navigable = mapped && !p.catalogPlace && !p.khRoute && (!p.khMetro || p.sim3d);
+    const ui = this.ui, v = ui.view(), c = this.card(p), rides = mapped ? this._next(p) : null;
+    const d = mapped && v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '';
+    const go = { x: p.x, z: p.z, label: c.title }, T = navigable ? this._taxi() : null;
+    const taxi = T?.to && !T.state && (!v || Math.hypot(p.x - v.x, p.z - v.z) > 60) ? T : null;
+    const set = () => { this.flag = { x: p.x, z: p.z }; ui.way(go); };
+    const marked = mark && navigable; if (marked) set();
+    clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))),
+      h('button.x', { 'aria-label': ml('Закрити', 'Закрыть', 'Close'), click: () => marked ? this.clear() : clear(this.tip) }, icon('close')), rides?.length ? h('div.map__rides', rides) : null,
+      h('div.map__do', { cls: taxi && c.more ? 'map__do--3' : '' },
+        c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null,
+        c.source ? h('a.btn.btn--quiet.btn--sm', { href: c.source, target: '_blank', rel: 'noopener noreferrer' }, ml('Джерело', 'Источник', 'Source')) : null,
+        taxi ? btn(ml('Таксі', 'Такси', 'Taxi'), () => { ui.win.close(); taxi.to(p.x, p.z, go.label); }, { kind: 'quiet', cls: 'btn--sm', ic: 'it-taxi' }) : null,
+        navigable ? btn(ml('Йти', 'Идти', 'Go'), () => { set(); ui.win.close(); }, { cls: 'btn--sm', ic: 'pin' }) : null)));
+    if (mapped) this._clearOf(p); this.draw();
   }
   /** The card must not lie on the place it speaks of. */
   _clearOf(p) {
@@ -362,7 +382,7 @@ export class CityMap {
   clear() { clear(this.tip); this.activeRoute = null; if (this.flag) { this.flag = null; this.ui.unguide(); } this.draw(); }
 
   // ── what to show ──
-  _count(id) { return id === 'plots' ? this.plots.filter((p) => p.status === 'free' || p.status === 'sale').length : id === 'free' ? this.places.filter((p) => p.owner === 2).length : id === 'sight' ? this.sights.length : id === 'canteen' || id === 'water' ? this._svc(id).length : this.places.filter((p) => p.cat === id).length; }
+  _count(id) { return id === 'plots' ? this.plots.filter((p) => p.status === 'free' || p.status === 'sale').length : id === 'free' ? this.places.filter((p) => p.owner === 2).length : id === 'sight' ? this.sights.length : id === 'canteen' || id === 'water' ? this._svc(id).length : this.mappedPlaces.filter((p) => p.cat === id).length; }
   _chips() {
     if (!this.cv || !this.P) return; const y = this.bar.scrollLeft, S = KHARKIV_TRANSIT.summary;
     const sub = this.only === 'ride' ? [
@@ -384,7 +404,7 @@ export class CityMap {
   pick(id, again) {
     if (!this.v) return;
     this.only = id; if (id !== 'ride') { this.rideMode = 'all'; this.activeRoute = null; } this._chips(); this.bar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); if (id === 'work' && !again) this.ui.life.ask(true); if (!this.flag) clear(this.tip); if (!id) return this.draw();
-    const v = this.ui.view(), L = id === 'plots' ? this.plots.filter((p) => p.status === 'free') : id === 'free' ? this.places.filter((p) => p.owner === 2).map((p) => ({ ...p, cat: 'free' })) : id === 'sight' ? this.sights : id === 'canteen' || id === 'water' ? this._svc(id) : id === 'ride' ? this.ride : id === 'work' ? (this.ui.life.jobs || []).map((j) => ({ ...j, name: j.title, job: j })) : this.places.filter((p) => p.cat === id); let best = null, bd = 1e9; if (v) for (const p of L) { const d = Math.hypot(p.x - v.x, p.z - v.z); if (d < bd) { bd = d; best = p; } }
+    const v = this.ui.view(), L = id === 'plots' ? this.plots.filter((p) => p.status === 'free') : id === 'free' ? this.places.filter((p) => p.owner === 2).map((p) => ({ ...p, cat: 'free' })) : id === 'sight' ? this.sights : id === 'canteen' || id === 'water' ? this._svc(id) : id === 'ride' ? this.ride : id === 'work' ? (this.ui.life.jobs || []).map((j) => ({ ...j, name: j.title, job: j })) : this.mappedPlaces.filter((p) => p.cat === id); let best = null, bd = 1e9; if (v) for (const p of L) { const d = Math.hypot(p.x - v.x, p.z - v.z); if (d < bd) { bd = d; best = p; } }
     if (best) { this.say(best, { mark: false }); const dx = (best.x - this.v.x) * this.v.s, dz = (best.z - this.v.z) * this.v.s; if (dx < 30 - this.W / 2 || dx > this.W / 2 - 76 || dz < 40 - this.H / 2 || dz > this.H / 2 - 150) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; if (this.goal) this.goal.z += 50 / this.goal.s; } this.draw();
   }
 
@@ -400,21 +420,21 @@ export class CityMap {
     const lang = getLang(); if (this._index && this._indexLang === lang) return this._index; this._indexLang = lang;
     const O = [], put = (p, t, sub, ic, rank, w = '', extra = '') => O.push({ p, t, sub, ic, rank, k: plain(`${t} ${sub} ${extra}`), w: plain(WORDS[w]).split(' ') }), hb = this.ui.houseOf(this.ui.homeId);
     for (const p of this.svc || []) put(p, p.svc === 'canteen' ? 'Бесплатная столовая' : p.name, p.text, { canteen: 'it-soup', water: 'thirst' }[p.svc] || 'home', -6, p.svc); if (hb) put({ x: hb.x, z: hb.z, name: 'Мой дом', text: hb.address || '', house: hb.id }, 'Мой дом', hb.address || '', 'goldhome', -6, 'home');
-    for (const p of this.sights) put(p, localizeKharkiv(p.id, p.name, lang, p), '', 'star', 0, '', p.name); for (const p of this.ride) put(p, localizeKharkiv(p.id, p.name, lang, p), p.metro ? '' : ml('Зупинка', 'Остановка', 'Stop'), p.metro ? 'map' : 'it-tram', p.metro ? 0 : 3, p.metro ? 'metro' : p.tram || /трамва/i.test(p.name) ? 'tram' : '', p.name); for (const p of this.parks) put(p, localizeKharkiv(p.id, p.name, lang, p), '', 'leaf', 1, '', p.name);
+    for (const p of this.sights) put(p, localizeKharkiv(p.id, p.name, lang, p), '', 'star', 0, '', p.name); for (const p of this.ride.filter((p) => !p.metro || !this.catalogue?.stations.length)) put(p, localizeKharkiv(p.id, p.name, lang, p), p.metro ? '' : ml('Зупинка', 'Остановка', 'Stop'), p.metro ? 'map' : 'it-tram', p.metro ? 0 : 3, p.metro ? 'metro' : p.tram || /трамва/i.test(p.name) ? 'tram' : '', p.name); for (const p of this.parks) put(p, localizeKharkiv(p.id, p.name, lang, p), '', 'leaf', 1, '', p.name);
     if (this.khTransit) {
-      for (const st of this.khTransit.allMetro) if (!st.sim3d) put(st, ml(st.name, st.nameRu || st.name, st.name), ml(st.lineName, st.lineNameRu || st.lineName, st.lineName), 'map', 0.4, 'metro', `${st.name} ${st.nameRu || ''} ${st.transfer || ''}`);
-      for (const r of [...this.khTransit.tram, ...this.khTransit.trolley, ...this.khTransit.bus]) {
-        const k = r.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : r.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : ml('Автобус', 'Автобус', 'Bus');
+      for (const st of this.khTransit.allMetro) put(st, ml(st.name, st.nameRu || st.name, st.name), ml(st.lineName, st.lineNameRu || st.lineName, st.lineName), 'map', 0.4, 'metro', `${st.name} ${st.nameRu || ''} ${st.transfer || ''}`);
+      for (const r of this.catalogue.routes) {
+        const k = r.kind === 'metro' ? ml('Метро', 'Метро', 'Metro') : r.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : r.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : ml('Автобус', 'Автобус', 'Bus');
         put(r, `${k} №${r.n}`, r.to, 'it-tram', r.sim3d ? 0.6 : 1.4, r.kind, `${r.n} ${r.name} ${r.to}`);
       }
     }
-    for (const p of this.places) put(p, p.name, [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z)].filter(Boolean).join(', '), SIGN[p.kind] || CAT[p.cat][2], 2, p.kind);
+    for (const p of this.listedPlaces) put(p, p.name, p.catalogPlace ? p.address : [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z)].filter(Boolean).join(', '), SIGN[p.kind] || CAT[p.cat][2], p.catalogPlace ? 0.2 : 2, p.kind, p.catalogPlace ? catalogueSearchText(p) : '');
     const st = new Set(); for (const r of this.streets) { const sn = localizeKharkiv(null, r.name, lang); if (!st.has(sn)) { st.add(sn); put({ x: r.x, z: r.z, name: sn, text: '' }, sn, ml('Вулиця', 'Улица', 'Street'), 'walk', 0.5, '', r.name); } } for (const d of this.areas) put({ id: d.id, x: d.x, z: d.z, name: d.name, text: ml('Район', 'Район', 'District') }, localizeKharkiv(d.id, d.name, lang), ml('Район', 'Район', 'District'), 'map', 1, '', d.name);
     const ad = new Set(); for (const b of [...(this.P.w.buildings || []), ...this.ui.list]) if (b.address && !ad.has(b.address)) { ad.add(b.address); const al = localizeKharkiv(null, b.address, lang); put({ x: b.x, z: b.z }, al, '', 'home', 4, '', b.address); } return (this._index = O);
   }
   _found(q, out) {
-    const W = plain(q).split(' ').filter(Boolean), v = this.ui.view(), far = (p) => (v ? Math.hypot(p.x - v.x, p.z - v.z) : 0);
-    if (!W.length) return void clear(out, h('div.map__ask', Object.entries(ASK_L).map(([k, [uk, ru, en]]) => { const tx = ml(uk, ru, en); return h('button', { click: () => this._type(tx) }, icon({ canteen: 'it-soup', water: 'thirst', clinic: 'health', work: 'briefcase', tram: 'it-tram', grocery: 'basket', post: 'mail', home: 'goldhome' }[k]), tx); })));
+    const W = plain(q).split(' ').filter(Boolean), v = this.ui.view(), far = (p) => (v && hasMapPosition(p) ? Math.hypot(p.x - v.x, p.z - v.z) : 1e9);
+    if (!W.length) return void clear(out, this.catalogue?.places.length ? btn(ml('Довідник міста', 'Справочник города', 'City directory'), () => this.directory(), { kind: 'quiet', ic: 'book' }) : null, h('div.map__ask', Object.entries(ASK_L).map(([k, [uk, ru, en]]) => { const tx = ml(uk, ru, en); return h('button', { click: () => this._type(tx) }, icon({ canteen: 'it-soup', water: 'thirst', clinic: 'health', work: 'briefcase', tram: 'it-tram', grocery: 'basket', post: 'mail', home: 'goldhome' }[k]), tx); })));
     // a service by its everyday name goes first, the nearest of them on top; then names and addresses
     const S = W.map(stem), serve = (o) => o.w[0] && S.some((t) => o.w.some((w) => w.startsWith(t))) && S.every((t) => o.w.some((w) => w.startsWith(t)) || o.k.includes(t));
     const L = []; for (const o of this.index) { if (serve(o)) L.push([-1e6 + o.rank * 120 + far(o.p), o]); else if (W.every((t) => (/^\d+$/.test(t) ? new RegExp(`(^| )${t}( |$)`).test(o.k) : o.k.includes(t)))) L.push([(o.k.startsWith(W[0]) ? 0 : W.some((t) => plain(o.t).split(' ').some((n) => n.startsWith(t))) ? 700 : 1e5) + o.rank * 120 + far(o.p), o]); }
@@ -422,6 +442,6 @@ export class CityMap {
     if (is('work')) for (const j of this.ui.life.jobs || []) L.push([-2e6 + far(j), { p: { ...j, name: j.title, job: j }, t: j.title, sub: j.placeName, ic: 'briefcase' }]);
     const go = [is('work') ? [ml('Уся робота поруч', 'Вся работа рядом', 'All work nearby'), ml('Показати на мапі', 'Показать на карте', 'Show on map'), 'briefcase', () => this.pick('work')] : null, is('taxi') && X?.open ? [ml('Викликати таксі', 'Вызвать такси', 'Call a taxi'), ml('Приїде до вас', 'Приедет к вам', 'Picks you up'), 'it-taxi', () => { this.ui.win.close(); X.open(); }] : null].filter(Boolean);
     L.sort((a, b) => a[0] - b[0]); out.scrollTop = 0;
-    clear(out, go.map(([tx, sub, ic, f]) => h('button', { role: 'option', click: () => { this._hideFind(); f(); } }, icon(ic), h('span.grow', h('b', tx), h('small', sub)))), L.length || go.length ? L.slice(0, 24).map(([, o]) => h('button', { role: 'option', click: () => { this._hideFind(); if (o.p.khRoute) { this.only = 'ride'; this.rideMode = o.p.kind; this.activeRoute = o.p; this._chips(); this.fly(o.p.x, o.p.z, 1.3); this.say(o.p, { mark: false }); } else if (o.p.khMetro) { this.only = 'ride'; this.rideMode = 'metro'; this.activeRoute = null; this._chips(); this.fly(o.p.x, o.p.z, 2.2); this.say(o.p, { mark: false }); } else { this.only = o.p.svc && CAT[o.p.svc] ? o.p.svc : null; this.activeRoute = null; this._chips(); this.fly(o.p.x, o.p.z, 3.4); this.say(o.p); } } }, icon(o.ic), h('span.grow', h('b', o.t), o.sub ? h('small', o.sub) : null), h('small', distText(far(o.p))))) : h('p', ml('Нічого не знайшлося. Спробуйте коротше: лише вулицю або назву.', 'Ничего не нашлось. Попробуйте короче: только улицу или название.', 'Nothing found. Try a shorter query: just the street or place name.')));
+    clear(out, go.map(([tx, sub, ic, f]) => h('button', { role: 'option', click: () => { this._hideFind(); f(); } }, icon(ic), h('span.grow', h('b', tx), h('small', sub)))), L.length || go.length ? L.slice(0, 24).map(([, o]) => h('button', { role: 'option', click: () => { this._hideFind(); if (o.p.khRoute || o.p.khMetro || o.p.catalogPlace) { this.selectCatalogue(o.p); } else { this.only = o.p.svc && CAT[o.p.svc] ? o.p.svc : null; this.activeRoute = null; this._chips(); this.fly(o.p.x, o.p.z, 3.4); this.say(o.p); } } }, icon(o.ic), h('span.grow', h('b', o.t), o.sub ? h('small', o.sub) : null), hasMapPosition(o.p) && v ? h('small', distText(far(o.p))) : null)) : h('p', ml('Нічого не знайшлося. Спробуйте коротше: лише вулицю або назву.', 'Ничего не нашлось. Попробуйте короче: только улицу или название.', 'Nothing found. Try a shorter query: just the street or place name.')));
   }
 }
