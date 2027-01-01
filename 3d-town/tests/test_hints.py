@@ -149,4 +149,6 @@ class Hints(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    from server import full_speed
+    full_speed()
     unittest.main()

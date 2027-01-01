@@ -269,6 +269,8 @@ class StarsService:
             order = self.db.stars_order_by_charge(str(back.get("telegram_payment_charge_id") or ""))
             if order and self.db.set_stars_status(order["order_id"], ("paid", "done"), "refunded"):
                 logger.warning("Order %s is refunded", order["order_id"])
+                if ((self.by_sku.get(str(order["sku"])) or {}).get("grants") or {}).get("supporter"):
+                    self.db.set_supporter(int(order["player_no"]), False)      # the badge goes back with the money
             return web.json_response({"ok": True})
         if isinstance(sp, dict):
             order_id = str(sp.get("invoice_payload") or "")

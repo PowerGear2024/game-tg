@@ -31,13 +31,13 @@ function detectInitialLang() {
   if (typeof window !== 'undefined' && window.location && typeof window.location.search === 'string') {
     try {
       const q = new URLSearchParams(window.location.search).get('lang');
-      if (q) return normalizeLang(q, 'uk');
+      if (q) return normalizeLang(q, 'ru');
     } catch { /* ignore */ }
   }
   if (typeof localStorage !== 'undefined') {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return normalizeLang(saved, 'uk');
+      if (saved) return normalizeLang(saved, 'ru');
     } catch { /* ignore */ }
   }
   return 'ru';
@@ -49,7 +49,7 @@ export function getLang() {
 }
 
 export function setLang(code) {
-  const next = normalizeLang(code, 'uk');
+  const next = normalizeLang(code, 'ru');
   const changed = next !== getLang();
   _lang = next;
   if (typeof localStorage !== 'undefined') {

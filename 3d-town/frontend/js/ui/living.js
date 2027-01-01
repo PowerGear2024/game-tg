@@ -81,7 +81,7 @@ function debt(ui, w, s, have, again) {
 
 function meal(ui, s, again) {
   const M = s.meals; if (!M) return null; const P = (M.places || []).filter((p) => p && p.x != null), at = P[0], of = Math.max(3, M.left); if (!P.length && !M.near) return null;
-  const say = M.today ? 'Сегодня вы уже обедали. Приходите завтра.' : M.left <= 0 ? 'Выйдите на любую смену, и вас снова накормят.' : M.near ? 'Вы в столовой. Каша и чай готовы.' : `Ближе всего: ${at.name}, ${distText(at.dist)}.`;
+  const say = M.today ? 'Сегодня вы уже обедали. Приходите завтра.' : M.left <= 0 ? 'Отработайте час, и вас снова накормят.' : M.near ? 'Вы в столовой. Каша и чай готовы.' : `Ближе всего: ${at.name}, ${distText(at.dist)}.`;
   return h('div.sum.meal', h('h3', 'Бесплатный обед'), h('div.meal__r', h('span.pic.wood', icon('it-soup')), h('span.grow', say), pips(Math.max(0, M.left), of, `Осталось обедов: ${M.left}`)),
     M.today || M.left <= 0 ? null : M.near ? btn('Пообедать', () => { ui.send('living', { cmd: 'meal' }); again(); }, { ic: 'pot', cls: 'wide' }) : btn('Показать дорогу', () => ui.locate({ x: at.x, z: at.z, label: `Столовая: ${at.name}`, door: true, meal: true }), { kind: 'quiet', ic: 'pin', cls: 'wide' }));
 }

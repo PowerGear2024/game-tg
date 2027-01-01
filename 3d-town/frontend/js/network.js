@@ -87,7 +87,7 @@ export class NetworkClient {
     if (!res.ok) { const err = new Error(data.error || `HTTP ${res.status}`); err.status = res.status; throw err; }
     return data;
   }
-  createStarsInvoice(sku) { return this._post('/api/stars/invoice', { sku, lang: this.lang || 'uk' }); }
+  createStarsInvoice(sku) { return this._post('/api/stars/invoice', { sku, lang: this.lang || 'ru' }); }
   devCompleteStars(orderId) { return this._post('/api/stars/dev-complete', { orderId }); }
 
   // ---- socket ----

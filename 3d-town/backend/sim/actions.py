@@ -579,15 +579,15 @@ class Actions:
         cfg = getattr(stars, "referral_cfg", None) or {"inviterBonus": 150, "inviteeBonus": 120, "maxRewarded": 20}
         inv_bonus, new_bonus, max_n = int(cfg["inviterBonus"]), int(cfg["inviteeBonus"]), int(cfg["maxRewarded"])
         self.friends.add_mutual(inviter_no, pid)
-        lang_new = getattr(s, "lang", "uk")
+        lang_new = getattr(s, "lang", "ru")
         if new_bonus > 0:
             self.economy.transfer("world", f"p:{pid}", new_bonus, "бонус по приглашению")
-            self.toast(pid, {"uk": f"Ви прийшли за запрошенням! +{new_bonus} монет", "ru": f"Вы пришли по приглашению! +{new_bonus} монет", "en": f"Joined via invite! +{new_bonus} coins"}.get(lang_new, f"+{new_bonus} coins"), "good")
+            self.toast(pid, {"uk": f"Ви прийшли за запрошенням! Монети: +{new_bonus}", "ru": f"Вы пришли по приглашению! +{money_text(new_bonus)}", "en": f"Joined via invite! +{new_bonus} coins"}.get(lang_new, f"+{new_bonus} coins"), "good")
         if inv_bonus > 0 and self.db.referral_count(inviter_no) <= max_n:
             self.economy.transfer("world", f"p:{inviter_no}", inv_bonus, "приглашённый друг")
             inv_tg = self.db.tg_of(inviter_no)
-            lang_inv = self.server.user_langs.get(inv_tg, "uk") if inv_tg is not None else "uk"
-            msg = {"type": "toast", "text": {"uk": f"Друг прийшов за вашим посиланням! +{inv_bonus} монет", "ru": f"Друг пришёл по вашей ссылке! +{inv_bonus} монет", "en": f"A friend joined via your link! +{inv_bonus} coins"}.get(lang_inv, f"+{inv_bonus} coins"), "kind": "success"}
+            lang_inv = self.server.user_langs.get(inv_tg, "ru") if inv_tg is not None else "ru"
+            msg = {"type": "toast", "text": {"uk": f"Друг прийшов за вашим посиланням! Монети: +{inv_bonus}", "ru": f"Друг пришёл по вашей ссылке! +{money_text(inv_bonus)}", "en": f"A friend joined via your link! +{inv_bonus} coins"}.get(lang_inv, f"+{inv_bonus} coins"), "kind": "success"}
             self.friends.tell(inviter_no, msg, keep=True)
 
     def town_state(self) -> dict:

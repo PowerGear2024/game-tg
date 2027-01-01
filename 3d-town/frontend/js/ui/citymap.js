@@ -8,7 +8,7 @@ import { ITEMS, GLYPHS, PICTURES } from './icons.js';
 import { KIND, distText } from './data.js';
 import { MK, COL, angle } from './map.js';
 import { t, cityName, getLang } from '../i18n.js';
-import { drawAtlasPin, localizeKharkiv } from './citymap-kharkiv.js';
+import { drawAtlasPin, hasAtlasPin, localizeKharkiv } from './citymap-kharkiv.js';
 const ml = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 
 const TILE = 512, LEVELS = [2.4, 4.8, 9.6, 19.2, 38.4], KEEP = 56, FONT = '"Trebuchet MS","Segoe UI",Roboto,sans-serif';
@@ -211,7 +211,7 @@ export class CityMap {
     const split = (t, size) => { if (wide(t, `700 ${size}px ${FONT}`) < 118) return [t]; const q = t.split(' '), mid = t.length / 2; let n = 0, best = 1, bd = 1e9; for (let i = 1; i < q.length; i++) { n += q[i - 1].length + 1; if (Math.abs(n - mid) < bd) { bd = Math.abs(n - mid); best = i; } } return [q.slice(0, best).join(' '), q.slice(best).join(' ')].filter(Boolean); };
     const under = (t, px, py, size) => { const L = split(t, size), f = `700 ${size}px ${FONT}`, w = Math.max(...L.map((q) => wide(q, f))) / 2 + 2; if (!room(px - w, py - size * 0.6, px + w, py + size * (L.length * 1.12 - 0.5))) return; const u = used.pop(); L.forEach((q, i) => word(q, px, py + i * size * 1.12, size, { force: true })); used.push(u); };
     const pin = (p, ic, size, { label = 0, dot = false } = {}) => {
-      const px = X(p.x), py = Y(p.z), r = size / 2; if (px < -r || py < -r || px > W + r || py > H + r) return; const C = CAT[p.cat];
+      if (hasAtlasPin(p)) size *= 1.9; const px = X(p.x), py = Y(p.z), r = size / 2; if (px < -r || py < -r || px > W + r || py > H + r) return; const C = CAT[p.cat];
       if (!room(px - r, py - r, px + r, py + r)) { if (dot) { g.beginPath(); g.arc(px, py, 4, 0, 7); g.fillStyle = C[3]; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 1.5; g.stroke(); hits.push([px, py, 12, p]); } return; }
       if (!drawAtlasPin(g, p, px, py, size, C[3], redraw)) {
         const c = sign(ic, C[3], size, redraw); if (c) g.drawImage(c, px - r, py - r, size, size); else { g.beginPath(); g.arc(px, py, r - 2, 0, 7); g.fillStyle = C[3]; g.fill(); }
@@ -266,7 +266,7 @@ export class CityMap {
     if (p.job) return { title: p.job.title, text: `${p.job.placeName}, около ${fmt(p.job.shiftPay)} за смену` };
     if (p.cat === 'plots') return { title: PLOT[p.status] || 'Участок', text: p.address || this._plotName(p.id), more: /free|sale|mine/.test(p.status) ? ['Посмотреть', () => ui.prop.open(p.id)] : null };
     if (p.owner != null) return { title: p.name, text: [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z), p.owner === 1 ? 'дело игрока' : ''].filter(Boolean).join(', '), more: p.owner === 2 ? ['Открыть дело', () => ui.open('premise', p.id)] : p.owner === 1 ? ['Товары', () => { ui.biz_.S = null; ui.open('bizshop', p.id); }] : null };
-    if (p.svc === 'canteen') { const M = this.ui.life.s?.meals; return { title: p.name, text: [p.text, M ? (M.today ? 'сегодня вы уже обедали' : M.left <= 0 ? 'накормят снова после смены' : `осталось обедов: ${M.left}`) : ''].filter(Boolean).join(', ') }; }
+    if (p.svc === 'canteen') { const M = this.ui.life.s?.meals; return { title: p.name, text: [p.text, M ? (M.today ? 'сегодня вы уже обедали' : M.left <= 0 ? 'накормят снова после часа работы' : `осталось обедов: ${M.left}`) : ''].filter(Boolean).join(', ') }; }
     if (p.metro || p.cat === 'ride') return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.metro ? 'Метро' : p.tram ? ml('Зупинка трамвая', 'Остановка трамвая', 'Tram stop') : ml('Зупинка', 'Остановка', 'Stop') };
     if (p.name) return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? ['Подробнее', ask('house', p.house)] : null };
     if (at) { const b = ui.houseOf(at.id) || at, o = (b.owners || []).map((k) => k.name || k).filter((k) => typeof k === 'string').join(', '), known = ui.list.some((q) => q.id === at.id); return { title: at.kind === 'landmark' ? localizeKharkiv(at.id, at.name) : b.address || b.name, text: at.kind === 'landmark' ? '' : o ? `Живёт: ${o}` : /^b_/.test(at.id) ? 'Многоквартирный дом' : 'Дом', more: known ? ['Подробнее', ask('house', at.id)] : null }; }

@@ -11,7 +11,7 @@ import re
 from typing import Any, Dict, List, Tuple
 
 SUPPORTED_LANGS: Tuple[str, ...] = ("uk", "ru", "en")
-DEFAULT_CLIENT_LANG = "uk"
+DEFAULT_CLIENT_LANG = "ru"
 DEFAULT_BACKEND_LANG = "ru"
 
 CITY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
@@ -207,8 +207,8 @@ SYS_MSG: Dict[str, Dict[str, str]] = {
         "en": "Give: {name}",
     },
     "donate_opt": {
-        "uk": "Внести {amount} монет",
-        "ru": "Внести {amount} монет",
+        "uk": "Внести монети: {amount}",
+        "ru": "Внести монеты: {amount}",
         "en": "Donate {amount} coins",
     },
     "already_done": {
@@ -262,9 +262,9 @@ SYS_MSG: Dict[str, Dict[str, str]] = {
         "en": "Day {day}. {title}",
     },
     "sleeping_morning": {
-        "uk": "Ви спите, скоро ранок",
-        "ru": "Вы спите, скоро утро",
-        "en": "You are sleeping, morning soon",
+        "uk": "Ви спите, це близько хвилини",
+        "ru": "Вы спите, это около минуты",
+        "en": "You are asleep, it takes about a minute",
     },
     "care_thirst": {
         "uk": "Спочатку попийте",

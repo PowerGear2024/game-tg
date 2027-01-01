@@ -2789,8 +2789,8 @@ class Quests:
                     if s.get("limit") and s.get("t0") is not None:
                         s["t0"] += dh
                 continue
-            if h > q["expires"] and any(self._shut(q["steps"][i]) for i in self.current(q)):
-                q["expires"] = h + 3                           # night is not the player's fault: three hours after the door opens
+            if q["expires"] < h + 4 and any(self._shut(q["steps"][i]) for i in self.current(q)):
+                q["expires"] = h + 4                           # night is not the player's fault: four hours are left when the door opens
             if h > q["expires"]:
                 for w in q["players"]:
                     self.rel_change(w, q["giver"], -3, "не помог вовремя")

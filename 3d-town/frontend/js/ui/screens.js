@@ -32,11 +32,15 @@ export function rewardRow(r, pay) {
 }
 export function payNote(pay, r) {
   const { M, a, b } = split(r, pay); if (a === M) return null; const cut = a + b < M;
-  const text = a && b ? t('pay.both', { total: fmt(a + b), now: fmt(a), wait: fmt(b) }) : b ? t('pay.wait', { wait: coinsWord(b) }) : a ? t('pay.now', { now: coinsWord(a) }) : t('pay.none');
-  return h('p.later', icon('work'), h('span', cut && a + b ? text + t('pay.cut', { total: fmt(M) }) : text));
+  const S = fmt(a + b), T = fmt(M);
+  const text = a + b === 0 ? lx('Монети за це дадуть, якщо спочатку відпрацювати годину.', 'Монеты за это дадут, если сначала отработать час.', 'Coins are paid for this once you have worked an hour.')
+    : cut ? lx(`Відпрацюйте спочатку годину, і дадуть ${T} ${pluralForms(M, 'монету', 'монети', 'монет')} замість ${S}.`, `Отработайте сначала час, и дадут ${T} ${pluralForms(M, 'монету', 'монеты', 'монет')} вместо ${S}.`, `Work an hour first and get ${T} coins instead of ${S}.`)
+      : a ? lx(`${coinsWord(a)} дадуть одразу, ще ${fmt(b)} після години роботи.`, `${coinsWord(a)} дадут сразу, ещё ${fmt(b)} после часа работы.`, `${coinsWord(a)} now, ${fmt(b)} more after an hour of work.`)
+        : lx(`${coinsWord(b)} дадуть після години роботи.`, `${coinsWord(b)} дадут после часа работы.`, `${coinsWord(b)} after an hour of work.`);
+  return h('p.later', icon('work'), h('span', text));
 }
 /** Once at the top: what already waits for him. */
-export const heldNote = (pay) => (pay?.held > 0 ? h('div.own.sleep', icon('coin'), h('span.grow', t('pay.held', { verb: pay.held % 10 === 1 && pay.held % 100 !== 11 ? t('pay.waits') : t('pay.waitPlural'), sum: coinsWord(pay.held) }))) : null);
+export const heldNote = (pay) => (pay?.held > 0 ? h('div.own.sleep', icon('coin'), h('span.grow', lx(`Після години роботи на вас чекає ${coinsWord(pay.held)}.`, `После часа работы вас ${pay.held % 10 === 1 && pay.held % 100 !== 11 ? 'ждёт' : 'ждут'} ${coinsWord(pay.held)}.`, `After an hour of work you get ${coinsWord(pay.held)}.`))) : null);
 export function relationEl(r, stage) {
   const v = readRelation(r, stage), i = h('i', { cls: v.value < 0 ? 'neg' : '' }); i.style.transform = `scaleX(${v.value / 100})`;
   return h('div.rel', h('span', v.label), h('span', v.value > 0 ? `+${v.value}` : v.value), h('div.rel__bar', { role: 'img', 'aria-label': t('rel.aria', { v: v.value }) }, i));
@@ -49,7 +53,7 @@ export function taskList(ui, c, opt) {
 export function taskEl(ui, tk, { locate: withPath = true } = {}) {
   const p = Array.isArray(tk.progress) ? tk.progress : null;
   return h('div.task', { cls: `${tk.done ? 'done' : ''} ${tk.main ? 'main' : ''}` }, h('span.task__box', tk.done ? icon('check') : null),
-    h('span.grow', h('span.task__t', tk.text), p && !tk.done ? h('b', ` ${p[0]}/${p[1]}`) : null, tk.until != null && !tk.done && ui.left(tk.until) ? h('small.task__left', icon('clock'), ui.left(tk.until)) : null, tk.hint && !tk.done ? h('small', tk.hint) : null),
+    h('span.grow', h('span.task__t', tk.text), p && !tk.done ? h('b', ` ${p[0]}/${p[1]}${tk.unit ? `\u00a0${tk.unit}` : ''}`) : null, tk.until != null && !tk.done && ui.left(tk.until) ? h('small.task__left', icon('clock'), ui.left(tk.until)) : null, tk.hint && !tk.done ? h('small', tk.hint) : null),
     withPath && tk.target && !tk.done ? h('button.link', { click: () => ui.locate(tk.target) }, icon('pin'), t('ui.path')) : null);
 }
 

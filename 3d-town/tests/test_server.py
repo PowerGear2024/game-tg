@@ -1436,7 +1436,8 @@ async def main() -> int:
                 e = await a.until(lambda: a.ent.get(b.id))
             check(e and e["anim"] == "sleep", "the other player sleeps at home after the restart", e and (e["anim"], e["pos"]))
             inside = [e for e in w["entities"] if e["id"].startswith("n:")]
-            check((await a.where())["residents"] == 40 and len(inside) >= 10, "40 residents after the restart, those in sight are sent", len(inside))
+            # 41 or 42 = a guest of the town stays at the inn
+            check((await a.where())["residents"] >= 40 and len(inside) >= 10, "40 residents after the restart, those in sight are sent", (len(inside), (await a.where())["residents"]))
             bad = [(e["id"], e["anim"], e["pos"]) for e in inside if not (e["anim"] in ("sit", "sleep") or PHYS.locate(*e["pos"])[0]
                                                                           or PHYS.ground(e["pos"][0], e["pos"][2], e["pos"][1] + 0.3) is not None)]
             check(not bad, "residents stand in valid places", bad)

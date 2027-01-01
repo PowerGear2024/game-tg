@@ -456,8 +456,8 @@ function drawBadge(g, x, y, w, h, item, iconAtlas) {
       g.beginPath();
       g.arc(icx, cy, ir, 0, Math.PI * 2);
       const iconBg = g.createRadialGradient(icx - ir * 0.2, cy - ir * 0.25, ir * 0.1, icx, cy, ir);
-      iconBg.addColorStop(0, '#22324a');
-      iconBg.addColorStop(1, '#0d1522');
+      iconBg.addColorStop(0, '#fff6e2');
+      iconBg.addColorStop(1, '#d9c79c');
       g.fillStyle = iconBg;
       g.fill();
       g.clip();
@@ -536,7 +536,7 @@ export class ToponymSprites {
     this.ctx = ctx;
     this.world = ctx.world;
     this.quality = ctx.quality || 'high';
-    this.locale = ctx.locale || getLang() || 'uk';
+    this.locale = ctx.locale || getLang() || 'ru';
     this.visible = true;
     this._unsubLang = onLangChange((lang) => this.setLocale(lang));
     this.group = new THREE.Group();

@@ -36,8 +36,8 @@ export class NeedBanner {
 
   draw(fresh) {
     clearTimeout(this._t);
-    const told = this.ui.taskLine()?.open === 'bag'; // the task already says: open the bag
-    let m = null; for (const x of this.list.values()) if (!(told && x.level === 2 && x.hint?.item) && (!m || x.level >= m.level)) m = x;
+    const now = this.ui.goal ? null : this.ui.taskLine(), told = (x) => x.level === 2 && (now?.care || now?.open === 'bag' && x.hint?.item); // the line above already says: eat, or open the bag
+    let m = null; for (const x of this.list.values()) if (!told(x) && (!m || x.level >= m.level)) m = x;
     if (!m) { clearInterval(this._tick); this._tick = 0; this.top = ''; this.off?.(); this.off = null; this.el?.remove(); this.el = null; return; }
     if (!this.el) { this.el = h('div.need'); this.ui.el.append(this.el); this.off = this.ui.lay.dock(this.el, { want: 420, min: 190, prio: 1, deep: 9 /* without room it takes the place of the clock and the small map for its 8 seconds */ }); this._tick = setInterval(() => this._fold(), 500); }
     if (this.top !== `${m.key}${m.level}`) { this.top = `${m.key}${m.level}`; this._show(); } // something new or worse: at once

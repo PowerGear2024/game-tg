@@ -169,7 +169,9 @@ const ukK = keysOf(UK), ruK = keysOf(RU), enK = keysOf(EN);
 assert.deepEqual(ruK, ukK, 'ru.js keys mismatch uk.js');
 assert.deepEqual(enK, ukK, 'en.js keys mismatch uk.js');
 
-assert.equal(getLang(), 'uk', 'default frontend lang must be uk');
+assert.equal(getLang(), 'ru', 'default frontend lang must be ru');
+assert.equal(t('app.title'), 'Мой Харьков');
+setLang('uk');
 assert.equal(t('app.title'), 'Мій Харків');
 setLang('en');
 assert.equal(t('app.title'), 'My Kharkiv');

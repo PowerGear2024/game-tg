@@ -864,7 +864,7 @@ class TownServer:
 
     async def handle_stars_catalog(self, request: web.Request) -> web.Response:
         no = self._auth_request(request)
-        lang = normalize_lang(request.query.get("lang"), default="uk")
+        lang = normalize_lang(request.query.get("lang"), default="ru")
         return web.json_response(self.stars.catalog_for(no, lang))
 
     async def handle_stars_invoice(self, request: web.Request) -> web.Response:
@@ -876,7 +876,7 @@ class TownServer:
             return web.json_response({"error": "Invalid JSON"}, status=400)
         if not isinstance(body, dict):
             return web.json_response({"error": "Invalid JSON"}, status=400)
-        lang = normalize_lang(body.get("lang"), default="uk")
+        lang = normalize_lang(body.get("lang"), default="ru")
         status, payload = await self.stars.create_invoice(no, body.get("sku"), lang)
         return web.json_response(payload, status=status)
 

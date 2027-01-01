@@ -297,6 +297,54 @@ class TestSprint3Telegram(unittest.TestCase):
                     self.assertGreaterEqual(sum_a, money_a_start + 150)
                     self.assertEqual(sum_b, 1120)
 
+                    # 6. Two bills open at once for a thing one may own once: the second one is refused before money moves
+                    hdr_b = {"Authorization": f"Bearer {new_auth['token']}"}
+                    bills = []
+                    for _ in range(2):
+                        async with http.post(srv.base + "/api/stars/invoice", headers=hdr_b, json={"sku": "supporter_kharkiv"}) as r:
+                            self.assertEqual(r.status, 200)
+                            bills.append(await r.json())
+                    con = sqlite3.connect(srv.db_path)
+                    guest_tg = int(con.execute("SELECT telegram_id FROM stars_orders WHERE order_id = ?", (bills[0]["orderId"],)).fetchone()[0])
+                    con.close()
+                    ask = lambda o: {"pre_checkout_query": {"id": "q9", "from": {"id": guest_tg}, "currency": "XTR", "total_amount": o["stars"], "invoice_payload": o["orderId"]}}
+                    pay = lambda o, c: {"message": {"from": {"id": guest_tg}, "successful_payment": {"currency": "XTR", "total_amount": o["stars"], "invoice_payload": o["orderId"], "telegram_payment_charge_id": c, "provider_payment_charge_id": ""}}}
+                    hook = lambda body: http.post(srv.base + "/api/telegram/webhook", headers=wh_hdr, json=body)
+                    async with hook(ask(bills[0])) as r:
+                        self.assertTrue((await r.json())["answered"])
+                    async with hook(pay(bills[0], "chg_u1")) as r:
+                        self.assertTrue((await r.json())["fulfilled"])
+                    async with hook(ask(bills[1])) as r:
+                        self.assertFalse((await r.json())["answered"], "the same unique thing could be paid twice")
+
+                    # 7. Paid, but the server went down before the goods were given: the next entry hands them over, once
+                    def status(order=None):
+                        con = sqlite3.connect(srv.db_path, timeout=10)
+                        try:
+                            if order:
+                                con.execute("UPDATE stars_orders SET status = ? WHERE order_id = ?", order)
+                                con.commit()
+                            return con.execute("SELECT status FROM stars_orders WHERE order_id = ?", (late["orderId"],)).fetchone()[0]
+                        finally:
+                            con.close()
+                    async with http.post(srv.base + "/api/stars/invoice", headers=hdr_a, json={"sku": "named_bench"}) as r:
+                        late = await r.json()
+                    self.assertEqual(status(("paid", late["orderId"])), "paid")
+                    await ws_a.close()
+                    await asyncio.sleep(0.5)
+                    ws_a, _, _ = await _enter_ws(http, srv, inv_auth["token"], "Олександр", lang="uk")
+                    for _ in range(60):
+                        await asyncio.sleep(0.1)
+                        if status() == "done":
+                            break
+                    self.assertEqual(status(), "done")
+
+                    # 8. Telegram gave the money back: the order is closed and may be bought again
+                    async with hook({"message": {"refunded_payment": {"currency": "XTR", "total_amount": bills[0]["stars"], "invoice_payload": bills[0]["orderId"], "telegram_payment_charge_id": "chg_u1"}}}) as r:
+                        self.assertEqual(r.status, 200)
+                    async with hook(ask(bills[1])) as r:
+                        self.assertTrue((await r.json())["answered"])
+
                     await ws_a.close()
                     await ws_b.close()
             finally:

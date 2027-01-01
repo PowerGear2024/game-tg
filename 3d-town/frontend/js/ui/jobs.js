@@ -108,7 +108,7 @@ export function mountJobs(ui) {
   const side = ui.hud.tSide || h('span'), sideT = h('b'), sideP = h('i'), sideBox = h('span.shift__p', sideP); clear(side, sideT, sideBox); // on a short phone the clock of the shift and the patience of the client stand in the task line
   let undock = null, clock = 0;
   function setShift(m) {
-    const was = J.shift; if (m && !was) ui.unguide(); J.shift = m && { ...m, at: at() };
+    const was = J.shift; if (m && !was) ui.unguide(); J.shift = m && { ...m, at: at() }; ui.h.onTask?.();
     if (!m) { side.hidden = true; undock?.(); undock = null; strip.remove(); clearInterval(clock); clock = 0; if (was) ui._track?.(); if (['task', 'shift'].includes(ui.win.name)) ui.win.close(); return; }
     if (!undock) { ui.el.append(strip); undock = ui.lay ? ui.lay.dock(strip, { want: 330, min: 176, prio: 2, fit: false, panel: true, key: 'strip', fuse: (on) => { side.hidden = !on; } }) : () => {}; clock = setInterval(tick, 500); }
     clear(bits.ic.parentNode, bits.ic = drawn(m.icon), bits.name, bits.left); setText(bits.name, m.title); bits.done.style.transform = `scaleX(${m.done})`;
