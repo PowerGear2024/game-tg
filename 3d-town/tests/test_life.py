@@ -320,18 +320,18 @@ class VitalsTest(unittest.TestCase):
         s.vitals.die(1, "thirst")
         s.vitals.die(1, "thirst")                                       # второй раз за то же не берут
         death = next(m for sc, m in s.bus.drain() if m["type"] == "death")["summary"]
-        self.assertEqual((death["bill"], death["lost"], death["xp"]), ({"coins": 36, "text": "счёт из больницы"}, {"money": 36, "items": {"bread": 3}}, 50))
+        self.assertEqual((death["bill"], death["lost"], death["xp"]), ({"coins": 40, "debt": 0, "text": "счёт из больницы"}, {"money": 40, "items": {"bread": 3}}, 50))
         self.assertEqual((death["causeText"], death["wake"]["place"]), ("жажда", "home"))      # в этом мирке клиника без коек
-        self.assertEqual((p.money, p.xp, p.level, p.items), (144, 450, 5, keep))
+        self.assertEqual((p.money, p.xp, p.level, p.items), (140, 450, 5, keep))
         self.assertFalse(s.vitals.eat(1, "water")["ok"])
         s.vitals.respawn(1)
         self.assertIsNone(s.vitals.respawn(1))
         st = s.vitals.ensure(1)
-        self.assertEqual(([st[k] for k in V.KEYS], st["health"], st["sick"], st["dead"], p.money), ([60.0] * 5, 60.0, 0.0, False, 144))
+        self.assertEqual(([st[k] for k in V.KEYS], st["health"], st["sick"], st["dead"], p.money), ([60.0] * 5, 60.0, 0.0, False, 140))
         self.assertAlmostEqual(s.relations.get("p:1", "n:maria")["value"], 50)
         self.assertEqual(s.homes.home_of(1)["chest"], {"money": 200, "items": {"bread": 1}})
         self.assertEqual(s.physics.locate(p.x, p.y, p.z)[0], "house_31")
-        for have, bill in ((0, 0), (4, 0), (1500, 300), (90000, 300)):
+        for have, bill in ((0, 0), (4, 4), (150, 40), (1000, 200), (1500, 300), (90000, 300)):
             p.money = have
             self.assertEqual(s.vitals.die(1, "hunger")["bill"]["coins"], bill)
             self.assertEqual(p.money, have - bill)
@@ -1747,6 +1747,44 @@ class AwayTest(unittest.TestCase):
         self.assertEqual(s.physics.locate(p.x, p.y, p.z)[0], "pub_clinic")
         self.assertTrue(s.physics.can_stand(p.x, p.z, p.y))
         self.assertIsNotNone(s.nav.find((p.x, p.y, p.z), s.nav.nearest_free(0.0, 0.0, 0.0, 8.0), set()))          # из клиники можно выйти
+        self.assertEqual(s.economy.audit(), 0)
+
+    def test_hospital_is_not_free_for_the_poor(self) -> None:
+        """Пустой кошелёк: счёт уходит в долг городу до потолка, в первые двое суток долга нет, каждый новый визит слабее."""
+        s, w = self.sim, "p:761"
+        p = real_login(s, 761, "Артём")
+        L, top = s.economy.living, s.economy.table["living"]["debtMax"] if hasattr(s.economy, "table") else 500
+        s.economy.transfer(w, "treasury", s.economy.balance(w), "проверка")
+        self.assertEqual(s.economy.balance(w), 0)
+        hours = lambda h: L.s.edit("live", w, **{**L.row(w), "h": h, "bill": h + 20})                 # noqa: E731
+
+        def visit() -> tuple:
+            d = s.vitals.die(761, "hunger")
+            self.assertIs(s.vitals.die(761, "hunger"), d)                                            # второй раз за то же не записывают
+            got = s.vitals.respawn(761)
+            st = s.vitals.ensure(761)
+            self.assertIsNotNone(got)
+            self.assertEqual(({st[k] for k in V.KEYS}, st["health"], st["dead"]), ({float(d["needs"])}, 60.0, False))
+            return d["bill"]["coins"], d["bill"]["debt"], d["needs"], L.row(w)["debt"], "job" in d
+        hours(10.0)
+        self.assertEqual(visit(), (0, 0, 60, 0, True))                                               # новичок: без долга, но с дорогой к работе
+        hours(50.0)
+        self.assertEqual(visit(), (0, 40, 45, 40, True))
+        s.economy.transfer("treasury", w, 15, "проверка")
+        self.assertEqual(visit(), (15, 25, 30, 65, True))                                            # что было в кошельке, остальное в долг
+        self.assertEqual(visit(), (0, 40, 30, 105, True))
+        hours(50.0 + 73)
+        self.assertEqual(visit(), (0, 40, 60, 145, True))                                            # три дня без больницы: снова 60
+        L.s.edit("live", w, **{**L.row(w), "debt": top - 10})
+        self.assertEqual(visit()[1:4:2], (10, top))
+        s.economy.transfer("treasury", w, 30, "проверка")
+        self.assertEqual(visit()[:2] + visit()[3:4], (0, 0, top))                                    # на потолке больше ничего не берут
+        self.assertEqual(s.economy.balance(w), 30)
+        job = s.vitals.aid.job(761)
+        self.assertTrue(job["title"] and job["placeName"] and job["shiftPay"] > 0, job)
+        other = type(s.vitals)(s)                                                                     # посещения переживают перезапуск
+        other.load_state(json.loads(json.dumps(s.vitals.to_state())))
+        self.assertEqual(other.state["761"]["visits"], s.vitals.state["761"]["visits"])
         self.assertEqual(s.economy.audit(), 0)
 
     def test_hints_lead_somewhere(self) -> None:

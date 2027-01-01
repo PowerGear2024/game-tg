@@ -173,10 +173,15 @@ class Creation:
 def depth_ok(v: Any, limit: int = 8) -> bool:
     if limit <= 0:
         return False
-    if isinstance(v, dict):
-        return len(v) <= 80 and all(depth_ok(x, limit - 1) for x in v.values())
-    if isinstance(v, list):
-        return len(v) <= 80 and all(depth_ok(x, limit - 1) for x in v)
+    if isinstance(v, (dict, list)):
+        if len(v) > 80:
+            return False
+        for x in v.values() if isinstance(v, dict) else v:
+            if isinstance(x, (dict, list)):
+                if not depth_ok(x, limit - 1):
+                    return False
+            elif limit <= 1:
+                return False
     return True
 
 

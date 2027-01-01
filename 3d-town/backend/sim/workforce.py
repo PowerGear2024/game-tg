@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 from typing import Any, Optional
 
-from .ledger import TABLE, Result, Store, fail, is_int, norm, ok, player_body
+from .ledger import TABLE, Result, Store, fail, money_text, is_int, norm, ok, player_body
 
 T = TABLE["work"]
 JOBS = TABLE["wages"]["playerJobs"]
@@ -154,7 +154,7 @@ class Workforce:
         return fair is None or place not in fair.pois or fair.active
 
     def _hire(self) -> None:
-        """A few people per step: every one of them gets a new timetable."""
+        """One person per step: he gets a new timetable. Counting the empty places is a step of its own."""
         folk, c = getattr(self.sim, "folk", None), self.careers
         if folk is None or c is None or not hasattr(folk, "assign"):
             return
@@ -168,6 +168,7 @@ class Workforce:
                     self.s.drop("hired", r["id"])
                     self._idle.append(r["id"])
             self._gaps = self._empty()[::-1]
+            return
         for _ in range(T["hiresPerStep"]):
             if not self._gaps or not self._idle:
                 return
@@ -285,6 +286,8 @@ class Workforce:
 
     def tick(self, dh: float) -> None:
         self._acc += dh
+        if self._gaps or self._gaps is None and self._n is not None:
+            self._hire()                                          # one person at a time: a new timetable costs some ms
         if self._acc < T["stepHours"]:
             return
         hours, self._acc = min(self._acc, 1.0), 0.0
@@ -292,7 +295,6 @@ class Workforce:
         fair = getattr(self.eco, "fair", None)
         if fair is not None and fair.active != self._fair:
             self._fair, self._gaps = fair.active, None
-        self._hire()
         now, held, day = float(self.sim.clock.abs_hours), self._held(), int(float(self.sim.clock.abs_hours) // 24)
         d = self._now(day)
         from .economy import online
@@ -406,7 +408,7 @@ class Workforce:
             return ok(total=real + fixed)
         r = self.eco.run(f"bots:{d['day']}", "crew", to, go)
         if r and gov and not r.get("dup") and r["total"] and player_body(self.sim, gov) is not None:
-            self.eco.toast(gov, f"Работники города заработали для вас {r['total']} монет за день", "success")
+            self.eco.toast(gov, f"Работники города заработали для вас {money_text(r['total'], 'a')} за день", "success")
 
     # -- for others ---------------------------------------------------------------------------------
     def staffing(self, jobs: tuple[str, ...]) -> float:

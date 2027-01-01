@@ -46,11 +46,11 @@ Look: `python dev/serve.py 8410`, then `/dev/preview-landmarks.html?h=18&s=winte
 - Shared additions in `house.js`: `rect, hip, archFace` (wall with one big arch, horseshoe or pointed), `quoins, archRow, corbels, gothic` (pointed window), `teeth`. `MAXL` in `material.js` is 64 light slots now (62 in use when everything is loaded).
 - Generator: `world.py make_landmarks` puts the stalls of a `market` landmark also when the module has its own walls. Nothing else in the plan changed.
 - Corrections (sources: fb.ru article on the museum, telegraf.com.ua on the Palace of Labour, objectiv.tv on the Intercession cathedral, uk.wikipedia on the fountain): `history` rebuilt (golden brick, glass hall on concrete trees towards the square, old front at the back), `pratsi` figures with shield and anchor, `pokrov` gilded domes, `mirror` pure white with arches and plaster heads on the keystones.
-- World regenerated twice, the second time at 04:50 (only `history` changed); townspeople.py and farhouses.py were run after it.
+- World regenerated last at 05:05 (only colliders, doors and supports of landmarks differ), then townspeople.py, farhouses.py, doc.py; tests city, physics, nav, expand, townsfolk, farhouses pass. `index.js colliders()` adds the body of every landing (flat support 0.42..2 m), so nobody walks in under it.
 - Slices: `index.js` begins a step only within the first 1.6 ms; `pratsi` and `history` cut finer.
 
 ## Next
-Tests after the second regeneration, walks through the passages in the game, pictures in the evening and at 390x844.
+Walks through the passages in the game, pictures in the evening and at 390x844.
 
 Note from CLIENT (1 January 2027): `square.js`, paving mesh of Freedom Square raised from 0.02 to 0.038: near the camera the city ground (1.4 cm higher) showed through and a straight seam ran across the picture.
 

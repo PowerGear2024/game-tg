@@ -33,7 +33,7 @@ C_ROAD = 18               # nav cost of the roadway and above
 
 THOUGHTS = 3                            # new plans per step, the others wait for the next one
 CELL = 32.0                             # side of a cell of the players' grid, m
-SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday", "careers", "folk")
+SYSTEMS = ("economy", "quests", "events", "homes", "vitals", "campaign", "mayor", "holiday", "careers", "folk", "transport")
 
 
 class PlayerBody:
@@ -120,6 +120,7 @@ class Sim:
         self.careers = self._make("careers", "Careers", seed=self.seed)
         self.folk = self._make("townsfolk", "Townsfolk")
         self.vehicles = Vehicles(self, world)
+        self.transport = self._make("transport", "Transport")          # trams: economy and careers are there already
         self.parties = Parties(self)
         self._systems = [s for s in (getattr(self, k) for k in SYSTEMS) if s is not None and hasattr(s, "tick")]
         if getattr(self, "goods", None) is not None and self.homes is not None and self.events is not None:

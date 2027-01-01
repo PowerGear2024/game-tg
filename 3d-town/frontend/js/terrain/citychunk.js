@@ -95,7 +95,7 @@ function* markings(P, F, W, inside) {
 function* rails(P, W) {
   let n = 0;
   for (const t of W.tracks) {
-    if (n++ % 6 === 0) yield; const tram = t.kind === 'tram', g = t.kind === 'kids' ? 0.36 : 0.76, off = t.tracks < 2 ? [0] : tram ? [-1.5, 1.5] : [-2.1, 2.1], A = (o) => [t.a[0] + t.na[0] * o, t.a[1] + t.na[1] * o], B = (o) => [t.b[0] + t.nb[0] * o, t.b[1] + t.nb[1] * o];
+    if (n++ % 6 === 0) yield; const tram = t.kind.startsWith('tram'), g = t.kind === 'kids' ? 0.36 : 0.76, off = t.tracks < 2 ? [0] : tram ? [-1.5, 1.5] : [-2.1, 2.1], A = (o) => [t.a[0] + t.na[0] * o, t.a[1] + t.na[1] * o], B = (o) => [t.b[0] + t.nb[0] * o, t.b[1] + t.nb[1] * o];
     for (const c of off) {
       if (tram) { for (const s of [-1, 1]) { const i = c + s * (g - 0.09), o = c + s * (g + 0.07), q = [A(i), A(o), B(o), B(i)], v = [0, 1, 1, 0]; P.quad(s > 0 ? q : [q[1], q[0], q[3], q[2]], 5, s > 0 ? v : [1, 0, 0, 1], 0.004); } continue; }
       const tx = (t.b[0] - t.a[0]) / t.l, tz = (t.b[1] - t.a[1]) / t.l, D = 0.68;

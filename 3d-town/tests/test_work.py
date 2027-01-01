@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "tests")]
 import test_economy as E                                                    # noqa: E402
 from sim import vitals as V                                                 # noqa: E402
 from sim.economy import RESIDENTS, TABLE, quest_reward                      # noqa: E402
+from sim.ledger import ok                                                    # noqa: E402
 
 L, W = TABLE["living"], TABLE["work"]
 GOV = E.MAYOR
@@ -66,6 +67,8 @@ class Life:
         self.e.goods.enable("furniture")
         self.gov = self.sim.join(GOV)
         self.kind = {100 + i: k for i, k in enumerate(kinds)}
+        self.hosp = V.Vitals(self.sim)                                         # the real hospital: bill, debt and how weak one wakes
+        self.visits, self.food = {}, {p: [] for p in self.kind}
         self.low, self.warned, self.home, self.dead, self.hist, self.n = {}, {}, {}, {}, {p: [] for p in self.kind}, 0
         self.supply, self.earned = [], []
         for p in self.kind:
@@ -153,6 +156,9 @@ class Life:
                 self.sim.run(1)
                 for p, k in self.kind.items():
                     self.v.hour(p, "sleep" if h < 7 or h > 22 else "walk")
+                    if k == "hospital" and self.v.ensure(p)["health"] <= 0:
+                        self.hospital(p)
+                    self.food[p].append(self.v.ensure(p)["hunger"])
                     if h in (8, 13, 19):
                         self.eat(p)
                     elif h == 16:
@@ -171,6 +177,13 @@ class Life:
             self.supply.append(e.supply())
         assert e.audit() == 0
         return self
+
+    def hospital(self, p):
+        d = self.hosp.die(p, "hunger")
+        st = self.hosp.ensure(p)
+        st.update(dead=False, summary=None)
+        self.v.ensure(p).update({k: self.hosp._wake_value(st) for k in V.KEYS}, health=V.WAKE_HEALTH)
+        self.visits.setdefault(p, []).append((self.day + 1, d["bill"]["coins"], d["bill"]["debt"], d["needs"]))
 
     def joys(self, p):
         """Who has a home furnishes it and goes to the cinema."""
@@ -205,6 +218,23 @@ def test_table():
     worst = min(j["perHour"] for j in jobs.values()) * SHIFT_MIN / 60 * TABLE["wages"]["demand"]["min"]
     assert worst > L["sidePerDay"], worst                                    # gifts of a day are smaller than the worst shift
     assert set(W["easyJobs"]) <= set(jobs)
+
+
+def test_hospital_is_no_way_to_live():
+    """Who never works and lets the ambulance feed him ends in debt up to the ceiling and weak; one shift a day is far better."""
+    t = Life(["hospital"] * 4 + ["shift"] * 4).run()
+    avg = lambda a: sum(a) / len(a)                                         # noqa: E731
+    out = {k: {"coins60": [t.hist[p][-1] for p in ps], "debt": [t.e.living.row(p)["debt"] for p in ps], "food30": [round(avg(t.food[p][-720:])) for p in ps],
+               "visits": [len(t.visits.get(p, ())) for p in ps], "first": [t.visits.get(p, [None])[0] for p in ps]} for k in ("hospital", "shift") for ps in [[p for p in t.kind if t.kind[p] == k]]}
+    print(json.dumps(out, ensure_ascii=False))
+    a, b = out["hospital"], out["shift"]
+    assert set(a["debt"]) == {L["debtMax"]} and max(a["coins60"]) < L["foodPerDay"] and min(a["visits"]) > 20, a
+    assert max(a["food30"]) < 30 and min(b["food30"]) > 2 * max(a["food30"]) and not any(b["visits"]) and min(b["coins60"]) > 1000, out
+    for p, v in t.visits.items():
+        assert [x[3] for x in v][-20:] == [30] * 20 and all(x[1] + x[2] <= L["hospitalMax"] for x in v) and not any(x[2] for x in v[-10:]), v
+        m = t.e.balance(p)                                                  # the way out is always open: a simple job today, paid at once
+        r = t.shift(p, 0.8, "street_cleaner")
+        assert r and t.e.balance(p) > m and t.e.living.row(p)["debt"] < L["debtMax"] and t.v.ensure(p)["hunger"] >= 40, r
 
 
 def test_strategies():
@@ -257,6 +287,17 @@ def test_free_meal():
     t.sim.run(24)
     t.v.ensure(100)["hunger"] = 20.0
     assert not e.living.meal(p)                                              # only at the canteen
+
+
+def test_hospital_debt():
+    t = Life(["never"])
+    v, free = t.e.living, L["hospitalFreeDays"]
+    call = lambda n: t.e.run(t.op("h"), "hospital", "p:100", lambda: ok(got=v.charge(100, n)))["got"]
+    assert call(40) == 0 and v.row(100)["debt"] == 0                          # a newcomer owes nothing
+    t.sim.run(24 * free + 1)
+    had = v.row(100)["debt"]
+    assert call(40) == 40 and v.row(100)["debt"] == had + 40 and call(-5) == 0
+    assert call(9999) == L["debtMax"] - had - 40 and call(1) == 0 and v.row(100)["debt"] == L["debtMax"] and t.e.audit() == 0
 
 
 def test_debt():
@@ -425,6 +466,9 @@ def test_exploits():
     for _ in range(200):                                                       # quests for a person without work: a part now, the rest is limited
         p.quest(100, "medium")
     assert p.e.balance(100) <= 1000 + L["sidePerDay"] and p.e.living.row(100)["held"] == L["heldMax"]
+    assert p.e.living.terms(100) == {"now": p.e.living.side_left(100), "wait": 0, "held": L["heldMax"]}      # what the windows tell about rewards
+    p.e.pay_shift(100, "street_cleaner", SHIFT_MIN)
+    assert p.e.living.terms(100) is None and p.e.living.row(100)["held"] == 0
     assert e.audit() == 0 and p.e.audit() == 0
 
 
@@ -556,6 +600,19 @@ def test_whole_city():
     c.finish("p:1", "тест")
     w.s.put("off", "fair_seller", None)
     F.run(s, 30)
+    # a free meal near every house; the post offices of the city give work
+    eat = s.living._places()
+    far = {q["id"]: round(min(math.hypot(q["x"] - k["x"], q["z"] - k["z"]) for k in eat)) for q in world["buildings"]}
+    assert max(far.values()) <= 300 and len(eat) < 40, max(far.items(), key=lambda t: t[1])
+    k = eat[-1]
+    at = (b.x, b.y, b.z)
+    b.x, b.z = k["x"], k["z"]
+    near = s.living.state("p:1")["meals"]
+    assert near["near"] and near["places"][0]["id"] == k["id"] and len(near["places"]) == 3 and near["places"][0]["dist"] <= near["places"][1]["dist"], near
+    b.x, b.y, b.z = at
+    assert {"pub_post_3", "pub_post_4", "pub_post_5"} <= set(c.where["postman"]) & set(c.where["courier"])
+    assert not [q.id for q in folk.people.values() if q.work and w.duty(q.eid) is None]
+    out["canteens"], out["farthestHouse"] = len(eat), max(far.values())
     # the messages
     r, l = w.report(), s.living.state("p:1")
     assert r["ever"] >= r["today"] and l["meals"]["places"][0]["x"] is not None and l["meals"]["near"] is False and all("here" in j for j in l["jobs"]), l["meals"]

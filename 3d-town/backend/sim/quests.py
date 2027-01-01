@@ -2682,7 +2682,7 @@ class Quests:
         rep = int(getattr(player_body(self.sim, w), "rep", 0) or 0)
         return {"active": [self.view(q, w) for q in self.active.values() if w in q["players"]],
                 "available": [{"npc": "n:" + q["giver"], "quest": self.view(q, w)} for q in self.visible(w) if q["need_rep"] <= rep],
-                "done": self.st(w)["done"], "stories": self.stories(w)}
+                "done": self.st(w)["done"], "stories": self.stories(w), "pay": living.terms(w) if (living := getattr(self.sim, "living", None)) is not None else None}
 
     def markers(self, pid: Any = None) -> set[str]:
         return {q["giver"] for q in self.visible(pid)} if pid is not None else {q["giver"] for q in self.offers.values()}

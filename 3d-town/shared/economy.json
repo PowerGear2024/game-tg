@@ -775,14 +775,14 @@
   "rent": 25, "utilities": 35, "transport": 15, "foodPerDay": 75, "keepForFood": 30,
   "sidePerDay": 75, "sideFadeDays": 14, "heldMax": 200, "workLastsHours": 24, "shiftMinutes": 60, "basicMinutes": 150, "tradeCoinsPerHour": 80,
   "debtShare": 0.5, "debtMax": 500, "plans": [0.1, 0.2, 0.5], "sideToDebt": 0.5,
-  "hospitalShare": 0.2, "hospitalMax": 300,
+  "hospitalShare": 0.2, "hospitalMax": 300, "hospitalMin": 40, "hospitalFreeDays": 2,
   "warnDays": [1, 2, 3], "repeatHours": 12,
-  "freeMeals": 3, "canteens": ["pub_inn", "pub_hall"], "mealGives": {"hunger": 45, "thirst": 25, "warmth": 10}, "lunchGives": {"hunger": 40, "thirst": 20}
+  "freeMeals": 3, "canteens": ["pub_inn", "pub_hall"], "canteenReach": 230, "canteenKinds": ["cafe", "inn", "school", "bakery", "shop", "grocery", "clinic", "post"], "mealGives": {"hunger": 45, "thirst": 25, "warmth": 10}, "lunchGives": {"hunger": 40, "thirst": 20}
  },
  "work": {
   "_readme": "Работники города (боты) на местах без игроков. Монет за игровой день губернатору: не больше capBase + capPerPost × мест + capPerPlayer × игроков за день, и никогда больше capMax",
   "customerShare": 0.08, "turnoverPerHour": 1.0, "capBase": 30, "capPerPost": 0.05, "capPerPlayer": 3, "capMax": 500, "keepInTill": 300,
-  "handoverHours": 0.17, "longestShift": 9, "hiresPerStep": 3, "staffed": [8, 23], "returnHours": 0.2, "stepHours": 0.05, "placesKept": 80, "easyJobs": ["street_cleaner"]
+  "handoverHours": 0.17, "longestShift": 9, "hiresPerStep": 1, "staffed": [8, 23], "returnHours": 0.2, "stepHours": 0.05, "placesKept": 80, "easyJobs": ["street_cleaner"]
  },
  "bank": {
   "terms": {

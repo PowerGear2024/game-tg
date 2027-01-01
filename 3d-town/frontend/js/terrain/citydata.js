@@ -4,6 +4,7 @@
  */
 import { clamp } from '../lib/shared.js';
 import { roundCorners, inPoly } from './fields.js';
+import { rail, crossings } from '../transport/path.js';
 
 export const TILE_M = 64, REACH = 10;             // metres around a tile that can influence it
 const key = (i, j) => `${i}:${j}`;
@@ -78,7 +79,7 @@ export class CityData {
     const seen = new Set(), norm = (pts) => pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; });
     const add = (pts, kind, tracks) => { const N = norm(pts); let s = 0; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, k = kind + Math.round(x / 2) + ',' + Math.round(z / 2), l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > 0.01 && !seen.has(k)) { seen.add(k); this._t(Math.floor(x / TILE_M), Math.floor(z / TILE_M)).tracks.push({ a, b, na: N[i - 1], nb: N[i], kind, tracks, s, l }); } s += l; } };
     const dense = (pts, d) => { const o = [pts[0]]; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / d)); for (let k = 1; k <= n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } return o; };
-    for (const t of this.world.transit || []) if (t.kind === 'tram' && t.path?.length > 1) { yield; add(dense(roundCorners(t.path, false, 5, 3), 4), 'tram', t.tracks || 2); }
+    for (const t of this.world.transit || []) if (t.kind === 'tram' && t.path?.length > 1) { yield; add(dense(rail(t.path), 2.5), 'tram', t.tracks || 2); if (t.stops?.length > 1) for (const p of crossings(t)) add(p, 'tramx', 1); }
     for (const r of this.world.railways || []) { yield; const pts = dense(r.points, 4); add(pts, r.kind, r.tracks || 1); yield* this._line(pts, r.width / 2 + REACH, (i, j, c) => this._t(i, j).rails.push({ id: r.id, kind: 'path', surface: 'gravel', width: r.width, points: c.pts, pts: c.pts, closed: false })); }
   }
   /** Squares with a laid pattern: rings and spokes in round ones, a grid along the axis elsewhere. [x, z, r, angle]; r < 0 = grid reaching |r|. */

@@ -59,6 +59,12 @@ def quest_reward(cls: str) -> dict[str, int]:
     return {k: int(r[k]) for k in ("money", "xp", "rep")}
 
 
+def money_text(n: int, case: str = "n") -> str:
+    """'122 монеты'; case: n = есть 121 монета, a = получить 121 монету, g = не хватает 121 монеты."""
+    k = 2 if n % 100 in range(11, 15) or not 1 <= n % 10 <= 4 else 0 if n % 10 == 1 else 1
+    return f"{n} " + {"n": ("монета", "монеты", "монет"), "a": ("монету", "монеты", "монет"), "g": ("монеты", "монет", "монет")}[case][k]
+
+
 def is_int(v: Any, lo: int = 0, hi: Optional[int] = None) -> bool:
     """A number that came from a client: a real int inside of the bounds, not bool, float or string."""
     return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= (TABLE["limits"]["maxOperation"] if hi is None else hi)

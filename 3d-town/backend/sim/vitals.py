@@ -104,8 +104,12 @@ NEW_LIFE_VALUE = 80.0
 LAST_MINUTES = 300.0       # секунд активной игры от первой нужды на нуле: раньше здоровье до конца не дойдёт
 BILL_SHARE = float(TABLE.get("living", {}).get("hospitalShare", 0.2))
 BILL_MAX = int(TABLE.get("living", {}).get("hospitalMax", 300))
+BILL_MIN = int(TABLE.get("living", {}).get("hospitalMin", 40))
 BILL_WHY = "счёт из больницы"
-WAKE_VALUE = 60.0          # все нужды после больницы, суп уже посчитан
+WAKE_VALUES = (60.0, 45.0, 30.0)     # все нужды после больницы, суп уже посчитан: первый раз, второй и дальше за VISIT_HOURS
+WAKE_HEALTH = 60.0
+VISIT_HOURS = 72.0         # игровые часы самого игрока в сети
+POOR = 300                 # с таким кошельком экран больницы показывает путь к работе
 DEATH_XP_KEEP = 0.90
 
 SEND_EVERY = 5.0
@@ -859,6 +863,12 @@ class Vitals:
             **self._pay_hospital(pid, p),
             "epitaph": self._epitaph(st),
         }
+        now = self._own_time(pid)
+        st["visits"] = [t for t in st.get("visits", ()) if 0 <= now - t < VISIT_HOURS][-4:] + [now]
+        summary.update(visit=len(st["visits"]), needs=int(self._wake_value(st)))
+        job = self.aid.job(pid) if summary["visit"] > 1 or summary["bill"]["debt"] or balance(self.sim, pid) < POOR else None
+        if job:
+            summary["job"] = job
         bed = self.aid.clinic(p) if p is not None else None
         summary["wake"] = {"place": "clinic", "name": bed["name"]} if bed else {"place": "home", "name": "ваш дом"}
         st.update(dead=True, health=0.0, summary=summary)
@@ -873,21 +883,27 @@ class Vitals:
         """Цена гибели списывается сразу и одной операцией: закрыть игру на этом экране или умереть дважды ничего не меняет."""
         eco, who, things = getattr(self.sim, "economy", None), who_of(pid), pget(p, "items")
         food = {i: n for i, n in things.items() if n > 0 and (self.items.get(i) or {}).get("kind") == "food"} if isinstance(things, dict) else {}
-        bill = min(BILL_MAX, int(balance(self.sim, pid) * BILL_SHARE))
-        done = True
+        purse, living = balance(self.sim, pid), getattr(eco, "living", None)
+        owes = living is not None and hasattr(living, "charge")
+        full = owes and living.row(who)["debt"] >= TABLE["living"]["debtMax"]      # глубже в долги город не загоняет
+        cost = 0 if full else max(BILL_MIN, min(BILL_MAX, int(purse * BILL_SHARE)))
+        bill, debt, done = min(cost, purse), 0, True
         if eco is not None and hasattr(eco, "run"):
             def go() -> Any:
                 for i, n in food.items():
                     eco.take(who, i, n)
-                return ok() if not bill or eco.transfer(who, "treasury", bill, BILL_WHY) else None
-            done = bool(eco.run(None, "hospital", who, go))
+                if bill and not eco.transfer(who, "treasury", bill, BILL_WHY):
+                    return None
+                return ok(debt=living.charge(who, cost - bill) if owes and cost > bill else 0)
+            r = eco.run(None, "hospital", who, go)
+            done, debt = bool(r), int((r or {}).get("debt", 0))
         elif bill:
             done = add_money(self.sim, pid, -bill, BILL_WHY)
         if eco is None and done:
             for i in food:
                 del things[i]
         if not done:
-            bill, food = 0, {}
+            bill, debt, food = 0, 0, {}
         xp = int(pget(p, "xp", 0) or 0)
         keep = int(xp * DEATH_XP_KEEP)
         if p is not None:
@@ -895,7 +911,7 @@ class Vitals:
             pset(p, "level", 1 + keep // 100)
             if pget(p, "carry") in food:
                 pset(p, "carry", None)
-        return {"bill": {"coins": bill, "text": BILL_WHY}, "lost": {"money": bill, "items": food}, "xp": xp - keep}
+        return {"bill": {"coins": bill, "debt": debt, "text": BILL_WHY}, "lost": {"money": bill, "items": food}, "xp": xp - keep}
 
     @staticmethod
     def _epitaph(st: Dict[str, Any]) -> str:
@@ -915,12 +931,21 @@ class Vitals:
             except Exception:
                 pass
 
+    def _own_time(self, pid: Any) -> float:
+        """Часы, которые игрок сам провёл в игре: выход на пару дней не обнуляет счёт посещений."""
+        living = getattr(getattr(self.sim, "economy", None), "living", None)
+        return float(living.row(who_of(pid))["h"]) if living is not None else abs_hours(self.sim)
+
+    @staticmethod
+    def _wake_value(st: Dict[str, Any]) -> float:
+        return WAKE_VALUES[max(0, min(len(st.get("visits") or ()), len(WAKE_VALUES)) - 1)]
+
     def respawn(self, pid: Any, home: bool = False) -> Optional[Dict[str, Any]]:
-        """Очнуться: в ближайшей клинике (home=True или клиники рядом нет — дома), все нужды WAKE_VALUE. Цена уже уплачена в die()."""
+        """Очнуться: в ближайшей клинике (home=True или клиники рядом нет — дома), все нужды по WAKE_VALUES. Цена уже уплачена в die()."""
         st, p = self.ensure(pid), player_of(self.sim, pid)
         if not st["dead"]:
             return None
-        st.update({k: WAKE_VALUE for k in KEYS}, health=WAKE_VALUE, soak=0.0, risk=0.0, sick=0.0, dead=False, summary=None, zero=0.0, cause=None,
+        st.update({k: self._wake_value(st) for k in KEYS}, health=WAKE_HEALTH, soak=0.0, risk=0.0, sick=0.0, dead=False, summary=None, zero=0.0, cause=None,
                   idle=0.0, doze=False, gone=False, sleep_h=0.0, slept_sent=False, warned={}, life=st["life"] + 1, last=abs_hours(self.sim))
         homes = getattr(self.sim, "homes", None)
         bed = None if home or p is None else self.aid.clinic(p)

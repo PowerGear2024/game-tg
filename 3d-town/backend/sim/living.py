@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from typing import Any, Optional
 
-from .ledger import TABLE, Result, Store, fail, is_int, is_player, norm, ok, player_body
+from .ledger import TABLE, Result, Store, fail, money_text, is_int, is_player, norm, ok, player_body
 
 T = TABLE["living"]
 DAY_H = 24.0
@@ -35,6 +35,8 @@ class Living:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
         self.s = Store(eco, "living", ("live",))
         eco.on_book.append(self._book)
+        self._canteens: Optional[list[dict]] = None
+        self._was: dict[str, bool] = {}                     # player -> did he work lately, to renew the lists of rewards
 
     def row(self, who: Any) -> dict:
         return self.s.get("live", norm(who)) or NEW
@@ -55,7 +57,7 @@ class Living:
         self.s.edit("live", w, **{**r, "work": r["h"], "min": 0.0, "meals": 0, "held": 0})
         if r["held"]:
             self.eco.transfer(self.eco._able("treasury", r["held"]), w, r["held"], "отложенные награды")
-            self.eco.toast(w, f"Вы поработали, и отложенные награды ваши: +{r['held']} монет", "success")
+            self.eco.toast(w, f"Вы поработали, и отложенные награды ваши: +{money_text(r['held'])}", "success")
 
     def basic(self, who: Any, minutes: float) -> float:
         """Minutes of this shift that belong to the ordinary shift of his day; inside of the operation of the pay."""
@@ -79,13 +81,32 @@ class Living:
         rest = coins * (qty - own) // qty
         if rest and not self.fresh(w):
             if rest > self.side_left(w):
-                return fail(f"Без работы скупка берёт понемногу: сегодня ещё на {self.side_left(w)} монет. После рабочей смены примут всё")
+                return fail(f"Без работы скупка берёт понемногу: сегодня ещё на {money_text(self.side_left(w), 'a')}. После рабочей смены примут всё")
             self._use(w, rest)
         return ok()
 
     # -- side income -------------------------------------------------------------------------
     def side_left(self, who: Any) -> int:
         return int(self.row(who)["side"])
+
+    def terms(self, who: Any) -> Optional[dict]:
+        """How rewards for errands are paid now, for the windows: None = everything at once; otherwise `now` coins are still paid at once today,
+        `wait` more are kept until the next shift, and what exceeds both is not paid."""
+        w = norm(who)
+        if self.fresh(w):
+            return None
+        return {"now": self.side_left(w), "wait": max(0, int(T["heldMax"] - self.row(w)["held"])), "held": self.row(w)["held"]}
+
+    def _renew(self, w: str) -> None:
+        """A shift is over, or a day without work: the windows with rewards change."""
+        on = self.fresh(w)
+        if self._was.setdefault(w, on) != on:
+            self._was[w] = on
+            c, q = getattr(self.sim, "campaign", None), getattr(self.sim, "quests", None)
+            if c is not None and hasattr(c, "send"):
+                c.send(w[2:])
+            if q is not None and hasattr(q, "log"):
+                self.eco.tell(w, {**q.log(w), "type": "quests"})
 
     def _use(self, w: str, n: float) -> None:
         r = self.row(w)
@@ -103,7 +124,7 @@ class Living:
         if wait:
             self.s.edit("live", w, held=r["held"] + wait)
         if pay < n:
-            self.eco.toast(w, (f"{wait} монет отложены для вас: их выдадут после первой рабочей смены" if wait else
+            self.eco.toast(w, (f"{money_text(wait)} ждут вас: их выдадут после первой рабочей смены" if wait else
                                "Больше откладывать некуда: выйдите на смену, и награды снова пойдут полностью"), "info")
         return pay, wait
 
@@ -119,7 +140,7 @@ class Living:
             return 0
         share = r["plan"] if wage or self.fresh(w) else 1.0 if r["debt"] >= T["debtMax"] else T["sideToDebt"]
         n = min(r["debt"], int(math.ceil(income * share)), self.eco.balance(w))
-        if n > 0 and self.eco.transfer(w, "treasury", n, "долг за квартиру"):
+        if n > 0 and self.eco.transfer(w, "treasury", n, "долг городу"):
             self.s.edit("live", w, debt=r["debt"] - n)
             return n
         return 0
@@ -133,10 +154,10 @@ class Living:
         n = min(amount, r["debt"])
 
         def go() -> Result:
-            if not self.eco.transfer(w, "treasury", n, "долг за квартиру"):
+            if not self.eco.transfer(w, "treasury", n, "долг городу"):
                 return fail("Не хватает монет")
             left = self.s.edit("live", w, debt=r["debt"] - n)["debt"]
-            return ok(text=f"Осталось погасить {left} монет" if left else "Долг закрыт, спасибо!")
+            return ok(text=f"Осталось погасить {money_text(left, 'a')}" if left else "Долг закрыт, спасибо!")
         return self.eco.run(None, "bill", w, go)
 
     # -- the daily bill ------------------------------------------------------------------------
@@ -150,6 +171,16 @@ class Living:
     def days(self, who: Any) -> float:
         return self.eco.balance(who) / self.per_day(who)
 
+    def charge(self, who: Any, n: int) -> int:
+        """A hospital bill he cannot pay becomes debt to the city; call it inside of the operation of the bill.
+        -> coins really added: never above `debtMax`, nothing in the first days of a player."""
+        w = norm(who)
+        r = self.row(w)
+        add = 0 if r["h"] < DAY_H * T["hospitalFreeDays"] else max(0, min(int(n), T["debtMax"] - r["debt"]))
+        if add:
+            self.s.edit("live", w, **{**r, "debt": r["debt"] + add})
+        return add
+
     def _bill(self, w: str) -> None:
         r, bill = self.row(w), sum(self.bill_of(w).values())
         pay = min(bill, max(0, self.eco.balance(w) - T["keepForFood"]))
@@ -160,7 +191,7 @@ class Living:
             self.s.edit("live", w, **{**r, "bill": r["bill"] + DAY_H, "debt": max(debt, r["debt"])})
             return ok()
         if self.eco.run(f"live:{w}:{r['bill']:.0f}", "bill", w, go) and bill > pay:
-            self.eco.toast(w, f"На счёт за квартиру не хватило {bill - pay} монет. Половину город простил, остальное можно вернуть частями с зарплаты. Квартира остаётся за вами", "info")
+            self.eco.toast(w, f"На счёт за квартиру не хватило {money_text(bill - pay, 'g')}. Половину город простил, остальное можно вернуть частями с зарплаты. Квартира остаётся за вами", "info")
         elif self.row(w)["bill"] <= self.row(w)["h"]:     # the operation was already done before a crash
             self.s.edit("live", w, bill=self.row(w)["h"] + DAY_H)
 
@@ -178,6 +209,7 @@ class Living:
             if live[w]["h"] >= live[w]["bill"]:
                 self._bill(w)
             self._warn(w)
+            self._renew(w)
 
     # -- warnings --------------------------------------------------------------------------------
     def _warn(self, w: str) -> None:
@@ -199,25 +231,58 @@ class Living:
         self.bus.emit("money_low", who=w, days=round(d, 1))
 
     # -- meals ------------------------------------------------------------------------------------
+    def _places(self) -> list[dict]:
+        """All canteens: those of the table and, in the big city, as many existing cafes, inns, schools and shops as it takes
+        for every house to have one within `canteenReach` metres. Found once; the same choice after every start."""
+        if self._canteens is None:
+            L = (getattr(self.sim, "world", None) or {}).get("buildings", ())
+            out = [{"id": q["id"], "name": q.get("name") or q["id"], **self.eco.entrance(q["id"]), "r": max(q.get("w", 8), q.get("d", 8)) / 2 + 5, "cx": q["x"], "cz": q["z"]} for q in L if q["id"] in T["canteens"]]
+            self._canteens = out + (self._spread(L, out) if (getattr(self.sim, "world", None) or {}).get("relief") else [])
+        return self._canteens
+
+    def _spread(self, L: Any, have: list[dict]) -> list[dict]:
+        kinds, reach, pool = T["canteenKinds"], T["canteenReach"], []
+        for q in L:
+            if q["id"].startswith("pub_") and q.get("kind") in kinds and q["id"] not in T["canteens"]:
+                pool.append((kinds.index(q["kind"]), {"id": q["id"], "name": q.get("name") or q["id"], **self.eco.entrance(q["id"]), "r": max(q.get("w", 8), q.get("d", 8)) / 2 + 5, "cx": q["x"], "cz": q["z"]}))
+            for p in q.get("premises", ()):
+                if p["use"] in kinds:
+                    at = self.eco.entrance(q["id"], f"door_shop~{p['id'].rpartition('/')[2]}")
+                    pool.append((kinds.index(p["use"]), {"id": p["id"], "name": f"{p['name']}, {q.get('address', '')}".rstrip(", "), **at, "r": 8.0, "cx": at["x"], "cz": at["z"]}))
+        pool = [(k, c) for k, c in pool if c["x"] is not None]
+        near = lambda c, h: math.hypot(c["x"] - h[0], c["z"] - h[1]) <= reach
+        todo = [h for h in ((q["x"], q["z"]) for q in L) if not any(near(c, h) for c in have)]
+        cover = [(k, c, {i for i, h in enumerate(todo) if near(c, h)}) for k, c in pool]
+        left, out = set(range(len(todo))), []
+        while left:
+            k, c, got = max(cover, key=lambda t: (len(t[2] & left) * (1 - 0.05 * t[0]), t[1]["id"]), default=(0, None, set()))
+            if not got & left:                                     # the last houses at the edge: the nearest place there is
+                break
+            out.append(c)
+            left -= got
+        for i in sorted(left):
+            c = min((c for _, c in pool), key=lambda c: math.hypot(c["x"] - todo[i][0], c["z"] - todo[i][1]), default=None)
+            if c is not None and c not in out:
+                out.append(c)
+        return out
+
     def _near(self, w: str) -> bool:
         b = player_body(self.sim, w)
-        for q in (getattr(self.sim, "world", None) or {}).get("buildings", ()):
-            if q["id"] in T["canteens"] and b is not None and math.hypot(b.x - q["x"], b.z - q["z"]) <= max(q.get("w", 8), q.get("d", 8)) / 2 + 5:
-                return True
-        return False
+        return b is not None and any(math.hypot(b.x - q["cx"], b.z - q["cz"]) <= q["r"] for q in self._places())
 
-    def canteens(self, w: str) -> list[dict]:
+    def canteens(self, w: str, n: int = 3) -> list[dict]:
         """Where the free meal is, the nearest first."""
-        b, L = player_body(self.sim, w), [q for q in (getattr(self.sim, "world", None) or {}).get("buildings", ()) if q["id"] in T["canteens"]]
-        out = [{"id": q["id"], "name": q.get("name") or q["id"], **self.eco.entrance(q["id"]), "dist": round(math.hypot(b.x - q["x"], b.z - q["z"])) if b is not None else None} for q in L]
-        return sorted(out, key=lambda q: q["dist"] or 0)
+        b = player_body(self.sim, w)
+        out = [{"id": q["id"], "name": q["name"], "x": q["x"], "z": q["z"], "dist": round(math.hypot(b.x - q["cx"], b.z - q["cz"])) if b is not None else None} for q in self._places()]
+        return sorted(out, key=lambda q: q["dist"] or 0)[:n]
 
     def meal(self, who: Any) -> Result:
         w, r = norm(who), self.row(who)
         v = getattr(self.sim, "vitals", None)
         day = int(float(self.sim.clock.abs_hours) // 24)
         if v is None or not self._near(w):
-            return fail("Социальная столовая работает в гостинице и в ратуше")
+            at = self.canteens(w, 1)
+            return fail(f"Бесплатно кормят в столовой. Ближайшая: {at[0]['name']}, {at[0]['dist']} м" if at and at[0]["dist"] is not None else "Столовой поблизости нет")
         if r["mealDay"] == day:
             return fail("Сегодня вы уже обедали, приходите завтра")
         if r["meals"] >= T["freeMeals"]:

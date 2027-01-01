@@ -373,12 +373,23 @@ class Homes:
         npcs = ["n:" + r for r, b in self.npc_home.items() if b == building]
         return npcs + ["p:" + p for p, h in self.homes.items() if h.get("bed") and self._place(h) == building]
 
-    def owners_of(self, building: str) -> List[str]:
+    def _living(self) -> Dict[str, List[str]]:
+        """Дом или квартира -> жильцы, одним проходом: для табличек всего города."""
+        out: Dict[str, List[str]] = {}
+        for r, b in self.npc_home.items():
+            out.setdefault(b, []).append("n:" + r)
+        for p, h in self.homes.items():
+            place = self._place(h)
+            if place:
+                out.setdefault(place, []).append("p:" + p)
+        return out
+
+    def owners_of(self, building: str, living: Optional[Dict[str, List[str]]] = None) -> List[str]:
         if building in self.blocks:                          # у подъезда хозяев нет, они у квартир
             return []
         own = ["n:" + o for o in pget(self.buildings.get(building), "owners") or []]
         deed = self.deed_of(building)
-        return own or self.residents_of(building) or ([deed] if deed else [])
+        return own or (self.residents_of(building) if living is None else living.get(building)) or ([deed] if deed else [])
 
     def deed_of(self, building: str) -> Optional[str]:
         """Кто купил дом (реестр ведёт estate.py); None — никто."""
@@ -398,14 +409,14 @@ class Homes:
             return self.npc_home.get(s[2:]) == building
         return self.place_of(s) == building
 
-    def owner_names(self, building: str) -> List[str]:
-        return [self.name_of(w) for w in self.owners_of(building)]
+    def owner_names(self, building: str, living: Optional[Dict[str, List[str]]] = None) -> List[str]:
+        return [self.name_of(w) for w in self.owners_of(building, living)]
 
     def labels(self) -> Dict[str, List[str]]:
         """Таблички: дом или заселённая квартира -> имена. Гостиница в список не входит."""
         ids = [b for b in (self.buildings or dict.fromkeys(self.player_houses)) if not b.startswith("pub_") and b not in self.blocks]
-        flats = {self._place(h) for h in self.homes.values()} | set(self.npc_home.values())
-        return {b: self.owner_names(b) for b in ids + sorted(f for f in flats if self.is_flat(f))}
+        living = self._living()
+        return {b: self.owner_names(b, living) for b in ids + sorted(f for f in living if self.is_flat(f))}
 
     def plate(self, building: str) -> str:
         names = self.owner_names(building)
@@ -508,22 +519,26 @@ class Homes:
     def _watch_viewers(self) -> None:
         """Гость свободного дома выходит к закрытию, а если дом заселили при нём — сразу."""
         hour, seen = abs_hours(self.sim) % 24, {}
+        taken = {self._place(h) for h in self.homes.values()} | set(self.npc_home.values())      # один раз для всех, а не заново для каждого игрока
         for key, body in list((getattr(self.sim, "players", None) or {}).items()):
             w = who_of(key)
             if not self._online(key):
                 continue
             b = self.unit_of(body)
             v = self.viewers.get(w)
-            if b is None or not (self.is_free(b) or (v and v["b"] == b)):
+            if b is None or (b in taken and not v):
                 continue
-            if self.is_free(b) and self._view_open():
+            free = b not in taken and self.is_free(b)
+            if not (free or (v and v["b"] == b)):
+                continue
+            if free and self._view_open():
                 v = v if v and v["b"] == b else {"b": b, "warned": False}
                 if not v["warned"] and hour >= VIEW_HOURS[1] - VIEW_WARN:
                     v["warned"] = True
                     push(self.sim, w, {"type": "toast", "text": "Осмотр скоро закончится: двери закрывают в 22:00", "kind": "info"})
                 seen[w] = v
             elif not self.can_enter(w, b):
-                self.lead_out(w, b, "Осмотр закончен. Приходите завтра с 8 до 22" if self.is_free(b) else "Квартира больше не свободна, осмотр закончен" if self.is_flat(b) else "Дом больше не свободен, осмотр закончен")
+                self.lead_out(w, b, "Осмотр закончен. Приходите завтра с 8 до 22" if free else "Квартира больше не свободна, осмотр закончен" if self.is_flat(b) else "Дом больше не свободен, осмотр закончен")
         self.viewers = seen
 
     def lead_out(self, who: Any, building: str, text: str = "") -> bool:

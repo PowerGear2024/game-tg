@@ -13,6 +13,7 @@ import { Controls } from './controls.js';
 import { Interactions, pathSteps } from './interact.js';
 import { Perf } from './perf/index.js';
 import { CityStream } from './stream.js';
+import { Transport } from './transport/index.js';
 
 const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
 const MOVE_EVERY = 72;               // ms, below the 15 Hz server limit
@@ -256,7 +257,7 @@ export class TownApp {
       this.self = auth.user || {}; ui.setSelf(this.self);
       ui.setSplash(22, 'Рисуем улицы и дома…');
       await this._initWorld();
-      this._bindNet();
+      this._bindNet(); if (this.world.transit?.length && this.world.relief) this.transport = new Transport(this);
       const welcome = new Promise((r) => this.net.on('welcome', (m) => { if (!this.ready) this.stream?.plan(); r(m); })), create = new Promise((r) => this.net.on('create', r));
       this.net.connect();
       await this._loadVisuals();
@@ -298,6 +299,7 @@ export class TownApp {
       onQuality: (q) => { this.quality?.set(q); return this.quality?.setting; },
       getQuality: () => this.quality?.setting || 'auto',
       onLocate: (t) => this.locate(t),
+      transport: () => this.transport,
       onObserve: (id) => this.observeEntity(id),
       onFullscreen: () => this.tg.toggleFullscreen(),
       haptic: (k) => this.tg.haptic(k),
@@ -1110,7 +1112,7 @@ export class TownApp {
   }
   /** The press is remembered for a moment (physics.js): tapped just before landing it still counts. */
   jump() { if (this._mayJump()) this.hop.ask(); }
-  _mayJump() { return !this.me.seat && !this.dead && !this.creating && !this.arrival && this.rig.mode !== 'free' && !(this.vitals && this.vitals.energy <= 0); }
+  _mayJump() { return !this.me.seat && !this.transport?.ride && !this.dead && !this.creating && !this.arrival && this.rig.mode !== 'free' && !(this.vitals && this.vitals.energy <= 0); }
   stand() {
     if (!this.me.seat) return;
     if (!this.pendingStand) { this.net.send('stand'); this.pendingStand = performance.now(); }
@@ -1412,6 +1414,7 @@ export class TownApp {
       if (o.car) { const c = this.catalog?.props?.[e.full.model || e.full.species] || (/bus/.test(e.id) ? { w: 2.4, d: 7.5 } : { w: 1.8, d: 4 }); o.hw = c.w / 2; o.hd = c.d / 2; o.rotY = e.rot; o.h = 2; } else { o.r = e.kind === 'pet' ? 0.16 : 0.24; o.h = 1.5; }
       n++;
     }
+    if (this.transport) n = this.transport.bodies(b, n);
     b.length = n;
   }
   _look(e) {
@@ -1430,7 +1433,7 @@ export class TownApp {
       if (e.kind !== 'car') this._people.push(e.state.pos);
       if (e.local) continue;
       const b = e.buf;
-      b.sample(now, dt);
+      b.sample(now, dt); this.transport?.carry(e, b, dt);
       e.x = b.x; e.y = b.y; e.z = b.z; e.rot = b.rot;
       if (e.actT > 0) e.actT -= dt;
       const s = e.state, act = e.actT > 0 && LOCO.has(e.anim) && e.anim === 'idle';
@@ -1459,7 +1462,7 @@ export class TownApp {
     const me = this.me;
     this._leashes();
     let r = null;
-    if (this.rig.mode === 'follow' && !this.dead && !me.seat && !this.creating && !this.arrival) r = this.inter.describe(this.inter.find(me), me);
+    if (this.rig.mode === 'follow' && !this.dead && !me.seat && !this.creating && !this.arrival) { r = this.transport?.prompt(me); if (r === undefined) r = this.inter.describe(this.inter.find(me), me); }
     this.prompt = r;
     const sig = r ? `${r.id}|${r.label}|${r.icon}|${r.hint}` : '';
     if (sig !== this._psig) { this._psig = sig; this.ui.setPrompt(r ? { icon: r.icon, label: r.label, hint: r.hint, blocked: !r.allowed } : null); }
@@ -1487,6 +1490,7 @@ export class TownApp {
     return 'grass';
   }
   _place() {
+    const tram = this.transport?.place(); if (tram) return tram;
     const me = this.me, b = me.building && this.inter.buildings.get(me.building);
     if (b) {
       const room = me.room && this.inter.rooms.get(me.room)?.name;
@@ -1534,7 +1538,8 @@ export class TownApp {
     if (this._resize && !this.still) this._resizeNow();
     this._tickDoors(dt);
     if (this.stream && this.ready) try { this.stream.update(dt); } catch (e) { this._complain('stream', e); }
-    this._updateSelf(dt);
+    if (this.transport) try { this.transport.update(dt); } catch (e) { this._complain('transport', e); }
+    if (this.transport?.ride) this.transport.self(dt); else this._updateSelf(dt);
     this._updateRemote(dt);
     this._sane();
     if (this.arrival) { try { this.arrival.update(clamp(raw, 0.001, 0.25)); } catch (e) { this._complain('arrival', e); this.arrival?.end(); } } else this.rig.update(dt, this._viewSubject());
@@ -1543,6 +1548,7 @@ export class TownApp {
     this._safe('buildings', (m) => m.setFocus(this.rig.place, this.camera.position));
     const inB = this.rig.place?.buildingId ?? null;
     if (inB !== this._inB) { this._inB = inB; this._safe('env', (m) => m.setIndoor?.(inB ?? false)); }
+    if (this.transport) try { this.transport.draw(dt); } catch (e) { this._complain('transport', e); }
     for (const k of UPDATE_ORDER) this._safe(k, (m) => m.update?.(dt));
     for (const b of this.things.values()) b.update(this.time);
     this.beacons.quest.update(this.time); this.beacons.way.update(this.time + 1);

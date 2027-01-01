@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .living import ONCE, WORK_WHY
-from .ledger import (DAY, TABLE, Ledger, Result, fail, is_int, is_player, norm, num, ok, player_body, price_of,  # noqa: F401
+from .ledger import (DAY, TABLE, Ledger, Result, fail, money_text, is_int, is_player, norm, num, ok, player_body, price_of,  # noqa: F401
                      quest_reward)
 
 log = logging.getLogger("economy")
@@ -266,11 +266,11 @@ class Economy(Ledger):
             if not may:
                 return may
             if self._today(a).get("sent", 0) + amount > s["transferPerDay"]:
-                return fail(f"В день можно подарить не больше {s['transferPerDay']} монет")
+                return fail(f"В день можно подарить не больше {money_text(s['transferPerDay'], 'g')}")
             if not self.living.fresh(b):
                 left = self.living.side_left(b)
                 if amount > left:
-                    return fail(f"Этот игрок сегодня не работал: пока ему можно подарить не больше {left} монет")
+                    return fail(f"Этот игрок сегодня не работал: пока ему можно подарить не больше {money_text(left, 'g')}")
             if self.free(a) < amount:
                 return fail("Стартовые монеты дарить нельзя, только заработанные")
             if not self.transfer(a, b, amount, "подарок игроку"):
@@ -283,7 +283,7 @@ class Economy(Ledger):
     def charge(self, who: Any, service: str, op: Optional[str] = None, to: str = "treasury") -> Result:
         """A paid service from prices.services: cinema, tram, haircut..."""
         n = price_of(service)
-        r = self.run(op, "service", who, lambda: ok(price=n) if self.transfer(who, to, n, "услуги") else fail(f"Нужно {n} монет"))
+        r = self.run(op, "service", who, lambda: ok(price=n) if self.transfer(who, to, n, "услуги") else fail(f"Нужно {money_text(n)}"))
         return r
 
     def handle(self, pid: Any, msg: dict) -> bool:
@@ -294,7 +294,7 @@ class Economy(Ledger):
             op = msg.get("op")
             r = self.pay_player(pid, to, msg.get("amount"), f"gift:{norm(pid)}:{op[:40]}" if isinstance(op, str) else None) \
                 if isinstance(to, (int, str)) and not isinstance(to, bool) else fail("Такого игрока нет")
-            self.toast(pid, f"Подарено: {r['amount']} монет" if r else r["error"], "good" if r else "warn")
+            self.toast(pid, f"Подарено: {money_text(r['amount'])}" if r else r["error"], "good" if r else "warn")
             return True
         for m in self.modules:
             if kind == m.MSG:
@@ -635,7 +635,7 @@ class Economy(Ledger):
                 self.add_stock("pub_farm", i, int(s["min"] // 30))
         self.bus.emit("worked", who=w, building=s["building"], station=s["station"], minutes=round(s["min"], 1), pay=pay, final=True)
         if s["min"] >= 1:
-            self.bus.push(("player", w), {"type": "toast", "text": f"Смена окончена: {int(s['min'])} мин, заработано {pay} монет", "kind": "success"})
+            self.bus.push(("player", w), {"type": "toast", "text": f"Смена окончена: {int(s['min'])} мин, заработано {money_text(pay, 'a')}", "kind": "success"})
         return ok(minutes=s["min"], pay=pay)
 
     def pay_shift(self, who: Any, job: str, minutes: float, quality: float = 1.0, rank: int = 1, demand: float = 1.0, tip: float = 1.0,

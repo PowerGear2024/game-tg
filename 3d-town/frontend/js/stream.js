@@ -80,7 +80,7 @@ export class CityStream {
   // ---- what should be here
   dist(c, x, z) { const x0 = c.ix * TILE, z0 = c.iz * TILE; return Math.hypot(Math.max(x0 - x, 0, x - x0 - TILE), Math.max(z0 - z, 0, z - z0 - TILE)); }
   plan() {
-    const { app } = this, R = RING[app.ctx?.quality] || RING.medium, me = app.me, f = app.rig.mode === 'follow' && !app.arrival ? me : app.rig.focus, yaw = app.rig.yaw, vx = -Math.sin(yaw), vz = -Math.cos(yaw);
+    const { app } = this, R = RING[app.ctx?.quality] || RING.medium, me = app.transport?.ahead() || app.me, f = app.rig.mode === 'follow' && !app.arrival ? me : app.rig.focus, yaw = app.rig.yaw, vx = -Math.sin(yaw), vz = -Math.cos(yaw);
     const n = Math.ceil(R.view / TILE) + 1, want = [], near = [];
     for (const c of this.chunks.values()) { c.want = c.wantS = false; }
     // what lies behind the camera counts as farther

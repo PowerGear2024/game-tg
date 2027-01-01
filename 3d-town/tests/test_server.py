@@ -843,7 +843,7 @@ async def work_and_life(http: aiohttp.ClientSession, a: Client) -> None:
     await c.send("dev", cmd="vitals", zero=299)
     m = await c.wait("death", timeout=25)
     check(m and m["summary"], "no food and water -> death", m)
-    bill = min(300, int(had["money"] * 0.2))
+    bill = max(40, min(300, int(had["money"] * 0.2)))
     now = await c.where()
     check(m and bill > 0 and m["summary"]["bill"]["coins"] == bill == had["money"] - now["money"] and m["summary"]["lost"]["items"].get("bread", 0) >= 2, "the hospital takes a fifth and the food", (had["money"], now["money"], m))
     check(now["items"] == {i: k for i, k in had["items"].items() if i not in m["summary"]["lost"]["items"]} and "umbrella" in now["items"], "other things stay", (had["items"], now["items"]))
@@ -891,7 +891,7 @@ async def away(http: aiohttp.ClientSession) -> None:
     w = await d.connect()
     check(dist(w["self"]["pos"], [bed["x"], 0, bed["z"]]) < 3, "the person has slept in the own bed", (w["self"]["pos"], bed["x"], bed["z"]))
     st = await d.where()
-    check(not w["resumed"] and st["money"] >= had["money"] and st["items"] == had["items"] and st["vitals"]["health"] > 0 and not st["vitals"]["dead"], "a click brings back: no coin lost (a New Year gift may have come), same things, alive", (had["money"], st))
+    check(not w["resumed"] and st["money"] >= had["money"] and all(st["items"].get(i, 0) >= k for i, k in had["items"].items()) and st["vitals"]["health"] > 0 and not st["vitals"]["dead"], "a click brings back: no coin and no thing lost (a New Year gift may have come), alive", (had["money"], st))
     await d.close()
 
 
@@ -1390,6 +1390,7 @@ async def main() -> int:
                 except Exception as e:           # a crashed section is a failure, the rest still runs
                     check(False, f"section crashed: {type(e).__name__}: {e}")
             st = await offline(a, b)
+            left_at = time.time() - 0.5
             await asyncio.sleep(0.5)
             async with http.get(BASE + "/api/health") as r:
                 health = await r.json()
@@ -1405,8 +1406,12 @@ async def main() -> int:
             await a.login()
             w = await a.connect()
             check(w["clock"]["absHours"] >= clock0 - 0.01, "clock goes on", (clock0, w["clock"]["absHours"]))
-            check(w["self"]["money"] == st["money"], "money kept", (st["money"], w["self"]["money"]))
-            check(w["self"]["items"] == st["items"], "things kept", (st["items"], w["self"]["items"]))
+            # a task finished in the meantime may be paid at the login: then the books say so, to the coin
+            with contextlib.closing(sqlite3.connect(tmp / "town.db")) as c:
+                new = [e for (j,) in c.execute("SELECT batch_json FROM operations WHERE at > ?", (left_at,)) for e in json.loads(j).get("entries", [])]
+            paid = sum(e[2] for e in new if e[1] == f"p:{a.pid}") - sum(e[2] for e in new if e[0] == f"p:{a.pid}")
+            check(w["self"]["money"] == st["money"] + paid, "money kept", (st["money"], paid, w["self"]["money"]))
+            check(all(w["self"]["items"].get(i, 0) >= n for i, n in st["items"].items()) and (paid or w["self"]["items"] == st["items"]), "things kept", (st["items"], w["self"]["items"]))
             check(w["self"]["name"] == "Проверка" and w["home"]["buildingId"] == a.home["buildingId"], "name and home kept")
             check(w["home"]["chest"]["money"] == 50, "chest kept", w["home"].get("chest"))
             check(any(m["text"] == "Привет, всем!" for m in w["recentChat"]), "chat history kept")

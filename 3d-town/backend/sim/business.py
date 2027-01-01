@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok
+from .ledger import DAY, TABLE, Result, Store, fail, money_text, is_int, is_player, norm, ok
 
 T = TABLE["business"]
 P = TABLE["property"]
@@ -70,7 +70,7 @@ class Business:
                 return fail(f"Можно вести не больше {T['maxPerPlayer']} дел")
             price = self.rent(uid) * T["rentDepositWeeks"] if rent else self.cost(uid)
             if self.eco.free(w) < price + T["workingCapital"]:
-                return fail(f"Нужно {price} монет и ещё {T['workingCapital']} заработанных на первый товар")
+                return fail(f"Нужно {money_text(price)} и ещё {T['workingCapital']} заработанных на первый товар")
             self.s.put("held", uid, {"id": uid, "owner": w, "rent": bool(rent)})
             return self.eco.city.request(w, "business", price, ("Аренда: " if rent else "Покупка: ") + self.units[uid]["name"], {"unit": uid, "rent": rent})
         return self.eco.run(op, "business", w, go)
@@ -143,10 +143,10 @@ class Business:
         def go() -> Result:
             cost = max(qty, round(self.eco.items[item]["price"] * T["wholesale"] * qty))
             if not self.eco.transfer("biz:" + uid, "world", cost, "закупка товара бизнесом"):
-                return fail(f"В кассе дела нужно {cost} монет")
+                return fail(f"В кассе дела нужно {money_text(cost)}")
             self.eco.living.did_work(who, cost / TABLE["living"]["tradeCoinsPerHour"] * 60)      # he runs it himself: that is work
             self.s.edit("biz", uid, stock={**b["stock"], item: b["stock"].get(item, 0) + qty}, day={**b["day"], "cost": b["day"]["cost"] + cost})
-            return ok(cost=cost, text=f"Заказано на {cost} монет")
+            return ok(cost=cost, text=f"Заказано на {money_text(cost, 'a')}")
         return self.eco.run(None, "business", who, go)
 
     def set_price(self, who: Any, uid: Any, item: Any, k: Any) -> Result:
@@ -164,7 +164,7 @@ class Business:
             return fail("Неверная сумма")
         out = b["day"]["out"] if b["day"]["d"] == int(self.eco.now() // DAY) else 0
         if not put and out + amount > T["withdrawPerDay"]:
-            return fail(f"В день можно забрать не больше {T['withdrawPerDay']} монет")
+            return fail(f"В день можно забрать не больше {money_text(T['withdrawPerDay'], 'g')}")
 
         def go() -> Result:
             a, c = (w, "biz:" + uid) if put else ("biz:" + uid, w)
@@ -189,11 +189,11 @@ class Business:
         if not is_player(w) or w == b["owner"] or self.eco._holder(w) is None:
             return fail("Такого игрока нет")
         if not is_int(d.get("wage"), T["wageMin"], T["wageMax"]):
-            return fail(f"Зарплата: от {T['wageMin']} до {T['wageMax']} монет в игровой час")
+            return fail(f"Зарплата: от {T['wageMin']} до {money_text(T['wageMax'], 'g')} в игровой час")
         if len(b["staff"]) >= T["maxStaff"] and w not in b["staff"]:
             return fail(f"Не больше {T['maxStaff']} работников")
         self.s.edit("biz", uid, staff={**b["staff"], w: d["wage"]})
-        self.eco.toast(w, f"Вас берут на работу: {b['name']}, {d['wage']} монет в час", "info")
+        self.eco.toast(w, f"Вас берут на работу: {b['name']}, {money_text(d['wage'])} в час", "info")
         return ok(text="Работник нанят")
 
     def wage_of(self, employer: str, who: Any) -> int:
@@ -238,7 +238,7 @@ class Business:
                 return fail("Не хватает заработанных монет: стартовые можно тратить в городских магазинах")
             self._sell(uid, w, item, qty, cost)
             self.eco.give(w, item, qty)
-            return ok(item=item, qty=qty, price=cost, text=f"Куплено за {cost} монет")
+            return ok(item=item, qty=qty, price=cost, text=f"Куплено за {money_text(cost, 'a')}")
         if self.eco.city.needs_approval(self.eco.items[item], self.price(uid, item) * qty):
             return fail("Такую дорогую покупку подтверждает губернатор: купите её в городском магазине")
         return self.eco.run(op, "purchase", w, go)
@@ -312,7 +312,7 @@ class Business:
             if not self.eco.run(None, "business", b["owner"], week):
                 if not b["broke"]:
                     self.s.edit("biz", uid, broke=round(now))
-                    self.eco.toast(b["owner"], f"{b['name']}: в кассе нет {bill} монет на счета. Пополните её за {T['bankruptAfterDays']} дня", "warn")
+                    self.eco.toast(b["owner"], f"{b['name']}: в кассе нет {money_text(bill, 'g')} на счета. Пополните её за {T['bankruptAfterDays']} дня", "warn")
                 elif now - b["broke"] > T["bankruptAfterDays"] * DAY:
                     self._close(b, "вернулось городу за долги", 0 if b["rent"] else int(self.cost(uid) * 0.5))
 

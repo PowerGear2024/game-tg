@@ -53,15 +53,15 @@ export class CityMap {
   /** Trams of TRANSPORT (app.transport): rails, stops and the cars of this moment. Without them the lines of the world are drawn. */
   _trams() {
     const T = this.ui.h.transport?.(); if (!T?.lines?.length) return null; if (this.rails?.src === T.lines) return T;
-    const stops = [], near = (L, p) => L.find((q) => q.name === p.name && Math.hypot(q.x - p.x, q.z - p.z) < 90);
+    const stops = [], bare = (t) => String(t).replace(/^Остановка\s*[«"]?|[»"]$/g, ''), near = (L, p) => L.find((q) => bare(q.name) === bare(p.name) && Math.hypot(q.x - p.x, q.z - p.z) < 90);
     const lines = T.lines.map((l) => { const p = new Path2D(), n = l.x.length; for (let i = 0; i < n; i += 4) i ? p.lineTo(l.x[i], l.z[i]) : p.moveTo(l.x[0], l.z[0]); p.lineTo(l.x[n - 1], l.z[n - 1]); for (const s of l.stops) { const q = near(stops, s); if (q) { if (!q.ids.includes(s.id)) q.ids.push(s.id); } else stops.push({ name: s.name, x: s.x, z: s.z, ids: [s.id], cat: 'ride', tram: true }); } return { p, color: l.color, n: l.n, at: [0.2, 0.5, 0.8].map((k) => { const i = Math.floor(k * (n - 1)); return [l.x[i], l.z[i]]; }) }; });
     this.rails = { src: T.lines, lines, stops }; this.ride = [...this.ride.filter((p) => p.metro || (!p.tram && !near(stops, p))), ...stops]; return T;
   }
   /** The next tram of every line at this stop, in plain words. */
   _next(p) {
     const T = this._trams(); if (!T || !p.ids) return null; const best = new Map();
-    for (const id of p.ids) for (const a of T.arrivals(id, 8) || []) { const k = `${a.line}|${a.to}`; if (!best.has(k) || best.get(k).sec > a.sec) best.set(k, a); }
-    return [...best.values()].sort((a, b) => a.sec - b.sec).slice(0, 3).map((a) => h('div.map__ride', h('b', { style: { '--c': a.color } }, String(a.line).replace(/^\D+/, '') || a.line), h('span', a.to), h('i', a.sec < 40 ? 'сейчас' : `${Math.round(a.sec / 60) || 1} мин`)));
+    for (const id of p.ids) for (const a of T.arrivals(id, 12) || []) { const k = `${a.n}|${a.to}`; if (!best.has(k) || best.get(k).sec > a.sec) best.set(k, a); }
+    return [...best.values()].sort((a, b) => a.sec - b.sec).slice(0, 3).map((a) => h('div.map__ride', h('b', { style: { '--c': a.color } }, String(a.n)), h('span', a.to), h('i', a.sec < 40 ? 'сейчас' : `${Math.round(a.sec / 60) || 1} мин`)));
   }
   _at(x, z, r = 0) { let best = null, bd = 1e9; for (let i = (x >> 6) - 1; i <= (x >> 6) + 1; i++) for (let j = (z >> 6) - 1; j <= (z >> 6) + 1; j++) for (const b of this.grid.get(`${i}:${j}`) || []) { const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0), dx = x - b.x, dz = z - b.z, lx = Math.abs(dx * c - dz * s) - (b.w || 9) / 2, lz = Math.abs(dx * s + dz * c) - (b.d || 8) / 2, d = Math.max(lx, lz, 0); if (d <= r && d < bd) { bd = d; best = b; } } return best; }
   _address(x, z) { return this._at(x, z, 14)?.address || ''; }
@@ -151,7 +151,7 @@ export class CityMap {
     const on = (c) => !only || only === c, me = ui.view(), hb = ui.houseOf(ui.homeId), T = ui.targets(), job = ui.jobsUI?.spot?.();
     if (only === 'ride') { g.save(); g.setTransform(this.D * s, 0, 0, this.D * s, this.D * (W / 2 - this.v.x * s), this.D * (H / 2 - this.v.z * s)); g.lineJoin = g.lineCap = 'round'; for (const [p, c] of rails ? rails.map((l) => [l.p, l.color]) : this.lines) { g.strokeStyle = '#fff6e2'; g.lineWidth = 6 / s; g.stroke(p); g.strokeStyle = c; g.lineWidth = 3.2 / s; g.stroke(p); } g.restore(); }
     if (only === 'ride' && T0) {
-      if (s > 0.5) for (const l of rails) for (const [lx, lz] of l.at) { const px = X(lx), py = Y(lz); if (!room(px - 12, py - 10, px + 12, py + 10)) continue; g.beginPath(); g.roundRect(px - 11, py - 9, 22, 18, 6); g.fillStyle = l.color; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 2; g.stroke(); word(l.n, px, py, 12, { ink: '#fff', halo: 'rgba(0,0,0,0)', force: true }); }
+      if (s > 0.5) for (const l of rails) for (const [lx, lz] of l.at) { const px = X(lx), py = Y(lz); if (this.ride.some((q) => Math.abs(X(q.x) - px) < 24 && Math.abs(Y(q.z) - py) < 22) || !room(px - 12, py - 10, px + 12, py + 10)) continue; g.beginPath(); g.roundRect(px - 11, py - 9, 22, 18, 6); g.fillStyle = l.color; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 2; g.stroke(); word(l.n, px, py, 12, { ink: '#fff', halo: 'rgba(0,0,0,0)', force: true }); }
       for (const c of T0.cars) { const px = X(c.x), py = Y(c.z); if (!(px > -9 && py > -9 && px < W + 9 && py < H + 9)) continue; g.beginPath(); g.arc(px, py, 6, 0, 7); g.fillStyle = '#ffc53d'; g.fill(); g.strokeStyle = c.line?.color || rails[c.li]?.color || '#3a2112'; g.lineWidth = 3; g.stroke(); }
     }
     // the player's own things keep their room, whatever else is there
@@ -222,7 +222,7 @@ export class CityMap {
     if (!this.v) return;
     this.only = id; this._chips(); this.bar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); if (id === 'work' && !again) this.ui.life.ask(true); if (!this.flag) clear(this.tip); if (!id) return this.draw();
     const v = this.ui.view(), L = id === 'plots' ? this.plots.filter((p) => p.status === 'free') : id === 'free' ? this.places.filter((p) => p.owner === 2).map((p) => ({ ...p, cat: 'free' })) : id === 'sight' ? this.sights : id === 'ride' ? this.ride : id === 'work' ? (this.ui.life.jobs || []).map((j) => ({ ...j, name: j.title, job: j })) : this.places.filter((p) => p.cat === id); let best = null, bd = 1e9; if (v) for (const p of L) { const d = Math.hypot(p.x - v.x, p.z - v.z); if (d < bd) { bd = d; best = p; } }
-    if (best) { this.say(best, { mark: false }); const dx = (best.x - this.v.x) * this.v.s, dz = (best.z - this.v.z) * this.v.s; if (Math.abs(dx) > this.W / 2 - 30 || dz < 40 - this.H / 2 || dz > this.H / 2 - 150) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; if (this.goal) this.goal.z += 50 / this.goal.s; } this.draw();
+    if (best) { this.say(best, { mark: false }); const dx = (best.x - this.v.x) * this.v.s, dz = (best.z - this.v.z) * this.v.s; if (dx < 30 - this.W / 2 || dx > this.W / 2 - 76 || dz < 40 - this.H / 2 || dz > this.H / 2 - 150) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; if (this.goal) this.goal.z += 50 / this.goal.s; } this.draw();
   }
 
   // ── finding a place or an address ──

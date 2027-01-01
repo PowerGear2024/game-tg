@@ -841,6 +841,9 @@ class Actions:
             if kind != "move":
                 self.toast(s.pid, "Сначала придите в себя", "warn")
             return
+        tram = getattr(self.sim, "transport", None) if getattr(b, "tramcar", None) is not None else None
+        if tram is not None and tram.take(s.pid, kind, d):       # aboard a tram (transport.py)
+            return
         fn(s, ctl, b, d)
 
     # ------------------------------------------------------------------ movement
@@ -1934,8 +1937,9 @@ class Actions:
                     "items": b.items, "vitals": self.vitals.payload(s.pid), "tick": self.server.stats, "parts": self.server.last_parts,
                     "clock": self.clock_msg(), "home": self.homes.home_of(s.pid), "audit": self.economy.audit(), "residents": len(sim.npcs)})
             return
-        self.server.broadcast(self.clock_msg())
-        self.server.broadcast(self.weather_msg())
+        if cmd in ("time", "speed", "weather", "season"):
+            self.server.broadcast(self.clock_msg())
+            self.server.broadcast(self.weather_msg())
 
     def _dev_tp(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         target = d.get("id")

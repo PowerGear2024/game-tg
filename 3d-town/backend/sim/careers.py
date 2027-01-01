@@ -525,7 +525,7 @@ class Careers:
     def _taken(self, but: Optional[dict] = None) -> Counter:
         return Counter(r["task"]["client"] for r in self.runs.values() if r is not but and r.get("task") and r["task"].get("client"))
 
-    def _client(self, run: dict, walk: bool = False) -> Optional[str]:
+    def _client(self, run: dict, walk: bool = False, recent: int = 3) -> Optional[str]:
         """A real resident who can be the customer now: people at hand first, then idle ones close by. walk: he will be led through the town, so he is nobody else's."""
         job, place = self.jobs[run["job"]], run["place"]
         ax, az = self.at(place)
@@ -533,7 +533,7 @@ class Careers:
         led = {r["task"]["client"] for r in self.runs.values() if r is not run and r.get("task") and any("follow" in q for q in r["task"]["steps"]) and r["task"].get("client")}
         for n in self._everybody():
             eid = f"n:{n.id}"
-            if eid in led or walk and taken[eid] or eid in run["clients"][-3:] or getattr(n, "asleep", False) or getattr(n, "ill", False) or getattr(n, "dialog_pid", None) is not None:
+            if eid in led or walk and taken[eid] or eid in run["clients"][-recent:] or getattr(n, "asleep", False) or getattr(n, "ill", False) or getattr(n, "dialog_pid", None) is not None:
                 continue
             if (getattr(n, "age", 30) < 18) != pupils and not (pupils is False and getattr(n, "age", 30) >= 14):
                 continue
@@ -549,6 +549,8 @@ class Careers:
             # at work: only when there is nobody else, a short break for a coffee does no harm
             # when workers are many and residents few, one customer orders from several of them
             best.append(((0 if inside else 15) + d + 30 * taken[eid] + (45 if kind.startswith("work") and not inside else 0) + self.rng.random() * 25, eid))
+        if not best and recent > 1:                                # few people about: somebody from before comes once more
+            return self._client(run, walk, 1)
         return min(best)[1] if best else None
 
     def _summon(self, run: dict, task: dict, leaves: bool = False) -> None:

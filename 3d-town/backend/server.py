@@ -17,14 +17,14 @@ import gzip
 import hashlib
 import json
 import logging
-import math
+
 import mimetypes
 import os
 import re
 import signal
 import time
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
@@ -35,9 +35,11 @@ from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
 from database import TownDatabase
 from cityworld import load as load_city
+from interest import Interest, View
 from sim.actions import Actions, Bucket
 from sim.sim import SYSTEMS, Sim
 from world.nav import Nav
+from wire import Frames
 from world.physics import Physics
 from worldfiles import WorldFiles
 
@@ -57,13 +59,8 @@ if TOWN_WORLD not in ("quarter", "city"):
 
 TICK = 0.1
 TICK_BUDGET = 0.020
-# Interest: the NEAR_MAX closest bodies within NEAR_R five times a second, the rest of the visible ones once a second or rarer.
-NEAR_R, NEAR_MAX = 70.0, 60
 AOI_R = float(os.environ.get("AOI_R", "120"))          # m, nobody hears of a body further away (CONTRACT §24)
-CELL = 40.0
-CROWD = 160                    # more visible bodies than this: a smaller NEAR_MAX, far ones every third second
-SEEN_MAX = 150                 # a client is told about this many bodies at most, the closest; one more than 40 places behind is let go
-ENTER_MAX = 60                 # new faces per second and client, closest first
+HEAVY = 262_144                # bytes still waiting in the socket of a slow client: nothing more is written until it has read them
 SAVE_EVERY = float(os.environ.get("SAVE_EVERY", "30"))
 # A reload or a lost mobile connection within this time continues where the player stood; later the body goes home (§8).
 DISCONNECT_GRACE = float(os.environ.get("DISCONNECT_GRACE", "12"))
@@ -102,25 +99,23 @@ def load_shared(name: str) -> Any:
 # ---------------------------------------------------------------------------
 
 class Session:
-    """One WebSocket. Sending never awaits the client: a writer task drains the queue, a hopeless client is dropped."""
+    """One WebSocket. Sending only queues; `flush` hands everything to the socket with one write, a hopeless client is dropped."""
 
-    def __init__(self, tg: int, ws: web.WebSocketResponse, ip: str) -> None:
+    def __init__(self, tg: int, ws: web.WebSocketResponse, ip: str, transport: Any, pending: Set["Session"]) -> None:
         self.tg, self.ws, self.ip = tg, ws, ip
+        self.transport, self.pending = transport, pending        # pending: all sessions with something in the queue
+        self.pack = int(ws.compress or 0)    # window for big messages, 0 = the client wants them plain
         self.pid = 0                         # town number; 0 while the character is being created
         self.who = ""
         self.user: Dict[str, Any] = {}
         self.active = False
-        self.sent: Dict[str, str] = {}       # entity id -> last row sent
-        self.known: Set[str] = set()
-        self.near: List[str] = []
+        self.half, self.turn = -1, 0         # which of the two kinds of ticks is his; -1 (creating a character) = both
+        self.view = View()
         self.flood = Bucket(45.0, 150.0)
         self.dropped = 0
         self.late = 0                        # looks around in a row with a long queue
-        self.queue: Deque[str] = deque()
+        self.queue: List[str] = []
         self.bytes = 0
-        self.free = 0                        # so many messages at the head of the queue may go: what they tell is in the database
-        self.wake = asyncio.Event()
-        self.writer = asyncio.create_task(self._write())
 
     def enter(self, user: Dict[str, Any]) -> None:
         self.user, self.pid = user, user["no"]
@@ -136,34 +131,33 @@ class Session:
             return
         if self.bytes > MAX_BACKLOG_BYTES or self.late > 50:
             logger.warning("Session %s: backlog, closing", self.pid)
-            self.queue.clear()
-            self.bytes = self.late = self.free = 0
+            self.drop()
             asyncio.ensure_future(self.ws.close(code=1013))
             return
         self.queue.append(text)
         self.bytes += len(text)
+        self.pending.add(self)
 
-    def allow(self) -> None:
-        """Everything queued until now is safe; what comes later waits for the next commit, also while the writer is at work."""
-        self.free = len(self.queue)
-        if self.free:
-            self.wake.set()
+    def drop(self) -> None:
+        self.queue = []
+        self.bytes = self.late = 0
 
-    async def _write(self) -> None:
-        try:
-            while True:
-                await self.wake.wait()
-                self.wake.clear()
-                while self.free > 0 and self.queue:
-                    self.free -= 1
-                    text = self.queue.popleft()
-                    self.bytes -= len(text)
-                    await self.ws.send_str(text)
-        except (ConnectionResetError, RuntimeError, asyncio.CancelledError):
-            pass
+    def flush(self, frames: Frames) -> bool:
+        """One write for everything queued. Called right after a commit, so all of it is safe. False: the client is slow, try later."""
+        t = self.transport
+        if self.ws.closed or t is None or t.is_closing():
+            self.drop()
+        elif self.queue:
+            if t.get_write_buffer_size() > HEAVY:
+                return False
+            t.write(frames.join(self.queue, self.pack))
+            self.queue = []
+            self.bytes = 0
+        return True
 
     async def close(self) -> None:
-        self.writer.cancel()
+        self.drop()
+        self.pending.discard(self)
         if not self.ws.closed:
             await self.ws.close()
 
@@ -269,6 +263,10 @@ class TownServer:
         self._backup_task: Optional[asyncio.Task] = None
         self._letters: Set[asyncio.Future] = set()
         self._release_at: Optional[asyncio.Handle] = None
+        self.pending: Set[Session] = set()            # has something to send
+        self._asked: Set[Session] = set()             # sent a request: gets the answer at once, everybody else with the tick
+        self.frames = Frames()
+        self._count_changed = False
         self._saved: Dict[int, Any] = {}              # pid -> fingerprint of what the database holds
         self._decided: Any = None
         self._touched: Set[int] = set()
@@ -277,10 +275,11 @@ class TownServer:
         self.stats = {"ticks": 0, "overruns": 0, "max_ms": 0.0, "avg_ms": 0.0, "lag_ms": 0.0, "commits": 0, "commit_ms": 0.0}
         self.recent: Deque[float] = deque(maxlen=600)
         self._over_log = 0.0
-        self.rows: Dict[str, Tuple[str, float, float]] = {}
-        self._changes: Tuple[Set[str], Set[str]] = (set(), set())
-        self._cells: Dict[Tuple[int, int], List[Tuple[float, float, str]]] = {}
+        self.interest = Interest(AOI_R)
+        self._changes: Tuple[List[Any], Set[str]] = ([], set())
+        self._enters: Dict[str, str] = {}             # texts of the newcomers of this pass
         self._pass = 0
+        self._looked = -1e9                           # when the bodies were looked at; not at all while nobody plays
         self._build_world()
         self.actions = Actions(self)
         self._away: List[Any] = []                    # left the game open and went off: their sessions end after this tick
@@ -321,7 +320,7 @@ class TownServer:
                 self.sim._systems.append(jobs)
         t1 = time.perf_counter()
         gc.collect()
-        gc.set_threshold(20_000, 20, 1_000_000)      # the oldest generation: only by run_loop, never inside a tick
+        gc.disable()                                             # from now on only run_loop collects, in the pause after a tick (a collection in the middle of one took up to 117 ms)
         gc.freeze()                                              # the world lives as long as the process: the collector need not walk it again
         logger.info("World ready in %.1f s (%s; navigation %.1f s, cached %s; gc %.2f s, %d objects frozen)", time.perf_counter() - t0, "continued" if state else "new",
                     self.nav.build_time, self.nav.from_cache or self.nav.reused, time.perf_counter() - t1, gc.get_freeze_count())
@@ -368,31 +367,43 @@ class TownServer:
                     s.send_raw(text)
 
     # -- commit first, then tell --------------------------------------------
-    def release_soon(self, pid: int = 0) -> None:
-        if pid:
-            self._touched.add(pid)
+    def release_soon(self, *sessions: Optional[Session]) -> None:
+        """Somebody asked for something: save now and answer him now. What others have to hear of it goes out with the tick."""
+        for s in sessions:
+            if s is not None:
+                self._asked.add(s)
+                if s.pid:
+                    self._touched.add(s.pid)
         if self._release_at is None:
             self._release_at = asyncio.get_running_loop().call_soon(self._release_due)
 
     def _release_due(self) -> None:
         self._release_at = None
-        self.release(self._touched)
+        asked, self._asked = self._asked, set()
+        if not self.release(self._touched, asked & self.pending):
+            self._asked |= asked
 
-    def release(self, pids: Any) -> None:
+    def release(self, pids: Any, sessions: Iterable[Session]) -> bool:
         """Writes changed money, things and decisions and only then lets the queued messages out. A failed write keeps them back."""
         try:
             if not self.commit(pids):
-                return                                    # the autosave holds the file: the next tick tries again
+                return False                              # the autosave holds the file: the next tick tries again
         except Exception:
             now = time.monotonic()
             if now - self._no_commit > 5:
                 self._no_commit = now
                 logger.exception("Cannot write to the database, answers are held back")
-            return
+            return False
         self._touched.clear()
-        for group in (self.sessions.values(), self.creating.values(), self.passive):
-            for s in group:
-                s.allow()
+        for s in sessions:
+            try:
+                if s.flush(self.frames):
+                    self.pending.discard(s)
+            except Exception:
+                self.pending.discard(s)
+                self.sim.guard.failed("send", s.who)
+        self.frames.clear()
+        return True
 
     def on_operation(self, batch: Dict[str, Any]) -> None:
         """economy.persist. The batch waits for the commit of this very moment, together with everything it changed; nobody hears of it before."""
@@ -400,6 +411,7 @@ class TownServer:
         for who in batch["players"]:
             if who[2:].isdigit():
                 self._touched.add(int(who[2:]))
+                self.release_soon(self.sessions.get(int(who[2:])))
         self.release_soon()
 
     def tell_mayor(self, text: str) -> None:
@@ -463,111 +475,57 @@ class TownServer:
         return True
 
     # -- snapshots ---------------------------------------------------------
-    def refresh_entities(self) -> Tuple[Set[str], Set[str]]:
-        """Rows of all bodies and the grid. Returns (appeared, vanished)."""
-        old, self.rows = self.rows, self.actions.rows()
-        cells: Dict[Tuple[int, int], List[Tuple[float, float, str]]] = {}
-        for eid, (_, x, z) in self.rows.items():
-            cells.setdefault((int(x // CELL), int(z // CELL)), []).append((x, z, eid))
-        self._cells = cells
-        self._crowds: Dict[Tuple[int, int], List[Tuple[float, float, str]]] = {}
-        a, b = self.rows.keys(), old.keys()
-        return (set(), set()) if a == b else (a - b, b - a)
-
-    def visible(self, x: float, z: float, r: float) -> List[Tuple[float, str]]:
-        """(distance², id), closest first. In a big town the neighbours of one square share one list of the bodies closest to it."""
-        out, q = [], r * r
-        if len(self.rows) > CROWD * 2:
-            at = (int(x // CELL), int(z // CELL))
-            near = self._crowds.get(at)
-            if near is None:
-                cx, cz = (at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL
-                k = int((r + CELL) // CELL) + 1
-                near = [((ex - cx) * (ex - cx) + (ez - cz) * (ez - cz), ex, ez, eid) for i in range(at[0] - k, at[0] + k + 1) for j in range(at[1] - k, at[1] + k + 1)
-                        for ex, ez, eid in self._cells.get((i, j), ())]
-                near.sort()
-                near = self._crowds[at] = [b[1:] for b in near[:(SEEN_MAX + 40) * 3 // 2]]
-            out = [(d, eid) for ex, ez, eid in near if (d := (ex - x) * (ex - x) + (ez - z) * (ez - z)) <= q]
-            out.sort()
-            return out
-        for i in range(int((x - r) // CELL), int((x + r) // CELL) + 1):
-            for j in range(int((z - r) // CELL), int((z + r) // CELL) + 1):
-                here = self._cells.get((i, j))
-                if here:
-                    out += [(d, eid) for ex, ez, eid in here if (d := (ex - x) * (ex - x) + (ez - z) * (ez - z)) <= q]
-        out.sort()
-        return out
-
     def send_snapshots(self, half: int) -> None:
         """Five times a second to everybody: one half of the clients in the even ticks, the other in the odd ones. The full look
         around is done once a second per client, at different moments for different clients."""
         if half == 0:
-            self._changes = self.refresh_entities()
+            self.look_at_bodies()
             self._pass += 1
-        appeared, vanished = self._changes
         head = '{"type":"snap","t":%d,"e":[' % int(time.monotonic() * 1000)
         for s in self.sessions.values():
             body = self.actions.body(s.pid)
             if s.half != half or body is None:
                 continue
             try:
-                self._snapshot(s, body, appeared, vanished, head)
+                self._snapshot(s, body, head)
             except Exception:
                 self.sim.guard.failed("snapshot", s.who)
 
-    def _snapshot(self, s: Session, body: Any, appeared: Set[str], vanished: Set[str], head: str) -> None:
-        for eid in vanished & s.known if vanished else ():
-            self._forget(s, eid)
-        sent, x, z, rows = s.sent, body.x, body.z, self.rows
-        if (self._pass + s.turn) % 5 == 0:
-            look = self._look_around(s, x, z)
-        else:
-            for eid in appeared:
-                if eid != s.who and eid in rows and eid not in s.known and (rows[eid][1] - x) ** 2 + (rows[eid][2] - z) ** 2 < NEAR_R ** 2:
-                    s.send_raw('{"type":"enter","entity":%s}' % self.actions.full_text(eid))
-                    s.known.add(eid)
-                    s.near.append(eid)
-            look = s.near
+    def look_at_bodies(self) -> None:
+        self._changes = self.interest.refresh(self.actions.rows())
+        self._enters.clear()
+        self._looked = time.monotonic()
+
+    def enter_text(self, eid: str) -> str:
+        text = self._enters.get(eid)
+        if text is None:
+            text = self._enters[eid] = '{"type":"enter","entity":%s}' % self.actions.full_text(eid)
+        return text
+
+    def _snapshot(self, s: Session, body: Any, head: str) -> None:
+        (appeared, vanished), view, hub = self._changes, s.view, self.interest
+
+        def enter(eid: str) -> None:
+            s.send_raw(self.enter_text(eid))
+
+        def leave(eid: str) -> None:
+            s.send_raw('{"type":"leave","id":"%s"}' % eid)
+
+        for eid in vanished & view.known.keys() if vanished else ():
+            del view.known[eid]
+            leave(eid)
         s.late = s.late + 1 if len(s.queue) > MAX_BACKLOG else 0      # a burst is no reason to throw anybody out
-        if len(s.queue) > 25:
-            return                        # a slow connection gets fewer snapshots, not older ones
-        out = []
-        for eid in look:
-            row = rows.get(eid)
-            if row is not None and sent.get(eid) != row[0]:
-                sent[eid] = row[0]
-                out.append(row[0])
+        slow = len(s.queue) > 25                 # a slow connection gets fewer snapshots, not older ones
+        if (self._pass + s.turn) % 5 == 0 and not slow:
+            out = hub.look(view, s.who, body.x, body.z, enter, leave, self._pass // 5)
+        else:
+            if appeared:
+                hub.meet(view, s.who, body.x, body.z, appeared, enter)
+            if slow:
+                return
+            out = hub.news(view)
         if out:
             s.send_raw(head + ",".join(out) + "]}")
-
-    def _forget(self, s: Session, eid: str) -> None:
-        s.known.discard(eid)
-        s.sent.pop(eid, None)
-        s.send_raw('{"type":"leave","id":"%s"}' % eid)
-
-    def _look_around(self, s: Session, x: float, z: float) -> List[str]:
-        """Who came into sight, who left it, who is close; returns the ids whose rows are due now."""
-        seen = self.visible(x, z, AOI_R + 20)
-        everybody = len(seen)
-        del seen[SEEN_MAX + 40:]
-        ids = {eid for _, eid in seen}
-        for eid in s.known - ids:
-            self._forget(s, eid)
-        fresh, limit = 0, AOI_R ** 2
-        for d, eid in seen[:SEEN_MAX]:
-            if eid not in s.known and eid != s.who and d <= limit:
-                s.send_raw('{"type":"enter","entity":%s}' % self.actions.full_text(eid))
-                s.known.add(eid)
-                fresh += 1
-                if fresh >= (ENTER_MAX if everybody < CROWD else ENTER_MAX // 4):
-                    break
-        crowd = everybody > CROWD
-        near, known = NEAR_MAX // 2 if crowd else NEAR_MAX, s.known
-        s.near = [eid for d, eid in seen[:near] if d <= NEAR_R ** 2 and eid in known]
-        if not crowd:
-            return [eid for _, eid in seen if eid in known]
-        turn = (self._pass // 5) % 3
-        return s.near + [eid for k, (_, eid) in enumerate(seen[near:]) if eid in known and k % 3 == turn]
 
     # -- loop --------------------------------------------------------------
     async def run_loop(self) -> None:
@@ -605,10 +563,10 @@ class TownServer:
             if now - saved_at >= SAVE_EVERY and (self._save_task is None or self._save_task.done()):
                 saved_at = now
                 self._save_task = asyncio.create_task(self.save())
-            if n % 6000 == 3000:                                 # every 10 minutes, right after a tick
+            if n % 10 == 5:                                      # right after a tick: the young every second, the middle ones every ten, all every ten minutes
                 t1 = time.perf_counter()
-                gc.collect()
-                self.stats["gc_ms"] = round((time.perf_counter() - t1) * 1000, 1)
+                gc.collect(2 if n % 6000 == 3005 else 1 if n % 100 == 5 else 0)
+                self.stats["gc_ms"] = round(max(self.stats.get("gc_ms", 0.0) * 0.99, (time.perf_counter() - t1) * 1000), 1)
             if n % 600 == 300 and (self._backup_task is None or self._backup_task.done()):
                 self._backup_task = asyncio.create_task(self.backups())
 
@@ -627,7 +585,11 @@ class TownServer:
             run("snapshots", self.send_snapshots, n % 2)
         if n % 100 == 0:
             run("clock_msg", lambda: self.broadcast(self.actions.clock_msg()))
-        run("release", self.release, self.sim.players)
+        if self._count_changed and n % 10 == 0:          # a crowd that comes in is counted once a second, not once a head
+            self._count_changed = False
+            run("count", lambda: self.broadcast({"type": "online_count", "online": self.online()}))
+        # everybody has his tick, the one of his snapshot: all that happened since then goes out with it in one write
+        run("release", self.release, self.sim.players, [s for s in self.pending if s.half in (n % 2, -1) or not s.active])
         d = time.perf_counter()
         self.last_parts = {"sim": round((b - a) * 1000, 1), "actions": round((c - b) * 1000, 1), "net": round((d - c) * 1000, 1)}
 
@@ -834,7 +796,7 @@ class TownServer:
         ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=MAX_MSG, compress=len(self.sessions) < 100)
         await ws.prepare(request)
         self.per_ip[ip] = self.per_ip.get(ip, 0) + 1
-        s = Session(tg, ws, ip)
+        s = Session(tg, ws, ip, request.transport, self.pending)
         try:
             if account["created"]:
                 self.come_in(s)
@@ -843,7 +805,7 @@ class TownServer:
                 self.creating[tg] = s
                 s.active = True
                 s.send(self.creation.state(tg))
-                self.release_soon()
+                self.release_soon(s)
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     if s.flood.take():
@@ -870,6 +832,7 @@ class TownServer:
         d = parse_message(raw)
         if d is None:
             return
+        queued = len(s.queue)
         try:
             if d["type"] == "ping":
                 t = d.get("t", 0)
@@ -884,7 +847,8 @@ class TownServer:
                 self.come_in(s, first=True)
         except Exception:
             logger.exception("Action failed: %s", raw[:200])
-        self.release_soon(s.pid)
+        if d["type"] != "move" or len(s.queue) > queued:  # a step is answered at once only when it was refused; what waited already goes with the tick
+            self.release_soon(s)
 
     def park(self, old: Optional[Session]) -> None:
         """The other window is parked, not closed: closing would make both clients reconnect and evict each other forever."""
@@ -905,7 +869,7 @@ class TownServer:
         resumed = self.leaving.pop(s.pid, None) is not None or resumed
         self.sessions[s.pid] = s
         s.active = True
-        s.sent, s.known, s.near = {}, set(), []
+        s.view = View()
         before = len(s.queue)
         welcome = self.actions.join(s, resumed)
         scene = self.actions.arrival(s.pid, s.user["nickname"]) if first else None
@@ -914,29 +878,28 @@ class TownServer:
             welcome["campaign"] = self.actions.campaign.payload(s.pid)
         welcome["firstEntry"] = first
         self.flush_outbox()
-        held = list(s.queue)[before:]         # caused by the login itself; the client must see the welcome first
-        for _ in held:
-            s.bytes -= len(s.queue.pop())
-        self.refresh_entities()
+        held = s.queue[before:]               # caused by the login itself; the client must see the welcome first
+        del s.queue[before:]
+        s.bytes = sum(map(len, s.queue))
         b = self.actions.body(s.pid)
-        seen = [eid for _, eid in self.visible(b.x, b.z, AOI_R) if eid != s.who][:ENTER_MAX]
-        s.known = set(seen)
-        s.near = seen[:NEAR_MAX]
+        if time.monotonic() - self._looked > 1:
+            self.look_at_bodies()
+        seen = self.interest.introduce(s.view, s.who, b.x, b.z)
         s.send_raw(dumps(welcome)[:-1] + ',"entities":[' + ",".join(self.actions.full_text(i) for i in seen) + "]}")
         for text in held:
             s.send_raw(text)
         if scene:
             s.send(scene)
         self.actions.after_welcome(s)
-        self.broadcast({"type": "online_count", "online": self.online()})
-        self.release_soon(s.pid)
+        self._count_changed = True
+        self.release_soon(s)
         logger.info("Player connected: %s (ID %s)%s", s.user["nickname"], s.pid, " resumed" if resumed else " first entry" if first else "")
 
     def kick(self, pid: int, text: str) -> None:
         for s in [self.sessions.get(pid)] + [p for p in self.passive if p.pid == pid]:
             if s is not None:
                 s.send({"type": "toast", "text": text, "kind": "warn"})
-                self.release_soon()
+                self.release_soon(s)
                 asyncio.get_running_loop().call_later(0.5, lambda w=s.ws: asyncio.ensure_future(w.close(code=1008)))
 
     def go_away(self, who: Any) -> None:
@@ -948,13 +911,14 @@ class TownServer:
             return
         self.actions.disconnected(pid)
         self.actions.leave(pid)
-        self.passive.append(s)
-        for w in [p for p in self.passive if p.pid == pid]:
+        windows = [s] + [p for p in self.passive if p.pid == pid]
+        self.passive = [p for p in self.passive if p.pid != pid]          # closing: none of them may take over when he comes back at once
+        for w in windows:
             w.active = False
             w.send({"type": "away", "text": "Вы отошли. Персонаж спит дома. Нажмите, чтобы вернуться"})
             asyncio.get_running_loop().call_later(1.0, lambda ws=w.ws: asyncio.ensure_future(ws.close(code=4000)))
-        self.release_soon(pid)
-        self.broadcast({"type": "online_count", "online": self.online()})
+        self.release_soon(*windows)
+        self._count_changed = True
         logger.info("Player is away: %s (ID %s)", s.user["nickname"], pid)
 
     def deactivate(self, s: Session) -> None:
@@ -983,7 +947,7 @@ class TownServer:
         self.leaving[s.pid] = time.monotonic() + DISCONNECT_GRACE
         if DISCONNECT_GRACE <= 0:
             self._leave_due()
-        self.broadcast({"type": "online_count", "online": self.online()})
+        self._count_changed = True
         logger.info("Player disconnected: %s (ID %s)", s.user["nickname"], s.pid)
 
     def _leave_due(self) -> None:

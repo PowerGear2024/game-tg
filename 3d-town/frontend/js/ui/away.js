@@ -41,15 +41,17 @@ export class NeedBanner {
 /** death {summary}: nobody is lost for good, an ambulance has come. */
 export function showDeath(ui, d) {
   const s = d.summary || d, home = s.wake?.place !== 'clinic'; ui.death_?.remove(); ui.win.close(); closeDialog(ui, true); ui.hud.stopJoy(); ui.need_?.clear();
-  const food = Object.values(s.lost?.items || {}).reduce((a, n) => a + n, 0), bill = s.bill?.coins || 0;
-  const rows = [[s.bill?.text || 'счёт из больницы', bill ? many(bill, 'монета', 'монеты', 'монет') : 'бесплатно'], food ? ['еда из сумки пропала', `${fmt(food)} шт.`] : null, s.xp ? ['опыт', `−${fmt(s.xp)}`] : null].filter(Boolean);
-  const go = btn(home ? 'Очнуться дома' : 'Очнуться в клинике', () => { go.disabled = true; ui.send('respawn', {}); setTimeout(() => { go.disabled = false; }, 4000); }, { ic: home ? 'home' : 'health' });
+  const food = Object.values(s.lost?.items || {}).reduce((a, n) => a + n, 0), bill = s.bill?.coins || 0, debt = s.bill?.debt || 0, job = s.job;
+  const rows = [bill || !debt ? [s.bill?.text || 'счёт из больницы', bill ? many(bill, 'монета', 'монеты', 'монет') : 'бесплатно'] : null, debt ? [bill ? 'ещё в долг городу' : 'счёт из больницы, в долг', many(debt, 'монета', 'монеты', 'монет')] : null, food ? ['еда из сумки пропала', `${fmt(food)} шт.`] : null, s.xp ? ['опыт', `−${fmt(s.xp)}`] : null].filter(Boolean);
+  const wake = () => { go.disabled = true; ui.send('respawn', {}); setTimeout(() => { go.disabled = false; }, 4000); };
+  const go = btn(home ? 'Очнуться дома' : 'Очнуться в клинике', wake, { ic: home ? 'home' : 'health', kind: job ? 'quiet' : '' });
+  const way = job && btn('Очнуться и идти на работу', () => { if (go.disabled) return; wake(); ui.locate({ x: job.x, y: 0, z: job.z, label: `${job.title}: ${job.placeName}` }); }, { ic: 'briefcase' });
   ui.death_ = h('section.death', { role: 'alertdialog', 'aria-label': 'Вам стало плохо' }, h('div',
     h('div.stone.stone--aid', h('div.stone__in.scroll', icon('health'), h('div.stone__cols',
-      h('div', h('h2', 'Вам стало плохо'), h('p.stone__ep', s.causeText ? `Причина: ${s.causeText}. ` : '', home ? 'Скорая успела вовремя, врачи вылечили вас и отвезли домой.' : `Скорая успела вовремя. Вы в клинике${/^клиника$/i.test(s.wake.name || 'клиника') ? '' : ` «${s.wake.name}»`}, вас накормили супом.`)),
+      h('div', h('h2', 'Вам стало плохо'), h('p.stone__ep', s.causeText ? `Причина: ${s.causeText}. ` : '', home ? 'Скорая успела вовремя, врачи вылечили вас и отвезли домой.' : `Скорая успела вовремя. Вы в клинике${/^клиника$/i.test(s.wake.name || 'клиника') ? '' : ` «${s.wake.name}»`}, вас накормили супом.`, s.visit > 1 ? ' Вы здесь снова: сил теперь меньше.' : '')),
       h('dl', rows.map(([a, b]) => h('div', h('dt', a), h('dd', b))))))),
-    h('div.death__after', h('p', 'Остальные вещи, деньги в банке, дом, сундук и друзья остаются с вами.'), go)));
-  ui.el.append(ui.death_); go.focus({ preventScroll: true });
+    h('div.death__after', { cls: job ? 'death__after--job' : '' }, h('p', job ? `Рядом возьмут сразу: ${job.title.toLowerCase()}, ${job.placeName}, ${far(job.dist)}. За смену около ${many(job.shiftPay, 'монеты', 'монет', 'монет')}${debt ? ', долг вернёте частями с зарплаты' : ''}.` : 'Остальные вещи, деньги в банке, дом, сундук и друзья остаются с вами.'), way, go)));
+  ui.el.append(ui.death_); (way || go).focus({ preventScroll: true });
 }
 
 /** The server has ended a session nobody was using: one tap or key brings the player back. */

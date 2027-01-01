@@ -860,6 +860,8 @@ class Campaign:
             msg["nextDayIn"] = round(self._hours_left(st), 1)      # игровых часов до нового дня
         if st["finished"]:
             msg["finale"] = st["finale"]
+        living = getattr(self.sim, "living", None)
+        msg["pay"] = living.terms(p if p.startswith("p:") else f"p:{p}") if living is not None else None      # which part of a reward waits for a shift
         if st["endgame"]:                       # finished=False: экран показывает задачи недели вместо финала
             w = self.data["weekly"]
             msg.update(endgame=True, finished=False, title=w["title"], story=w["story"], chapterTitle=w["title"], reward=w["reward"], unlocks=[], tasks=[

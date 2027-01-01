@@ -20,6 +20,7 @@ import { Particles } from './fx.js';
 import { Vehicles } from './vehicles.js';
 import { signalPhase } from './kinds/city.js';
 import { traceKind } from './kinds/traces.js';
+import { rail } from '../transport/path.js';
 export { buildPickup, PICKUP_KINDS, traceKind } from './pickup.js';
 export { Vehicles, signalPhase };
 
@@ -74,7 +75,7 @@ export class Props {
   // ---- contact line
   /** Tram and trolley paths without doubles (lines that share a street): [{ax,az,bx,bz,ux,uz,L,trolley}]. */
   _tracks(list) {
-    const S = []; for (const t of list || []) if (t.kind === 'tram' || t.kind === 'trolley') for (let i = 1; i < (t.path || []).length; i++) {
+    const S = []; for (const t of (list || []).map((q) => (q.kind === 'tram' && q.path?.length > 2 ? { ...q, path: rail(q.path) } : q))) if (t.kind === 'tram' || t.kind === 'trolley') for (let i = 1; i < (t.path || []).length; i++) {
       const [ax, az] = t.path[i - 1], [bx, bz] = t.path[i], L = Math.hypot(bx - ax, bz - az), tr = t.kind === 'trolley'; if (L < 0.3) continue; const ux = (bx - ax) / L, uz = (bz - az) / L, mx = (ax + bx) / 2, mz = (az + bz) / 2;
       if (S.some((s) => s.trolley === tr && Math.abs(s.ux * ux + s.uz * uz) > 0.97 && Math.abs((mx - s.ax) * s.uz - (mz - s.az) * s.ux) < 0.7 && (mx - s.ax) * s.ux + (mz - s.az) * s.uz > -0.2 && (mx - s.ax) * s.ux + (mz - s.az) * s.uz < s.L + 0.2)) continue; S.push({ ax, az, bx, bz, ux, uz, L, trolley: tr });
     } return S;

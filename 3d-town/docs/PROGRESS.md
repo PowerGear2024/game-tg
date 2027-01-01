@@ -101,3 +101,11 @@ TERRAIN: островки убраны, Ground.dispose, бордюры видн�
 04:55 BUILDER готов: 253 участка строятся (house_300 занят костром), ждём lots.add(town) от SERVER, затем test_city_plots и UI PLOTS_LIVE. Осталось: забор/дорожки/деревья участка, товары renovation/garden.
 04:55 SERVER: lots.add в проекте; 500 игроков p95 45 мс, 0.65 ядра (в копии). UI включает PLOTS_LIVE.
 04:58 TRANSPORT этап 1 (трамвай) готов в копии; крюки ставят SERVER (actions.py) → потом SIM (sim.py, vehicles.py) → CLIENT; затем посмотреть в проекте. Этап 2 такси — после установки.
+05:00 LIFE: уход без смерти + больница в проекте (life 77, server 276/271). Дальше: счёт минимум 40 → долг, повторно просыпается слабее. Ссылку 8090 обновить после трамвая (SIM, CLIENT).
+05:11 СВОДКА. git 530ccbc. Ссылка 8090 = scratchpad/live2 (без участков, больницы, трамвая).
+ Работают: CLIENT a45b2ebb357c260b0 (крюки трамвая, загрузка, мини-карта), SERVER a0cfb4c73649d6695 (нагрузка 500, установка), LIFE a7bb787a1777cb055 (больница→долг), WORK a62e64cb00adc5cb6 (столовые, почта, pay), UI a20b5c6aec7633e19 (участки/трамвай на карте), LANDMARK3 a35af47bf98ac95dc, TRANSPORT a6de2e1f34d6fc5b9 (ждёт; этап 2 такси).
+ Свободны: SIM a19e50b85d74bea12, NAV a0aab8965bfe65177, BUILD a4c0ccc3da40a5243, CITY a0c0afb49a75e9c23, HOLIDAY acf031b26d0b2ce65, BUILDER a25fd7faaaf0cb1e3 (забор, дорожки, деревья участка).
+ Мои шаги: после крюков CLIENT проехать на трамвае на своём сервере (836x), полный прогон тестов, commit+push, bash show/mklive.sh live3 → show/trylive.sh live3 → копия БД → launch.json live3 → перезапуск town-dev → проверить монеты → ЗАКРЫТЬ вкладку.
+ Потом: SEC (атаки на свой локальный сервер), боты-релиз §25, 8 проверок + 19 критериев, README, удалить v2, хостинг+бот с пользователем.
+05:12 Трамвай в проекте (SERVER+SIM+CLIENT), TRANSPORT проехал №6. Дальше live3 → ссылка 8090; такси — после сброса лимита.
+05:14 SERVER новая сеть (wire.py, interest.py — коммитить вместе с server.py), CLIENT закончил (загрузка ~13 с, NaN исправлен), WORK столовые/почта/pay. test_work/mayor/townsfolk ок. Делаю live3.

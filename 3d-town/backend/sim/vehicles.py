@@ -186,7 +186,8 @@ class Vehicles(dict):
             v.place()
 
     def parts(self) -> list[Part]:
-        return [p for v in self.values() for p in v.parts]
+        t = getattr(self.sim, "transport", None)
+        return [p for v in self.values() for p in v.parts] + (t.parts() if t is not None else [])
 
     def tick(self, dt: float) -> None:
         for v in self.values():

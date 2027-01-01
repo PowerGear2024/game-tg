@@ -35,7 +35,7 @@ export class FarMarks {
     for (const r of this.rows) {
       const name = r[9].replace(/^lm_/, ''), mod = await this.load[name](), slot = this.own.free.pop(); if (slot === undefined) break; const self = this, keep = [pos.length, bytes.length, idx.length, V]; let got;
       try { got = await run((function* () {
-        const mk = () => new Kit(slot, 0.1), k = mk(), P = { shell: k, core: mk(), fine: mk(), rec: { id: r[9], x: r[0], z: r[1], rotY: r[2], y: r[6] }, ctx: self.own.ctx }; yield* mod.build(P); const e = mk(); EXTRA[name]?.(e);
+        const mk = () => new Kit(slot, 0.1), k = mk(), P = { shell: k, core: mk(), fine: mk(), rec: { id: r[9], x: r[0], z: r[1], rotY: r[2], w: r[3], d: r[4], h: r[5], y: r[6] }, ctx: self.own.ctx }; yield* mod.build(P); const e = mk(); EXTRA[name]?.(e);
         const c = Math.cos(r[2]), s = Math.sin(r[2]), from = idx.length;
         for (const [q, I] of [[k, yield* pick(k, MOST - e.I.n / 3)], [e, Array.from(e.I.a.subarray(0, e.I.n))]]) {
           const F = q.F.a, B = q.B.a, map = new Map(); for (const i of I) { let j = map.get(i); if (j === undefined) { map.set(i, j = V++); const f = i * 9, b = i * 8, x = F[f], z = F[f + 2], nx = (B[b] << 24) >> 24, nz = (B[b + 2] << 24) >> 24; pos.push(r[0] + x * c + z * s, (r[6] || 0) + F[f + 1], r[1] - x * s + z * c, F[f + 3], F[f + 4], F[f + 5], F[f + 6], F[f + 7], F[f + 8]); bytes.push(Math.round(nx * c + nz * s) & 255, B[b + 1], Math.round(-nx * s + nz * c) & 255, 0, B[b + 4], B[b + 5], B[b + 6], B[b + 7]); } idx.push(j); } yield;

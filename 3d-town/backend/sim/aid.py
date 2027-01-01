@@ -117,8 +117,16 @@ class Aid:
         from .living import T
         if row["meals"] < T["freeMeals"] and row["mealDay"] != int(float(self.sim.clock.abs_hours) // 24):
             return [(q["x"], 0.0, q["z"], f"Бесплатный обед: {q['name']}", q["id"]) for q in living.canteens(who) if q.get("x") is not None]
-        jobs = self.sim.economy.work.offers(who, 1)
-        return [(j["x"], 0.0, j["z"], f"Работа и обед после смены: {j['placeName']}", None) for j in jobs]
+        j = self.job(pid)
+        return [(j["x"], 0.0, j["z"], f"Работа и обед после смены: {j['placeName']}", None)] if j else []
+
+    def job(self, pid: Any) -> Optional[Dict[str, Any]]:
+        """Ближайшая простая работа: берут и голодных, и без опыта."""
+        from .vitals import who_of
+        work = getattr(getattr(self.sim, "economy", None), "work", None)
+        jobs = work.offers(who_of(pid), 3) if work is not None else []
+        j = next((j for j in jobs if j["easy"]), jobs[0] if jobs else None)
+        return {k: j[k] for k in ("title", "placeName", "x", "z", "dist", "shiftPay")} if j else None
 
     def _warm(self) -> List[Spot]:
         """Открытые здания и подъезды."""
