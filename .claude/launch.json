@@ -6,7 +6,7 @@
       "runtimeExecutable": "cmd",
       "runtimeArgs": [
         "/c",
-        "set DEV_MODE=1&& set TOWN_WORLD=city&& set PORT=8090&& set TOWN_DB_PATH=C:/Users/vaz33/Desktop/game tg/3d-town/backend/dev-data/live-town.db&& python .live/live10/backend/server.py"
+        "set DEV_MODE=1&& set TOWN_WORLD=city&& set PORT=8090&& set TOWN_DB_PATH=C:/Users/vaz33/Desktop/game tg/3d-town/backend/dev-data/live-town.db&& python .live/live11/backend/server.py"
       ],
       "port": 8090
     }
