@@ -14,6 +14,7 @@ from typing import Any, Optional
 from .ledger import DAY, TABLE, Result, Store, fail, is_int, is_player, norm, ok
 
 T = TABLE["business"]
+P = TABLE["property"]
 WEEK = 7 * DAY
 
 
@@ -24,11 +25,14 @@ class Business:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
         self.s = Store(eco, "business", ("biz", "held"))
         self.units: dict[str, dict] = {u["id"]: u for u in T["units"]}
-        for b in (getattr(self.sim, "world", None) or {}).get("buildings", ()):
+        world = getattr(self.sim, "world", None) or {}
+        types = {d["id"]: d.get("type") for d in world.get("districts", ())}
+        for b in world.get("buildings", ()):
             for p in b.get("premises", ()):
                 kind, n = T["uses"].get(p["use"], p["use"]), str(p["id"]).rsplit("/", 1)[-1]
                 if kind in T["premises"]:
-                    self.register({"id": p["id"], "kind": kind, "name": f"{p['name']}, {b.get('address', '')}".rstrip(", "), "at": f"{b['id']}/cash_desk_1~{n}"})
+                    self.register({"id": p["id"], "kind": kind, "short": p["name"], "name": f"{p['name']}, {b.get('address', '')}".rstrip(", "), "at": f"{b['id']}/cash_desk_1~{n}",
+                                   "area": P["districtTypes"].get(types.get(b.get("district"))), "address": b.get("address", ""), "building": b["id"], "door": f"door_shop~{n}"})
         eco.city.sellers["business"] = (self._deal, self._release)
         self._acc = 0.0
 
@@ -67,7 +71,7 @@ class Business:
             price = self.rent(uid) * T["rentDepositWeeks"] if rent else self.cost(uid)
             if self.eco.free(w) < price + T["workingCapital"]:
                 return fail(f"Нужно {price} монет и ещё {T['workingCapital']} заработанных на первый товар")
-            self.s.put("held", uid, {"id": uid, "owner": w})
+            self.s.put("held", uid, {"id": uid, "owner": w, "rent": bool(rent)})
             return self.eco.city.request(w, "business", price, ("Аренда: " if rent else "Покупка: ") + self.units[uid]["name"], {"unit": uid, "rent": rent})
         return self.eco.run(op, "business", w, go)
 
@@ -96,9 +100,25 @@ class Business:
         b = self._mine(who, uid)
         if not b:
             return fail("Это не ваше дело")
-        if not b["rent"] and self.eco.now() - b["since"] < 3 * DAY:
+        if not b["rent"] and self.eco.now() < self.sell_at(b):
             return fail("Продать помещение можно через 3 дня после покупки")
-        return self._close(b, "закрыто владельцем", 0 if b["rent"] else int(self.cost(uid) * TABLE["property"]["buybackShare"]))
+        return self._close(b, "закрыто владельцем", self.payback(b))
+
+    def sell_at(self, b: dict) -> int:
+        return int(b["since"] + 3 * DAY)
+
+    def payback(self, b: dict) -> int:
+        return 0 if b["rent"] else int(self.cost(b["id"]) * P["buybackShare"])
+
+    def bill(self, b: dict) -> int:
+        """Of the next real week."""
+        return self.rent(b["id"]) if b["rent"] else int(self.cost(b["id"]) * self.eco.city.rate("property"))
+
+    def _card(self, b: dict) -> dict:
+        """What the owner's window shows besides the books."""
+        uid, u = b["id"], self.units[b["id"]]
+        return {"kind": u["kind"], "price": self.cost(uid), "rentPerWeek": self.rent(uid), "clerkPerDay": self.clerk_wage(uid), "bill": self.bill(b), "open": self.is_open(uid), "address": u.get("address", ""),
+                **self._way(u), "names": {p: self.eco.name_of(p) for p in b["staff"]}, "value": self.payback(b), "sellAt": None if b["rent"] else self.sell_at(b)}
 
     def _close(self, b: dict, why: str, payout: int) -> Result:
         def go() -> Result:
@@ -282,7 +302,7 @@ class Business:
             self.eco.run(f"bizday:{uid}:{b['since']}:{d}", "business", b["owner"], day)
             b = self.s.get("biz", uid)
         if now >= b["due"]:
-            bill = self.rent(uid) if b["rent"] else int(self.cost(uid) * self.eco.city.rate("property"))
+            bill = self.bill(b)
 
             def week() -> Result:
                 if not self.eco.transfer(acc, "treasury", bill, "аренда помещений" if b["rent"] else "налог на имущество"):
@@ -298,22 +318,51 @@ class Business:
 
     # -- messages --------------------------------------------------------------------------------
     def list_msg(self, pid: Any, d: Optional[dict] = None) -> dict:
-        """Premises, free ones first, 40 a page; filters kind, free and page come from the client and are only compared."""
+        """Premises, free and cheap ones first, 40 a page; filters kind, free, district, max (coins) and page come from the client and are only compared."""
         w, d = norm(pid), d or {}
         taken = {**self.s.t["biz"], **self.s.t["held"]}
-        ids = sorted((i in taken, n) for n, (i, u) in enumerate(self.units.items()) if d.get("kind") in (None, u["kind"]) and not (d.get("free") is True and i in taken))
+        top, area = d.get("max") if is_int(d.get("max"), 1) else None, d.get("district")
+        ids = sorted((i in taken, self.cost(i), n) for n, (i, u) in enumerate(self.units.items()) if d.get("kind") in (None, u["kind"]) and area in (None, u.get("area"))
+                     and not (d.get("free") is True and i in taken) and (top is None or self.cost(i) <= top))
         keys, page = list(self.units), d.get("page") if is_int(d.get("page"), 0, 1000) else 0
-        shown = [keys[n] for _, n in ids[page * 40:page * 40 + 40]]
+        one = d.get("cmd") == "unit"                        # one exact place, from the city map
+        shown = [d["id"]] if one else [keys[n] for *_, n in ids[page * 40:page * 40 + 40]]
         units = [{**{k: u.get(k) for k in ("id", "kind", "name", "at")}, "price": self.cost(i), "rentPerWeek": self.rent(i), "clerkPerDay": self.clerk_wage(i),
-                  "owner": (self.s.get("biz", i) or {}).get("owner"), "held": bool(self.s.get("held", i))} for i in shown for u in (self.units[i],)]
-        mine = [{**{k: v for k, v in b.items() if k != "want"}, "balance": self.eco.balance("biz:" + b["id"]), "assort": self.assort(b["id"])} for b in self.s.rows("biz") if b["owner"] == w]
-        return {"type": "biz", "units": units, "total": len(ids), "page": page, "kinds": sorted({u["kind"] for u in self.units.values()}), "mine": mine, "limits": {k: T[k] for k in ("priceMin", "priceMax", "wageMin", "wageMax", "maxStaff", "wholesale")}}
+                  "owner": (self.s.get("biz", i) or {}).get("owner"), "held": bool(self.s.get("held", i)),
+                  "district": P["districts"].get(u.get("area"), {}).get("name", ""), "address": u.get("address", ""), **self._way(u)} for i in shown for u in (self.units[i],)]
+        mine = [{**{k: v for k, v in b.items() if k != "want"}, "balance": self.eco.balance("biz:" + b["id"]), "assort": self.assort(b["id"]), **self._card(b)} for b in self.s.rows("biz") if b["owner"] == w]
+        return {"type": "biz", "units": units, **({} if one else {"total": len(ids), "page": page}), "kinds": sorted({u["kind"] for u in self.units.values()}), "districts": [{"id": k, "name": v["name"]} for k, v in P["districts"].items() if k in {u.get("area") for u in self.units.values()}], "mine": mine, "pending": [{"id": h["id"], "name": self.units[h["id"]]["name"], "kind": self.units[h["id"]]["kind"], "rent": bool(h.get("rent"))} for h in self.s.rows("held") if h["owner"] == w],
+                "limits": {k: T[k] for k in ("priceMin", "priceMax", "wageMin", "wageMax", "maxStaff", "wholesale", "workingCapital", "rentDepositWeeks", "maxPerPlayer", "withdrawPerDay", "shelfPerItem", "shelfTotal", "open")}}
+
+    def map_msg(self) -> dict:
+        """All premises and public buildings for the city map: [id, kind, name, x, z, owner], owner 0 the city, 1 a player, 2 free to rent or buy."""
+        out, held = [], self.s.t["held"]
+        for i, u in self.units.items():
+            q = self._way(u)
+            if q["x"] is not None:
+                out.append([i, u["kind"], u.get("short") or u["name"], round(q["x"]), round(q["z"]), 1 if self.s.get("biz", i) else 0 if i in held else 2])
+        for b in (getattr(self.sim, "world", None) or {}).get("buildings", ()):
+            if b["id"].startswith("pub_"):
+                q = self.eco.entrance(b["id"])
+                out.append([b["id"], b.get("kind") or "public", b.get("name") or "", round(q["x"]), round(q["z"]), 0])
+        return {"type": "biz_map", "places": out}
+
+    def _way(self, u: dict) -> dict:
+        if u.get("building"):
+            return self.eco.entrance(u["building"], u["door"])
+        slots = getattr(self.sim, "slots", None)
+        i = slots.interact(u["at"]) if slots is not None and u.get("at") else None
+        return {"x": round(i["x"], 1), "z": round(i["z"], 1)} if i else {"x": None, "z": None}
 
     def handle(self, pid: Any, d: dict) -> None:
         cmd, uid, raw = d.get("cmd"), d.get("id"), d.get("op")
         op = f"biz:{norm(pid)}:{raw[:40]}" if isinstance(raw, str) and raw else None
         if cmd == "list":
             return self.eco.tell(pid, self.list_msg(pid, d))
+        if cmd == "unit":
+            return self.eco.tell(pid, self.list_msg(pid, d)) if isinstance(uid, str) and uid in self.units else self.eco.toast(pid, "Такого помещения нет", "warn")
+        if cmd == "map":
+            return self.eco.tell(pid, self.map_msg())
         if cmd == "shop":
             if isinstance(uid, str) and self.s.get("biz", uid):
                 self.eco.tell(pid, self.shop_msg(uid))

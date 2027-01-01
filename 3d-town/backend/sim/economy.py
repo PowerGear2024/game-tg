@@ -153,6 +153,8 @@ class Economy(Ledger):
         self._last_got: dict[str, list[str]] = {}
         self._t = 0.0
         self._last_h: Optional[float] = None
+        w = getattr(sim, "world", None) or {}
+        self._sites = {b["id"]: b for k in ("buildings", "plots") for b in w.get(k, ()) if "x" in b}
         self._modules()
         for s in SHOP_ACCOUNTS:
             self.acc[s] = 0
@@ -168,6 +170,7 @@ class Economy(Ledger):
         from .business import Business
         from .city import City
         from .estate import Estate
+        from .fair import Fair
         from .goods import Goods
         from .living import Living
         from .money import Money
@@ -182,6 +185,7 @@ class Economy(Ledger):
         self.bank = self.sim.bank = Bank(self)
         self.money = Money(self)
         self.living = self.sim.living = Living(self)
+        self.fair = Fair(self)
         self.modules = (self.city, self.estate, self.services, self.business, self.goods, self.bank, self.money, self.work, self.living)
 
     # -- accounts ----------------------------------------------------------
@@ -418,11 +422,19 @@ class Economy(Ledger):
         if b.level > old[2]:
             self.toast(w, f"Новый уровень: {b.level}!", "success")
 
+    def entrance(self, building: str, door: str = "") -> dict:
+        """Where to walk to: the door `door` of a building, otherwise its main one, otherwise the building; for the routes of the client."""
+        doors = getattr(getattr(self.sim, "doors", None), "doors", None) or {}
+        q = (doors.get(f"{building}/{door}") if door else None) or (getattr(getattr(self.sim, "places", None), "entry", None) or {}).get(building) or self._sites.get(building)
+        return {"x": round(q["x"], 1), "z": round(q["z"], 1)} if q else {"x": None, "z": None}
+
     # -- shops -------------------------------------------------------------
     def is_open(self, shop: str) -> bool:
         s = self.shops.get(shop)
         if not s:
             return False
+        if s.get("event") == "fair":
+            return self.fair.open(shop)
         if "event" in s:
             return self.open_shops.get(shop, -1) > now_h(self.sim)
         a, b = s["open"]
@@ -446,7 +458,7 @@ class Economy(Ledger):
 
     def shop_for(self, item: str, only_open: bool = False, n: int = 1) -> Optional[str]:
         """Cheapest shop that has the item, one with at least `n` pieces first."""
-        c = [s for s in self.shops if self.stock[s].get(item, 0) > 0 and (self.is_open(s) if only_open or "event" in self.shops[s] else True)]
+        c = [s for s in self.shops if self.stock[s].get(item, 0) > 0 and (self.is_open(s) if only_open or "event" in self.shops[s] else True)]          # a stall of the fair counts only while it sells
         return min(c, key=lambda s: (self.stock[s][item] < n, self.price(s, item))) if c else None
 
     def buy(self, who: Any, shop: str, item: str, qty: int = 1, op: Optional[str] = None) -> Result:
@@ -493,7 +505,7 @@ class Economy(Ledger):
 
     def accepts(self, shop: str, item: str) -> bool:
         s = self.shops.get(shop)
-        return bool(s) and (item in s["assort"] or (item == "fish_raw" and shop in ("pub_cafe", "pub_shop")) or
+        return bool(s) and s.get("event") != "fair" and (item in s["assort"] or (item == "fish_raw" and shop in ("pub_cafe", "pub_shop")) or
                             (self.items.get(item, {}).get("veg") and shop in ("pub_shop", "pub_cafe")) or
                             (item in ("berries", "mushroom", "herbs") and shop in ("pub_shop", "pub_cafe", "pub_farm")))
 
@@ -728,6 +740,7 @@ class Economy(Ledger):
         self._arrivals(h)
         for m in self.modules:
             m.tick(dh)
+        self.fair.tick(dh)
         self._flush()
 
     def _flush(self) -> None:

@@ -322,7 +322,9 @@ class Careers:
         self._t = 0.0
         w = sim.world
         self.b = {b["id"]: b for b in w.get("buildings", ())}
-        self.pois = {p["id"]: p for p in w.get("pois", ())}
+        fair = getattr(getattr(sim, "economy", None), "fair", None)
+        self.fair = fair if fair is not None and fair.pois else None       # the New Year fair: work places of the season
+        self.pois = {**{p["id"]: p for p in w.get("pois", ())}, **(self.fair.pois if self.fair else {})}
         self.props: dict[str, list] = {}
         self.boxes: dict[str, dict] = {}
         for p in w.get("props", ()):
@@ -500,7 +502,7 @@ class Careers:
             if kind == "p":
                 pool = [p for k in arg.split(",") for p in self.props.get(k, ()) if math.hypot(p["x"] - ax, p["z"] - az) <= max(area, 60)] or [p for k in arg.split(",") for p in self.props.get(k, ()) if math.hypot(p["x"] - ax, p["z"] - az) <= FAR]
             elif kind == "w":
-                pool = [i for i in self.outer if (i["id"].startswith("w/" + arg[1:]) if arg[0] == "#" else i["kind"] == arg) and math.hypot(i["x"] - ax, i["z"] - az) <= max(area, 60)]
+                pool = [i for i in self.outer if (i["id"].startswith("w/" + arg[1:]) if arg[0] == "#" else i["kind"] == arg) and i.get("post", place) == place and math.hypot(i["x"] - ax, i["z"] - az) <= max(area, 60)]
             else:
                 pool = [i for i in self.inner.get(place, ()) if i["id"].partition("/")[2].startswith(alt)]
             fresh = [p for p in pool if p["id"] not in run["used"][-4:]]
@@ -639,6 +641,8 @@ class Careers:
         j, h = self.jobs[job], float(self.sim.clock.hour)
         a, b = j.get("hours", (0, 24) if place in self.pois else self._hours(place, job))
         t = h + 24 if h < b - 24 else h
+        if self.fair and place in self.fair.pois and not self.fair.active:
+            return False, [int(a), int(b)]
         return a <= t < b - (1 if (a, b) != (0, 24) else 0), [int(a), int(b)]
 
     def _hours(self, place: str, job: str) -> tuple[float, float]:

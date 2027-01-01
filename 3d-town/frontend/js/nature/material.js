@@ -113,7 +113,9 @@ export function foliageMaterial(quality) {
         uniform sampler2D natAtlas; uniform float uSize; varying vec2 vNUv; varying vec4 vNat; varying vec3 vCA; varying vec3 vCB; varying float vMix;`)
       .replace('#include <color_fragment>', `${CUT}
         if (vNat.w > 0.5) nAl *= smoothstep(1.1, 3.0, length(vViewPosition)); // never blind the camera
-        #ifdef ALPHA_TO_COVERAGE
+        #ifdef NAT_ONCE
+          diffuseColor.a = 1.0; // the depth pass before has cut the outline
+        #elif defined( ALPHA_TO_COVERAGE )
           diffuseColor.a = clamp((nAl - 0.42) / max(fwidth(nAl), 0.001) + 0.5, 0.0, 1.0); if (diffuseColor.a < 0.02) discard;
         #else
           if (nAl < 0.42) discard;
@@ -135,6 +137,19 @@ export function foliageMaterial(quality) {
         #endif`);
   };
   return weatherize(mat, { snow: 0.95, wet: 0.7, extra, extraKey: 'nature-foliage' });
+}
+/** Outline only, for the depth pass before the plants; `soft` keeps the slightly wider outline of medium. */
+export function foliageFirst(soft) {
+  const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); m.colorWrite = false;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U, { gTime: G.time, gWind: G.wind, gWindDir: G.windDir });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n uniform float gTime; uniform float gWind; uniform vec2 gWindDir;${PARS}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${BODY}`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n uniform sampler2D natAtlas; uniform float uSize; varying vec2 vNUv; varying vec4 vNat;').replace('#include <map_fragment>', `${CUT}
+        if (vNat.w > 0.5) nAl *= smoothstep(1.1, 3.0, 1.0 / gl_FragCoord.w);
+        if (nAl < 0.42${soft ? ' - 0.48 * fwidth(nAl)' : ''}) discard;`);
+  };
+  m.customProgramCacheKey = () => 'nature-first' + (soft ? 1 : 0);
+  return m;
 }
 export function foliageDepth() {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });

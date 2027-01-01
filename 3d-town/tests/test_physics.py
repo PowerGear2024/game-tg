@@ -794,6 +794,19 @@ def test_city(moves=6000):
             seeds.append((x, lv['y'], z, b['id']))
     seeds = rng.sample(seeds, min(len(seeds), moves // 60))
     chunk = lambda v: math.floor(v / 64)
+    for b in rng.sample(ph.world['buildings'], len(ph.world['buildings'])):      # every height between the floors
+        mine = [f for i, f in storeys if i == b['id']] if b['arch'] == 'block' else range(len(b['levels']))
+        for f in mine:
+            lv = things(b, 'levels', f) if b['arch'] == 'block' else b['levels'][f]
+            for r in rng.sample(lv['rooms'], min(4, len(lv['rooms']))):
+                q = r['rects'][0]
+                x, z, _ = ph.to_world(b['id'], rng.uniform(q[0], q[2]), rng.uniform(q[1], q[3]))
+                y = lv['y'] + rng.uniform(0, 2.95)
+                at, m = ph.locate(x, y, z), ph.move(x, y, z, 0.01, 0.01)
+                if at[0] == b['id'] and at[1] in mine and y - m[1] < 1.0:
+                    jobs.append((x, y, z, 0.01, 0.01))
+                    want.append((ph.ground(x, z, y), m, at, ph.can_stand(x, z, y)))
+    moves += len(jobs)
     while len(jobs) < moves:
         inside = rng.random() < 0.4 and seeds
         if inside:
@@ -839,6 +852,74 @@ def test_city(moves=6000):
     assert not bad, f'{bad} of {len(jobs)} differ'
     print(f"  city ok: {len(jobs)} moves in {len(ids)} chunks and {len(storeys)} storeys, ms in js: "
           + ', '.join(f'{k} {v:.1f}' for k, v in data['time'].items()))
+
+
+def storeys_are_closed(ph, b, step=0.05):
+    """Inside of a house somebody is in it at every height: on the lower storey, then on the upper one."""
+    block = b.get('arch') == 'block'
+    if b['id'] in ph.absent:                 # an empty lot is the street until somebody builds there
+        assert ph.locate(b['x'], (b.get('y') or 0.0) + 0.2, b['z'])[0] is None, b['id']
+        ph.set_building(b['id'], True)
+        try:
+            return storeys_are_closed(ph, b, step)
+        finally:
+            ph.set_building(b['id'], False)
+    n = b['floors'] if block else len(b['levels'])
+    lvs = [things(b, 'levels', f) if block else b['levels'][f] for f in range(n)]
+    rooms = 0
+    for f, lv in enumerate(lvs):
+        top = lvs[f + 1]['y'] if f + 1 < n else lv['y'] + 4.0        # above the last floor there is no street either
+        for r in lv['rooms']:
+            for x0, z0, x1, z1 in r['rects']:
+                for u, v in ((.5, .5), (.1, .1), (.9, .1), (.1, .9), (.9, .9)):
+                    lx, lz = x0 + (x1 - x0) * u, z0 + (z1 - z0) * v
+                    x, z, _ = ph.to_world(b['id'], lx, lz)
+                    own = ph.locate(x, lv['y'], z)
+                    assert own[:2] == (b['id'], lv['level']) and own[2], (b['id'], r['id'], own)
+                    rooms += 1
+                    for k in range(1, int((top - lv['y']) / step)):
+                        y = lv['y'] + k * step
+                        at = ph.locate(x, y, z)
+                        assert at[0] == b['id'], (b['id'], r['id'], y, at)
+                        if f + 1 == n or y < top - 0.5 - 1e-6:
+                            assert at == own, (b['id'], r['id'], y, at)
+                        else:
+                            assert at[1] == lvs[f + 1]['level'], (b['id'], r['id'], y, at)
+    return rooms
+
+
+def test_storeys(ph):
+    assert sum(storeys_are_closed(ph, b) for b in ph.world['buildings']) > 20
+
+
+def test_city_storeys():
+    """All stairs of the blocks: who stands on a step is on the staircase, not in the street."""
+    if not os.path.exists(os.path.join(CITY, 'index.json')):
+        return
+    rng = random.Random(6)
+    world = load_areas(CITY)
+    blocks = [b for b in world['buildings'] if b['arch'] == 'block']
+    some = [next(b for b in blocks if b['id'] == 'b_007')] + [next(b for b in blocks if b['type'] == t) for t in 'ABC']
+    houses = [b for b in world['buildings'] if b['arch'] != 'block']
+    some += rng.sample(houses, 8) + [b for b in houses if b.get('initial') == 'plot'][:1]
+    world['buildings'] = list({b['id']: b for b in some}.values())
+    ph = Physics(world)
+    rooms = sum(storeys_are_closed(ph, b, 0.25) for b in world['buildings'])
+    steps = 0
+    for b in world['buildings']:
+        ph.set_building(b['id'], True)
+        for st in b['stairs']:
+            for p in st['parts']:
+                if p['kind'] != 'flight':
+                    continue
+                for k in range(1, 20):       # up the middle of a flight
+                    t = (k / 20 * 2 - 1) * p['hd']
+                    x, z, _ = ph.to_world(b['id'], p['x'] + math.sin(p['rotY']) * t, p['z'] + math.cos(p['rotY']) * t)
+                    y = ph.ground(x, z, p['y'] + (p['y1'] - p['y']) * k / 20 + 0.1)
+                    at = ph.locate(x, y, z)
+                    assert at[0] == b['id'] and at[1] in (st['from'], st['to']) and (at[2] or b['arch'] != 'block'), (b['id'], st['id'], y, at)
+                    steps += 1
+    print(f'  on the stairs ok: {rooms} places in rooms, {steps} on steps')
 
 
 def test_lazy(world=None, houses=40, steps=2500):
@@ -937,12 +1018,13 @@ def main():
     world = fixture_world()
     ph = Physics(world)
     for name, fn in list(globals().items()):
-        if name.startswith('test_') and name not in ('test_real_world', 'test_city', 'test_lazy'):
+        if name.startswith('test_') and name not in ('test_real_world', 'test_city', 'test_city_storeys', 'test_lazy'):
             fn(ph)
             print('ok', name)
     parity(world, None)
     parity(world, None, 2000, 16)
     test_real_world()
+    test_city_storeys()
     test_city()
     test_lazy()
     print('ALL OK')

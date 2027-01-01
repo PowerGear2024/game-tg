@@ -104,22 +104,28 @@ Economy сам создаёт остальные модули, тикает и �
 - Раз в игровой день губернатор получает 8 % покупок в магазинах, где стоят боты (из кассы), и до 1 монеты в час с места (новые монеты). Всё вместе не больше `30 + 0,05 × мест + 3 × игроков за день` и никогда не больше 500; с этого берётся подоходный налог. Свои покупки губернатору дохода не дают.
 - В деле игрока выручка остаётся хозяину, зарплата бота идёт губернатору. Если хозяин — сам губернатор, она уходит из города.
 - Отключённый вид работы пустует и не зарабатывает; городские службы без ботов слабеют.
+- Пустых мест нет: туда нанимаются горожане без постоянной работы (`work` не указан, 18–64 года), ближайшие к месту; родители — только если больше некому. Список хранится в `hired`. Сначала занимаются места без людей, потом часы с 8 до 23, когда в магазине никого бы не было.
 - Для SIM: `sim.work.duty(nid)`, `vacant()`, событие `bot_shift(who, place, job, state)`.
+
+## Ярмарка на площади Свободы (`fair.py`)
+Данные — `fair` в `shared/holiday.json`. Шесть прилавков `fair_1..6`: каждый — магазин, место работы `fair_seller` и две точки (`w/fair_N` покупателю, `w/fair_till_N` продавцу). Работает, пока длится праздник, с 9 до 23 и только если за прилавком игрок или горожанин. Доход — как у других магазинов: 8 % покупок у бота губернатору, игроку — оплата смены. Товар приходит раз в игровой час за счёт кассы. Прилавки ничего не скупают.
 
 ## Сообщения для UI
 `{type:'crew', cmd}`: `offers` — всем; `report {page}`, `switch {kind, on}` — только губернатору.
 ```
-crew report {today, week, cap, bots, players, days:[{day,total,customers,fixed,business,tax,players}], places:[{id,name,jobs:[..],bots,players,today,week}] по 40, page, total,
+crew report {today, week, ever (за всё время, с сегодняшним), cap, bots, players, days:[{day,total,customers,fixed,business,tax,players}], places:[{id,name,jobs:[..],bots,players,today,week}] по 40, page, total,
              kinds:[{id,title,on,posts,bots,players}]}
-crew offers {jobs:[J]}      J = {job,title,place,placeName,x,z,dist,bot:имя|null,easy,shiftPay}   x,z — цель для маршрута
+crew offers {jobs:[J]}      J = {job,title,place,placeName,x,z,dist,bot:имя|null,easy,here (можно начать прямо здесь),shiftPay}   x,z — цель для маршрута
 ```
 `{type:'living', cmd}`: `state` · `meal` · `plan {share}` · `pay {amount}`.
 ```
-living state {days, perDay, food, bill:{rent,utilities,transport}, billIn (часов), debt, debtMax, plan, plans, held, worked, side:{left,max}, meals:{left,today,places}, jobs:[J]}
+living state {days, perDay, food, bill:{rent,utilities,transport}, billIn (часов), debt, debtMax, plan, plans, held, worked, side:{left,max}, meals:{left,today,near (можно поесть сейчас),places:[{id,name,x,z,dist}]}, jobs:[J]}
 living warn  {days, text, jobs:[J]}     приходит сам на 3, 2 и 1 день, вместе с обычным toast
 ```
+`{type:'biz', cmd:'list', kind, free, district, max, page}`: сначала свободные, внутри — по цене; у помещения есть `district`, `address`, `x`, `z`, в ответе `districts:[{id,name}]`, `pending` (мои заявки у губернатора), в `limits` все пределы, у `mine` ещё цена, счёт за неделю, `names` работников, `value` и `sellAt`. `{type:'biz', cmd:'unit', id}` — то же сообщение с одним помещением, без `page`. `{type:'biz', cmd:'map'}` → `{type:'biz_map', places:[[id,kind,name,x,z,owner]]}`, owner: 0 город, 1 дело игрока, 2 свободно.
+`estate`: у объектов и в карточке `x`, `z` входа (подъезда) или null.
 `job board`: у каждой работы `easy` и `worker:{bot,name}|null`; `job end`: `debt` (удержано) и `lunch` (накормили).
 
 ## Проверка
-`python tests/test_work.py` — §26: стратегии на 60 игровых дней, передача места, доход губернатора, обходы. `--coins 10 100 500` — монеты в городе.
+`python tests/test_work.py` — §26: стратегии на 60 игровых дней, передача места, доход губернатора, обходы. `--coins 10 100 500` — монеты в городе; с `--city` — с квартирами и участками настоящего города.
 `python tests/test_economy.py` — тесты и два прогона. `python tests/test_economy.py --sim 500 60` — 500 игроков на 60 дней (около 2 минут). После правки чисел запускайте оба.

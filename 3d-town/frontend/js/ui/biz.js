@@ -45,7 +45,7 @@ const waiting = (ui) => ui.prop.waiting.filter((a) => a.kind === 'business');
 // ── premises of the city and my businesses ──────────────────────────────────
 function biz(ui, w, arg) {
   const B = ui.biz_; if (arg && arg !== 'mine' && !w.jumped) { w.jumped = true; return void ui.open('premise', arg); }
-  if (!w.asked) { w.asked = true; B.list(); if (!ui.prop.apps) ui.send('city', { cmd: 'my' }); } w.tab ||= arg === 'mine' || B.mine?.length ? 'mine' : 'free';
+  if (!w.asked) { w.asked = true; B.list(); ui.send('city', { cmd: 'my' }); } w.tab ||= arg === 'mine' || B.mine?.length ? 'mine' : 'free';
   w.fill({ title: 'Своё дело', extra: coins(ui.money), tabs: [['free', 'Помещения', 'key'], ['mine', 'Мои дела', 'briefcase', B.mine?.length || null]], body: w.tab === 'mine' ? mine(ui, w, B) : premises(ui, w, B) });
 }
 function premises(ui, w, B) {
@@ -118,11 +118,11 @@ function shelf(ui, w, B, b, again) {
 }
 function staff(ui, w, B, b, again) {
   const L = B.L, T = Object.entries(b.staff || {}), F = ui.people.data?.friends || [], full = T.length >= L.maxStaff, who = (p) => { const no = townNo({ id: p }), f = F.find((x) => x.no === no); return b.names?.[p] || (f ? nick(f) : `Игрок № ${no}`); }; w.wage = clamp(w.wage || 45, L.wageMin, L.wageMax);
-  if (!ui.people.data && !w.fr) { w.fr = true; ui.people.ask('list'); } const pool = F.filter((f) => !T.some(([p]) => townNo({ id: p }) === f.no));
+  if (!w.fr) { w.fr = true; ui.people.ask('list'); } const pool = F.filter((f) => !T.some(([p]) => townNo({ id: p }) === f.no));
   return [[h('div.li.clerk', h('span.pic.wood', icon('basket')), h('div.grow', h('h4', 'Продавец'), h('p', [b.clerkPerDay ? `${money(b.clerkPerDay)} в день. ` : '', 'Без него и без работников покупатели уйдут ни с чем.'])), h('button.tog', { role: 'switch', 'aria-checked': String(Boolean(b.clerk)), 'aria-label': 'Продавец', click: () => { b.clerk = !b.clerk; B.send('clerk', { id: b.id, on: b.clerk }); again(); } })),
     h('div.sum', h('h3', `Работники, ${T.length} из ${L.maxStaff}`), T.length ? T.map(([p, wage]) => w.fire === p ? sure(`Уволить: ${who(p)}?`, 'Он больше не сможет выходить на смены здесь.', 'Уволить', () => { B.send('fire', { id: b.id, who: p }); w.fire = null; again(); }, () => { w.fire = null; again(); }) : h('div.why', h('span', who(p), h('small', `${wage} монет в час`)), h('button.link', { click: () => { w.fire = p; again(); } }, 'Уволить'))) : h('p.muted.small', 'Игрок на смене приводит покупателей. Платите ему из кассы только за отработанные часы.')),
     full ? h('p.note', icon('info'), `Больше ${L.maxStaff} работников взять нельзя.`) : h('div.sum', h('h3', 'Позвать друга'), pool.length ? [h('div.ctl.ctl--in', h('span', 'Монет в час'), h('div.step.step--in', h('button', { 'aria-label': 'Меньше', click: () => { w.wage -= 5; again(); } }, icon('minus')), h('b', w.wage), h('button', { 'aria-label': 'Больше', click: () => { w.wage += 5; again(); } }, icon('plus')))),
-      pool.slice(0, 30).map((f) => h('div.why', h('span', nick(f), h('small', f.online ? 'сейчас в городе' : 'спит дома')), btn('Нанять', () => { B.send('hire', { id: b.id, who: `p:${f.no}`, wage: w.wage }); again(); }, { cls: 'btn--sm', kind: 'quiet' })))] : [h('p.muted.small', 'Здесь появятся ваши друзья. Добавить их можно по номеру.'), btn('Найти друзей', () => ui.open('online', 'friends'), { kind: 'quiet', ic: 'heart', cls: 'wide' })])], null];
+      pool.slice(0, 30).map((f) => h('div.why', h('span', nick(f), h('small', f.online ? 'сейчас в городе' : 'спит дома')), btn('Нанять', () => { B.send('hire', { id: b.id, who: `p:${f.no}`, wage: w.wage }); again(); }, { cls: 'btn--sm', kind: 'quiet' })))] : [h('p.muted.small', F.length ? 'Все ваши друзья уже работают здесь.' : 'Здесь появятся ваши друзья. Добавить их можно по номеру.'), btn('Найти друзей', () => ui.open('online', 'friends'), { kind: 'quiet', ic: 'heart', cls: 'wide' })])], null];
 }
 
 // ── buying in the shop of another player ────────────────────────────────────

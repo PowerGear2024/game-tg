@@ -16,6 +16,9 @@ const days = (n) => `${n} ${plural(n, 'день', 'дня', 'дней')}`, hrs =
 export const lasts = (d) => (d < 1 ? 'Денег не хватит и на день' : d >= 30 ? 'Денег хватит надолго' : `Денег хватит на ${days(Math.floor(d))}`);
 const tone = (d) => (d < 1.5 ? 'bad' : d < 3.5 ? 'low' : 'fine');
 
+/** «около 161 монеты», but «около 160 монет» */
+const near = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'монеты' : 'монет');
+
 export class Living {
   constructor(ui) { this.ui = ui; this.s = null; this.near = null; this.at = 0; }
   ask(force) { if (!force && Date.now() - this.at < 2500) return; this.at = Date.now(); this.ui.send('living', { cmd: 'state' }); this.ui.send('crew', { cmd: 'offers' }); loadIcons(() => this._soft()); }
@@ -26,9 +29,9 @@ export class Living {
   go(j) { if (j.here) { this.ui.win.close(); this.ui.send('job', { cmd: 'start', id: j.job }); } else this.ui.locate({ x: j.x, z: j.z, label: j.placeName }); }
   /** Money runs low: a knock with the way to work instead of the plain line with the same words. */
   _warn(m) {
-    const ui = this.ui, j = m.jobs?.find((x) => x.easy) || m.jobs?.[0]; if (this.s) this.s.days = m.days; if (!j || ui.knock || ui.jobsUI?.busy?.()) return;
+    const ui = this.ui, j = m.jobs?.find((x) => x.easy) || m.jobs?.[0]; if (this.s) this.s.days = m.days; const mine = Date.now() - (this.knockAt || 0) < 60000; if (!j || (ui.knock && !mine) || ui.jobsUI?.busy?.()) return;
     for (const t of ui.hud.toasts.children) if (t._k === m.text) t.remove();
-    ui.win.whenFree(() => { if (ui.knock) return; showKnock(ui, { title: m.days < 0.5 ? 'Монеты почти кончились' : m.days <= 1.5 ? 'Монет осталось на день' : `Монет осталось на ${days(Math.round(m.days))}`, text: `Есть работа: ${j.title.toLowerCase()}, ${j.here ? 'вы уже на месте' : `до места ${distText(j.dist)}`}. За смену около ${money(j.shiftPay)}${j.easy ? ', возьмут сразу' : ''}.`, ic: 'briefcase', sec: 40, yes: j.here ? 'Выйти на смену' : 'Показать дорогу', no: 'Позже', onYes: () => this.go(j) }); });
+    ui.win.whenFree(() => { if (ui.knock) return; this.knockAt = Date.now(); showKnock(ui, { title: m.days < 0.5 ? 'Монеты почти кончились' : m.days <= 1.5 ? 'Монет осталось на день' : `Монет осталось на ${days(Math.round(m.days))}`, text: `Есть работа: ${j.title.toLowerCase()}, ${j.here ? 'вы уже на месте' : `до места ${distText(j.dist)}`}. За смену около ${fmt(j.shiftPay)} ${near(j.shiftPay)}${j.easy ? ', возьмут сразу' : ''}.`, ic: 'briefcase', sec: 40, yes: j.here ? 'Выйти на смену' : 'Идти туда', no: 'Позже', onYes: () => this.go(j) }); });
   }
   /** One line for the money window. */
   row() { const s = this.s; return s ? h('button.days', { cls: `days--row ${tone(s.days)}`, click: () => this.ui.open('living', 'cost') }, h('span.grow', h('b', lasts(s.days)), h('small', `Обычный день стоит ${money(s.perDay)}`)), icon('chevron')) : null; }

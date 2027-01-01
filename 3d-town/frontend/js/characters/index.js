@@ -84,7 +84,7 @@ export class Characters {
   setLocal(id) { this.local = this.list.get(id) || null; }
   setState(id, s) {
     const a = this.list.get(id); if (!a || !s) return; const p = s.pos; if (p) { a.pos.set(p.x ?? p[0], p.y ?? p[1], p.z ?? p[2]); if (!a.has) { a.prev.copy(a.pos); a.has = true; } }
-    if (s.rot !== undefined) a.rot = s.rot; const t = a.s; if (s.anim !== undefined) t.anim = ANIMS[s.anim] ? s.anim : 'idle'; if (s.emo !== undefined) t.emo = s.emo || 'neutral'; if (s.tired !== undefined) t.tired = s.tired; if (s.talk !== undefined) t.talk = !!s.talk; if (s.prop !== undefined) t.prop = s.prop && s.prop !== 'none' ? s.prop : null; if (s.umbrella !== undefined || s.anim !== undefined) t.umbrella = !!s.umbrella || t.anim === 'umbrella_walk' || t.prop === 'umbrella';
+    if (s.rot !== undefined) a.rot = s.rot; const t = a.s; if (s.anim !== undefined) t.anim = ANIMS[s.anim] ? s.anim : 'idle'; if (s.emo !== undefined) t.emo = s.emo || 'neutral'; if (s.tired !== undefined) t.tired = s.tired; if (s.talk !== undefined) t.talk = !!s.talk; if (s.hide !== undefined) t.hide = s.hide; if (s.prop !== undefined) t.prop = s.prop && s.prop !== 'none' ? s.prop : null; if (s.umbrella !== undefined || s.anim !== undefined) t.umbrella = !!s.umbrella || t.anim === 'umbrella_walk' || t.prop === 'umbrella';
     if (s.lookAt !== undefined) a.lookAt = s.lookAt; if (s.pitch !== undefined) a.pitch = s.pitch; if (s.roll !== undefined) a.roll = s.roll; if (s.outfit) a.setOutfit(s.outfit); if (s.look) a.setLook(s.look, s.outfit);
   }
   get(id) { const a = this.list.get(id); if (!a) return null; return (a.api ||= { object: a.object, headPos: (v) => { const D = a.body.D; a.anim.p.at(B.head, 0, D.H + 0.06, 0, v); return a.object.localToWorld(v); }, actor: a }); }
@@ -109,7 +109,7 @@ export class Characters {
       o.position.copy(a.pos); o.rotation.set(a.pitch || 0, a.rot, a.roll || 0, 'YXZ');
       const d = cam.position.distanceTo(a.pos), vis = _f.intersectsSphere(_s.set(_v.copy(a.pos).setY(a.pos.y + 0.8), 1.4)), me = a === this.local, k = a.lod === 0 ? 1.12 : 1, in1 = a.lod >= 0 && a.lod < 2 ? 1.08 : 1, in2 = a.lod >= 0 && a.lod < 3 ? 1.08 : 1; if (!me && vis && d < this.d[0] * 1.12) rank.push(d);
       let L = (me && d < 14) || (d < this.d[0] * k && d <= this.cut * (a.lod === 0 ? 1.1 : 1)) ? 0 : d < this.d[1] * in1 ? 1 : d < this.d[2] * in2 ? 2 : 3; if (L < 3 && !vis && a.lod >= 0) L = a.lod; if (L !== a.lod || a.stale) { if (a.built(L)) a.setLod(L); else { if (a.lod < 0 && a.built(2)) a.setLod(2); want.push({ a, L: a.lod < 0 ? 2 : L, k: (a.lod < 0 ? -1000 : 0) + (me ? -500 : 0) + (vis ? 0 : 200) + d }); } }
-      if (L === 0) st.near++; else if (L === 1) st.mid++; else st.far++; a.shadow(d < this.d[3] || (me && d < 40)); o.visible = d < this.d[4];
+      if (L === 0) st.near++; else if (L === 1) st.mid++; else st.far++; a.shadow(d < this.d[3] || (me && d < 40)); o.visible = d < this.d[4] && !a.s.hide;
       a.acc += dt; const every = !vis ? 12 : a.lod === 0 ? 1 : a.lod === 1 ? (d > this.d[1] * 0.65 ? 2 : 1) : a.lod === 2 ? 3 : 5;
       if ((F + i) % every === 0 || A.first) {
         if (phy && !A.moving && (def.seat || a.s.anim !== a.sa || Math.abs(a.pos.y - (a.fy ?? 1e9)) > 0.04 || F % 60 === i % 60)) { a.sa = a.s.anim; a.fy = a.pos.y; let g = null; try { g = phy.ground(a.pos.x, a.pos.z, a.pos.y - 0.3); } catch {} a.floor = g === null || g === undefined ? a.pos.y - 0.45 : g; } if (a.drop !== undefined) a.s.seat = a.drop; else { const h = a.pos.y - (a.floor ?? a.pos.y); a.s.seat = h > 0.12 && h < 0.95 ? h : 0; }

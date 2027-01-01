@@ -1373,12 +1373,14 @@ class Actions:
 
     # -- shops and work
     def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
-        shop = it["b"] if it["b"] in self.economy.shops else {"stall": "market", "kiosk": "pub_shop"}.get(it["kind"])
+        shop = it["shop"] if it.get("shop") in self.economy.shops else it["b"] if it["b"] in self.economy.shops else {"stall": "market", "kiosk": "pub_shop"}.get(it["kind"])
         job = self.economy.station(it["id"])
         if shop is None:
             return self.use_work(s, ctl, b, it, slot) if job else self.use_simple(s, ctl, b, it, slot, "examine")
         if not self.economy.is_open(shop) and shop == "market":
             return self.toast(s.pid, "Прилавок пуст. Ярмарка бывает по особым дням")
+        if it.get("shop") and not self.economy.is_open(shop):
+            return self.toast(s.pid, "За прилавком сейчас никого. Ярмарка торгует с 9 до 23 часов, а продавцом можете стать и вы")
         m = self.economy.shop_view(shop)
         m["job"] = {"id": it["id"], "title": job["title"], "wage": job["wage"]} if job else None
         s.send(m)
@@ -1419,8 +1421,8 @@ class Actions:
     def _near_shop(self, b: Any, shop: str) -> bool:
         if b.location and b.location[0] == shop:
             return True
-        kind = {"market": "stall", "pub_shop": "kiosk"}.get(shop)
-        return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.find(kind))
+        kind = {"market": "stall", "pub_shop": "kiosk"}.get(shop, "stall")
+        return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.find(kind) if i.get("shop", shop if kind == "kiosk" or shop == "market" else None) == shop)
 
     def on_economy(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         """Property, taxes, businesses and services check everything themselves (economy.py)."""

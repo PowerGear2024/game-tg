@@ -141,6 +141,7 @@
    "refuse_collector": {"title": "Вывоз мусора", "place": "pub_hall", "payer": "city", "perHour": 81, "tips": 0.0},
    "lamplighter": {"title": "Фонарщик", "place": "pub_hall", "payer": "city", "perHour": 78, "tips": 0.0},
    "bus_guide": {"title": "Экскурсовод", "place": "pub_hall", "payer": "business", "perHour": 74, "tips": 0.12},
+   "fair_seller": {"title": "Продавец ярмарки", "place": "fair_1", "payer": "business", "perHour": 70, "tips": 0.08},
    "transport_driver": {"title": "Водитель трамвая", "place": "pub_hall", "cityPlace": "pub_tramdepot", "payer": "city", "perHour": 81, "tips": 0.0},
    "clerk": {"title": "Делопроизводитель", "place": "pub_hall", "payer": "city", "perHour": 77, "tips": 0.0}
   },
@@ -384,6 +385,11 @@
    "bun": 9,
    "croissant": 13,
    "cookies": 12,
+   "gingerbread": 14,
+   "kalach": 12,
+   "mandarin": 8,
+   "sparkler": 18,
+   "glass_ball": 26,
    "apple": 4,
    "berries": 7,
    "carrot": 3,
@@ -775,7 +781,7 @@
  "work": {
   "_readme": "Работники города (боты) на местах без игроков. Монет за игровой день губернатору: не больше capBase + capPerPost × мест + capPerPlayer × игроков за день, и никогда больше capMax",
   "customerShare": 0.08, "turnoverPerHour": 1.0, "capBase": 30, "capPerPost": 0.05, "capPerPlayer": 3, "capMax": 500, "keepInTill": 300,
-  "handoverHours": 0.17, "longestShift": 9, "returnHours": 0.2, "stepHours": 0.05, "placesKept": 80, "easyJobs": ["street_cleaner"]
+  "handoverHours": 0.17, "longestShift": 9, "hiresPerStep": 3, "staffed": [8, 23], "returnHours": 0.2, "stepHours": 0.05, "placesKept": 80, "easyJobs": ["street_cleaner"]
  },
  "bank": {
   "terms": {

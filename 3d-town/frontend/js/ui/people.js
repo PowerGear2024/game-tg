@@ -15,8 +15,8 @@ export class People {
   get me() { return townNo({ no: this.ui.self.no, id: this.ui.selfId }); }
   friends(m) {
     const first = !this.data; this.data = { friends: m.friends || [], in: m.in || [], out: m.out || [], max: m.max };
-    if (first && this.data.in.length) this.ui.win.whenFree(() => this.ui.toast(`С вами хотят дружить: ${this.data.in.length}`, 'info'));
-    for (const n of ['online', 'card', 'menu']) this.ui.win.refresh(n);
+    if (first && this.data.in.length) this.ui.win.whenFree(() => { const n = this.data.in.length; if (n) this.ui.toast(`С вами хотят дружить: ${n}`, 'info'); });
+    for (const n of ['online', 'card', 'menu', 'mybiz']) this.ui.win.refresh(n);
   }
   state(no) { const d = this.data, has = (l) => l.some((p) => p.no === no); return !d ? null : has(d.friends) ? 'friend' : has(d.in) ? 'in' : has(d.out) ? 'out' : 'none'; }
   ask(cmd, id) { this.ui.send('friend', { cmd, ...(id ? { id } : {}) }); }
@@ -26,7 +26,7 @@ export class People {
     showKnock(this.ui, { title: `${p.name} зовёт в гости`, text: m.address || b?.address || 'Вас ждут дома', look: p.look, ic: 'home', sec: clamp(m.sec || 40, 10, 120), yes: 'Иду', no: 'Не сейчас', onYes: () => { answer(true); if (b) this.ui.locate({ x: b.x, z: b.z, label: `${p.name} ждёт` }); }, onNo: () => answer(false) });
   }
   giftIn(m) { this.ui.toast(`${m.from?.name || 'Друг'} дарит вам: ${m.money ? `${fmt(m.money)} ${plural(m.money, 'монету', 'монеты', 'монет')}` : `${itemInfo(m.item).name}${m.n > 1 ? ` × ${m.n}` : ''}`}`, 'success'); }
-  giftOk(m) { this.ui.toast(`Подарок для ${m.to?.name || 'друга'} передан`, 'success'); if (this.ui.win.name === 'card' && this.ui.win.cur.gift) { this.ui.win.cur.gift = null; this.ui.win.refresh('card'); } }
+  giftOk(m) { this.ui.toast(`Подарок передан: ${m.to?.name || 'другу'}`, 'success'); if (this.ui.win.name === 'card' && this.ui.win.cur.gift) { this.ui.win.cur.gift = null; this.ui.win.refresh('card'); } }
 }
 
 const row = (ui, p, text, side) => h('div.li.man', h('button.man__b', { click: () => ui.playerCard({ ...p, id: `p:${townNo(p)}` }) }, h('span.pic.face-pic', faceEl(ui, normalizeLook(p.look || ui.lookOf(`p:${townNo(p)}`)))), h('span.grow', rank(p), h('h4', { cls: p.mayor ? 'gold' : '' }, nick(p), ' ', idTag(p)), h('p', text))), side || icon('chevron'));
@@ -65,7 +65,7 @@ export function player(ui, w, d) {
   const act = (ic, text, fn) => h('button.do', { click: fn }, icon(ic), h('span', text));
   w.fill({ body: [h('div.card-top', faceEl(ui, L, { pane: true, emo: 'happy' }), h('div.grow', rank(d), h('h2', { cls: d.mayor ? 'gold' : '' }, nick(d)), idTag(d), h('p.win__sub', [d.level ? `Уровень ${d.level}` : null, online ? 'сейчас в городе' : 'спит дома'].filter(Boolean).join(', ')), d.family ? h('p.own', icon('family'), d.family.name) : st === 'friend' ? h('p.own', icon('heart'), 'Ваш друг') : null)),
     w.sure ? sure('Больше не дружить?', `${nick(d)} пропадёт из списка друзей.`, 'Убрать', () => { F.ask('remove', no); w.sure = false; again(); }, () => { w.sure = false; again(); }) : null,
-    self ? null : h('div.does', st ? act('gift', 'Подарить', () => { w.gift = { sel: null, n: 1, op: opId() }; again(); }) : null, st === 'friend' && online && ui.homeId ? act('home', 'Позвать к себе', () => ui.send('invite_home', { to: no })) : null, hb ? act('pin', 'К его дому', () => ui.locate({ x: hb.x, z: hb.z, label: nick(d) })) : null,
+    self ? null : h('div.does', st ? act('gift', 'Подарить', () => { w.gift = { sel: null, n: 1, op: opId() }; again(); }) : null, st === 'friend' && online && ui.homeId ? act('home', 'Позвать к себе', () => ui.send('invite_home', { to: no })) : null, hb ? act('pin', 'К дому', () => ui.locate({ x: hb.x, z: hb.z, label: nick(d) })) : null,
       online && ui.self.family && !d.family ? act('family', 'В семью', () => ui.send('family_invite', { targetId: no })) : null, st === 'friend' ? act('close', 'Не дружить', () => { w.sure = true; again(); }) : null),
     h('dl.facts', hb ? [h('dt', 'Дом'), h('dd', hb.address || hb.name)] : null, d.xp != null ? [h('dt', 'Опыт'), h('dd', fmt(d.xp))] : null)],
   foot: self ? null : h('div.row', btn('Написать', () => { w.close(); ui.chatUI.openDm({ telegramId: no, nickname: nick(d), avatar: d.look || d.avatar }); }, { ic: 'mail' }),
@@ -79,7 +79,7 @@ function present(ui, w, d, no, again) {
     clear(w.foot, !G.sel || cash ? null : h('div.buy', h('div.grow', h('h4', itemInfo(G.sel).name), h('p', `У вас: ${have}`)), h('div.step', h('button', { 'aria-label': 'Меньше', click: () => { G.n = Math.max(1, G.n - 1); again(); } }, icon('minus')), h('b', G.n), h('button', { 'aria-label': 'Больше', click: () => { G.n = Math.min(have, G.n + 1); again(); } }, icon('plus')))),
       h('div.row', btn('Назад', () => { w.gift = null; w.cashEl = null; again(); }, { kind: 'quiet', ic: 'back' }), btn('Подарить', () => { if (cash) ui.send('pay', { to: no, amount: G.money, op: G.op }); else ui.send('gift', { to: no, item: G.sel, n: G.n, op: G.op }); G.op = opId(); if (cash) { w.gift = null; w.cashEl = null; again(); } }, { ic: 'gift', disabled: !ok })));
   };
-  w.fill({ body: [h('h2.gift__h', `Подарок для ${nick(d)}`), h('div.grid', h('button.cell', { cls: cash ? 'on' : '', 'aria-pressed': String(cash), click: () => { G.sel = 'coins'; again(); } }, icon('coin'), h('span', 'Монеты')), T.map(([i, n]) => h('button.cell', { cls: G.sel === i ? 'on' : '', 'aria-pressed': String(G.sel === i), click: () => { G.sel = i; G.n = 1; again(); } }, pic(i), h('span', itemInfo(i).name), n > 1 ? h('span.cell__n', n) : null))),
+  w.fill({ body: [h('h2.gift__h', `Подарок: ${nick(d)}`), h('div.grid', h('button.cell', { cls: cash ? 'on' : '', 'aria-pressed': String(cash), click: () => { G.sel = 'coins'; again(); } }, icon('coin'), h('span', 'Монеты')), T.map(([i, n]) => h('button.cell', { cls: G.sel === i ? 'on' : '', 'aria-pressed': String(G.sel === i), click: () => { G.sel = i; G.n = 1; again(); } }, pic(i), h('span', itemInfo(i).name), n > 1 ? h('span.cell__n', n) : null))),
     cash ? h('div', { style: { marginTop: '12px' } }, w.cashEl, h('p.muted.small', { style: { marginTop: '6px' } }, 'Дарить можно только заработанные монеты.')) : null, T.length ? null : h('p.muted.small', { style: { marginTop: '10px' } }, 'Вещей в сумке нет. Букет продают в цветочной лавке, пирог можно испечь дома.')], foot: h('span') }); foot();
 }
 

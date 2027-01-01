@@ -51,7 +51,7 @@ export class CityPlants {
     if (!this.job) return; const P = this.ctx.perf, ms = P ? P.slice('nature', 2) : 2, t0 = performance.now(); if (ms <= 0) return;
     do { let r; try { r = this.job.it.next(); } catch (e) { console.error('[nature]', e); r = { done: true }; } if (r.done) { this.job.p.detail = 2; this.job = null; this.t = 0; } } while (this.job && performance.now() - t0 < ms);
   }
-  _bare(key, p) { if (p.batch) { p.batch.removeFromParent(); p.batch.dispose(); p.batch = null; } if (p.mask) { p.mask = null; this.n.cover.dropPiece(key); } p.detail = 0; }
+  _bare(key, p) { if (p.batch) { p.first.removeFromParent(); p.batch.removeFromParent(); p.batch.dispose(); p.batch = null; } if (p.mask) { p.mask = null; this.n.cover.dropPiece(key); } p.detail = 0; }
   *_dress(key, p) {
     const W = this.ctx.world, { part } = p, B = p.box, pick = (k) => this.paint[k].filter(([b]) => cross(b, B)).map((q) => q[1]), E = W.edge;
     const inland = !E.some(([x, z], i) => { const [a, b] = E[(i + 1) % E.length]; return cross([Math.min(x, a), Math.min(z, b), Math.max(x, a) + 0.01, Math.max(z, b) + 0.01], [B[0] - 1, B[1] - 1, B[2] + 1, B[3] + 1]); });
@@ -71,7 +71,7 @@ export class CityPlants {
       }
     }
     if (!objs.length) return; yield;
-    const b = p.batch = new PlantBatch(geoms, objs, this.n.material); geoms.forEach((g) => g.dispose()); b.name = 'nature-beds'; b.castShadow = false; b.receiveShadow = true; b.lodScale = this.batch.lodScale; b.shadowRange = 0; this.n.group.add(b);
+    const b = p.batch = new PlantBatch(geoms, objs, this.n.material); geoms.forEach((g) => g.dispose()); b.name = 'nature-beds'; b.castShadow = false; b.receiveShadow = true; b.lodScale = this.batch.lodScale; b.shadowRange = 0; this.n.group.add(b); p.first = this.n.ahead(b);
   }
   /** GroundCover asks the mask by place. */
   at(x, z) { return this.parts.get(`${Math.floor(x / TILE)}:${Math.floor(z / TILE)}`)?.mask?.at(x, z) || 0; }

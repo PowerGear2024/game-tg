@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { rng, terrainHeight } from '../lib/shared.js';
 import { VARIANTS, makePlant, isTree, palOf } from './trees.js';
 import { clump, CLUMPS, bed, bedPlan, hedge, rock, fern, mushrooms } from './plants.js';
-import { foliageMaterial, foliageDepth, updateSeason, U } from './material.js';
-import { PlantBatch } from './batch.js';
+import { foliageMaterial, foliageDepth, foliageFirst, updateSeason, U } from './material.js';
+import { PlantBatch, PlantDepth } from './batch.js';
 import { Mask, GroundCover, FOREST } from './ground.js';
 import { PAL, SHOW } from './geo.js';
 import { mound, decor, winterPlan } from './winter.js';
@@ -70,7 +70,9 @@ export class Nature {
     this.info = { objects: objs.length, geometries: geoms.length, vertices: this.batch.geometry.attributes.position.count };
     geoms.forEach((g) => g.dispose());
   }
-  _own(batch) { this.batch = batch; batch.name = 'nature-plants'; batch.castShadow = batch.receiveShadow = true; batch.customDepthMaterial = foliageDepth(); this.group.add(batch); }
+  _own(batch) { this.batch = batch; batch.name = 'nature-plants'; batch.castShadow = batch.receiveShadow = true; batch.customDepthMaterial = foliageDepth(); this.group.add(batch); this.first = this.ahead(batch); }
+  /** The depth pass that goes before a batch. */
+  ahead(batch) { const d = new PlantDepth(batch, this._firstMat ||= foliageFirst(this.quality === 'medium')); d.visible = this.quality !== 'high'; this.group.add(d); return d; }
   addChunkSteps(key, part) { return this.city ? this.city.addChunkSteps(key, part) : [][Symbol.iterator](); }
   removeChunk(key) { this.city?.removeChunk(key); }
   _forestFloor(W, objs, reg, q) {
@@ -86,9 +88,11 @@ export class Nature {
   }
   setQuality(q) {
     this.quality = q; this.batch.lodScale = SCALE[q] ?? 1; this.city?.setLod(this.batch.lodScale); this.batch.shadowRange = q === 'high' ? 45 : q === 'medium' ? 30 : 0;
+    const once = q !== 'high', M = this.material; for (const o of this.group.children) if (o.main) o.visible = once; // high has four samples a pixel and keeps its soft edges
+    if (once !== Boolean(M.defines?.NAT_ONCE)) { (M.defines ||= {}); if (once) M.defines.NAT_ONCE = 1; else delete M.defines.NAT_ONCE; M.depthFunc = once ? THREE.EqualDepth : THREE.LessEqualDepth; M.depthWrite = !once; M.needsUpdate = true; }
     if (this.material.alphaToCoverage !== (q !== 'low')) { this.material.alphaToCoverage = q !== 'low'; this.material.needsUpdate = true; }
     if (this.cover.q && this._cq !== q) this.cover.setQuality(q); this._cq = q;
   }
   update(dt) { updateSeason(); this.city?.update(dt || 0.016); this.cover.update(this.ctx.focus); }
-  dispose() { this.city?.dispose(); this.batch.dispose(); this.batch.customDepthMaterial.dispose(); this.material.dispose(); this.cover.dispose(); U.natAtlas.value?.dispose(); this.group.removeFromParent(); }
+  dispose() { this.city?.dispose(); this.batch.dispose(); this.batch.customDepthMaterial.dispose(); this._firstMat.dispose(); this.material.dispose(); this.cover.dispose(); U.natAtlas.value?.dispose(); this.group.removeFromParent(); }
 }

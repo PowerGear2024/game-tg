@@ -88,6 +88,7 @@ export function patchChunks(lampTex, cloudTex) {
       return s.rgb * (0.12 + 0.88 * max(0.0, (dot(wn, L) + 0.2) / 1.2)) * up * eLampRect.w * smoothstep(0.495, 0.42, max(e.x, e.y));
     }`;
   C.lights_fragment_begin = C.lights_fragment_begin
+    .replace(/(getPointLightInfo\( pointLight[^;]*;[\s\S]*?)(RE_Direct\()/, '$1if ( directLight.visible ) $2') // most pixels lie outside the reach of every lamp
     .replace('IncidentLight directLight;', `IncidentLight directLight;
       vec3 eWp = cameraPosition - vViewPosition * mat3( viewMatrix );`)
     .replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );

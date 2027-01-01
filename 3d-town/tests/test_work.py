@@ -3,6 +3,7 @@
   python tests/test_work.py --coins        the amount of coins over 60 game days with 10, 100 and 500 players
 """
 import json
+import math
 import random
 import sys
 import time
@@ -53,13 +54,15 @@ class Needs:
 class Life:
     """Players who are online day and night; every one follows his own strategy."""
 
-    def __init__(self, kinds, days=60, seed=1):
+    def __init__(self, kinds, days=60, seed=1, city=None):
         self.sim, self.r, self.days = E.FakeSim(), random.Random(seed), days
         self.e = self.sim.economy
         self.v = self.sim.vitals = Needs()
         self.sim.world["buildings"].append({"id": "pub_inn", "x": 0.0, "z": 0.0, "w": 20, "d": 20})
-        for b in E.BLOCKS:
+        for b in E.BLOCKS if city is None else city["blocks"]:
             self.e.estate.register_block(b)
+        for p in city["plots"] if city else ():
+            self.e.estate.register_plot(p)
         self.e.goods.enable("furniture")
         self.gov = self.sim.join(GOV)
         self.kind = {100 + i: k for i, k in enumerate(kinds)}
@@ -188,8 +191,7 @@ class Life:
         s, b = self.e.estate, self.sim.players[p]
         if b.money < TABLE["property"]["floorPrice"]:
             return
-        occ = s._occupied()
-        best = min((u for u in s.units if s.status(u, occ) == "free"), key=s.price, default=None)
+        best = next((u for _, u, _, _ in s._market() if s.status(u) == "free"), None)
         if best and b.money >= s.price(best) + 200 and s.buy(p, best):
             self.answer(p)
             if s.owner(best) == f"p:{p}":
@@ -473,14 +475,14 @@ def test_city_bots():
     assert not err, err
     for k in range(120):
         F.run(s, 1)
-        if q["state"] == "rest" and folk.on_duty(place) is None:
+        if q["state"] == "rest" and folk.people[who].activity["kind"] != "work":      # others of the place go on working
             break
     left, states = k, [q["state"], folk.people[who].activity["kind"]]
     c.finish("p:1", "тест")
     t0 = s.clock.abs_hours
     for k in range(240):
         F.run(s, 1)
-        if folk.on_duty(place):
+        if folk.people[who].activity["kind"] == "work" and w._works(q):
             break
     back = s.clock.abs_hours - t0
     assert states[0] == "rest" and states[1] != "work" and back <= 1.25 and q["state"] == "work", (states, back)
@@ -493,17 +495,117 @@ def test_city_bots():
     return {"posts": len(w.posts), "withoutPerson": len(w.vacant()), "bots": r["bots"], "leftAfterSec": left, "backAfterGameHours": round(back, 2), "tickMs": round(sorted(t)[20] * 1e3, 2)}
 
 
-def coins(n, days=60):
+def test_whole_city():
+    """The real city in the New Year holidays: everybody hired, the fair sells, a player behind the stall, the messages of the UI."""
+    import test_townsfolk as F
+    from datetime import datetime
+    from cityworld import load
+    from sim.sim import Sim
+    from world.nav import Nav
+    from world.physics import Physics
+    solid, world = load(str(F.ROOT / "shared/world"))
+    ph = Physics(solid)
+    nav = Nav(solid, ph)
+
+    def start(state=None, day=datetime(2027, 1, 2, 12)):
+        s = Sim(world, ph, nav, F.PEOPLE, state, 5)
+        s.holiday.clock = lambda: day
+        if state is None:
+            s.clock.abs_hours = 24 + 11.0
+        s.nav_budget = 0.05
+        return s
+    s = start()
+    w, c, e, folk = s.work, s.careers, s.economy, s.folk
+    assert c.where["fair_seller"] == [f"fair_{i}" for i in range(1, 7)], c.where.get("fair_seller")
+    w.build()
+    before = len(w.vacant())
+    slow = []
+    for _ in range(400):
+        t = time.perf_counter()
+        w.tick(W["stepHours"])
+        slow.append(time.perf_counter() - t)
+        if w._gaps is not None and not w._gaps:
+            break
+    empty = w._empty()
+    hired = w.s.rows("hired")
+    out = {"posts": len(w.posts), "vacantBefore": before, "vacantNow": len(w.vacant()), "hired": len(hired), "idleLeft": len(w._idle), "emptyShopHours": round(sum(b - a for *_, a, b in empty)), "shopHours": round(sum(max(0, min(q["hours"][1], 23) - max(q["hours"][0], 8)) for q in {q["place"]: q for q in w.posts.values()}.values())), "stepMs": [round(sorted(slow)[len(slow) // 2] * 1e3, 1), round(max(slow) * 1e3, 1)]}
+    assert len({r["id"] for r in hired}) == len(hired) and out["vacantNow"] == 0, out
+    F.run(s, 30)
+    # the fair
+    p = e.fair.pois["fair_5"]
+    i = s.slots.interact("w/fair_5")
+    b = s.players[1] = F.PlayerBody(1, *s.nav.nearest_free(i["x"], i["y"], i["z"], 3)[:3], name="И1", money=500)
+    F.run(s, 150)
+    who = folk.on_duty("fair_5")
+    assert who and folk.people[who].body is not None and math.hypot(folk.people[who].body.x - p["x"], folk.people[who].body.z - p["z"]) < 2.5, (who, folk.people[who].body and (folk.people[who].body.x, folk.people[who].body.z), p)
+    m = e.shop_view("fair_5")
+    assert m["open"] and {"sparkler", "glass_ball", "toy_bear"} <= {x["id"] for x in m["items"]}, m
+    had = b.money
+    r = e.buy("p:1", "fair_5", "sparkler", 2)
+    assert r and b.items["sparkler"] == 2 and had - b.money == r["price"] and e.balance("fair_5") > 0, r
+    assert not e.sell("p:1", "fair_5", "sparkler", 1) and e.shop_for("sparkler")
+    assert w._now(1)["cust"].get("fair_5", 0) > 0
+    # the governor sends the sellers home: nobody sells; then a player stands there
+    w.s.put("off", "fair_seller", True)
+    w.tick(W["stepHours"])
+    assert not e.is_open("fair_5")
+    b.x, b.y, b.z = s.nav.nearest_free(p["x"], p["y"], p["z"], 2)[:3]
+    err = c.start("p:1", "fair_seller")
+    assert not err and c.runs["p:1"]["place"] == "fair_5" and not {q.get("id") for q in c.runs["p:1"]["task"]["spots"]} - {"w/fair_till_5", None} and e.is_open("fair_5") and not e.is_open("fair_6"), err
+    steps = [c.runs["p:1"]["task"]["title"], [q.get("id") for q in c.runs["p:1"]["task"].get("spots", ())][:3]]
+    c.finish("p:1", "тест")
+    w.s.put("off", "fair_seller", None)
+    F.run(s, 30)
+    # the messages
+    r, l = w.report(), s.living.state("p:1")
+    assert r["ever"] >= r["today"] and l["meals"]["places"][0]["x"] is not None and l["meals"]["near"] is False and all("here" in j for j in l["jobs"]), l["meals"]
+    z = s.business.list_msg("p:1", {"free": True, "max": 9000})
+    a = z["districts"][0]
+    y = s.business.list_msg("p:1", {"district": a["id"]})
+    assert z["units"] == sorted(z["units"], key=lambda u: u["price"]) and all(u["price"] <= 9000 for u in z["units"]) and {u["district"] for u in y["units"]} == {a["name"]} and y["units"][0]["x"] is not None, y["units"][:1]
+    v = s.business.list_msg("p:1", {"cmd": "unit", "id": y["units"][0]["id"]})
+    assert [u["id"] for u in v["units"]] == [y["units"][0]["id"]] and "page" not in v
+    k = s.business.map_msg()["places"]
+    assert len(k) > 450 and all(len(q) == 6 and isinstance(q[3], int) and q[2] and q[5] in (0, 1, 2) for q in k) and any(q[0] == "pub_tramdepot" for q in k), [q for q in k if not q[2]][:3]
+    out["mapKB"] = round(len(json.dumps(k, ensure_ascii=False).encode()) / 1024, 1)
+    f = s.estate.list_msg("p:1", {"kind": "flat"})["items"][0]
+    assert f["x"] is not None, f
+    # a restart keeps the people; in spring the stalls are closed and their sellers free
+    st = json.loads(json.dumps(s.to_state()))
+    s2 = start(st)
+    s2.work.build()
+    F.run(s2, 20)
+    same = {(r["id"], r["place"]) for r in s2.work.s.rows("hired")} == {(r["id"], r["place"]) for r in hired}
+    assert same and not s2.work.vacant() and s2.economy.fair.open("fair_1")
+    s3 = start(st, datetime(2027, 4, 2, 12))
+    for _ in range(40):
+        s3.work.tick(W["stepHours"])
+    assert not s3.economy.is_open("fair_1") and not [r for r in s3.work.s.rows("hired") if r["place"].startswith("fair_")] and not s3.folk.workers("fair_1")
+    assert all(s3.careers._open("fair_seller", f"fair_{k}")[0] is False for k in range(1, 7)) and s3.economy.audit() == 0
+    return {**out, "task": steps}
+
+
+def city_homes():
+    """Flats and plots of the real city with the districts of the price list."""
+    from cityworld import load
+    world = load(str(Path(__file__).resolve().parents[1] / "shared/world"))[1]
+    P = TABLE["property"]
+    types = {d["id"]: P["districtTypes"].get(d.get("type")) for d in world["districts"]}
+    area = {b["id"]: types.get(b.get("district")) for b in world["buildings"]}
+    return {"blocks": [{**b, "district": area.get(b["id"]) or b["district"]} for b in world["blocks"]], "plots": list(world.get("plots", ()))}
+
+
+def coins(n, days=60, city=None):
     mix = ["normal"] * 5 + ["shift"] * 2 + ["quests"] * 2 + ["never"]
     t0 = time.time()
-    t = Life([mix[i % 10] for i in range(n)], days).run()
+    t = Life([mix[i % 10] for i in range(n)], days, city=city).run()
     rows = t.e.work.s.rows("days")
     total = t.supply[0]
     k = [0, 10, 20, 40, 60]
     gov = t.e.flows.get("выручка работников города", 0)
     return {"players": n, "supply": {d: t.supply[d] for d in k if d <= days}, "perPlayer": {d: round((t.supply[d] - total) / n) for d in k if d <= days}, "governorPerDay": round(gov / days),
             "governorShareOfWages": round(gov / max(1, sum(v for w, v in t.e.flows.items() if w in ("смена игрока", "зарплата городских служб", "чаевые"))), 3),
-            "lastDay": {x: rows[-1][x] for x in ("total", "customers", "fixed")}, "homes": sorted(t.home.values())[len(t.home) // 2] if t.home else None, "treasury": t.e.balance("treasury"), "sec": round(time.time() - t0)}
+            "lastDay": {x: rows[-1][x] for x in ("total", "customers", "fixed")}, "homes": sorted(t.home.values())[len(t.home) // 2] if t.home else None, "homesRange": [min(t.home.values()), max(t.home.values())] if t.home else None, "owners": len(t.home), "treasury": t.e.balance("treasury"), "sec": round(time.time() - t0)}
 
 
 def test_coins_10():
@@ -514,8 +616,9 @@ def test_coins_10():
 
 if __name__ == "__main__":
     if "--coins" in sys.argv:
-        for n in [int(x) for x in sys.argv[sys.argv.index("--coins") + 1:]] or (10, 100, 500):
-            print(json.dumps(coins(n), ensure_ascii=False), flush=True)
+        where = city_homes() if "--city" in sys.argv else None
+        for n in [int(x) for x in sys.argv if x.isdigit()] or (10, 100, 500):
+            print(json.dumps(coins(n, city=where), ensure_ascii=False), flush=True)
         sys.exit()
     only, bad = sys.argv[1:], []
     for name, fn in list(globals().items()):

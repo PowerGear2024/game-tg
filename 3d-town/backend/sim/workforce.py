@@ -37,13 +37,16 @@ class Workforce:
 
     def __init__(self, eco: Any) -> None:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
-        self.s = Store(eco, "work", ("off", "days", "now", "set"))
+        self.s = Store(eco, "work", ("off", "days", "now", "set", "hired"))
         self.posts: dict[tuple[str, str], dict] = {}
         self.of: dict[str, tuple[tuple[str, str], int]] = {}      # person -> (post, half of the day)
         self.at: dict[str, list[dict]] = {}
         self.own: dict[str, tuple[float, float]] = {}
         self._n: Any = None
+        self._gaps: Optional[list] = None                          # (place, job, half, from, to) without a person
+        self._idle: list[str] = []
         self._acc = 0.0
+        self._fair = False
 
     # -- posts and people -----------------------------------------------------------------
     @property
@@ -94,6 +97,109 @@ class Workforce:
             self._seat(i, fit)
         for i, job in spare:                                      # people of the squares: no building, their own trade
             self._seat(i, [q for q in self.posts.values() if q["job"] == job and not (c is not None and q["place"] in c.b)])
+        self._keep(people)
+
+    # -- people without a workplace take the empty ones ---------------------------------------------
+    def _keep(self, people: dict) -> None:
+        """Those hired before keep their places; whoever can not (new data of the city) is let go. Then the empty places are counted."""
+        folk = getattr(self.sim, "folk", None)
+        for r in self.s.rows("hired"):
+            i, p, q = r["id"], people.get(r["id"]), self.posts.get((r["place"], r["job"]))
+            if p is None or getattr(p, "work", None) or q is None or q["people"][r["half"]] is not None:
+                self.s.drop("hired", i)
+                continue
+            q["people"][r["half"]], self.of[i], self.own[i] = i, ((r["place"], r["job"]), r["half"]), (r["from"], r["to"])
+        mine = {r["id"] for r in self.s.rows("hired")}
+        for i, j in list((getattr(folk, "_changed", None) or {}).items()):
+            if j and i in people and i not in mine and not getattr(people[i], "work", None):
+                folk.assign(i, None)
+        self._idle = sorted(i for i, p in people.items() if i not in self.of and 18 <= (getattr(p, "age", 0) or 0) < 65 and getattr(p, "home", None) is not None
+                            and not getattr(p, "work", None) and isinstance(getattr(p, "data", None), dict) and p.data.get("role") != "street")
+        self._gaps = None
+
+    def _empty(self) -> list[tuple]:
+        """First the places of a trade with nobody at all, then the hours when nobody would be in a shop."""
+        out, lo, hi, long = [], *T["staffed"], T["longestShift"]
+        busy: dict[str, list] = {}
+        free: dict[str, list] = {}
+        for q in self.posts.values():
+            if not self._season(q["place"]):
+                continue
+            a, b = max(q["hours"][0], lo), min(q["hours"][1], hi)
+            L = busy.setdefault(q["place"], [])
+            for half, i in enumerate(q["people"]):
+                if i is not None:
+                    L.append(self._shift(q, half))
+            if q["people"] == [None, None] and b - a >= 1:
+                out.append((q["place"], q["job"], 0, a, min(b, a + long)))
+                L.append((a, min(b, a + long)))
+                free.setdefault(q["place"], []).append((q["job"], 1, a, b))
+            elif None in q["people"]:
+                free.setdefault(q["place"], []).append((q["job"], q["people"].index(None), a, b))
+        for place, L in free.items():
+            for job, half, a, b in L:
+                t = a
+                for x, y in sorted(busy[place]):
+                    if x > t + 1:
+                        break
+                    t = max(t, y)
+                end = min([b, t + long, *(x for x, _ in busy[place] if x > t + 1)])
+                if end - t >= 1:
+                    out.append((place, job, half, t, end))
+                    busy[place].append((t, end))
+        return out
+
+    def _season(self, place: str) -> bool:
+        fair = getattr(self.eco, "fair", None)
+        return fair is None or place not in fair.pois or fair.active
+
+    def _hire(self) -> None:
+        """A few people per step: every one of them gets a new timetable."""
+        folk, c = getattr(self.sim, "folk", None), self.careers
+        if folk is None or c is None or not hasattr(folk, "assign"):
+            return
+        if self._gaps is None:
+            for r in self.s.rows("hired"):
+                if not self._season(r["place"]):
+                    folk.assign(r["id"], None)
+                    self.posts[r["place"], r["job"]]["people"][r["half"]] = None
+                    self.of.pop(r["id"], None)
+                    self.own.pop(r["id"], None)
+                    self.s.drop("hired", r["id"])
+                    self._idle.append(r["id"])
+            self._gaps = self._empty()[::-1]
+        for _ in range(T["hiresPerStep"]):
+            if not self._gaps or not self._idle:
+                return
+            place, job, half, a, b = self._gaps.pop()
+            q = self.posts[place, job]
+            if q["people"][half] is not None:
+                continue
+            x, z = c.at(place)
+            L = [i for i in self._idle if folk.people[i].data.get("role") != "parent"] or (self._idle if half == 0 else [])     # parents stay with their children while it goes
+            if not L:
+                continue
+            i = min(L, key=lambda i: (math.hypot(folk.people[i].home[0] - x, folk.people[i].home[2] - z), i))
+            if folk.assign(i, place, "work", a, b):
+                self._idle.remove(i)
+                q["people"][half], self.of[i], self.own[i] = i, ((place, job), half), (float(a), float(b))
+                self.s.put("hired", i, {"id": i, "place": place, "job": job, "half": half, "from": float(a), "to": float(b)})
+                folk._duty(folk.people[i])
+
+    def staff_now(self) -> None:
+        """Hire everybody at once instead of a few per step (tests, tools)."""
+        self.build()
+        self._hire()
+        while self._gaps and self._idle:
+            n = len(self._gaps)
+            self._hire()
+            if len(self._gaps) == n:
+                return
+
+    def served(self, place: str, job: str) -> bool:
+        """Is a player or a townsperson behind the counter?"""
+        q = self.posts.get((place, job))
+        return q is not None and ((place, job) in self._held() or q["state"] == "work" and self._wanted(q))
 
     def _seat(self, i: str, posts: list[dict]) -> None:
         for q in posts:
@@ -183,6 +289,10 @@ class Workforce:
             return
         hours, self._acc = min(self._acc, 1.0), 0.0
         self.build()
+        fair = getattr(self.eco, "fair", None)
+        if fair is not None and fair.active != self._fair:
+            self._fair, self._gaps = fair.active, None
+        self._hire()
         now, held, day = float(self.sim.clock.abs_hours), self._held(), int(float(self.sim.clock.abs_hours) // 24)
         d = self._now(day)
         from .economy import online
@@ -254,6 +364,10 @@ class Workforce:
     def cap(self, players: int) -> int:
         return int(min(T["capMax"], T["capBase"] + T["capPerPost"] * len(self.posts) + T["capPerPlayer"] * players))
 
+    def _ever(self) -> int:
+        n = self.s.get("set", "ever")
+        return n if n is not None else sum(r["total"] for r in self.s.rows("days"))
+
     def _shares(self, d: dict) -> tuple[dict[str, float], dict[str, float]]:
         """(from customers, fixed) by place under the cap of the day: real customers first."""
         cap = self.cap(len(d["seen"]))
@@ -285,6 +399,7 @@ class Workforce:
             for k, v in d["biz"].items():
                 got[k] = got.get(k, 0) + v
             top = dict(sorted(((k, round(v, 1)) for k, v in got.items() if v > 0), key=lambda x: -x[1])[:T["placesKept"]])
+            self.s.put("set", "ever", self._ever() + real + fixed + biz)
             self.s.put("days", d["day"], {"day": d["day"], "total": real + fixed + biz, "customers": real, "fixed": fixed, "business": biz, "tax": tax, "places": top, "players": len(d["seen"])})
             for k in sorted(self.s.t["days"], key=int)[:-7]:
                 self.s.drop("days", k)
@@ -329,7 +444,7 @@ class Workforce:
             seen.add(q["job"])
             m, bot = JOBS[q["job"]], self.worker(q["place"], q["job"])
             pick.append({"job": q["job"], "title": m["title"], "place": q["place"], "placeName": c.place_name(q["place"]), "x": round(x, 1), "z": round(z, 1), "dist": round(d),
-                         "bot": bot["name"] if bot else None, "easy": easy, "shiftPay": c.shift_pay(q["job"], norm(who))})
+                         "bot": bot["name"] if bot else None, "easy": easy, "here": c._here(norm(who), q["place"]), "shiftPay": c.shift_pay(q["job"], norm(who))})
         return pick
 
     # -- messages -------------------------------------------------------------------------------------
@@ -362,7 +477,7 @@ class Workforce:
             if r["place"] in places:
                 places[r["place"]]["players"] += 1
         rows = sorted(places.values(), key=lambda p: (-p["week"], p["name"]))
-        return {"type": "crew", "what": "report", "today": round(sum(today.values())), "week": round(sum(today.values()) + sum(r["total"] for r in days[-6:])),
+        return {"type": "crew", "what": "report", "today": round(sum(today.values())), "ever": self._ever() + round(sum(today.values())), "week": round(sum(today.values()) + sum(r["total"] for r in days[-6:])),
                 "cap": self.cap(len(d["seen"])), "days": [{k: r[k] for k in ("day", "total", "customers", "fixed", "business", "tax", "players")} for r in days],
                 "bots": sum(bots.values()), "players": len(runs) or len(held), "places": rows[page * 40:page * 40 + 40], "page": page, "total": len(rows),
                 "kinds": [{"id": j, "title": JOBS[j]["title"], "on": not self.s.get("off", j), "posts": count[j], "bots": bots[j], "players": players[j]} for j in count]}

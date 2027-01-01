@@ -18,6 +18,7 @@ export class ShaderGate {
     renderer.renderBufferDirect = (cam, scn, geo, mat, obj, group) => {
       if (!this.on || scn === null ? !(this.on && obj.customDepthMaterial === mat) : scn !== this.scene) return draw.call(renderer, cam, scn, geo, mat, obj, group);
       const st = this._state(mat, this._key(obj, mat, scn === null));
+      if (obj.main && this._state(obj.main.material, this._key(obj.main, obj.main.material, false)).s !== READY) { this.skipped++; return undefined; } // a depth pass without its picture would leave holes
       if (st.s === READY) { if (scn !== null) { const l = this.last.get(obj); if (l !== mat) this.last.set(obj, mat); } return draw.call(renderer, cam, scn, geo, mat, obj, group); }
       if (st.s === NEW) { st.s = WAIT; st.obj = obj; st.mat = mat; st.depth = scn === null; this.queue.push(st); }
       this.skipped++;

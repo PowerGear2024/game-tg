@@ -1271,7 +1271,9 @@ class World:
         for t in veg.trees(c):
             if self.square(t['x'], t['z']) or self.on_stairs(t['x'], t['z']) or self.at_landmark(t['x'], t['z'], 1.2):
                 continue
-            i = self.nid('tree')
+            i = self.nid('tree')                                                # the number is used up even if the tree is left out: the others keep theirs
+            if any(abs(lx) < l['clear'][0] and 0 < lz < l['clear'][1] for l in c.landmarks if l.get('clear') for lx, lz in [l2w(0, 0, -l['rotY'], t['x'] - l['x'], t['z'] - l['z'])]):
+                continue
             r = town.TRUNK[t['species']] * t['scale']
             y = self.h(t['x'], t['z'])
             w['trees'].append(dict(id=i, **t, r=R3(r)))

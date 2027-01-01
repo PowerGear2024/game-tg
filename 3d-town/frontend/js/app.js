@@ -467,7 +467,7 @@ export class TownApp {
       try { this.quarter = await this.stream.quarterWorld(); ctx = Object.create(this.ctx, { world: { value: this.quarter, writable: true } }); this.audio.setWorld({ ...this.world, props: this.quarter.props }); } catch (e) { this._complain('quarter', e); }
     }
     await breathe(); await this._typing(); await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies, false, ctx); this._readdBodies('creatures');
-    await breathe(); await this._typing(); await this._load('holiday', './holiday/index.js', 'Holiday', null, true, ctx); if (this.stream) { this._safe('holiday', (m) => m.mount?.({ props: this.mod.props, physics: this.physics })); try { await this.mod.holiday?.settle?.(6000); } catch (e) { this._complain('holiday', e); } }
+    await breathe(); await this._typing(); await this._load('holiday', './holiday/index.js', 'Holiday', null, true, ctx); if (this.stream) { this._safe('holiday', (m) => m.mount?.({ props: this.mod.props, physics: this.physics, inter: this.inter })); try { await this.mod.holiday?.settle?.(6000); } catch (e) { this._complain('holiday', e); } }
     await breathe(); await this._typing(); await this._load('board', './board/index.js', 'Board', null, true, ctx);
     this._replayState();
     this.restLoaded = true; this.quality.hold = 6; this.quality.tune();
@@ -698,7 +698,7 @@ export class TownApp {
     on('estate_sign', (m) => { if (m.sign) this.signs[m.id] = m.sign; else delete this.signs[m.id]; this._safe('props', (p) => p.setSale?.(m.id, m.sign, m.building)); ui.estateSign(m); });
     on('arrival', (m) => this._arrive(m));
     // Everything the town hall, shops, banks and jobs send goes to the screen method of the same name (city_log → ui.cityLog).
-    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'crew', 'living', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
+    for (const t of ['job', 'city', 'city_my', 'city_log', 'city_apps', 'estate', 'estate_card', 'estate_deals', 'bank', 'biz', 'biz_shop', 'goods', 'goods_mine', 'svc', 'svc_fines', 'money_page', 'friends', 'friend_request', 'gift_ok', 'gift_in', 'home_invite', 'crew', 'living', 'biz_map', 'rename', 'online_list', 'replaced']) { const f = t.replace(/_(.)/g, (_, c) => c.toUpperCase()); on(t, (m) => ui[f](m)); }
     for (const t of ['chest', 'cook']) on(t, (m) => { ui[t](m); this.audio.play('open'); });
     on('dialog_end', () => ui.closeDialog());
     // Own homes: plans, finishes, furniture. js/builder/ is loaded with the first message.
@@ -1420,7 +1420,7 @@ export class TownApp {
     if (sig !== this._psig) { this._psig = sig; this.ui.setPrompt(r ? { icon: r.icon, label: r.label, hint: r.hint, blocked: !r.allowed } : null); }
     // People inside other houses keep their names to themselves.
     const pl = this.rig.place;
-    for (const e of this.ents.values()) { let u = false; if (e.flags & 2 && !e.local) { const L = this.physics.locate(e.x, e.y + 0.05, e.z); u = Boolean(L[0]) && (!pl || L[0] !== pl.buildingId || L[1] > pl.level); } e.unseen = u; }
+    for (const e of this.ents.values()) { let u = false, up = false; if (e.flags & 2 && !e.local) { const L = this.physics.locate(e.x, e.y + 0.05, e.z); u = Boolean(L[0]) && (!pl || L[0] !== pl.buildingId || L[1] > pl.level); up = Boolean(pl) && L[0] === pl.buildingId && L[1] > pl.level; } e.unseen = u; e.state.hide = up; }
     this.surface = this._surface();
     const place = this._place();
     if (place !== this._pname) { this._pname = place; this.ui.setPlace(place); }
@@ -1445,7 +1445,8 @@ export class TownApp {
     const me = this.me, b = me.building && this.inter.buildings.get(me.building);
     if (b) {
       const room = me.room && this.inter.rooms.get(me.room)?.name;
-      const t = this.home?.buildingId === b.id ? 'Мой дом' : b.access === 'public' ? b.name : this.inter.ownerNames(b.id).length ? `Дом: ${this.inter.ownerNames(b.id).join(', ')}` : b.address || b.name;
+      const q = b.access === 'flats' && /^[^/]+\/(\d+)\//.exec(me.room || ''), mine = q ? this.home?.unit === `${b.id}/${q[1]}` : b.access !== 'flats' && this.home?.buildingId === b.id;
+      const t = mine ? 'Мой дом' : q ? `${b.address}, кв. ${q[1]}` : b.access === 'public' ? b.name : this.inter.ownerNames(b.id).length ? `Дом: ${this.inter.ownerNames(b.id).join(', ')}` : b.address || b.name;
       return room ? `${t} · ${room}` : t;
     }
     if (this.stream) for (const p of this.world.plazas) if (p.name && (p.poly ? inPoly(p.poly, me.x, me.z) : Math.hypot(p.x - me.x, p.z - me.z) < p.r)) return p.name;
@@ -1506,6 +1507,7 @@ export class TownApp {
     const env = this.mod.env;
     if (this.still) return; // the level is changing: the world lives on under the last picture
     try { this.perf.frame(performance.now() - now); } catch (e) { this._complain('perf', e); }
+    if (this.uiReal?.covered) return; // the big map hides the whole picture
     try { env.render(); this._badFrames = 0; } catch (e) { this._complain('env.render', e); if (++this._badFrames >= 3) this._healRender(); }
     if (this._hidden && now > this._hidden.until) { const h = this._hidden; this._hidden = null; h.group.visible = true; this._badFrames = 1; }
     if (this.labels) { this.crowd.update(now); try { this.labels.update(this.camera, this._posOf); } catch (e) { this._complain('labels.update', e); } }

@@ -1,7 +1,7 @@
 /**
  * New Year in the town (CONTRACT §11). Owner: HOLIDAY.
  *   const h = new Holiday(ctx)          ctx {scene, camera, world, quality, env?, focus?, jobs?}; world = the old quarter (its fountain carries the small tree)
- *   h.mount({props, physics})           big city: stalls and collisions of the fair on Freedom Square come and go with the holiday
+ *   h.mount({props, physics, inter})    big city: stalls, their counters and collisions of the fair on Freedom Square come and go with the holiday
  *   await h.settle(ms)                  behind a loading screen: the trees near the camera are finished; otherwise they grow in ctx.jobs while the game runs
  *   h.setHoliday(msg)                   server message `holiday` {active, event:'newyear'|'oldnewyear', year, secondsToMidnight, fireworks?, happy?, tree?: {x,y,z,scale}}
  *   h.update(dt) · h.setQuality(q) · h.fireworks(sec) · h.near(x, z, r) → is a tree that close? · h.dispose()
@@ -73,7 +73,8 @@ export class Holiday {
   /** Stalls and collisions of the fair: collisions as long as the holiday lasts, models for those who are near. */
   _fair() {
     const P = this.main && this.main.plan, io = this.io; if (!P || !io) return; const on = this.active;
-    if (on !== Boolean(this._solid)) { this._solid = on; if (on) io.physics?.addArea?.({ id: P.id, colliders: P.colliders }); else io.physics?.dropArea?.(P.id); }
+    if (on !== Boolean(this._solid)) { this._solid = on; if (on) io.physics?.addArea?.({ id: P.id, colliders: P.colliders }); else io.physics?.dropArea?.(P.id);
+      if (P.fair && io.inter) { if (on) { const g = io.inter.addPart(P.id, { interact: P.fair.interact }, []); while (!g.next().done); } else io.inter.removePart(P.id); } } // the counters: buying and the seller's place
     const d = this.main.dist(), want = on && d < FAIR * (this.fair ? 1.1 : 1); if (want !== this.fair && io.props) { this.fair = want; if (want) io.props.addChunk?.(P.id, { props: P.props }); else io.props.removeChunk?.(P.id); }
   }
   near(x, z, r = 6) { return this.active && this.sites.some((s) => Math.hypot(s.pos.x - x, s.pos.z - z) < r * s.scale); }

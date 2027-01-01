@@ -72,7 +72,22 @@ export class PlantBatch extends THREE.BatchedMesh {
     this._multiDrawCount = n; this._indirectTexture.needsUpdate = true;
     if (shadow) { this.stats.shadowTris = tris; this.stats.shadowDraws = n; } else { this.stats.tris = tris; this.stats.draws = n; }
   }
-  onBeforeRender(renderer, scene, camera) { this._fill(renderer, camera, false); }
+  onBeforeRender(renderer, scene, camera) { if (this._done) this._done = false; else this._fill(renderer, camera, false); }
   onBeforeShadow(renderer, object, camera, shadowCamera) { this._fill(renderer, shadowCamera, true); }
+}
+/**
+ * The same plants drawn first into the depth buffer only, with a tiny shader. After it the batch itself (depthFunc Equal, no discard)
+ * shades every pixel once, however many branches lie one behind another.
+ */
+export class PlantDepth extends THREE.Mesh {
+  constructor(src, material) { super(src.geometry, material); this.isBatchedMesh = true; this.main = src; this.name = src.name + '-depth'; this.frustumCulled = false; this.renderOrder = -10; }
+  get _matricesTexture() { return this.main._matricesTexture; }
+  get _indirectTexture() { return this.main._indirectTexture; }
+  get _colorsTexture() { return null; }
+  get _multiDrawStarts() { return this.main._multiDrawStarts; }
+  get _multiDrawCounts() { return this.main._multiDrawCounts; }
+  get _multiDrawCount() { return this.main._multiDrawCount; }
+  get _multiDrawInstances() { return null; }
+  onBeforeRender(renderer, scene, camera) { this.main._fill(renderer, camera, false); this.main._done = true; }
 }
 const geomBytes = (g) => g.index.array.BYTES_PER_ELEMENT;

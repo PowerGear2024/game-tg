@@ -795,7 +795,7 @@ export class Physics {
       const lx = dx * C - dz * S;
       const lz = dx * S + dz * C;
       let cur = null;
-      for (const lv of levels) if (cur === null || y >= (cur[1] + lv[1]) / 2) cur = lv;
+      for (const lv of levels) if (cur === null || (y >= lv[1] - 0.5 && y >= (cur[1] + lv[1]) / 2)) cur = lv;   // see locate() of the server
       if (cur === null || y < cur[1] - 0.5) continue;
       for (const r of cur[3]) {
         if (r[1] <= lx && lx <= r[3] && r[2] <= lz && lz <= r[4]) return [bid, cur[0], r[0]];

@@ -119,7 +119,7 @@ function lot(ui, w) {
   if (w.sure === 'buy') extra = sure(`Купить за ${money(d.price)}?`, 'Монеты отложим, а покупку подтвердит губернатор. Если он откажет, вернём всё до монеты.', 'Купить', () => { ui.send('estate', { cmd: 'buy', id, op: w.op }); ui.send('city', { cmd: 'my' }); ui.send('estate', { cmd: 'card', id }); w.sure = null; again(); }, () => { w.sure = null; again(); });
   if (own) ({ extra, foot } = manage(ui, w, P, own, again));
   else foot = w.sure ? null : h('div.row', forSale ? btn(lack > 0 ? `Не хватает ${fmt(lack)}` : `Купить за ${fmt(d.price)}`, () => { w.sure = 'buy'; w.op = opId(); again(); w.body.scrollTop = 1e5; }, { ic: lack > 0 ? null : 'coin', disabled: lack > 0 }) : null, place);
-  const status = d.status === 'held' ? (own ? 'Продажа ждёт ответа губернатора' : 'Покупку уже рассматривает губернатор') : !own && !forSale ? (d.status === 'works' ? 'Здесь идёт стройка' : 'Этот дом не продаётся') : own?.lived ? 'Вы живёте здесь' : null;
+  const status = d.status === 'held' ? (own ? 'Продажа ждёт ответа губернатора' : P.waiting.some((q) => q.kind === 'property' && d.address && q.title.includes(d.address)) ? 'Вашу покупку рассматривает губернатор' : 'Покупку уже рассматривает губернатор') : !own && !forSale ? (d.status === 'works' ? 'Здесь идёт стройка' : 'Этот дом не продаётся') : own?.lived ? 'Вы живёте здесь' : null;
   w.fill({ title: K[0], extra: own ? null : coins(ui.money), foot, body: [
     h('div.house-hero.tall', artOf(ui, d, Boolean(own?.lived)), forSale || own?.listing ? h('span.ribbon', 'Продаётся') : null),
     h('h3.lot__a', d.address || K[0]), h('p.muted.small', d.district),

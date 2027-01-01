@@ -1858,6 +1858,73 @@
    "price": 0,
    "prop": "box"
   },
+  "gingerbread": {
+   "id": "gingerbread",
+   "name": "Имбирный пряник",
+   "icon": "🍪",
+   "kind": "food",
+   "price": 14,
+   "restores": {
+    "hunger": 15,
+    "thirst": -2,
+    "energy": 5
+   },
+   "shop": [
+    "fair"
+   ]
+  },
+  "kalach": {
+   "id": "kalach",
+   "name": "Калач",
+   "icon": "🥨",
+   "kind": "food",
+   "price": 12,
+   "restores": {
+    "hunger": 20,
+    "thirst": -2,
+    "energy": 3
+   },
+   "shop": [
+    "fair"
+   ]
+  },
+  "mandarin": {
+   "id": "mandarin",
+   "name": "Мандарин",
+   "icon": "🍊",
+   "kind": "food",
+   "price": 8,
+   "restores": {
+    "hunger": 6,
+    "thirst": 9,
+    "energy": 2
+   },
+   "shop": [
+    "fair"
+   ]
+  },
+  "sparkler": {
+   "id": "sparkler",
+   "name": "Бенгальский огонь",
+   "icon": "🎇",
+   "kind": "gift",
+   "price": 18,
+   "joy": 7,
+   "shop": [
+    "fair"
+   ]
+  },
+  "glass_ball": {
+   "id": "glass_ball",
+   "name": "Ёлочный шар",
+   "icon": "🎄",
+   "kind": "gift",
+   "price": 26,
+   "joy": 8,
+   "shop": [
+    "fair"
+   ]
+  },
   "tree_toy": {
    "id": "tree_toy",
    "name": "Ёлочная игрушка",

@@ -206,6 +206,12 @@ class Living:
                 return True
         return False
 
+    def canteens(self, w: str) -> list[dict]:
+        """Where the free meal is, the nearest first."""
+        b, L = player_body(self.sim, w), [q for q in (getattr(self.sim, "world", None) or {}).get("buildings", ()) if q["id"] in T["canteens"]]
+        out = [{"id": q["id"], "name": q.get("name") or q["id"], **self.eco.entrance(q["id"]), "dist": round(math.hypot(b.x - q["x"], b.z - q["z"])) if b is not None else None} for q in L]
+        return sorted(out, key=lambda q: q["dist"] or 0)
+
     def meal(self, who: Any) -> Result:
         w, r = norm(who), self.row(who)
         v = getattr(self.sim, "vitals", None)
@@ -241,7 +247,7 @@ class Living:
         return {"type": "living", "what": "state", "days": round(self.days(w), 1), "perDay": self.per_day(w), "food": T["foodPerDay"], "bill": self.bill_of(w),
                 "billIn": round(max(0.0, r["bill"] - r["h"]), 1), "debt": r["debt"], "debtMax": T["debtMax"], "plan": r["plan"], "plans": T["plans"], "held": r["held"],
                 "worked": self.fresh(w), "side": {"left": self.side_left(w), "max": T["sidePerDay"]},
-                "meals": {"left": T["freeMeals"] - r["meals"], "today": r["mealDay"] == int(float(self.sim.clock.abs_hours) // 24), "places": T["canteens"]}, "jobs": self.eco.work.offers(w, 5)}
+                "meals": {"left": T["freeMeals"] - r["meals"], "today": r["mealDay"] == int(float(self.sim.clock.abs_hours) // 24), "places": self.canteens(w), "near": self._near(w)}, "jobs": self.eco.work.offers(w, 5)}
 
     def handle(self, pid: Any, d: dict) -> None:
         cmd: Optional[Any] = d.get("cmd")

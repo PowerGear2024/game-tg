@@ -1081,7 +1081,8 @@ class Physics:
         return True
 
     def locate(self, x, y, z):
-        """(building_id | None, level, room_id | None). On stairs the level switches half way up."""
+        """(building_id | None, level, room_id | None). A storey reaches up to half a metre below the next floor: whoever is
+        on the stairs or on a table is still on the lower one. The last storey has no end above."""
         best = (0, None, 0)          # (2 inside of the outline | 1 on a balcony, building, level)
         for i in self.b_cells.get(floor(x) * _KEY + floor(z), ()):
             bid, X, Z, C, S, levels, _ = self.buildings[i]
@@ -1091,9 +1092,9 @@ class Physics:
             lz = dx * S + dz * C
             cur = None
             for lv in levels:
-                if cur is None or y >= (cur[1] + lv[1]) / 2:
+                if cur is None or y >= lv[1] - 0.5 and y >= (cur[1] + lv[1]) / 2:
                     cur = lv
-            if cur is None or y < cur[1] - 0.5:
+            if cur is None or y < cur[1] - 0.5:          # below the house
                 continue
             for r in cur[3] if cur[3] is not None else self._rooms(i, cur):
                 if r[1] <= lx <= r[3] and r[2] <= lz <= r[4]:

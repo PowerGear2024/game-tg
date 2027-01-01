@@ -8,6 +8,8 @@ import { ITEMS, GLYPHS, PICTURES } from './icons.js';
 import { KIND, distText } from './data.js';
 import { MK, COL, angle } from './map.js';
 
+/** The server answers home_build `plots` (BUILDER); without it every opening would bring a warning. */
+const PLOTS_LIVE = false;
 const TILE = 512, LEVELS = [2.4, 4.8, 9.6, 19.2, 38.4], KEEP = 56, FONT = '"Trebuchet MS","Segoe UI",Roboto,sans-serif';
 /** id, name on the chip, icon, colour, kinds of places that belong to it */
 const CATS = [
@@ -60,7 +62,7 @@ export class CityMap {
     const w = ui.win.open('map', (win) => { win.fill({ title: 'Карта города', extra: h('button.round.map__s', { 'aria-label': 'Найти место или адрес', click: () => this._search() }, icon('search')), flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
     w.el.classList.add('mapwin'); w.frozen = true; this.ro = { disconnect() {} };
     if (!P) { clear(wrap, h('div.empty', icon('map'), h('h3', 'Карта ещё рисуется'), h('p', 'Откройте её через пару секунд.'))); return; }
-    if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
+    if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (PLOTS_LIVE && Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
     this.v = null; this.goal = null; this.spin = null; this.only = null; this._chips();
     this.ro = new ResizeObserver(() => {
       const r = wrap.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1), b = P.box; if (!r.width) return; this.W = r.width; this.H = r.height; this.D = d; cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); this.min = Math.min(r.width / (b.x1 - b.x0 + 12), r.height / (b.z1 - b.z0 + 12)) * 0.96;
@@ -180,6 +182,7 @@ export class CityMap {
   _plotName(id) { return (this.P.w.plots || []).find((q) => q.building === id)?.address || ''; }
   /** Puts the flag and the way marker of the game on the place. */
   say(p, { mark = true } = {}) {
+    if (!this.P) return;
     const ui = this.ui, v = ui.view(), c = this.card(p), d = v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '', go = { x: p.x, z: p.z, label: c.title === 'Метка на карте' ? 'Метка' : c.title };
     const set = () => { this.flag = { x: p.x, z: p.z }; ui.h.onLocate?.(go); }; if (mark) set();
     clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))), h('button.x', { 'aria-label': mark ? 'Убрать метку' : 'Закрыть', click: () => (mark ? this.clear() : clear(this.tip)) }, icon('close')),
@@ -200,6 +203,7 @@ export class CityMap {
   }
   /** One kind alone on the map, with the nearest of them in the card. */
   pick(id, again) {
+    if (!this.v) return;
     this.only = id; this._chips(); this.bar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); if (id === 'work' && !again) this.ui.life.ask(true); if (!this.flag) clear(this.tip); if (!id) return this.draw();
     const v = this.ui.view(), L = id === 'plots' ? this.plots.filter((p) => p.status === 'free') : id === 'free' ? this.places.filter((p) => p.owner === 2).map((p) => ({ ...p, cat: 'free' })) : id === 'sight' ? this.sights : id === 'ride' ? this.ride : id === 'work' ? (this.ui.life.jobs || []).map((j) => ({ ...j, name: j.title, job: j })) : this.places.filter((p) => p.cat === id); let best = null, bd = 1e9; if (v) for (const p of L) { const d = Math.hypot(p.x - v.x, p.z - v.z); if (d < bd) { bd = d; best = p; } }
     if (best) { this.say(best, { mark: false }); if (Math.abs(best.x - this.v.x) * this.v.s > this.W / 2 - 30 || Math.abs(best.z - this.v.z) * this.v.s > this.H / 2 - 90) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; } this.draw();

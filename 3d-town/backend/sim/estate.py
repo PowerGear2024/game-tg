@@ -562,7 +562,7 @@ class Estate:
     def view(self, uid: str) -> dict:
         u, r = self.units[uid], self.s.get("props", uid)
         kind = self.kind(uid)
-        return {"id": uid, "kind": kind, "building": u["building"], "address": u.get("address", ""), "district": P["districts"].get(u["district"], {}).get("name", ""),
+        return {"id": uid, "kind": kind, "building": u["building"], **self.eco.entrance(u["building"], f"door_entry~e{u['entrance']}f0" if u.get("entrance") else ""), "address": u.get("address", ""), "district": P["districts"].get(u["district"], {}).get("name", ""),
                 "m2": u.get("lot") if kind == "plot" else u["m2"], "floors": u["floors"] if kind != "plot" else 0, "rooms": u["rooms"] if kind != "plot" else 0,
                 "condition": round(self.eco.condition.get(u["building"], 80)), "price": self.price(uid), "value": self.value(uid), "status": self.status(uid),
                 "seller": r["owner"] if r else None, "sellerName": self.eco.name_of(r["owner"]) if r else "Город", "furniture": bool(r and (r.get("listing") or {}).get("furniture"))}

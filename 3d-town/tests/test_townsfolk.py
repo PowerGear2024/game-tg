@@ -39,6 +39,7 @@ def town(hour, seed=5, holiday=False, state=None, day=1):
         s.clock.abs_hours = day * 24.0 + hour
         for n in s.npcs.values():
             s.put(n)
+        s.work.staff_now()                                   # a running city: the empty workplaces are already taken
     s.nav_budget = 0.05
     return s
 
@@ -97,9 +98,9 @@ def test_street():
         most = max([most] + [sum(1 for n in F.active.values() if n.near_pid == i) for i in (1, 2)])
         now = {}
         for i, n in F.active.items():
-            now[i] = (n.x, n.z)
-            if i in last and math.hypot(n.x - last[i][0], n.z - last[i][1]) > 0.5 * n.lod * 1.2 + 0.1 and not n._exit:
-                jumps.append((i, n.act_name))
+            now[i] = (n.x, n.z, n.acc + 0.1)           # + the time its next step covers: a body far away saves up several
+            if i in last and math.hypot(n.x - last[i][0], n.z - last[i][1]) > 6.0 * last[i][2] + 0.1 and not n._exit:
+                jumps.append((i, n.act_name, k, round(math.hypot(n.x - last[i][0], n.z - last[i][1]), 2), round(last[i][2], 1)))
             if n.near_player and not n.seated and not n._exit and not PH.can_stand(n.x, n.z, n.y, 0.1) and all(math.hypot(n.x - a, n.z - b) > 1.2 for a, b in DOORS):   # a leaf that swings
                 walls.append((i, n.act_name, round(n.x, 1), round(n.z, 1)))
             stood[i] = stood[i] + 1 if n.moving and n.speed < 0.05 and n.dialog_pid is None else 0
@@ -171,7 +172,7 @@ def test_work():
     print("work")
     s = town(9.7)
     F = s.folk
-    place = next(p for p in sorted(F._staff) if len(F.workers(p)) == 2 and p in {m.work for m in F.people.values()} and "/" in p and F._shop_door(p) and 380 < F._shop_door(p)[0] < 620)
+    place = next(p for p in sorted(F._staff) if len(F.workers(p)) == 2 and all(F.people[i].work == p for i in F.workers(p)) and p in {m.work for m in F.people.values()} and "/" in p and F._shop_door(p) and 380 < F._shop_door(p)[0] < 620)
     d = F._shop_door(place)
     player(s, 1, d[0] + 6, d[2] + 6)
     got = []
