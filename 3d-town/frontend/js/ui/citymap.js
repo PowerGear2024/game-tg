@@ -8,7 +8,7 @@ import { ITEMS, GLYPHS, PICTURES } from './icons.js';
 import { KIND, distText } from './data.js';
 import { MK, COL, angle } from './map.js';
 import { t, cityName, getLang } from '../i18n.js';
-import { drawAtlasPin, localizeKharkiv, KHARKIV_METRO_COLOR, KHARKIV_METRO_HUBS, KHARKIV_ADMIN_DISTRICTS, KHARKIV_WATERS, KHARKIV_HIGHWAYS, KHARKIV_RAIL_STATIONS, KHARKIV_HIDDEN_SIGHTS, KHARKIV_MAP_LABELS } from './citymap-kharkiv.js';
+import { drawAtlasPin, localizeKharkiv, KHARKIV_METRO_COLOR, KHARKIV_METRO_HUBS, KHARKIV_ADMIN_DISTRICTS, KHARKIV_WATERS, KHARKIV_HIGHWAYS, KHARKIV_RAIL_STATIONS, KHARKIV_HIDDEN_SIGHTS, KHARKIV_MAP_LABELS, KHARKIV_RETAIL_SPOTS } from './citymap-kharkiv.js';
 import { KHARKIV_TRANSIT } from './kharkiv-transit.js';
 import { makeCityCatalogue, hasMapPosition, normalizeSearch, catalogueSearchText } from './kharkiv-catalog.js';
 import { openCityDirectory, catalogueStatus } from './city-directory.js';
@@ -366,6 +366,19 @@ export class CityMap {
         if (s >= 0.65) word(ml(rs.name[0], rs.name[1], rs.name[2]), px, py + 16, 10.5, { ink: '#263a52', weight: 800, halo: 'rgba(255,250,236,.94)' });
       }
     }
+    if (this.P.inland && ((!only && s >= 0.78) || only === 'food' || only === 'bakery' || only === 'cafe' || only === 'mall')) {
+      const BRAND = { kulynychi: { bg: '#242b6b', bd: '#e8c468', tx: 'К', cat: 'bakery' }, rost: { bg: '#0057b8', bd: '#fff6e2', tx: 'Р', cat: 'food' }, klass: { bg: '#c8102e', bd: '#fff6e2', tx: 'КЛ', cat: 'food' }, atb: { bg: '#1b1e24', bd: '#e31e24', tx: 'АТБ', cat: 'food' }, bufet: { bg: '#c92a2a', bd: '#ffd43b', tx: 'Б', cat: 'cafe' }, nikolsky: { bg: '#9e7322', bd: '#fff6e2', tx: 'ТРЦ', cat: 'mall' } };
+      for (const sp of KHARKIV_RETAIL_SPOTS) {
+        const st = BRAND[sp.brand]; if (!st) continue;
+        if (only && only !== st.cat) continue;
+        const px = X(sp.x), py = Y(sp.z); if (px < -18 || py < -18 || px > W + 18 || py > H + 18) continue;
+        const bw = st.tx.length > 2 ? 28 : st.tx.length > 1 ? 22 : 18;
+        g.beginPath(); g.roundRect(px - bw / 2, py - 9, bw, 18, 5); g.fillStyle = st.bg; g.fill(); g.strokeStyle = st.bd; g.lineWidth = 1.8; g.stroke();
+        word(st.tx, px, py, st.tx.length > 2 ? 8.5 : 9.5, { ink: '#ffffff', halo: 'rgba(0,0,0,0)', force: true });
+        hits.push([px, py, 14, { retailSpot: sp, x: sp.x, z: sp.z }]);
+        if (s >= 1.55 || only) word(ml(sp.name[0], sp.name[1], sp.name[2]), px, py + 15, 10, { ink: st.bg, weight: 700, halo: 'rgba(255,250,236,.94)' });
+      }
+    }
     if (this.P.inland && !only && s < 1.85) {
       for (const hw of KHARKIV_HIGHWAYS) {
         const px = X(hw.x), py = Y(hw.z), lbl = ml(hw.label[0], hw.label[1], hw.label[2]);
@@ -425,6 +438,7 @@ export class CityMap {
     const ui = this.ui, at = hasMapPosition(p) ? this._at(p.x, p.z, 1) : null, ask = (what, id) => () => ui.send('ask', { what, id });
     if (p.adminDistrict) { const d = p.adminDistrict; return { title: ml(d.name[0], d.name[1], d.name[2]), text: ml(d.sub[0], d.sub[1], d.sub[2]) }; }
     if (p.railStation) { const rs = p.railStation; return { title: ml(rs.name[0], rs.name[1], rs.name[2]), text: ml(rs.sub[0], rs.sub[1], rs.sub[2]) }; }
+    if (p.retailSpot) { const sp = p.retailSpot; const hrs = sp.hours === '24/7' ? ml('цілодобово', 'круглосуточно', '24/7') : sp.hours; return { title: ml(sp.name[0], sp.name[1], sp.name[2]), text: `${sp.addr} · ${hrs} · 3D` }; }
     if (p.catalogPlace) return { title: p.name, text: [p.address, catalogueStatus(p), p.game?.address ? `${ml('У грі', 'В игре', 'In game')}: ${p.game.address}` : '', p.approximate && p.mapped ? ml('Положення орієнтовне', 'Положение ориентировочное', 'Approximate position') : ''].filter(Boolean).join(' · '), source: p.source,
       more: p.game?.unit ? [ml('Приміщення', 'Помещение', 'Premises'), () => ui.open('premise', p.game.unit)] : null };
     if (p.metroLine) return { title: ml(p.name, p.nameRu || p.name, p.name), text: `${p.to} · ${p.stationCount} ${ml('станцій', 'станций', 'stations')}`, more: [ml('Станції лінії', 'Станции линии', 'Line stations'), () => this.directory('stations', p.id)] };
@@ -433,8 +447,8 @@ export class CityMap {
     if (p.cat === 'plots') return { title: PLOT[p.status] || ml('Ділянка', 'Участок', 'Plot'), text: p.address || this._plotName(p.id), more: /free|sale|mine/.test(p.status) ? [ml('Переглянути', 'Посмотреть', 'View'), () => ui.prop.open(p.id)] : null };
     if (p.owner != null) return { title: p.name, text: [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z), p.owner === 1 ? ml('справа гравця', 'дело игрока', 'player business') : ''].filter(Boolean).join(', '), more: p.owner === 2 ? [ml('Відкрити справу', 'Открыть дело', 'Open business'), () => ui.open('premise', p.id)] : p.owner === 1 ? [ml('Товари', 'Товары', 'Goods'), () => { ui.biz_.S = null; ui.open('bizshop', p.id); }] : null };
     if (p.svc === 'canteen') { const M = this.ui.life.s?.meals; return { title: p.name, text: [p.text, M ? (M.today ? ml('сьогодні ви вже обідали', 'сегодня вы уже обедали', 'already ate today') : M.left <= 0 ? ml('нагодують знову після зміни', 'накормят снова после смены', 'available after shift') : `${ml('залишилося обідів', 'осталось обедов', 'meals left')}: ${M.left}`) : ''].filter(Boolean).join(', ') }; }
-    if (p.khRoute) { const k = p.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : p.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : p.kind === 'marshrutka' ? ml('Маршрутка', 'Маршрутка', 'Marshrutka') : ml('Автобус', 'Автобус', 'Bus'); const note = p.sim3d ? ml('3D-маршрут у місті', '3D-маршрут в городе', 'Live 3D route') : p.p ? ml('на мапі Харкова', 'на карте Харькова', 'Kharkiv map') : ml('у довіднику', 'в справочнике', 'directory entry'); return { title: `${k} №${p.n}`, text: `${p.to} · ${note}` }; }
-    if (p.khMetro) return { title: ml(p.name, p.nameRu || p.name, p.name), text: [ml(p.lineName, p.lineNameRu || p.lineName, p.lineName), p.transfer ? `${ml('пересадка', 'пересадка', 'transfer')}: ${p.transfer}` : '', p.sim3d ? ml('3D-станція', '3D-станция', '3D station') : p.inWorld ? ml('на мапі Харкова', 'на карте Харькова', 'Kharkiv metro map') : ml('поза межами 3D-зони', 'вне 3D-зоны', 'outer Kharkiv')].filter(Boolean).join(' · ') };
+    if (p.khRoute) { const k = p.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : p.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : p.kind === 'marshrutka' ? ml('Маршрутка', 'Маршрутка', 'Marshrutka') : ml('Автобус', 'Автобус', 'Bus'); const note = p.sim3d ? ml('3D-маршрут у місті', '3D-маршрут в городе', 'Live 3D route') : p.p ? ml('3D-транспорт на мапі', '3D-транспорт на карте', '3D route on map') : ml('у довіднику', 'в справочнике', 'directory entry'); return { title: `${k} №${p.n}`, text: `${p.to} · ${note}` }; }
+    if (p.khMetro) return { title: ml(p.name, p.nameRu || p.name, p.name), text: [ml(p.lineName, p.lineNameRu || p.lineName, p.lineName), p.transfer ? `${ml('пересадка', 'пересадка', 'transfer')}: ${p.transfer}` : '', p.sim3d ? ml('3D-станція з поїздом', '3D-станция с поездом', '3D station with train') : p.inWorld ? ml('3D-павільйон метро', '3D-павильон метро', '3D metro pavilion') : ml('поза межами 3D-зони', 'вне 3D-зоны', 'outer Kharkiv')].filter(Boolean).join(' · ') };
     if (p.metro || p.cat === 'ride') { const hub = p.metro && KHARKIV_METRO_HUBS[p.id]; return { title: localizeKharkiv(p.id, p.name, undefined, p), text: hub ? `${ml('Пересадочний вузол', 'Пересадочный узел', 'Transfer hub')}: ${ml(hub.pair[0], hub.pair[1], hub.pair[2])}` : p.metro ? ml('Метро (3D-станція)', 'Метро (3D-станция)', 'Metro (3D station)') : p.tram ? ml('Зупинка трамвая', 'Остановка трамвая', 'Tram stop') : ml('Зупинка', 'Остановка', 'Stop') }; }
     if (p.name) return { title: localizeKharkiv(p.id, p.name, undefined, p), text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? [ml('Докладніше', 'Подробнее', 'Details'), ask('house', p.house)] : null };
     if (at) { const b = ui.houseOf(at.id) || at, o = (b.owners || []).map((k) => k.name || k).filter((k) => typeof k === 'string').join(', '), known = ui.list.some((q) => q.id === at.id); return { title: at.kind === 'landmark' ? localizeKharkiv(at.id, at.name) : localizeKharkiv(null, b.address || b.name), text: at.kind === 'landmark' ? '' : o ? `${ml('Мешкає', 'Живёт', 'Lives here')}: ${o}` : /^b_/.test(at.id) ? ml('Багатоквартирний будинок', 'Многоквартирный дом', 'Apartment building') : ml('Будинок', 'Дом', 'House'), more: known ? [ml('Докладніше', 'Подробнее', 'Details'), ask('house', at.id)] : null }; }
@@ -444,7 +458,7 @@ export class CityMap {
   /** Puts the flag and the way marker of the game on the place. */
   say(p, { mark = true } = {}) {
     if (!this.P) return; this.sel = p;
-    const mapped = hasMapPosition(p), navigable = mapped && !p.catalogPlace && !p.khRoute && (!p.khMetro || p.sim3d);
+    const mapped = hasMapPosition(p), navigable = mapped && !p.khRoute && (!p.khMetro || p.inWorld);
     const ui = this.ui, v = ui.view(), c = this.card(p), rides = mapped ? this._next(p) : null;
     const d = mapped && v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '';
     const go = { x: p.x, z: p.z, label: c.title }, T = navigable ? this._taxi() : null;
@@ -520,6 +534,7 @@ export class CityMap {
     }
     for (const z of this.adminZones || []) put({ adminDistrict: z, x: z.x, z: z.z }, ml(z.name[0], z.name[1], z.name[2]), ml(z.sub[0], z.sub[1], z.sub[2]), 'map', 0.8, '', `${z.name.join(' ')} ${z.sub.join(' ')}`);
     if (this.P?.inland) for (const rs of KHARKIV_RAIL_STATIONS) put({ railStation: rs, x: rs.x, z: rs.z }, ml(rs.name[0], rs.name[1], rs.name[2]), ml(rs.sub[0], rs.sub[1], rs.sub[2]), 'it-tram', 0.5, 'tram', `вокзал залізниця жд поїзд поезд railway ${rs.name.join(' ')} ${rs.sub.join(' ')}`);
+    if (this.P?.inland) for (const sp of KHARKIV_RETAIL_SPOTS) { const ic = sp.brand === 'kulynychi' ? 'it-bread' : sp.brand === 'bufet' ? 'it-coffee' : 'basket'; const wk = sp.brand === 'kulynychi' ? 'bakery' : sp.brand === 'bufet' ? 'cafe' : sp.brand === 'nikolsky' ? 'mall' : 'grocery'; const tags = sp.brand === 'kulynychi' ? 'кулиничі кулиничи пекарня булочна випічка кава круасан' : sp.brand === 'bufet' ? 'буфет піцерія пиццерия піца пицца окрошка' : sp.brand === 'atb' ? 'атб маркет супермаркет продукти магазин atb' : sp.brand === 'nikolsky' ? 'нікольський никольский трц тц nikolsky' : sp.brand === 'rost' ? 'рост супермаркет продукти магазин' : 'клас класс супермаркет продукти магазин'; put({ retailSpot: sp, x: sp.x, z: sp.z }, ml(sp.name[0], sp.name[1], sp.name[2]), `${sp.addr} · ${sp.hours}`, ic, 0.3, wk, `${tags} ${sp.name.join(' ')} ${sp.addr}`); }
     for (const p of this.listedPlaces) put(p, p.name, p.catalogPlace ? p.address : [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z)].filter(Boolean).join(', '), SIGN[p.kind] || CAT[p.cat][2], p.catalogPlace ? 0.2 : 2, p.kind, p.catalogPlace ? catalogueSearchText(p) : '');
     const st = new Set(); for (const r of this.streets) { const sn = localizeKharkiv(null, r.name, lang); if (!st.has(sn)) { st.add(sn); put({ x: r.x, z: r.z, name: sn, text: '' }, sn, ml('Вулиця', 'Улица', 'Street'), 'walk', 0.5, '', r.name); } } for (const d of this.areas) put({ id: d.id, x: d.x, z: d.z, name: d.name, text: ml('Мікрорайон', 'Микрорайон', 'Neighborhood') }, localizeKharkiv(d.id, d.name, lang), ml('Мікрорайон', 'Микрорайон', 'Neighborhood'), 'map', 1, '', d.name);
     const ad = new Set(); for (const b of [...(this.P.w.buildings || []), ...this.ui.list]) if (b.address && !ad.has(b.address)) { ad.add(b.address); const al = localizeKharkiv(null, b.address, lang); put({ x: b.x, z: b.z }, al, '', 'home', 4, '', b.address); } return (this._index = O);

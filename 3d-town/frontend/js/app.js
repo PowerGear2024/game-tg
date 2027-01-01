@@ -31,6 +31,7 @@ const MOD_LOADERS = {
   holiday: () => import('./holiday/index.js'),
   board: () => import('./board/index.js'),
   toponyms: () => import('./ui/toponyms.js'),
+  kharkiv3d: () => import('./kharkiv-3d.js'),
 };
 
 const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
@@ -585,6 +586,7 @@ export class TownApp {
     const jobs = [
       [() => true, () => this.mod.landmarks?.setFar?.((this.world.far || []).filter((r) => /^(lm|shed)_/.test(r[9])))],
       [() => true, () => this._load('toponyms', './ui/toponyms.js', 'ToponymSprites', null, true)],
+      [() => true, () => this._load('kharkiv3d', './kharkiv-3d.js', 'Kharkiv3D', null, true)],
 
       [(t) => t > 40 || old() < 330 || pets(), async () => { await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies, false, await this._oldQuarter()); this._readdBodies('creatures'); this._wireModules(); }],
       [(t) => t > 75 || old() < 330 || tree() < 420, async () => { await this._loadFeast(0); this._applyHoliday(); this._wireModules(); }],
@@ -633,7 +635,7 @@ export class TownApp {
   _healRender() {
     const draw = () => { try { this.mod.env.render(); return true; } catch { return false; } };
     this._badFrames = 0;
-    for (const k of ['toponyms', 'props', 'holiday', 'board', 'creatures', 'characters', 'nature', 'landmarks', 'buildings', 'terrain']) {
+    for (const k of ['kharkiv3d', 'toponyms', 'props', 'holiday', 'board', 'creatures', 'characters', 'nature', 'landmarks', 'buildings', 'terrain']) {
       const g = this.mod[k]?.group; if (!g || !g.visible) continue;
       g.visible = false;
       if (draw()) { this._heals = (this._heals || 0) + 1; console.error(`[core] ${k} мешает рисовать, скрыт на время`); this._hidden = { group: g, until: performance.now() + Math.min(60000, 800 * 2 ** Math.min(6, this._heals)) }; return; }
@@ -1787,7 +1789,7 @@ export class TownApp {
 }
 
 const CLOSED = Object.freeze({ open: false, locked: false });
-const UPDATE_ORDER = ['env', 'terrain', 'landmarks', 'nature', 'props', 'buildings', 'holiday', 'board', 'creatures', 'characters', 'toponyms'];
+const UPDATE_ORDER = ['env', 'terrain', 'landmarks', 'nature', 'props', 'buildings', 'holiday', 'board', 'creatures', 'characters', 'toponyms', 'kharkiv3d'];
 
 if (!window.__TOWN_MANUAL__) {
   const boot = () => {
