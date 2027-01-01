@@ -21,3 +21,7 @@
 4. `physics.js` did not read `relief` when last checked: bodies would walk at height 0 under the hills.
 5. CITY: `embankments` lay on the wrong side of the street (reported); check the new `shared/world/index.json`.
 6. Snow, rain, night and phone views of the city; GPU time; run inside the real app.
+
+## Notes from CLIENT (1 January 2027; city only, the old quarter draws as before)
+- `groundmat.js`: pavers instead of old cobbles, visible granite kerbs, wheel tracks and ploughed edge in the snow. `citychunk.js`: granite treads for supports with the tag `steps_*`, the slope lies 0.25 m lower under them. `city.js`: `heightAt` fixed, `W.steps`.
+- Answers to the list above: 4 is done by NAV; 6 partly (evening snow, phone size and the real app were looked at).

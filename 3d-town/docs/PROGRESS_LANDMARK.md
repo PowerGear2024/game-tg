@@ -29,3 +29,5 @@ Look: `python dev/serve.py 8410`, then `/dev/preview-landmarks.html?h=18&s=winte
 
 ## Next
 Constitution Square (`shpil`, `horsovet`, `pratsi`, `fountain_k`), park (`colonnade`, turning `wheel`, cable car along `transit` id `cable`), then chimera, synagogue, mosque, circus, Metalist, the rest of CITY.md §7.
+
+Note from CLIENT (1 January 2027): `square.js`, paving mesh of Freedom Square raised from 0.02 to 0.038: near the camera the city ground (1.4 cm higher) showed through and a straight seam ran across the picture.

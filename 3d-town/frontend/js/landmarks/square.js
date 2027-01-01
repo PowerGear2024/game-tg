@@ -125,7 +125,7 @@ function jets() {
     fragmentShader: 'uniform float t, n, l; uniform sampler2D tN; varying vec4 u; void main(){ float a = texture2D(tN, vec2(u.x * 0.13 + u.w * 0.37, u.y * 0.12 - t * 0.75)).g * 0.7 + texture2D(tN, vec2(u.x * 0.3 + u.w * 0.11, u.y * 0.05 - t * 0.5)).r * 0.6; float e = 1.0 - abs(u.x - 0.5) * 2.0; a = smoothstep(0.42, 0.9, a) * smoothstep(0.0, 0.5, e) * (1.0 - 0.55 * u.z); vec3 c = mix(vec3(0.86, 0.94, 1.0) * (1.0 - 0.72 * n), vec3(1.0, 0.93, 0.80), l * (1.0 - u.z) * 0.75); gl_FragColor = vec4(c, a * 0.75); }' }); const o = new THREE.Mesh(g, m); o.name = 'svobody-jets'; o.renderOrder = 3; return o;
 }
 export function extra({ rec, parent }) {
-  const p = new THREE.Mesh(paveGeometry(rec), paveMaterial(rec)); p.name = 'svobody-paving'; p.receiveShadow = true; p.position.y = 0.02; parent.add(p); p.updateMatrixWorld(true); const j = jets(); parent.add(j); j.updateMatrixWorld(true);
+  const p = new THREE.Mesh(paveGeometry(rec), paveMaterial(rec)); p.name = 'svobody-paving'; p.receiveShadow = true; p.position.y = 0.038; parent.add(p); p.updateMatrixWorld(true); const j = jets(); parent.add(j); j.updateMatrixWorld(true);
   return { update(dt, d) { j.visible = d < 120 && G.winter.value < 0.5 && G.snow.value < 0.1; p.visible = d < 420; }, dispose() { for (const o of [p, j]) { parent.remove(o); o.geometry.dispose(); o.material.dispose(); } } };
 }
 export function solids() {

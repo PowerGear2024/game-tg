@@ -40,6 +40,7 @@ STAFF = {"grocery": ("продавец", "продавщица"), "clothes": ("�
          "flowers": ("флорист", "флорист"), "furniture": ("продавец мебели", "продавщица мебели"), "workshop": ("автомеханик", "автомеханик"), "cinema": ("билетёр", "билетёрша"),
          "shop": ("продавец", "продавщица"), "garage": ("автомеханик", "автомеханик"), "post": ("почтальон", "почтальон"), "school": ("учитель", "учительница"), "clinic": ("врач", "врач"), "police": ("полицейский", "полицейская"), "inn": ("администратор гостиницы", "администратор гостиницы")}
 OPEN = {"post": (8, 19), "school": (8, 17), "clinic": (8, 20), "police": (8, 22), "inn": (8, 22), "garage": (8, 20)}      # the others: `open` of the businesses in shared/economy.json
+TRADES = {"street_cleaner": ("дворник", "дворник"), "musician": ("уличный музыкант", "уличная певица"), "photographer": ("фотограф", "фотограф"), "bus_guide": ("экскурсовод", "экскурсовод")}      # on the squares
 JOBS = [("программист", "программистка"), ("инженер", "инженер"), ("учитель", "учительница"), ("бухгалтер", "бухгалтер"), ("журналист", "журналистка"), ("дизайнер", "дизайнер"), ("врач", "врач"),
         ("архитектор", "архитектор"), ("переводчик", "переводчица"), ("электрик", "швея"), ("водитель", "диспетчер"), ("юрист", "юрист")]
 INTERESTS = ["книги", "музыка", "готовка", "природа", "футбол", "кино", "история", "путешествия", "погода", "мода", "шахматы", "велосипед", "театр", "рынок", "наука", "фотография"]
@@ -107,7 +108,7 @@ def look(rng: random.Random, f: bool, age: int, use: str) -> dict:
         out["work"] = o("uniform", "#f7f4ec", "trousers", "#8fb0b5", "shoes", bag="none")
     elif use in ("workshop", "garage"):
         out["work"] = o("overalls", "#3f5f8c", "trousers", "#2f4a66", "boots", "cap", bag="none")
-    elif use == "sweep":
+    elif use in ("sweep", "street_cleaner"):
         out["work"] = o("vest", "#d97a2b", "trousers", "#3f434b", "boots", "cap", "#d97a2b", bag="none")
     elif use:
         out["work"] = o("shirt" if not f else "blouse", b, "trousers" if not f else "skirt", p1, "shoes", bag="none")
@@ -165,13 +166,14 @@ def main() -> None:
         c = sorted((dist(p, at), p["id"]) for p in premises if p["use"] in uses)
         return [i for d, i in c if d <= r][:k]
 
-    for d, cnt in {**{p["district"]: 0 for p in premises}, **want}.items():
+    for d, cnt in {**{p["district"]: 0 for p in [*premises, *blocks]}, **want}.items():
         here = [b for b in blocks if b["district"] == d]
         # shops people pass by most often get their staff first
         crowd = lambda p: sum(1 for q in lively if dist(p, q) < 140)
         jobs = sorted((p for p in premises if p["district"] == d), key=lambda p: (-crowd(p), p["id"]))
         hot = sorted(here, key=lambda b: (-crowd(b), b["id"]))[:max(6, cnt // 2)]
         jobs = [p for p in jobs for _ in (0, 1)]
+        jobs += [{"id": p["id"], "use": j, "x": p["x"], "z": p["z"], "b": None} for p in pois for j in p.get("jobs") or () if j in TRADES and min(blocks, key=lambda b: dist(b, p))["district"] == d]
         n_staff = len(jobs)                                  # every shop has its two people behind the counter (CONTRACT §26)
         for k in range(n_staff + cnt):
             f = rng.random() < 0.52
@@ -204,9 +206,11 @@ def main() -> None:
             eve = [[u(18.9, .5), u(20.4, .5), rng.choice(("stroll", "sit", "chat")), squares, 0.55], [u(20.9, .4), u(22.2, .5), rng.choice(("cafe", "stroll", "chat")), cafe if rng.random() < .5 else squares, 0.3]]
             if role == "staff":
                 use, work = at["use"], at["id"]
-                job = STAFF[use][f]
+                job = (TRADES.get(use) or STAFF[use])[f]
                 o, c = OPEN.get(use, shop_open)
                 o, c = (o, round((o + c) / 2, 1)) if k % 2 == 0 else (round((o + c) / 2, 1), c)      # two shifts
+                if use in TRADES:
+                    o, c = (7, 15) if use == "street_cleaner" else (11, 19)
                 # every day: a closed shop is a shop without its person. The free half of the day is for errands and walks
                 out = lambda h, w: [u(h, .4), u(h + w, .4), *rng.choice((("stroll", squares), ("sit", green), ("cafe", cafe), ("shop", food), ("chat", squares), ("shop", other))), .75]
                 week = [[o, c, "work", [work], 1.0], *([out(c + 1.1, 1.6), out(c + 3.6, 1.8)] if k % 2 == 0 else [out(max(8.3, o - 5.2), 1.6), out(o - 2.9, 1.5)])]
@@ -244,7 +248,7 @@ def main() -> None:
             fix = lambda s: s if "|" not in s else s.split("|")[f]
             greet = [fix(s) for t in tr for s in GREET.get(t, ())] + rng.sample(GREET_ANY, 2)
             i = len(people) + 1
-            people.append({"id": f"t{i:03d}", "n": 1000 + i, "name": name, "surname": s, "age": age, "gender": "f" if f else "m", "job": job, "role": role, "work": work, "house": home["id"], "flat": f"{home['id']}/{n}", "entrance": ent, "floor": fl,
+            people.append({"id": f"t{i:03d}", "n": 1000 + i, "name": name, "surname": s, "age": age, "gender": "f" if f else "m", "job": job, "role": role, "work": work, **({"post": use} if use in TRADES else {}), "house": home["id"], "flat": f"{home['id']}/{n}", "entrance": ent, "floor": fl,
                            "bed": f"{home['id']}/{n}/bed_main", "district": d, "character": tr, "friendliness": friendly, "interests": topics, "favPlaces": sorted(set(squares[:2] + green[:1])), "favFoods": [], "relations": [], "pets": [],
                            "money": rng.randint(150, 1400), "pace": round(rng.uniform(1.0, 1.25) if age < 60 else rng.uniform(0.75, 0.95), 2),
                            "voice": {"greet": greet[:3], "small": [{"topic": t, "text": rng.choice(SMALL[t])} for t in topics], "argue": ["Не мешайте мне!", "Полегче на поворотах."], "work": WORKING.get(use, ["Работа не волк, но кормит."]), "sun": ["Солнышко! Красота."],

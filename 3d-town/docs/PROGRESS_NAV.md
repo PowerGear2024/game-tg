@@ -1,5 +1,5 @@
 # NAV: navigation and physics (1 Jan 2027, 02:20)
-Files: backend/world/{arch,areas,physics,nav}.py, frontend/js/physics.js, tests/test_nav.py, tests/test_physics.py. All live, two releases tonight.
+Files: backend/world/{arch,areas,physics,nav}.py, frontend/js/physics.js, tests/test_nav.py, tests/test_physics.py. All live.
 
 ## Done
 - `areas.load('shared/world')` -> one world; houses are lazy `arch.House`. `Physics(world)`, `Nav(world, physics, cache=...)`: relief, building `y`, interiors put up and packed by storey.
@@ -7,6 +7,9 @@ Files: backend/world/{arch,areas,physics,nav}.py, frontend/js/physics.js, tests/
 - Three-level routes, rides (`request(..., ride=True)`), open staircases and shops, closed foreign flats, `nav.busy`.
 - Browser physics = server within 1e-6 m (43 chunks, 69 storeys). `addAreaSteps`, `dropAreaSteps`, storeys with `building`.
 - City check: 10371 stair flights walkable, 1648 of 1660 outer doors passable; the rest was sent to CITY.
+- Flats furnished by players: `block['over']` (format in arch.py) + `nav.refit(block_id, number)`: 1-3 ms a call, the grid (25-40 ms of work) is made in slices
+  when a path needs it. 3000 flats at start: 22 ms, 9.6 ms at most per 4 ms tick while it catches up (collector off). Equal to a build from nothing (test_flats).
+- Fixed: a rebuilt house got its old storeys back after drop_area + add_area.
 - Load, 500 players + 150 residents, 0.1 s ticks, private script without the game server, CPU about 87 % busy with other work:
   7 routes/s asked: nav slice p50 3.5, p95 4.8, p99 11.2, max 327 ms; route answer p50 0.2 s, p95 4.4 s; 671 MB.
   Limit about 11-13 routes/s; above that the queue grows (all 650 asking within 20 s: answers after 10-36 s).
@@ -19,5 +22,4 @@ Files: backend/world/{arch,areas,physics,nav}.py, frontend/js/physics.js, tests/
 - City mode was run only through Physics/Nav, not by me through the real server. tests/test_server.py was not run to the end by me; test_sim.py hit my time limit after 6 clean days.
 
 ## Next
-1. SERVER: `gc.freeze()` once a second; `nav.tick(0.004)` while `nav.busy` and time is left. 2. Load run through the real server on a free machine.
-3. Cheaper long routes (`_far`, indoor string pulling). 4. Recheck doors and bushes after CITY's next world.
+1. Load run through the real server on a free machine. 2. Cheaper long routes (`_far`, indoor string pulling). 3. Recheck doors and bushes after CITY's next world.

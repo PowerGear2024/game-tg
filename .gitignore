@@ -10,5 +10,6 @@ node_modules/
 mayor_id.txt
 .cache/
 
-# generated city data, still changing: python tools/worldgen/city
-3d-town/shared/world/
+# pictures-only test areas of the city (python tools/worldgen/city)
+3d-town/shared/world/area_*.json
+.claude/scheduled_tasks.lock

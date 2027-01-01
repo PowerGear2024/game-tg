@@ -42,10 +42,11 @@ COUNTERS = ("cash_desk", "counter", "reception_desk", "ticket_desk", "bakery_ove
 SKIP = {"toilet", "sink", "shop", "sit", "stove", "bed", "bath", "wardrobe", "lights"}
 STAND = {"wait": ("idle", "phone", "stretch", "idle"), "phone": ("phone", "phone", "talk"), "study": ("read", "phone", "idle", "talk"), "photo": ("phone", "gesture", "idle"),
          "feed": ("gesture", "idle", "pickup"), "music": ("guitar",), "chat": ("idle", "phone", "stretch"),
-         "tree": ("idle", "cheer", "phone", "gesture", "idle", "laugh")}
+         "guide": ("gesture", "talk", "idle", "cheer", "talk"), "tree": ("idle", "cheer", "phone", "gesture", "idle", "laugh")}
 LABEL = {"wait": "Ждёт транспорт", "phone": "Говорит по телефону", "study": "Готовится к занятиям", "photo": "Фотографирует", "feed": "Кормит птиц", "music": "Играет музыку", "chat": "Болтает со знакомыми", "sit": "Отдыхает",
          "stroll": "Гуляет", "jog": "Бегает", "play": "Играет", "shop": "Выбирает покупки", "cafe": "Сидит в кафе", "work": "Работает", "tree": "Гуляет у ёлки", "sweep": "Подметает"}
-KIND = {"work": "work", "sweep": "work_out", "shop": "shop", "cafe": "eat_cafe", "sit": "bench", "jog": "jog", "play": "play", "chat": "walk"}
+POST = {"street_cleaner": "sweep", "musician": "music", "photographer": "photo", "bus_guide": "guide", "vet_helper": "stroll"}      # work on a square -> what it looks like
+KIND = {"guide": "work", "work": "work", "sweep": "work_out", "shop": "shop", "cafe": "eat_cafe", "sit": "bench", "jog": "jog", "play": "play", "chat": "walk"}
 
 
 class Stay:
@@ -60,7 +61,7 @@ class Stay:
 
 class Person:
     """The timetable of one townsperson."""
-    __slots__ = ("id", "eid", "name", "age", "g", "work", "data", "day", "stays", "i", "dep", "home", "v", "job", "body", "off")
+    __slots__ = ("id", "eid", "name", "age", "g", "work", "data", "day", "stays", "i", "dep", "home", "v", "job", "post", "body", "off")
 
     def __init__(self, data: dict, home: tuple) -> None:
         self.id, self.eid, self.data, self.home = data["id"], "n:" + data["id"], data, home
@@ -69,6 +70,7 @@ class Person:
         self.dep: Optional[float] = None                  # abs hour when he left stop i
         self.v = WALK * float(data.get("pace", 1.0))      # m/s
         self.job: Optional[list] = None                   # [from, to, act, place] instead of the working block of the data
+        self.post = data.get("post")                      # key of the trade in careers.json for work on a square
         self.off = False                                  # a player does the work today
         self.body: Optional[Folk] = None
 
@@ -214,6 +216,10 @@ class Folk(Npc):
     def _stay(self, s: Stay) -> Act:
         sim, rng = self.sim, self.rng
         act = s.act
+        if act == "work" and s.place in sim.places.pois:
+            act = POST.get(self.person.post, "chat")
+            yield from (self._around(s, act) if act in ("sweep", "stroll") else self._idle(s, act))
+            return
         if act in ("shop", "cafe", "work") and s.place not in sim.places.pois:
             yield from (self._work(s) if act == "work" else self._cafe(s) if act == "cafe" else self._shop(s))
             return
@@ -234,11 +240,12 @@ class Folk(Npc):
         else:
             yield from self._idle(s)
 
-    def _idle(self, s: Stay) -> Act:
+    def _idle(self, s: Stay, act: str = "") -> Act:
         """Stands about, talks with whoever stands next to him."""
-        anims, rng = STAND.get(s.act, STAND["chat"]), self.rng
+        act = act or s.act
+        anims, rng = STAND.get(act, STAND["chat"]), self.rng
         while not self._due(s):
-            o = self.sim.folk.mate(self) if s.act in ("chat", "wait", "study", "feed", "tree") else None
+            o = self.sim.folk.mate(self) if act in ("chat", "wait", "study", "feed", "tree") else None
             if o is not None and rng.random() < 0.8:
                 self.face_to(o.x, o.z)
                 self.look_at = o.eid
@@ -248,18 +255,18 @@ class Folk(Npc):
             self.look_at = None
             self.anim = self.vary(anims)
             self.prop = {"phone": "phone", "read": "book", "guitar": "guitar"}.get(self.anim)
-            if s.act == "tree" and rng.random() < 0.7:           # looks at the tree
+            if act == "tree" and rng.random() < 0.7:           # looks at the tree
                 self.face = math.atan2(TREE[0] - self.x, TREE[1] - self.z) + rng.uniform(-0.3, 0.3)
-            elif s.act != "music":
+            elif act != "music":
                 self.face = self.rot + rng.uniform(-0.9, 0.9)
             yield from self.pause(rng.uniform(5, 12))
         self.prop = self.look_at = None
 
-    def _around(self, s: Stay) -> Act:
+    def _around(self, s: Stay, act: str = "") -> Act:
         """Walks about the place, stops and looks."""
-        sim, rng, act = self.sim, self.rng, s.act
+        sim, rng, act = self.sim, self.rng, act or s.act
         r = 14.0 if act in ("stroll", "jog") else 8.0
-        self.kind_out = KIND.get(act, "walk")
+        self.kind_out = "work" if s.act == "work" else KIND.get(act, "walk")
         while not self._due(s):
             q = sim.folk.free_near(rng, s.p, r)
             try:
@@ -806,7 +813,7 @@ class Townsfolk:
                     self._leave(n)
                 elif near is not None:
                     n.near_d, n.near_pid = near[0], near[1]
-                    if n.near_d > 90 and self.crowd[n.near_pid] > PER_PLAYER and n.dialog_pid is None and n.task is None:
+                    if n.near_d > 82 and self.crowd[n.near_pid] > PER_PLAYER and n.dialog_pid is None and n.task is None:
                         self.crowd[n.near_pid] -= 1            # walked over from another crowd into a full one
                         self._leave(n)
                         continue
@@ -927,6 +934,7 @@ class Townsfolk:
         if d is None:
             return
         m.off = d.get("state") in ("handover", "rest")
+        m.post = d.get("job") or m.post
         job = [float(d["from"]), float(d["to"]), "work", d["place"]]
         if self._spot(random.Random(0), "work", d["place"]) is not None:
             m.job = job

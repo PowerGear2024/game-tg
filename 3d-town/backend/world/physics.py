@@ -31,7 +31,7 @@ from collections import OrderedDict
 from itertools import islice
 from math import sqrt, sin, cos, floor, pi
 
-from .arch import HALF as _HALF, STOREY, TYPES, House, block_level, block_list, kind_of, middle_of, parts_of
+from .arch import HALF as _HALF, STOREY, TYPES, House, bare, block_level, block_list, flat_of, kind_of, middle_of, parts_of, place_of
 
 BODY_R = 0.25
 BODY_H = 1.5
@@ -238,7 +238,7 @@ class Doors(dict):
 
 class Kit:
     """What all copies of a house have in common, in the frame of the house, heights above its base."""
-    __slots__ = ('shell', 'packs', 'spans', 'levels', 'box', 'doors')
+    __slots__ = ('shell', 'packs', 'spans', 'levels', 'box', 'doors', 'common')
 
 
 class Shell:
@@ -344,7 +344,8 @@ class Physics:
         return kit
 
     def _block_kit(self, b):
-        """An apartment house: only its lowest, second and highest storeys are different."""
+        """An apartment house: only its lowest, second and highest storeys are different. Flats as they were built."""
+        b = bare(b)
         Y = b.get('y') or 0.0
         top = b['floors'] - 1
         kit = Kit()
@@ -364,14 +365,8 @@ class Physics:
                 x = middle_of(b, e)
                 key = (kind_of(b, f), b['type'], x, f == 0 and b['entrances'], *[t for _, t in parts_of(b, f, e)])     # end walls belong to the shell
                 if key not in self._same or f == 0:
-                    mine = []
-                    for table, k in enumerate(('colliders', 'supports')):
-                        for q in block_list(b, k, lib, (f,), e):
-                            if f == 0 and not _within(q, outline, 0.4 if table and q.get('kind', 'flat') == 'flat' else 0.32):
-                                kit.shell.append(_local(q, table, Y))
-                            else:
-                                mine.append(_local(q, table, Y + ys[f]))
-                    self._same.setdefault(key, zlib.compress(marshal.dumps(mine), 1))
+                    mine = self._section(b, f, e, Y, kit.shell)
+                    self._same.setdefault(key, mine)
                 kit.doors[len(kit.packs)] = (f, e)
                 kit.packs.append((self._same[key], ys[f]))
                 kit.spans.append((lo, hi, x - w / 2 - 1.2 if e else -1e9, x + w / 2 + 1.2 if e < b['entrances'] - 1 else 1e9))
@@ -379,6 +374,65 @@ class Physics:
             if d['kind'] in ('entry', 'back'):
                 kit.doors[None].append({**d, 'id': d['id'][n:], 'y': d['y'] - Y})
         return kit
+
+    @staticmethod
+    def _section(b, f, e, Y, shell):
+        """Pack of a storey of an entrance. What can be felt from the street goes into the shell."""
+        w = b['w'] / 2
+        outline = [(-w, -_HALF), (w, -_HALF), (w, _HALF), (-w, _HALF)]
+        floor_y = Y + 0.2 + f * STOREY
+        mine = []
+        for table, k in enumerate(('colliders', 'supports')):
+            for q in block_list(b, k, b.lib['templates'], (f,), e):
+                if f == 0 and not _within(q, outline, 0.4 if table and q.get('kind', 'flat') == 'flat' else 0.32) \
+                        and (table or q['tag'].startswith('wall') or flat_of(q['id']) is None):
+                    shell.append(_local(q, table, Y))
+                else:
+                    mine.append(_local(q, table, floor_y))
+        return zlib.compress(marshal.dumps(mine), 1)
+
+    def refit(self, building_id, number):
+        """The `over` of a block has a new entry for this flat, or has lost it: the storey of its entrance gets a pack
+        of its own, made when somebody comes near. Doors and bodies stay as they are. Nav.refit() calls it."""
+        h = self.shells.get(building_id)
+        if h is None or not isinstance(h.b, House) or h.b['arch'] != 'block':
+            return False
+        b = h.b
+        e, f = place_of(b, number)
+        if int(number) < 1 or e >= b['entrances']:
+            return False
+        kit = h.kit
+        if getattr(kit, 'common', None) is None:
+            own = Kit()
+            own.shell, own.spans, own.levels, own.box, own.doors = kit.shell, kit.spans, kit.levels, kit.box, kit.doors
+            own.packs, own.common = list(kit.packs), kit
+            kit = h.kit = own
+        n = f * b['entrances'] + e
+        over = b.get('over') or ()
+        changed = any(str(k) in over for k, _ in parts_of(b, f, e))
+        kit.packs[n] = (None, kit.packs[n][1]) if changed else kit.common.packs[n]
+        key = (building_id, n)
+        if self.packing and self.packing[0] == key:
+            for p in self.packing[1][self.packing[2]:]:
+                _take(*p)
+            self.packing = None
+        half = self.opening.pop(key, None)
+        for p in half[1] if half else ():
+            _take(*p)
+        if h.awake >> n & 1:
+            doors = []
+            for p in self.awake[key]:
+                if p[0] is self.door_cells:
+                    doors.append(p)
+                else:
+                    _take(*p)
+            items, mine = self._open(h, n)
+            for item in items:
+                p = self._put_up(h, item, kit.packs[n][1])
+                _give(*p)
+                mine.append(p)
+            self.awake[key] = mine + doors
+        return True
 
     def _put_up(self, h, item, floor_y=0.0):
         """An item of a kit at its place in the world -> (cell table, item, keys)."""
@@ -449,7 +503,11 @@ class Physics:
             mine.append((self.door_cells, o, keys))
 
     def _open(self, h, f):
-        return [iter(marshal.loads(zlib.decompress(h.kit.packs[f][0]))), []]
+        pack, y = h.kit.packs[f]
+        if pack is None:                 # a flat was furnished anew
+            pack = self._section(h.b, *h.kit.doors[f], h.Y, [])
+            h.kit.packs[f] = (pack, y)
+        return [iter(marshal.loads(zlib.decompress(pack))), []]
 
     def open_steps(self, x, y, z):
         """Unpacks the storey around a point in small steps (a generator)."""
@@ -498,6 +556,16 @@ class Physics:
         for f in todo:
             self._unpack(h, f)
         return bool(todo)
+
+    def wake_near(self, building_id, storey, sections):
+        """Unpacks a storey of a block in steps: these entrances and their neighbours."""
+        h = self.shells[building_id]
+        n = h.b['entrances']
+        for e in sorted({k for e in sections for k in (e - 1, e, e + 1) if 0 <= k < n}):
+            f = storey * n + e
+            if building_id not in self.absent and not h.awake >> f & 1:
+                self._unpack(h, f)
+                yield
 
     def sleep(self, building_id, storey=None):
         """Packs a house or one of its storeys. Its doors stay as they are."""

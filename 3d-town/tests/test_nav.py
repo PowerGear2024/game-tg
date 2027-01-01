@@ -8,8 +8,9 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_physics import WORLD, Physics, STEP_UP, fixture_world  # noqa: E402
-from world.areas import split  # noqa: E402
+from test_physics import CITY, WORLD, Physics, STEP_UP, fixture_world  # noqa: E402
+from world.areas import load, split  # noqa: E402
+from world.arch import LISTS, bare, parts_of, place_of, things  # noqa: E402
 from world.nav import Nav  # noqa: E402
 
 
@@ -411,6 +412,157 @@ def all_interacts(world, ph):
             yield it['id'], b['id'], (x, it.get('y') or 0.0, z)
 
 
+def furnish(rng, b, number):
+    """Somebody moves in: a few things less, a few boxes more."""
+    e, f = place_of(b, number)
+    head = f"{b['id']}/{number}/"
+    plain = bare(b)
+    own = [q['id'] for q in things(plain, 'furniture', f) if q['id'].startswith(head)]
+    rooms = [r for r in things(plain, 'levels', f)['rooms'] if r['id'].startswith(head)]
+    o = {'rooms': {rooms[0]['id'][len(head):]: {'wallColor': 7}}, 'gone': rng.sample(own, rng.randrange(len(own) + 1)), 'goneI': [],
+         'furniture': [], 'colliders': [], 'lights': [], 'interact': []}
+    y = b.get('y', 0) + 0.2 + 3 * f
+    for k in range(rng.randrange(7)):
+        x0, z0, x1, z1 = rng.choice(rng.choice(rooms)['rects'])
+        i = f'{head}own_{k}'
+        at = {'x': round(rng.uniform(x0 + .3, x1 - .3), 3), 'z': round(rng.uniform(z0 + .3, z1 - .3), 3), 'rotY': rng.choice((0, 0.5, math.pi / 2))}
+        o['furniture'].append({'id': i, 'kind': 'chest', **at, 'y': y, 'level': f})
+        o['colliders'].append({'id': i + '#c0', 't': 'b', **at, 'hw': rng.uniform(.1, .9), 'hd': rng.uniform(.1, .4), 'y0': y,
+                               'y1': y + rng.choice((.1, .5, 2)), 'tag': 'chest', 'level': f})
+        o['interact'].append({'id': i + '_use', 'ref': i, **at, 'y': y, 'level': f, 'b': b['id']})
+    return o
+
+
+def merged(b):
+    """The full plain record of a block, its flats changed by the rules of the building bureau."""
+    plain = bare(b)
+    rec = {k: v for k, v in plain.items() if k != 'arch'}
+    rec.update({k: list(plain[k]) for k in LISTS}, levels=plain['levels'])
+    for n, o in (b.get('over') or {}).items():
+        gone, gi = set(o['gone']), set(o['gone']) | set(o['goneI'])
+        rec['furniture'] = [q for q in rec['furniture'] if q['id'] not in gone] + o['furniture']
+        rec['colliders'] = [q for q in rec['colliders'] if q['id'].split('#')[0] not in gone] + o['colliders']
+        rec['lights'] = [q for q in rec['lights'] if q.get('ref') not in gone] + o['lights']
+        rec['interact'] = [q for q in rec['interact'] if q['id'] not in gi and q.get('ref') not in gi] + o['interact']
+    return rec
+
+
+def same_storey(nav, bid, f):
+    """The patched grid of a storey against one that is worked out from nothing."""
+    b = nav.ph.shells[bid].b
+    la = nav.layers[nav.house_layers[bid][f]]
+    lv = things(b, 'levels', f)
+    steps = nav._level_steps(b, lv, f, nav._foreign(b, lv))
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            t = e.value[0]
+            break
+    assert bytes(la.cost) == bytes(t.cost), (bid, f, [(la.point(i), la.cost[i], t.cost[i]) for i in range(len(t.cost)) if la.cost[i] != t.cost[i]][:4])
+    assert bytes(la.nb) == bytes(t.nb), (bid, f, [(la.point(i), la.nb[i], t.nb[i]) for i in range(len(t.nb)) if la.nb[i] != t.nb[i]][:4])
+    assert dict(la.shift) == dict(t.shift) and la.door_at == t.door_at
+    assert all(abs(u - v) < 1e-4 for u, v, c in zip(la.h, t.h, t.cost) if c)
+    pairs = set(zip(la.comp, t.comp))
+    assert len(pairs) == len({a for a, _ in pairs}) == len({c for _, c in pairs}) == len(t.sizes), 'areas'
+    assert all(la.sizes[a] == t.sizes[c] for a, c in pairs if c)
+    for k, side in la.ends:
+        lk = nav.links[k]
+        assert lk.comp[side] == la.comp[lk.cell[side]] > 0
+    la.close()
+
+
+def test_flats(rounds=40):
+    """Flats furnished by their owners: whatever is patched equals what would be built from nothing."""
+    if not os.path.exists(os.path.join(CITY, 'index.json')):
+        print('  no city yet, skipped')
+        return
+    rng = random.Random(3)
+    world = load(CITY)
+    by = {}
+    for b in world['buildings']:
+        if b.get('arch') == 'block':
+            by.setdefault(b['type'], []).append(b)
+    some = [min((b for b in v if b['entrances'] > 1), key=lambda b: (b['floors'] * b['entrances'], b['id'])) for v in by.values()]
+    for k, b in enumerate(some):             # side by side on the meadow
+        b.update(x=-32.0 + 32 * k, z=20.0, y=0.0, rotY=0.1 * k)
+    world = {**fixture_world(), 'buildings': some, 'colliders': [], 'supports': []}
+    ph = Physics(world)
+    nav = Nav(world, ph, cache=False, seed=1)
+    shared = dict(nav.packs)
+    flats = [(b, n) for b in some for e in range(b['entrances']) for f in range(b['floors']) for n, t in parts_of(b, f, e) if t[0] == 'F']
+    took, paths = [], 0
+    for k in range(rounds):
+        b, n = rng.choice(flats) if k % 3 else rng.choice([q for q in flats if q[0].get('over')] or flats)
+        over = b.setdefault('over', {})
+        if str(n) in over and rng.random() < 0.3:
+            del over[str(n)]
+        else:
+            over[str(n)] = furnish(rng, b, n)
+        e, f = place_of(b, n)
+        x, z, _ = ph.to_world(b['id'], 0, 4.5)
+        if rng.random() < 0.5:
+            ph.ground(x, z, 0.2 + 3 * f)      # the storey is in use
+        doors = [ph.doors[d['id']] for d in things(b, 'doors', f)]
+        doors[0].open = 0.5
+        t = time.perf_counter()
+        assert nav.refit(b['id'], n)
+        u = time.perf_counter()
+        if rng.random() < 0.5:
+            while nav.fits:
+                nav.tick()
+        nav.layers[nav.house_layers[b['id']][f]].cost
+        took.append((u - t, time.perf_counter() - u))
+        assert doors[0] is ph.doors[doors[0].id] and doors[0].open == 0.5
+        same_storey(nav, b['id'], f)
+        rec = merged(b)
+        for key in LISTS:
+            a, c = ({json.dumps(q, sort_keys=True) for q in r[key]} for r in (b, rec))
+            assert a == c and len(b[key]) == len(rec[key]), (key, len(a), len(c))
+        # bodies feel the same as in a house with such a plan
+        true = Physics({**world, 'buildings': [rec]})
+        for _ in range(60):
+            lx, lz = rng.uniform(-b['w'] / 2, b['w'] / 2), rng.uniform(-5.4, 5.4)
+            x, z, _ = ph.to_world(b['id'], lx, lz)
+            y = 0.2 + 3 * f
+            assert ph.ground(x, z, y) == true.ground(x, z, y)
+            assert ph.can_stand(x, z, y) == true.can_stand(x, z, y), (b['id'], n, lx, lz)
+            for p in (ph, true):
+                p.was = p.move(x, y, z, 0.15, 0.1)
+            assert all(abs(p - q) < 1e-9 for p, q in zip(ph.was[:3], true.was[:3])), (b['id'], n, lx, lz)
+        # from the street to the flat
+        head = f"{b['id']}/{n}/"
+        room = next(r for r in things(b, 'levels', f)['rooms'] if r['id'].startswith(head))
+        x0, z0, x1, z1 = room['rects'][0]
+        x, z, _ = ph.to_world(b['id'], (x0 + x1) / 2, (z0 + z1) / 2)
+        goal = nav.nearest_free(x, 0.2 + 3 * f, z, 1.0)
+        if goal:
+            paths += nav.find((b['x'] + 2, 0, b['z'] + 11), goal) is not None
+            nav.refit(b['id'], n)            # asked for right after a change: the same way, and never half a grid
+            jobs = [nav.request((b['x'] + 2, 0, b['z'] + 11), goal) for _ in range(3)]
+            while nav.busy:
+                nav.tick(0.0005)
+            assert all(j.path == nav.find((b['x'] + 2, 0, b['z'] + 11), goal) for j in jobs)
+    assert paths > rounds * 0.7, paths
+    for b in some:                           # everybody moves out again
+        for n in list(b['over']):
+            del b['over'][n]
+            assert nav.refit(b['id'], n)
+        for f, li in enumerate(nav.house_layers[b['id']]):
+            nav.layers[li].cost
+            assert nav.layers[li].pack is nav.packs[nav.kept_keys[b['id']][f]][1]
+            same_storey(nav, b['id'], f)
+    assert nav.packs == shared and not nav.refit(some[0]['id'], 99999) and not nav.refit('nobody', 1)
+    # the overlays are there from the start
+    b, n = flats[0]
+    b['over'] = {str(n): furnish(rng, b, n)}
+    nav = Nav(world, cache=False, seed=1)
+    same_storey(nav, b['id'], place_of(b, n)[1])
+    assert nav.packs == shared
+    a, c = (sorted(v) for v in zip(*took))
+    print(f'  refit: median {a[len(a) // 2] * 1000:.2f} ms, max {a[-1] * 1000:.1f}; the grid {c[len(c) // 2] * 1000:.0f} ms, max {c[-1] * 1000:.0f}; {paths} walks')
+
+
 def real_world(full):
     if not os.path.exists(WORLD):
         print('shared/world.json is absent, skipped')
@@ -508,12 +660,14 @@ def main():
     ph = Physics(world)
     nav = Nav(world, ph, cache=False, seed=1)
     for name, fn in list(globals().items()):
-        if name.startswith('test_') and name not in ('test_cache', 'test_changed_world', 'test_add_area'):
+        if name.startswith('test_') and name not in ('test_cache', 'test_changed_world', 'test_add_area', 'test_flats'):
             fn(ph, nav)
             print('ok', name)
     for fn in (test_cache, test_changed_world, test_add_area):
         fn(world, ph)
         print('ok', fn.__name__)
+    test_flats()
+    print('ok test_flats')
     real_world('--full' in sys.argv)
     print('ALL OK')
 

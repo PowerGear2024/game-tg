@@ -299,7 +299,7 @@ class Square(Base):
         self.cal = sim.holiday = H.HolidayCalendar(sim)
         self.cal.clock = lambda: self.t
         m = self.PLAN
-        sim.folk = SimpleNamespace(people={f"t{i:03}": SimpleNamespace(id=f"t{i:03}", home=(m["x"] + 4.0 * i, 6.0, m["z"])) for i in range(150)})
+        sim.folk = SimpleNamespace(active={}, people={f"t{i:03}": SimpleNamespace(id=f"t{i:03}", home=(m["x"] + 4.0 * i, 6.0, m["z"])) for i in range(150)})
         return sim
 
     def test_two_gatherings(self) -> None:
@@ -333,7 +333,9 @@ class Square(Base):
         self.t = datetime(2027, 1, 13, 23, 59, 30)
         p = self.player(1, 512.0, -82.0)
         n = SimpleNamespace(id="t001", x=514.0, y=6.0, z=-81.0, building=None, asleep=False, kind_out="event", anim="idle", needs={})
-        self.sim.everybody = lambda: [n]
+        n.eid = "n:t001"
+        self.sim.npcs.clear()
+        self.sim.folk.active["t001"] = n                 # a townsperson, by the same way as in the real city
         self.assertEqual(self.cal._crowd(), [n])
         self.go(31)
         self.assertIn(n.anim, H.CHEER)

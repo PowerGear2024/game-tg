@@ -32,7 +32,7 @@ from collections import OrderedDict, deque
 from heapq import heappop, heappush
 from math import atan2, ceil, cos, floor, sin, sqrt
 
-from .arch import House, flat_of, kind_of, parts_of, things
+from .arch import House, bare, block_list, flat_of, kind_of, middle_of, parts_of, place_of, things
 from .physics import (BODY_H, BODY_R, LIFT, MAX_DROP, STEP_UP, Physics, _dist, owner_of, point_in_poly)
 
 OUT_CS = 0.5
@@ -103,7 +103,11 @@ class Layer:
         self.open()
         return self.__dict__[name]
 
+    fit = None                   # finishes the pack of a storey that is out of date
+
     def open(self):
+        if self.fit:
+            self.fit()
         d = marshal.loads(zlib.decompress(self.pack))
         y = self.y
         h = array('f', [y]) * (self.nx * self.nz)
@@ -131,7 +135,7 @@ class Layer:
         level = f if isinstance(b, House) and b['arch'] == 'block' else b['levels'][f]['level']
         return [d['id'] for d in things(b, 'doors', f) if (d.get('level') or 0) == level]
 
-    def seal(self, b, f):
+    def seal(self, b, f, effort=6):
         """Packs a storey that was just worked out."""
         y = self.y
         number = {d: k for k, d in enumerate(self.doors_on(b, f))} if self.door_at else {}
@@ -139,7 +143,7 @@ class Layer:
              'cost': bytes(self.cost), 'nb': bytes(self.nb), 'comp': array('H', self.comp).tobytes(),
              'shift': self.shift, 'sizes': self.sizes,
              'door_at': {i: number[t] for i, t in self.door_at.items()}}
-        self.pack = zlib.compress(marshal.dumps(d), 6)
+        self.pack = zlib.compress(marshal.dumps(d), effort)
         self.close()
         return (self.ox, self.oz, self.nx, self.nz), self.pack
 
@@ -410,6 +414,7 @@ class Nav:
         self.packs = {}              # storey key -> (head, pack), shared by all copies of a house
         self.ways = {}               # storey key(s) -> passages in the frame of the house, shared too
         self.sigs = {}               # digests of archetypes and templates
+        self.fits = OrderedDict()    # layer index -> (layer, steps): storeys with flats that were furnished anew
         self.hot = OrderedDict()     # cluster -> its edges, unpacked
         self.out_links = {}          # building -> links between the street and it
         self.house_links = {}        # building -> all of its links
@@ -456,6 +461,8 @@ class Nav:
         for b in want:
             self.set_building(b, False)
         self.settle()
+        for b in world.get('buildings') or ():
+            self._refit_all(b)
         self.build_time = time.perf_counter() - t
 
     # ================================================================ cache file
@@ -640,6 +647,7 @@ class Nav:
 
     def _house_steps(self, b):
         """Storeys and passages of a house: taken from an equal house or worked out in small slices."""
+        b = bare(b)
         n = b['floors'] if isinstance(b, House) and b['arch'] == 'block' else len(b.get('levels') or ())
         keys = []
         todo = []
@@ -1487,19 +1495,34 @@ class Nav:
                 continue
             cost[i] = 0
             if d > BODY_R - 0.11:
-                x, z = la.point(i)
-                lx, lz = ox + (i % nx + 0.5) * IN_CS, oz + (i // nx + 0.5) * IN_CS
-                for a, c in _OFFS:
-                    if self._free(x + a * C + c * S, z - a * S + c * C, h[i]):
-                        la.shift[i] = (lx + a, lz + c)
-                        cost[i] = 18
-                        break
-        for d in things(b, 'doors', f):
-            o = ph.doors[d['id']]
-            if o.level != lv['level']:
+                self._beside_cell(la, i)
+        self._door_cells(la, [d['id'] for d in things(b, 'doors', f)])
+        yield
+        la.connect()
+        yield
+        self._trim(la, la.shift)
+        la.label()
+        return la, defects
+
+    def _beside_cell(self, la, i):
+        """Is there room right beside the centre of a cell?"""
+        x, z = la.point(i)
+        lx, lz = la.ox + (i % la.nx + 0.5) * IN_CS, la.oz + (i // la.nx + 0.5) * IN_CS
+        for a, c in _OFFS:
+            if self._free(x + a * la.C + c * la.S, z - a * la.S + c * la.C, la.h[i]):
+                la.shift[i] = (lx + a, lz + c)
+                la.cost[i] = 18
+                break
+
+    def _door_cells(self, la, ids, only=None):
+        """Cells in the doors of a storey, and those where the open leaves hang."""
+        cost = la.cost
+        for name in ids:
+            o = self.ph.doors[name]
+            if o.level != la.level:
                 continue
             for _, i in la.around(o.x, o.z, o.w * 1.15 + 0.4):
-                if not cost[i]:
+                if not cost[i] or only is not None and i not in only:
                     continue
                 x, z = la.point(i)
                 dx, dz = x - o.x, z - o.z
@@ -1509,10 +1532,11 @@ class Nav:
                     leaf = min(_dist(q, x, z) for q in o.leaves)
                     if leaf < BODY_R:
                         cost[i] = 250 if leaf < 0.13 else max(cost[i], 40)
-        yield
-        la.connect()
-        yield
-        for i in la.shift:           # both ends moved off the centre: make sure the step is still possible
+
+    def _trim(self, la, cells):
+        """Both ends moved off the centre: makes sure that the step is still possible."""
+        h = la.h
+        for i in cells:
             x, z = la.point(i)
             for k in range(4):
                 if la.nb[i] >> k & 1:
@@ -1521,8 +1545,6 @@ class Nav:
                     if self._line_ok(x, h[i], z, px, pz, False, BODY_R - 0.01) is None:
                         la.nb[i] &= 255 ^ (1 << k)
                         la.nb[j] &= 255 ^ (1 << (k + 2 & 3))
-        la.label()
-        return la, defects
 
     def _free(self, x, z, y, r=BODY_R, leaves=False):
         """Static clearance without doors (or with all doors open)."""
@@ -2038,6 +2060,147 @@ class Nav:
 
     worked = False
 
+    # ---------------------------------------------------------------- flats furnished by their owners
+    def refit(self, block_id, number):
+        """The `over` record of a flat of a block is new, changed or gone (see arch.py). Bodies feel it at once. The grid of
+        the storey is brought up to date when a path needs it or tick() has nothing else to do: in both cases only the
+        cells near the changed things. -> False: there is no such flat"""
+        if not self.ph.refit(block_id, number):
+            return False
+        index = self.house_layers.get(block_id)
+        if not index:
+            return True                      # still to be built: its storeys will be refitted then
+        b = self.ph.shells[block_id].b
+        f = place_of(b, number)[1]
+        li = index[f]
+        la = self.layers[li]
+        la.close()
+        steps = self._fit_steps(b, f, li, la)
+        la.fit = lambda: deque(steps, 0)
+        self.fits[li] = la, steps
+        self.version += 1
+        self.cache.clear()
+        for job in self.jobs:
+            if not job.done:
+                job.gen = self._solve(job)
+        return True
+
+    def _refit_all(self, b):
+        if b.get('over') and b.get('arch') == 'block':
+            for number in list(b['over']):
+                self.refit(b['id'], number)
+
+    def _fit_steps(self, b, f, li, la):
+        """The grid of a storey as it was built, with the changes of all its flats."""
+        bid = b['id']
+        base = self.packs[self.kept_keys[bid][f]][1]
+        over = b.get('over') or {}
+        flats = [(n, e, t, over[str(n)]) for e in range(b['entrances']) for n, t in parts_of(b, f, e) if str(n) in over]
+        y = la.y
+        w = Layer(bid, la.level, la.ox, la.oz, la.nx, la.nz, la.cs, la.X, la.Z, la.C, la.S, y, base)
+        w.house, w.storey = la.house, f
+        w.open()
+        w.opened.pop()
+        old = w.comp
+        tpl = b.lib['templates']
+        cost, h = w.cost, w.h = bytearray(w.cost), w.h
+        w.nb = bytearray(w.nb)
+        yield
+
+        def shape(q):
+            if q['y1'] <= y - 0.45 + LIFT or q['y0'] >= y + BODY_H + 0.42:
+                return None
+            if q.get('t') == 'c':
+                return q['x'], q['z'], -1.0, q['r'], 1.0, 0.0, q['y0'], q['y1']
+            a = q.get('rotY') or 0.0
+            return q['x'], q['z'], q['hw'], q['hd'], cos(a), sin(a), q['y0'], q['y1']
+
+        new = set()                          # cells near things that came or went
+        for n, e, t, o in flats:
+            dx = middle_of(b, e)
+            rooms = [(r[0] + dx, r[1], r[2] + dx, r[3]) for q in tpl[t]['rooms'] for r in q['rects']]
+            gone = set(o.get('gone') or ())
+            was = [q for q in block_list(bare(b), 'colliders', tpl, (f,), e) if q['id'].split('#')[0] in gone] if gone else []
+            for q in map(shape, (*was, *(o.get('colliders') or ()))):
+                for i, x, z in self._collider_cells(w, q, COMFORT) if q else ():
+                    if cost[i] or any(x0 <= x <= x1 and z0 <= z <= z1 for x0, z0, x1, z1 in rooms):
+                        new.add(i)
+            yield
+        if new:
+            nx = w.nx
+            box = min(i % nx for i in new), min(new) // nx, max(i % nx for i in new), max(new) // nx
+            near = {}
+            for e in sorted({k for _, e, _, _ in flats for k in (e - 1, e, e + 1) if 0 <= k < b['entrances']}):
+                cols = [shape(q) for q in block_list(b, 'colliders', tpl, (f - 1, f) if f else (f,), e)]
+                if e == flats[0][1]:
+                    cols += [q for _, q, _ in self._foreign(b, {'y': y})]
+                yield
+                for k, q in enumerate(cols):
+                    if k % 12 == 11:
+                        yield
+                    for i, x, z in self._collider_cells(w, q, COMFORT, box) if q else ():
+                        if i in new and q[7] > h[i] + LIFT and q[6] < h[i] + BODY_H:
+                            d = _dist(q, x, z)
+                            if d < near.get(i, COMFORT):
+                                near[i] = d
+            for _ in self.ph.wake_near(bid, f, [e for _, e, _, _ in flats]):
+                yield
+            for n, i in enumerate(new):
+                w.shift.pop(i, None)
+                w.door_at.pop(i, None)
+                d = near.get(i)
+                cost[i] = 10 if d is None else 14 if d >= BODY_R else 0
+                if d is not None and BODY_R - 0.11 < d < BODY_R:
+                    self._beside_cell(w, i)
+                if n % 16 == 15:
+                    yield
+            self._door_cells(w, [d['id'] for _, e, _, _ in flats for d in block_list(b, 'doors', tpl, (f,), e)], new)
+            yield
+            x0, z0, x1, z1 = box = max(0, box[0] - 1), max(0, box[1] - 1), min(nx - 1, box[2] + 1), min(w.nz - 1, box[3] + 1)
+            for z in range(z0, z1 + 1, 8):
+                w.connect((x0, z, x1, min(z + 7, z1)))
+                yield
+            tight = [i for i in w.shift if x0 - 1 <= i % nx <= x1 + 1 and z0 - 1 <= i // nx <= z1 + 1]
+            for k in range(0, len(tight), 8):
+                self._trim(w, tight[k:k + 8])
+                yield
+            w.label()
+            yield
+            # the landing keeps its number, so the passages stay right
+            number = {}
+            ends = [(self.links[k], side) for k, side in la.ends]
+            for lk, side in ends:
+                i = lk.cell[side]
+                if w.comp[i] and old[i] not in number.values():
+                    number.setdefault(w.comp[i], old[i])
+            taken = set(number.values())
+            free = (k for k in range(1, len(w.sizes) + len(taken) + 1) if k not in taken)
+            for c in range(1, len(w.sizes)):
+                if c not in number:
+                    number[c] = next(free)
+            sizes = [0] * (max(number.values(), default=0) + 1)
+            for c, k in number.items():
+                sizes[k] = w.sizes[c]
+            number[0] = 0
+            w.sizes, w.comp = sizes, array('i', [number[c] for c in w.comp])
+            comp = w.comp
+            yield
+            pack = w.seal(b, f, 1)[1]
+            yield
+        else:
+            ends, comp, pack = [(self.links[k], side) for k, side in la.ends], old, base
+        for lk, side in ends:
+            c = comp[lk.cell[side]]
+            if lk.comp[side] != c:
+                lk.comp = (c, lk.comp[1]) if side == 0 else (lk.comp[0], c)
+        la.pack = pack
+        la.fit = None
+        if self.fits.get(li, (None,))[0] is la:
+            del self.fits[li]
+        for k, (args, mine) in list(self.dyn.items()):
+            if any(q[0] == li for q in mine):
+                self.block(k, *args)
+
     def _edges_of(self, i):
         """Abstract neighbours of a portal cell with temporary obstacles applied."""
         blocked = self.dyn_cells.get(0)
@@ -2119,6 +2282,7 @@ class Nav:
                 continue                     # dropped meanwhile
             if b['id'] not in plots:
                 yield from self._house_steps(b)
+                self._refit_all(b)
                 self.version += 1
                 continue
             # an empty lot: its house stands only while it is measured
@@ -2127,6 +2291,7 @@ class Nav:
             for _ in self._reshape(self._box_of([b['id']])):
                 pass
             self._build_house(b)
+            self._refit_all(b)
             ph.set_building(b['id'], False)
             self.absent.add(b['id'])
             yield from self._reshape(self._box_of([b['id']]), (b['id'],))
@@ -2460,6 +2625,10 @@ class Nav:
                     turn = 0
             if clock() >= end:
                 break
+        while self.fits and not self.jobs and not self.pending and clock() < end:
+            li, (la, steps) = next(iter(self.fits.items()))
+            if la.b in self.absent or next(steps, self) is self:
+                self.fits.pop(li, None)      # an absent house: when somebody asks
         return finished
 
     def _advance(self, job):
@@ -2604,6 +2773,10 @@ class Nav:
 
     # ================================================================ solving
     def _solve(self, job):
+        for p in (job.start, job.goal) if self.fits else ():
+            fit = self.fits.get(self.layer_of(*p))           # a flat that was furnished a moment ago
+            while fit and fit[0].fit and next(fit[1], self) is not self:
+                yield
         start, goal, access = job.start, job.goal, job.access
         if access is not None:
             f = flat_of(self.ph.locate(*start)[2])      # who is in a flat may leave it

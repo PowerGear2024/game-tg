@@ -81,7 +81,7 @@ export class Holiday {
   setHoliday(m = {}) {
     this.active = this.group.visible = Boolean(m.active); if (m.tree) this._city(m.tree); this._fair(); if (!this.active) { this.fw.stop(); return; }
     const left = Number(m.secondsToMidnight), S = this.state; S.event = m.event === 'oldnewyear' ? 'oldnewyear' : 'newyear'; S.year = m.year || S.year || new Date().getFullYear() + 1; S.happy = m.happy || '';
-    if (Number.isFinite(left)) { const at = performance.now() + left * 1000; if (!(left <= 0 && S.at <= performance.now())) { S.at = at; this._sec = left <= 0 ? 0 : 99; } }
+    if (Number.isFinite(left)) { const at = performance.now() + left * 1000; if (!(left <= 0 && S.at <= performance.now())) { S.at = at; if (left <= 0 && this._sec > 0 && this._sec <= 10) this.onCountdown?.(0); this._sec = left <= 0 ? 0 : 99; } }
     if (m.fireworks > 3 && this.fw.left < m.fireworks - 8) this.fireworks(m.fireworks); this._slow = 0; this._banner();
   }
   /** Fire the salute for `sec` seconds. */
@@ -89,7 +89,8 @@ export class Holiday {
   _left() { return (this.state.at - performance.now()) / 1000; }
   _banner() { const S = this.state, b = this.sites.find((s) => s.banner && !s.banner.twin)?.banner; if (b) { if (S.at < Infinity) b.set(S.event, S.year, this._left(), S.happy); else b.set('newyear', 0, 9e9); } }
   _countdown() {
-    const left = this._left(), s = Math.ceil(left); if (s === this._sec || this.state.at === Infinity) return; const was = this._sec; this._sec = s;
+    const left = this._left(), s = Math.ceil(left); if (left <= 0 && this.digit.visible && !this.fw.warm) this._digit(0); // also when the server's midnight came before ours
+    if (s === this._sec || this.state.at === Infinity) return; const was = this._sec; this._sec = s;
     if (s <= 10 && s > 0) { this._digit(s); this.onCountdown?.(s); this.onSound?.('countdown', this.fw.tree, 0); }
     else if (s <= 0 && was > 0 && was < 90) { this._digit(0); this.onCountdown?.(0); this.fireworks(SHOW[this.state.event]); }
     if (left < 7200 || s % 60 === 0) this._banner();

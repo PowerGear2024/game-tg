@@ -1,7 +1,7 @@
 /**
  * The New Year tree. TreeModel = geometry built once, in small steps (`yield`); Tree = one standing tree: place, scale and level of detail.
  * Scale 1 = 11.3 m with the star, 3.2 m of ground (the tree of the old quarter); the tree of Freedom Square is the same model, larger.
- * Triangles by level: full ~95k · near ~24k · lite ~9.5k · far ~2.3k.
+ * Triangles by level: full ~82k, near ~24k, lite ~9k, far ~2.8k.
  */
 import * as THREE from 'three';
 import { G, rng, clamp } from '../lib/shared.js';
@@ -45,8 +45,8 @@ export class TreeModel {
 
     // --- needles
     yield; yield* atlasSteps(); yield; this.mat = foliageMaterial(); this.depth = foliageDepth();
-    this.far = yield* foliageSteps(skeleton('spruce-far', 0.28), { dens: 0.08, size: 3.0, shell: 2.2, glow, seed: 'horizon' }); this.lite = yield* foliageSteps(skeleton('spruce', 0.42), { dens: 0.17, size: 2.3, shell: 1.15, glow, seed: 'lite' });
-    this.near = yield* foliageSteps(skeleton('spruce', 0.62), { dens: 0.33, size: 1.75, shell: 1.0, glow, seed: 'far' }); this.full = yield* foliageSteps(sk, { glow, dens: 0.88 });
+    this.far = yield* foliageSteps(skeleton('spruce-far', 0.28), { dens: 0.1, size: 3.0, shell: 2.0, glow, seed: 'horizon' }); this.lite = yield* foliageSteps(skeleton('spruce', 0.42), { dens: 0.25, size: 2.15, shell: 1.0, glow, seed: 'lite' });
+    this.near = yield* foliageSteps(skeleton('spruce', 0.62), { dens: 0.47, size: 1.5, shell: 0.95, glow, seed: 'far' }); this.full = yield* foliageSteps(sk, { glow, dens: 1.05 });
 
     kit.stack = [new THREE.Matrix4()];
     const star = (lite) => {
@@ -124,7 +124,7 @@ export class Tree {
   constructor(model, quality = 'high', { pos = new THREE.Vector3(), scale = 1 } = {}) {
     const M = this.model = model, mesh = (g, m, n) => { const o = new THREE.Mesh(g, m); o.name = n; o.raycast = () => {}; this.group.add(o); return o; }; this.pos = pos; this.scale = scale; this.group = new THREE.Group(); this.group.name = 'new-year-tree'; this.group.position.copy(pos); this.group.scale.setScalar(scale);
     const leaf = this.leaf = mesh(M.near, M.mat, 'tree-needles'); leaf.castShadow = leaf.receiveShadow = true; leaf.customDepthMaterial = M.depth;
-    leaf.onBeforeShadow = (r, o, c, sc, geo) => { geo.setDrawRange(0, Math.floor(geo.userData.cards * (geo === M.full ? 0.22 : geo === M.near ? 0.55 : 0.8)) * 12); }; leaf.onAfterShadow = (r, o, c, sc, geo) => { geo.setDrawRange(0, Infinity); };
+    leaf.onBeforeShadow = (r, o, c, sc, geo) => { geo.setDrawRange(0, Math.floor(geo.index.count / 6 * (geo === M.full ? 0.26 : geo === M.near ? 0.55 : 0.8)) * 6); }; leaf.onAfterShadow = (r, o, c, sc, geo) => { geo.setDrawRange(0, Infinity); };
     this.toys = mesh(share(M.toys), M.toyMat, 'tree-toys'); this.toys.castShadow = this.toys.receiveShadow = true;
     this.balls = mesh(share(M.balls.mesh.geometry), M.balls.material, 'holiday-balls'); this.bulbs = mesh(share(M.bulbM.mesh.geometry), M.bulbM.mesh.material, 'holiday-bulbs'); this.bulbs.renderOrder = 55; this.bulbs.onBeforeRender = M.bulbM.mesh.onBeforeRender; this.setQuality(quality);
   }

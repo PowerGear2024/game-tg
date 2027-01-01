@@ -209,9 +209,9 @@ def flat(sg, xd, W, strip, big):
     p.put('shower', 3.68, 3.42, 'i', 'bath', 'shower', col='#cfe0e4', tags=('own', 'wash'))
     p.lamp(3.0, 4.1, 'bath')
     e, z = W - .11, .28
-    for k, act, tg in (('fridge', 'fridge', ('own', 'food')), ('kitchen_base', None, ()), ('kitchen_sink', 'sink', ('drink', 'wash')), ('stove', 'stove', ('cook',)), ('kitchen_base', None, ())):
+    for k, act, tg in (('fridge', 'fridge', ('own', 'food')), ('kitchen_base', None, ()), ('kitchen_sink', 'sink', ('drink',)), ('stove', 'stove', ('cook',)), ('kitchen_base', None, ())):
         w = CAT[k]['w']
-        p.put(k, e - CAT[k]['d'] / 2, z + w / 2, 'i', 'kitchen', act, tags=tg, col='#e6dcc6' if 'kitchen' in k else '#eceae4', col2='#7d8f7a')
+        p.put(k, e - CAT[k]['d'] / 2, z + w / 2, 'i', 'kitchen', act, tags=tg, label='Попить воды' if k == 'kitchen_sink' else None, col='#e6dcc6' if 'kitchen' in k else '#eceae4', col2='#7d8f7a')
         z += w + .02
     ut = 6.2 if big else 5.62
     if not big:
@@ -284,9 +284,9 @@ def flat1(sg, xd, W, strip):
     p.put('shower', e - .47, 1.85, 'i', 'bath', 'shower', col='#cfe0e4', tags=('own', 'wash'))
     p.lamp(3.0, 1.4, 'bath')
     z = 2.48
-    for k, act, tg in (('fridge', 'fridge', ('own', 'food')), ('kitchen_sink', 'sink', ('drink', 'wash')), ('stove', 'stove', ('cook',))):
+    for k, act, tg in (('fridge', 'fridge', ('own', 'food')), ('kitchen_sink', 'sink', ('drink',)), ('stove', 'stove', ('cook',))):
         w = CAT[k]['w']
-        p.put(k, e - CAT[k]['d'] / 2, z + w / 2, 'i', 'kitchen', act, tags=tg, col='#e6dcc6' if 'kitchen' in k else '#eceae4', col2='#7d8f7a')
+        p.put(k, e - CAT[k]['d'] / 2, z + w / 2, 'i', 'kitchen', act, tags=tg, label='Попить воды' if k == 'kitchen_sink' else None, col='#e6dcc6' if 'kitchen' in k else '#eceae4', col2='#7d8f7a')
         z += w + .02
     p.put('round_table', 2.32, 4.72, 'f', 'kitchen', col='#9c6b3f')
     p.put('chair', 2.32 + .7, 4.78, 'i', 'kitchen', 'sit', side=-sg, col='#9c6b3f')
@@ -423,7 +423,7 @@ def unit(sg, xd, W, strip, use):
     elif use == 'bakery':
         p.put('bakery_oven', 2.7, zb + .56, 'f', 'store', 'work', tags=('work', 'bake', 'job:baker', 'anim:cook'), label='Печь хлеб')
         p.put('bakery_oven', 4.4, zb + .56, 'f', 'store', 'work', tags=('work', 'bake', 'job:baker', 'anim:cook'), label='Печь хлеб')
-        p.put('kitchen_sink', 5.7, zb + .31, 'f', 'store', 'sink', tags=('wash', 'drink', 'work'))
+        p.put('kitchen_sink', 5.7, zb + .31, 'f', 'store', 'sink', tags=('drink', 'work'), label='Попить воды')
         p.put('work_table', 3.6, zm - .47, 'b', 'store', 'work', tags=('work', 'job:baker', 'anim:cook'), label='Месить тесто')
         p.put('fridge', 5.2, zm - .41, 'b', 'store', 'fridge', tags=('food', 'work'))
     else:

@@ -707,6 +707,7 @@ def main() -> int:
             return 0
     report(sim, w, days)
     judge(sim, w, days)
+    check(not sim.guard.errors, "no subsystem failed during the week", dict(sim.guard.errors))      # the guard hides them from the town, not from the test
     sim.observers = []
     while not 11 <= sim.clock.hour < 12:
         sim.tick(0.25)

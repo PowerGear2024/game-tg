@@ -1,5 +1,21 @@
-1. Done (live, tested): careers registered; no more getting stuck on stairs; wishes instead of small talk at New Year and three times fewer lines (1672 -> 548 a night); bought cats and dogs (pets:cat, pets:dog) and feasts (picnic, dinner, birthday, garden_party) work and are enabled in goods. Rabbit, parrot, pedigree pets, pet_house/outfit/school, photo_day, boat_day, fireworks and concert are not enabled: nothing stands behind them yet.
-2. Why test_sim failed on different checks every run: path and quest budgets are measured in real milliseconds, Nav.rng had no seed, sets were walked in hash order, and --part restarts depended on the machine's speed. The test now has its own clock and seeds: two 12-hour runs of one seed gave the same state (except random receipt ids of the ledger).
-3. Week of 7 days, before the pets/feasts/New Year edits: seed 11 passes everything; seed 12 fails 2 checks (misha and darya in furniture for a moment; rex house_02 h 55.0 and barsik house_24 h 87.1 through a closing door); seed 13 fails 1 (alisa pub_school h 56.9, yulia pub_farm h 89.2, petr house_19). The door cases with a recorded level are all far from players (lod 5).
-4. Next: fix those cases (npc.py Mover: long steps against a closing leaf; act_event/hop near props), then repeat the week on seeds 11, 12, 13 with the current code: tests/test_sim.py --days 7 --seed N --part FILE.
-5. Next: histogram and p95 with 30 and 500 players on the current code, test_server/test_quests/test_life/test_mayor/test_holiday, final report. For others: nav.set_building takes 30-60 ms in one piece (NAV); nav.find cannot start on the upper flight of stairs (worked around in npc.off_stairs).
+# SIM: residents and townspeople
+
+Done
+1. Townspeople of the big city (TOWN_WORLD=city): `shared/townspeople.json`, 1406 people with face, clothes, character, flat, job, timetable. Made by `python -X utf8 tools/townspeople.py`; the same world and seed give the same file.
+2. Every shop (409) and every numbered public building (43) has two people in two shifts; every trade of the 13 squares has one (`post` = key in careers.json). The 12 old public buildings stay with the 30 residents.
+3. `backend/sim/townsfolk.py` (`sim.folk`): a place is a function of seed, day and hour. A body exists only within 120 m of a player (60 m inside shops), about 40 around one player (50 at most measured), 150 in all, fewer with more than 100 players online.
+4. New Year holidays: in the evening people of the centre stand in circles around the tree (512, -92). An event with `for` (ids) leads exactly these people to it.
+5. Talk, gift, card and orders (goto, follow) work with them; no message format changed. `sim.everybody()` = the thirty + bodies near players, `sim.resident(id)` finds either.
+6. Work: `on_duty(place)`, `workers`, `relieve`, `assign`; `sim.work.duty()` is read at 4:00 and on `bot_shift`.
+7. Blocks of flats: people get into shops and entrances (NAV's rule); strangers' flats stay closed.
+8. Fixed in the town of thirty: crash of wish() after the feast, hop without height, guests at work invited to dinner, a child frozen at home, bodies in furniture after a talk, stale door leaves after a restart, a dog swaying in a lobby.
+
+Checks
+- `tests/test_townsfolk.py` (30 s). `tests/test_sim.py --seed N` (a week, 3-4 min); new there: errors hidden by the guard.
+- Tests changed on purpose: door check follows the walked line, 1.2 m around doors are not "a wall", a garden party may wait for the rain to end.
+
+Open
+1. test_sim seed 12: the dog zhuzha stood in furniture for a moment (house_29, hour 78.8); see the last report.
+2. The generator must run again after every change of shared/world (flats and shops are read from it); tests/test_townsfolk.py tells when it is needed.
+3. Not tested: 500 real connections with townspeople, a week in the city, picnic, birthday, flats as homes of the thirty.
+4. Ideas: townspeople as passengers of trams and metro, pairs and families walking together, umbrellas are there but no rain clothes.

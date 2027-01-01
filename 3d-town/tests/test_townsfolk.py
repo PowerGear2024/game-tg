@@ -63,7 +63,10 @@ def test_data():
     blocks = [b for f in sorted((ROOT / "shared/world").glob("c_*.json")) for b in json.loads(f.read_text("utf8")).get("buildings", ())]
     prem = {p["id"] for b in blocks if b.get("arch") == "block" for p in b.get("premises", ())}
     pub = {b["id"] for b in blocks if str(b.get("arch")).startswith("pub_") and b["id"] != b["arch"]}
-    staff = Counter(p["work"] for p in L if p["work"] and p["age"] >= 18)
+    staff = Counter(p["work"] for p in L if p["work"] and p["age"] >= 18 and "post" not in p)
+    pois = json.loads((ROOT / "shared/world/index.json").read_text("utf8"))["pois"]
+    posts = {(p["id"], j) for p in pois for j in p.get("jobs") or () if j != "builder"}
+    check("every trade of every square has its person", posts == {(p["work"], p["post"]) for p in L if "post" in p}, len(posts))
     check("ids, names and flats are all different", len({p["id"] for p in L}) == len({(p["name"], p["surname"]) for p in L}) == len({p["flat"] for p in L}) == len(L), len(L))
     check("every shop and every numbered public building has two adults", set(staff) == prem | pub and set(staff.values()) == {2}, f"{len(prem)} premises, {len(pub)} public")
     by = {b["id"]: b for b in blocks}

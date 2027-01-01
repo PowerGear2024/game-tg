@@ -4,7 +4,10 @@
     {
       "name": "town-dev",
       "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "set DEV_MODE=1&& set PORT=8090&& set TOWN_DB_PATH=C:/Users/vaz33/AppData/Local/Temp/claude/s/758214164759/scratchpad/dev-town.db&& python 3d-town/backend/server.py"],
+      "runtimeArgs": [
+        "/c",
+        "set DEV_MODE=1&& set TOWN_WORLD=city&& set PORT=8090&& set TOWN_DB_PATH=C:/Users/vaz33/Desktop/game tg/3d-town/backend/dev-data/live-town.db&& python C:/Users/vaz33/AppData/Local/Temp/claude/s/758214164759/scratchpad/live/backend/server.py"
+      ],
       "port": 8090
     }
   ]

@@ -6,7 +6,12 @@
 Flats and premises are numbered entrance by entrance, floor by floor: flat b_012/17 has b_012/17/bed_main, premises 1
 have b_012/cash_desk_1~1, the staircase of entrance 2, floor 3 has b_012/stairs~e2f3.
 House(record) is a dict that holds the compact record and works out the heavy fields (furniture, colliders, levels ...)
-when somebody asks; only the latest ones are kept, so do not change them in place. A storey alone: storey(b, level).
+when somebody asks; only the latest ones are kept, so do not change them in place. A storey alone: things(b, key, f).
+
+A flat that its owner has furnished anew: block['over'] = {'17': {
+    rooms: {'kitchen': {wallMat, wallColor, floorMat, floorColor}}, gone: [furniture ids], goneI: [interact ids],
+    furniture, colliders, lights, interact: [whole records with full ids: b_012/17/own_3, b_012/17/own_3#c0]}}
+Every list of the block then has it. After a change call nav.refit('b_012', 17).
 """
 import json
 from collections import OrderedDict
@@ -43,6 +48,34 @@ def parts_of(b, f, e):
 def middle_of(b, e):
     """Local x of the middle of an entrance section."""
     return -b['w'] / 2 + TYPES[b['type']][0] * (e + 0.5)
+
+
+def place_of(b, number):
+    """(entrance, storey) of a flat or premises, both from 0."""
+    k = (int(number) - 1) // len(TYPES[b['type']][2])
+    return k // b['floors'], k % b['floors']
+
+
+def bare(b):
+    """A block as it was built, without the changes of its owners."""
+    return House({k: v for k, v in b.items() if k != 'over'}, b.lib) if b.get('over') else b
+
+
+def _lived_in(items, key, o):
+    """Things of a flat after its owner has changed them (the same rules as in the building bureau and in the browser)."""
+    gone = o.get('gone') or ()
+    if key == 'furniture':
+        items = [e for e in items if e['id'] not in gone]
+    elif key == 'colliders':
+        items = [e for e in items if e['id'].split('#')[0] not in gone]
+    elif key == 'lights':
+        items = [e for e in items if e.get('ref') not in gone]
+    elif key == 'interact':
+        also = o.get('goneI') or ()
+        items = [e for e in items if e['id'] not in gone and e['id'] not in also and e.get('ref') not in gone and e.get('ref') not in also]
+    else:
+        return items
+    return items + list(o.get(key) or ())
 
 
 def _names(b, f, section=None):
@@ -105,11 +138,15 @@ def block_list(b, key, tpl, floors=None, section=None):
     """A heavy list of a block, of all storeys or the given ones, of all sections or one."""
     out = []
     bid = b['id']
+    over = b.get('over')
     for f in range(b['floors']) if floors is None else floors:
         y = b.get('y', 0) + .2 + f * STOREY
         for tag, ct, dx, name in _names(b, f, section):
             if tag is not None:
-                out += [_moved(e, key, bid, tag, dx, y, f) for e in tpl[name][key]]
+                some = [_moved(e, key, bid, tag, dx, y, f) for e in tpl[name][key]]
+                if over and tag[0] == 'F' and tag[1:] in over:
+                    some = _lived_in(some, key, over[tag[1:]])
+                out += some
             elif key == 'supports':
                 out += _slab(b, dx, ct, f, y)
     return out
@@ -117,15 +154,17 @@ def block_list(b, key, tpl, floors=None, section=None):
 
 def block_level(b, f, tpl):
     bid, w = b['id'], b['w'] / 2
+    over = b.get('over') or ()
     lv = {'level': f, 'y': _r(b.get('y', 0) + .2 + f * STOREY), 'h': 2.8,
           'outline': [[-w, -HALF], [w, -HALF], [w, HALF], [-w, HALF]], 'rooms': [], 'walls': [], 'holes': []}
     for tag, ct, dx, name in _names(b, f):
         if tag is None:
             continue
         q = tpl[name]
+        look = over[tag[1:]].get('rooms') or {} if tag[0] == 'F' and tag[1:] in over else {}
         for r in q['rooms']:
             lv['rooms'].append({**r, 'id': _named(bid, r['id'], tag),
-                                'rects': [[_r(a + dx), z0, _r(c + dx), z1] for a, z0, c, z1 in r['rects']]})
+                                'rects': [[_r(a + dx), z0, _r(c + dx), z1] for a, z0, c, z1 in r['rects']], **look.get(r['id'], {})})
         for o in q['walls']:
             o = {**o, 'id': _named(bid, o['id'], tag), 'ax': _r(o['ax'] + dx), 'bx': _r(o['bx'] + dx), 'room': _named(bid, o['room'], tag)}
             if 'room2' in o:
@@ -197,10 +236,12 @@ class House(dict):
             v = full[key]
         else:
             k = (id(self.lib), self['id'], key)
-            v = kept.get(k)
+            v = None if self.get('over') else kept.get(k)
             if v is None:
                 tpl = self.lib['templates']
                 v = [block_level(self, f, tpl) for f in range(self['floors'])] if key == 'levels' else block_list(self, key, tpl)
+                if self.get('over'):     # it can change any moment
+                    return v
                 kept[k] = v
         kept.move_to_end(k)
         if len(kept) > _KEEP:
