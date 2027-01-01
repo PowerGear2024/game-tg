@@ -217,6 +217,29 @@ def test_work():
     check("bot_shift work, the new hours", m.activity["kind"] == "work" and m.job[:2] == [9.0, 19.0], f"{k} s")
 
 
+def test_seller():
+    """A hired person without a trade of its own sells at a stall: on the point, face to the customers."""
+    print("a seller at the fair")
+    s = town(11)
+    F = s.folk
+    q = s.nav.nearest_free(0, 0, 0, 20)
+    s.places.pois["poi_fair_9"] = {"id": "poi_fair_9", "x": q[0], "y": q[1], "z": q[2], "r": 0.5, "rotY": 1.0, "kind": "fair", "name": "Ярмарка"}
+    i = next(i for i, x in F.people.items() if not x.work and not x.post and 18 <= x.age <= 64)
+    check("gets the stall", F.assign(i, "poi_fair_9", "work", 9, 23))
+    player(s, 1, q[0] + 5, q[2])
+    seen, at = set(), []
+
+    def look(k):
+        b = F.people[i].body
+        if k > 300 and b is not None:
+            seen.add(b.anim)
+            at.append((round(math.hypot(b.x - q[0], b.z - q[2]), 2), round(abs(math.sin((b.rot - 1.0) / 2)), 2)))
+    run(s, 120, look)
+    check("stands at the stall and faces the customers", at and max(at[-300:]) <= (0.3, 0.1), at[-1:] or "no body")
+    check("sells", "pickup" in seen and "talk" in seen, sorted(seen))
+    check("and loses it", F.assign(i, None) and F.people[i].job is None and i not in F.workers("poi_fair_9"))
+
+
 def test_day():
     print("a whole day without players, and the night")
     s = town(5.0)
@@ -254,6 +277,7 @@ if __name__ == "__main__":
     test_data()
     test_talk(test_street())
     test_work()
+    test_seller()
     test_day()
     test_feast()
     print("all passed" if not bad else f"{bad} FAILED", round(time.time() - T), "s")

@@ -555,8 +555,8 @@ def feast_test(sim: Sim) -> None:
         for _ in range(40):
             sim.tick(0.25)
     crowd = [n for n in sim.npcs.values() if sim.social.at_feast(n)]
-    pair = next(((a, b) for a in crowd for b in crowd if a.eid < b.eid and sim.social.available(a) and sim.social.available(b)), None)
-    talk = pair and next((x for x in sim.social.talks if x.topic[0] == "wish"), None) or pair and sim.social.start(*pair)
+    pairs = [(a, b) for a in crowd for b in crowd if a.eid < b.eid]
+    talk = next((x for x in sim.social.talks if x.topic[0] == "wish"), None) or next(filter(None, (sim.social.try_talk(a, b, force=True) for a, b in pairs)), None)
     if check(talk, "a talk about wishes by the tree", len(crowd)):
         talk.phase, talk.topic, talk.speaker, talk.left, talk.t = "talk", ("wish", ""), talk.m[0], 4, 1.0
         sim.holiday.dev(left=-10 * 86400)
@@ -653,13 +653,53 @@ def save_tests(sim: Sim, make: Any) -> None:
     h0 = s2.clock.abs_hours
     s2.advance((23.8 - s2.clock.hour) % 24)
     asleep = sum(1 for n in s2.npcs.values() if n.asleep)
-    check(abs(s2.clock.hour - 23.8) < 0.05 and asleep > 30, "advance(): the town sleeps at 23:48", f"{asleep} asleep, {s2.clock.abs_hours - h0:.1f} h in {WALL() - t:.1f} s")
+    up = [(n.id, round(n.bedtime, 1), n.act_name) for n in s2.npcs.values() if not n.asleep and n.act_name != "order" and 0.7 < (23.8 - n.bedtime) % 24 < 8]      # a fifth of the town goes to bed about midnight, a repairman may be called out
+    check(abs(s2.clock.hour - 23.8) < 0.05 and asleep >= 25 and not up, "advance(): at 23:48 everybody sleeps whose time it is", f"{asleep} asleep, late {up}, {s2.clock.abs_hours - h0:.1f} h in {WALL() - t:.1f} s")
     t = WALL()
     s2.advance(12)
     awake = sum(1 for n in s2.npcs.values() if not n.asleep)
     check(awake > 34, "advance(12): the town is up at noon", f"{awake} awake, {WALL() - t:.1f} s")
     own = [n.id for n in s2.npcs.values() if n.asleep and n.seated != n._bed_id()]
     check(not own, "own beds only", own or "")
+
+
+def repair_test(sim: Sim) -> None:
+    """A repairman called to a broken thing inside somebody's house gets in and to the place."""
+    print("a repairman in somebody's house")
+    n, at = sim.npcs["grigory"], sim.nav.nearest_free(67.8, 0.2, -101.1, 1.0)
+    house = sim.building_of_point(at)
+    sim.order(n.eid, "goto", x=at[0], y=at[1], z=at[2], hours=2.5, anim="repair", label="Чинит")
+    best = 1e9
+    for _ in range(1200):
+        sim.tick(0.2)
+        best = min(best, math.hypot(n.x - at[0], n.z - at[2]))
+    check(house and house != n.house and best < 1.0, "gets into the house and to the pipe", (house, round(best, 1), n.act_name))
+
+
+def far_door_test(sim: Sim) -> None:
+    """Far from players a body stands right in front of a leaf which has closed again: it opens it before the next step."""
+    print("a far body at a closed leaf")
+    n, house = next((n, b) for n in sim.npcs.values() for b in ("house_03",) if n.house != b and not n.seated)
+    sim._free(n)
+    if n.act is not None:
+        n.act.close()
+        n.act = None
+    n.stop()
+    e = sim.places.entry[house]
+    sim.doors.grant_guest(n.eid, house, sim.clock.abs_hours + 5)
+    n.x, n.y, n.z = sim.nav.nearest_free(e["x"] + e["nx"] * 2.2, e["y"], e["z"] + e["nz"] * 2.2, 2.0)
+    path = sim.nav.find((n.x, n.y, n.z), sim.inner_point(house), {n.house, house})
+    i = next(k for k, p in enumerate(path) if len(p) > 3 and p[3])
+    n.path, n.pi, n.pace = list(path), i + 1, 1.9
+    n.x, n.y, n.z = path[i][:3]
+    leaf, at = path[i][3], (n.x, n.z)
+    was = sim.physics.doors[leaf].solid
+    n._walk_far(1.25)
+    stays = (n.x, n.z) == at
+    for _ in range(6):
+        sim.doors.tick(0.25)
+    n._walk_far(1.25)
+    check(was and stays and (n.x, n.z) != at, "a far body opens a leaf that closed in front of it", (was, stays, n.pi))
 
 
 def main() -> int:
@@ -719,6 +759,8 @@ def main() -> int:
     town_tests(sim, make)
     feast_test(make(json.loads(noon)))
     goods_test(make(json.loads(noon)), make)
+    repair_test(make(json.loads(noon)))
+    far_door_test(make(json.loads(noon)))
     speed_test(make(json.loads(noon)))
     print(f"\n{'FAILED: ' + '; '.join(fails) if fails else 'all passed'}")
     return 1 if fails else 0

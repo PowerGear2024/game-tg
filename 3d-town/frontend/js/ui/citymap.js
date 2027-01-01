@@ -1,0 +1,228 @@
+/**
+ * The full-screen map. Ground, roads and roofs are painted once into tiles and reused; pins, names and moving people are drawn over them,
+ * so panning costs a handful of drawImage calls whatever the size of the city. Nothing of the city is a DOM node.
+ * Shops and public places come from `biz_map` (asked once), plots from `home_build` plots, the rest from the world index.
+ */
+import { h, icon, btn, clear, round, clamp, fmt } from './dom.js';
+import { ITEMS, GLYPHS, PICTURES } from './icons.js';
+import { KIND, distText } from './data.js';
+import { MK, COL, angle } from './map.js';
+
+const TILE = 512, LEVELS = [2.4, 4.8, 9.6, 19.2, 38.4], KEEP = 56, FONT = '"Trebuchet MS","Segoe UI",Roboto,sans-serif';
+/** id, name on the chip, icon, colour, kinds of places that belong to it */
+const CATS = [
+  ['sight', 'Что посмотреть', 'star', '#8a4fb5', []], ['cafe', 'Кафе', 'it-coffee', '#a5502a', ['cafe']], ['food', 'Продукты', 'basket', '#2f7fb8', ['grocery', 'shop', 'kiosk']], ['bakery', 'Выпечка', 'it-bread', '#c07a1e', ['bakery']],
+  ['clothes', 'Одежда', 'hanger', '#c2437a', ['clothes']], ['salon', 'Причёски', 'it-scissors', '#2e8b86', ['hairdresser', 'salon']], ['flowers', 'Цветы', 'it-flowers', '#5c8a2c', ['flowers']], ['furniture', 'Мебель', 'it-armchair', '#8d5c36', ['furniture']],
+  ['workshop', 'Мастерские', 'hammer', '#6b6f78', ['workshop', 'garage']], ['cinema', 'Кино', 'it-projector', '#7a3d3d', ['cinema']], ['city', 'Службы', 'health', '#c0392b', ['clinic', 'school', 'hall', 'inn', 'post', 'police', 'farm', 'depot']],
+  ['ride', 'Транспорт', 'it-tram', '#b8322a', []], ['work', 'Работа рядом', 'briefcase', '#7a4a10', []], ['plots', 'Участки', 'home', '#4d8b2f', []], ['free', 'Помещения', 'key', '#936012', []], ['people', 'Игроки', 'users', '#1f6fc4', []],
+];
+const CAT = Object.fromEntries(CATS.map((c) => [c[0], c])), OF = {}; for (const c of CATS) for (const k of c[4]) OF[k] = c[0];
+const SIGN = { clinic: 'health', school: 'book', hall: 'crest', inn: 'bed', post: 'mail', police: 'star', farm: 'leaf', depot: 'it-tram', garage: 'it-tool', metro: 'metro' };
+const PLACE = { ...KIND, grocery: 'Продукты', clothes: 'Одежда', hairdresser: 'Парикмахерская', salon: 'Парикмахерская', flowers: 'Цветы', furniture: 'Мебель', workshop: 'Мастерская', cinema: 'Кинотеатр', kiosk: 'Киоск', depot: 'Депо', bakery: 'Пекарня', cafe: 'Кафе' };
+const PLOT = { free: 'Свободный участок', sale: 'Участок продаёт житель', mine: 'Ваш участок', building: 'Идёт стройка', taken: 'Участок занят', built: 'Дом построен' };
+const plain = (t) => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[«».,]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// round signs: an icon of the sprite on a coloured disc, drawn once per size
+const signs = new Map();
+function sign(name, color, size, redraw) {
+  const key = `${name}|${color}|${size}`; let c = signs.get(key); if (c) return c.ready ? c : null;
+  c = document.createElement('canvas'); c.width = c.height = size * 2; signs.set(key, c); const g = c.getContext('2d'), own = name.startsWith('it-') || PICTURES[name], body = name === 'metro' ? '<path d="M4 19L8.500 5.500 12 13.500 15.500 5.500 20 19" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"/>' : GLYPHS[name] || PICTURES[name] || ITEMS[name.slice(3)] || GLYPHS.star, img = new Image();
+  img.onload = () => { g.scale(2, 2); const r = size / 2; g.beginPath(); g.arc(r, r, r - 1, 0, 7); g.fillStyle = own ? '#fff6e2' : color; g.fill(); g.strokeStyle = own ? color : '#fff6e2'; g.lineWidth = Math.max(1.6, size / 13); g.stroke(); const k = size * (own ? 0.66 : 0.6); g.drawImage(img, r - k / 2, r - k / 2, k, k); c.ready = true; redraw(); };
+  img.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${size * 2}" height="${size * 2}" viewBox="0 0 24 24" fill="#fff6e2" color="#fff6e2">${body}</svg>`)}`; return null;
+}
+
+export class CityMap {
+  constructor(ui) { this.ui = ui; this.tiles = new Map(); this.places = []; this.plots = []; this.only = null; this.flag = null; this.wide = new Map(); }
+
+  // ── what the city has ──
+  bizMap(m) { this.places = (m.places || []).map(([id, kind, name, x, z, owner]) => ({ id, kind, name: name || PLACE[kind] || 'Заведение', x, z, owner, cat: OF[kind] || 'city' })); this.fromServer = true; this._index = null; this._chips(); this.draw(); }
+  plotList(list) { this.plots = (list || []).map(([id, x, z, status]) => ({ id, x, z, status, cat: 'plots' })); this._index = null; this._chips(); this.draw(); }
+  /** Things that never move, sorted out once per world. */
+  _world() {
+    const P = this.ui.mapUI.P; if (!P || this.P === P) return P; this.P = P; this.tiles.clear(); this._index = null; const w = P.w;
+    this.sights = (w.pois || []).filter((p) => /landmark|viewpoint|memorial|beach|pier|lake/.test(p.kind)).map((p) => ({ ...p, cat: 'sight' }));
+    const metro = (w.pois || []).filter((p) => p.kind === 'metro').map((p) => ({ ...p, cat: 'ride', metro: true })), seen = new Set(), stops = []; // both sides of the street share one sign
+    for (const p of (w.pois || [])) if (p.kind === 'busstop') { const k = `${p.name}|${Math.round(p.x / 70)}|${Math.round(p.z / 70)}`; if (!seen.has(k)) { seen.add(k); stops.push({ ...p, cat: 'ride' }); } }
+    this.ride = [...metro, ...stops]; this.parks = (w.pois || []).filter((p) => /^(park|square|plaza|forest|garden|farm|sport)$/.test(p.kind) && (p.kind !== 'garden' || !/^Сад/.test(p.name)) && p.name !== 'Дворовый сад'); this.areas = (w.districts || []).map((d) => { const X = d.poly.map((p) => p[0]), Z = d.poly.map((p) => p[1]); return { name: d.name, x: (Math.min(...X) + Math.max(...X)) / 2, z: (Math.min(...Z) + Math.max(...Z)) / 2, big: (Math.max(...X) - Math.min(...X)) * (Math.max(...Z) - Math.min(...Z)) }; }).sort((a, b) => b.big - a.big).filter((d, i, L) => !L.slice(0, i).some((o) => o.name === d.name && Math.hypot(o.x - d.x, o.z - d.z) < 400));
+    if (!this.fromServer) this.places = (w.buildings || []).filter((b) => b.kind && !['house', 'landmark', 'flats'].includes(b.kind) && b.name !== 'Дом').map((b) => ({ id: b.id, kind: b.kind, name: b.name || PLACE[b.kind], x: b.x, z: b.z, owner: 0, cat: OF[b.kind] || 'city' }));
+    this.streets = []; for (const r of w.roads || []) { if (!r.name) continue; let run = 55; const p = r.points; for (let i = 1; i < p.length; i++) { const d = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); run += d; if (run > 110) { run = 0; const a = p[Math.max(0, i - 2)], b = p[Math.min(p.length - 1, i + 1)]; let t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (t > Math.PI / 2) t -= Math.PI; if (t < -Math.PI / 2) t += Math.PI; this.streets.push({ name: r.name, x: (p[i][0] + p[i - 1][0]) / 2, z: (p[i][1] + p[i - 1][1]) / 2, a: t, w: r.width }); } } }
+    this.streets.sort((a, b) => b.w - a.w); this.lines = (w.transit || []).filter((t) => t.path?.length).map((t) => { const p = new Path2D(); t.path.forEach(([x, z], i) => (i ? p.lineTo(x, z) : p.moveTo(x, z))); return [p, t.color || '#b8322a']; });
+    this.grid = new Map(); for (const b of w.buildings || []) { const k = `${b.x >> 6}:${b.z >> 6}`, L = this.grid.get(k); if (L) L.push(b); else this.grid.set(k, [b]); }
+    return P;
+  }
+  _at(x, z, r = 0) { let best = null, bd = 1e9; for (let i = (x >> 6) - 1; i <= (x >> 6) + 1; i++) for (let j = (z >> 6) - 1; j <= (z >> 6) + 1; j++) for (const b of this.grid.get(`${i}:${j}`) || []) { const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0), dx = x - b.x, dz = z - b.z, lx = Math.abs(dx * c - dz * s) - (b.w || 9) / 2, lz = Math.abs(dx * s + dz * c) - (b.d || 8) / 2, d = Math.max(lx, lz, 0); if (d <= r && d < bd) { bd = d; best = b; } } return best; }
+  _address(x, z) { return this._at(x, z, 14)?.address || ''; }
+
+  // ── the window ──
+  open(focus) {
+    const ui = this.ui, P = this._world(), cv = this.cv = h('canvas', { tabindex: '0', 'aria-label': 'Карта города' }), tip = this.tip = h('div'), wrap = h('div.map', cv, h('div.map__z', round('plus', 'Ближе', () => this.zoom(1.8)), round('minus', 'Дальше', () => this.zoom(1 / 1.8)), round('target', 'Где я', () => this.center())), this.find = h('div.map__find', { hidden: true }), tip);
+    this.bar = h('div.map__f', { role: 'toolbar', 'aria-label': 'Что показать' });
+    const w = ui.win.open('map', (win) => { win.fill({ title: 'Карта города', extra: h('button.round.map__s', { 'aria-label': 'Найти место или адрес', click: () => this._search() }, icon('search')), flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
+    w.el.classList.add('mapwin'); w.frozen = true; this.ro = { disconnect() {} };
+    if (!P) { clear(wrap, h('div.empty', icon('map'), h('h3', 'Карта ещё рисуется'), h('p', 'Откройте её через пару секунд.'))); return; }
+    if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
+    this.v = null; this.goal = null; this.spin = null; this.only = null; this._chips();
+    this.ro = new ResizeObserver(() => {
+      const r = wrap.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1), b = P.box; if (!r.width) return; this.W = r.width; this.H = r.height; this.D = d; cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); this.min = Math.min(r.width / (b.x1 - b.x0 + 12), r.height / (b.z1 - b.z0 + 12)) * 0.96;
+      if (!this.v) { const p = focus || ui.view(); this.v = { x: p?.x ?? (b.x0 + b.x1) / 2, z: p?.z ?? (b.z0 + b.z1) / 2, s: Math.max(this.min, focus ? 3.4 : 1.5) }; } this._paint();
+    });
+    this.ro.observe(wrap); this.timer = setInterval(() => { if (!document.hidden) this.draw(); }, 500); this._input(cv); if (focus) this.say(focus);
+  }
+  /** Open at a place with its card: {x, z, title, text} */
+  show(p) { this.open(p); }
+
+  // ── moving the map ──
+  zoom(k, cx = this.W / 2, cy = this.H / 2) { const s = clamp((this.goal?.s || this.v.s) * k, this.min, 20); this.goal = { s, cx, cy, wx: this.v.x + (cx - this.W / 2) / this.v.s, wz: this.v.z + (cy - this.H / 2) / this.v.s }; this.spin = null; this.draw(); }
+  _scale(s, cx, cy) { const v = this.v, n = clamp(s, this.min, 20), wx = v.x + (cx - this.W / 2) / v.s, wz = v.z + (cy - this.H / 2) / v.s; v.s = n; v.x = wx - (cx - this.W / 2) / n; v.z = wz - (cy - this.H / 2) / n; }
+  fly(x, z, s) { this.goal = { s: Math.max(s || 0, Math.min(this.v.s, 8)), x, z }; this.spin = null; this.draw(); }
+  center() { const p = this.ui.view(); if (p) this.fly(p.x, p.z, 3); }
+  _input(cv) {
+    const pts = new Map(); let moved = 0, pinch = null, last = 0, vx = 0, vz = 0; const at = (e) => { const r = this._r ||= cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    cv.addEventListener('pointerdown', (e) => { this._r = null; try { cv.setPointerCapture(e.pointerId); } catch { /* synthetic */ } pts.set(e.pointerId, at(e)); if (pts.size === 1) moved = 0; else moved = 99; this.goal = this.spin = null; vx = vz = 0; last = e.timeStamp; this._hideFind(); });
+    cv.addEventListener('pointermove', (e) => {
+      const p = pts.get(e.pointerId); if (!p) return; const q = at(e), s = this.v.s;
+      if (pts.size === 1) { const dx = q[0] - p[0], dy = q[1] - p[1], dt = Math.max(1, e.timeStamp - last); last = e.timeStamp; moved += Math.hypot(dx, dy); if (moved > 6) { this.v.x -= dx / s; this.v.z -= dy / s; vx = vx * 0.6 + (dx / dt) * 0.4; vz = vz * 0.6 + (dy / dt) * 0.4; } }
+      p[0] = q[0]; p[1] = q[1];
+      if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2; if (pinch) { this.v.x -= (cx - pinch[1]) / s; this.v.z -= (cy - pinch[2]) / s; this._scale((s * d) / pinch[0], cx, cy); } pinch = [d || 1, cx, cy]; } this.draw();
+    });
+    const up = (e) => { const p = pts.get(e.pointerId); pts.delete(e.pointerId); pinch = null; if (!p) return; if (e.type === 'pointerup' && moved <= 8) return this.tap(p[0], p[1]); if (!pts.size && e.timeStamp - last < 60 && Math.hypot(vx, vz) > 0.15 && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.spin = [vx, vz, performance.now()]; this.draw(); } };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); this._r = null; this.goal = this.spin = null; const [x, y] = at(e); this._scale(this.v.s * Math.exp(-clamp(e.deltaY, -240, 240) * 0.0017), x, y); this.draw(); }, { passive: false });
+    cv.addEventListener('keydown', (e) => { const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (k) { this.v.x += (k[0] * 60) / this.v.s; this.v.z += (k[1] * 60) / this.v.s; this.draw(); } else if (e.key === '+' || e.key === '=') this.zoom(1.5); else if (e.key === '-') this.zoom(1 / 1.5); else return; e.preventDefault(); e.stopPropagation(); });
+  }
+  draw() { if (!this.cv || this._q || !this.v) return; this._q = requestAnimationFrame(() => { this._q = 0; if (this.cv && this.v) this._paint(); }); }
+  _step() {
+    const v = this.v, G = this.goal, now = performance.now(), dt = Math.min(50, now - (this._t || now)) || 16; this._t = now; let more = false;
+    if (G) { const k = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-dt / 70), s = v.s * Math.pow(G.s / v.s, k), end = Math.abs(Math.log(G.s / v.s)) < 0.004; if (G.x != null) { v.x += (G.x - v.x) * k; v.z += (G.z - v.z) * k; v.s = s; if (end && Math.hypot(G.x - v.x, G.z - v.z) * v.s < 0.6) { v.x = G.x; v.z = G.z; v.s = G.s; this.goal = null; } } else { v.s = end ? G.s : s; v.x = G.wx - (G.cx - this.W / 2) / v.s; v.z = G.wz - (G.cy - this.H / 2) / v.s; if (end) this.goal = null; } more = true; }
+    if (this.spin) { const [a, b] = this.spin, f = Math.exp(-dt / 190); v.x -= (a * dt) / v.s; v.z -= (b * dt) / v.s; this.spin = [a * f, b * f]; if (Math.hypot(a, b) < 0.02) this.spin = null; more = true; }
+    const b = this.P.box, keep = (c, lo, hi, half) => (hi - lo + 24 <= half * 2 ? (lo + hi) / 2 : clamp(c, lo - 12 + half, hi + 12 - half)); v.x = keep(v.x, b.x0, b.x1, this.W / 2 / v.s); v.z = keep(v.z, b.z0, b.z1, this.H / 2 / v.s); return more;
+  }
+
+  // ── painting ──
+  /** One square of ground; the number of them in the memory is limited. */
+  _tile(L, i, j, make) {
+    const key = `${L}:${i}:${j}`, home = this.ui.homeId; let t = this.tiles.get(key); if (t && t.home === home) { this.tiles.delete(key); this.tiles.set(key, t); return t; } if (!make) return t || null;
+    if (!t) { if (this.tiles.size >= KEEP) { const [k, old] = this.tiles.entries().next().value; this.tiles.delete(k); t = old; } else { t = document.createElement('canvas'); t.width = t.height = TILE; } }
+    const k = LEVELS[L], m = TILE / k, g = t.getContext('2d'), x = i * m, z = j * m; t.home = home; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, TILE, TILE); g.setTransform(k, 0, 0, k, -x * k, -z * k); this.P.land(g); this.P.roofs(g, home, [x + m / 2, z + m / 2, m / 2 + 45]); this.tiles.set(key, t); return t;
+  }
+  _paint() {
+    let more = this._step(); const ui = this.ui, g = this.cv.getContext('2d'), { x, z, s } = this.v, { W, H, D } = this, M = ui.mapUI, X = (a) => (a - x) * s + W / 2, Y = (a) => (a - z) * s + H / 2, b = this.P.box;
+    g.setTransform(D, 0, 0, D, 0, 0); g.fillStyle = COL.sea; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = 'medium';
+    const k = s / M.S; g.drawImage(M.base, X(b.x0 - M.M), Y(b.z0 - M.M), M.base.width * k, M.base.height * k);
+    const need = s * D; if (need > 1.45) { // below that the picture of the whole city is sharp enough
+      let L = LEVELS.findIndex((l) => l >= need * 0.8); if (L < 0) L = LEVELS.length - 1; const m = TILE / LEVELS[L], t0 = performance.now(), put = (t, i, j, mm) => g.drawImage(t, X(i * mm), Y(j * mm), mm * s + 0.6, mm * s + 0.6), wait = [];
+      for (let i = Math.floor((x - W / 2 / s) / m); i <= Math.floor((x + W / 2 / s) / m); i++) for (let j = Math.floor((z - H / 2 / s) / m); j <= Math.floor((z + H / 2 / s) / m); j++) {
+        if ((i + 1) * m < b.x0 - 4 || i * m > b.x1 + 4 || (j + 1) * m < b.z0 - 4 || j * m > b.z1 + 8) continue; const t = this._tile(L, i, j, false); if (t) put(t, i, j, m); else wait.push([Math.hypot((i + 0.5) * m - x, (j + 0.5) * m - z), i, j]);
+      }
+      wait.sort((p, q) => p[0] - q[0]); // the middle first; the rest in the next frames
+      for (const [, i, j] of wait) { if (performance.now() - t0 > 7) { more = true; const up = L && this._tile(L - 1, i >> 1, j >> 1, false); if (up) { const h2 = TILE / 2; g.drawImage(up, (i & 1) * h2, (j & 1) * h2, h2, h2, X(i * m), Y(j * m), m * s + 0.6, m * s + 0.6); } continue; } put(this._tile(L, i, j, true), i, j, m); }
+    }
+    this._over(g, X, Y, s, W, H); if (more) this.draw();
+  }
+  /** Everything that stands on the map: who comes first gets the room, the others become dots or wait for a closer look. */
+  _over(g, X, Y, s, W, H) {
+    const ui = this.ui, hits = this.hits = [], used = [], only = this.only, redraw = () => this.draw();
+    const room = (x0, y0, x1, y1) => { if (x1 < 0 || y1 < 0 || x0 > W || y0 > H) return false; for (const u of used) if (x0 < u[2] && x1 > u[0] && y0 < u[3] && y1 > u[1]) return false; used.push([x0, y0, x1, y1]); return true; };
+    const wide = (t, f) => { const key = f + t; let w = this.wide.get(key); if (w == null) { g.font = f; w = g.measureText(t).width; if (this.wide.size > 3000) this.wide.clear(); this.wide.set(key, w); } return w; };
+    const word = (t, px, py, size = 12.5, { ink = COL.ink, a = 0, weight = 700, halo = 'rgba(255,250,236,.92)', force = false } = {}) => {
+      const f = `${weight} ${size}px ${FONT}`, w = wide(t, f) / 2 + 2, hh = size * 0.62, c = Math.abs(Math.cos(a)), q = Math.abs(Math.sin(a)), rx = w * c + hh * q, ry = w * q + hh * c; if (px + rx < 0 || px - rx > W || py + ry < 0 || py - ry > H || (!room(px - rx, py - ry, px + rx, py + ry) && !force)) return false;
+      g.font = f; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 3.4; g.strokeStyle = halo; g.fillStyle = ink; if (a) { g.save(); g.translate(px, py); g.rotate(a); g.strokeText(t, 0, 0.5); g.fillText(t, 0, 0.5); g.restore(); } else { g.strokeText(t, px, py + 0.5); g.fillText(t, px, py + 0.5); } return true;
+    };
+    const split = (t, size) => { if (wide(t, `700 ${size}px ${FONT}`) < 118) return [t]; const q = t.split(' '), mid = t.length / 2; let n = 0, best = 1, bd = 1e9; for (let i = 1; i < q.length; i++) { n += q[i - 1].length + 1; if (Math.abs(n - mid) < bd) { bd = Math.abs(n - mid); best = i; } } return [q.slice(0, best).join(' '), q.slice(best).join(' ')].filter(Boolean); };
+    const under = (t, px, py, size) => { const L = split(t, size), f = `700 ${size}px ${FONT}`, w = Math.max(...L.map((q) => wide(q, f))) / 2 + 2; if (!room(px - w, py - size * 0.6, px + w, py + size * (L.length * 1.12 - 0.5))) return; const u = used.pop(); L.forEach((q, i) => word(q, px, py + i * size * 1.12, size, { force: true })); used.push(u); };
+    const pin = (p, ic, size, { label = 0, dot = false } = {}) => {
+      const px = X(p.x), py = Y(p.z), r = size / 2; if (px < -r || py < -r || px > W + r || py > H + r) return; const C = CAT[p.cat];
+      if (!room(px - r, py - r, px + r, py + r)) { if (dot) { g.beginPath(); g.arc(px, py, 4, 0, 7); g.fillStyle = C[3]; g.fill(); g.strokeStyle = '#fff6e2'; g.lineWidth = 1.5; g.stroke(); hits.push([px, py, 12, p]); } return; }
+      const c = sign(ic, C[3], size, redraw); if (c) g.drawImage(c, px - r, py - r, size, size); else { g.beginPath(); g.arc(px, py, r - 2, 0, 7); g.fillStyle = C[3]; g.fill(); } hits.push([px, py, Math.max(17, r + 4), p]); if (label && s >= label) under(p.name, px, py + r + 9, 12);
+    };
+    const on = (c) => !only || only === c, me = ui.view(), hb = ui.houseOf(ui.homeId), T = ui.targets(), job = ui.jobsUI?.spot?.();
+    if (only === 'ride') { g.save(); g.setTransform(this.D * s, 0, 0, this.D * s, this.D * (W / 2 - this.v.x * s), this.D * (H / 2 - this.v.z * s)); g.lineJoin = g.lineCap = 'round'; for (const [p, c] of this.lines) { g.strokeStyle = '#fff6e2'; g.lineWidth = 6 / s; g.stroke(p); g.strokeStyle = c; g.lineWidth = 3.2 / s; g.stroke(p); } g.restore(); }
+    // the player's own things keep their room, whatever else is there
+    const keep = (q, up, r) => { const px = X(q.x), py = Y(q.z); used.push([px - r, py - up, px + r, py + r * 0.6]); }; for (const q of T) keep(q, 30, 11); if (hb) keep(hb, 13, 13); if (me) keep(me, 12, 11); if (this.flag) keep(this.flag, 34, 10); if (job) keep(job, 14, 14);
+    if (me && this.flag) { g.setLineDash([7, 7]); g.lineWidth = 3; g.strokeStyle = 'rgba(31,111,196,.75)'; g.beginPath(); g.moveTo(X(me.x), Y(me.z)); g.lineTo(X(this.flag.x), Y(this.flag.z)); g.stroke(); g.setLineDash([]); }
+    if (only === 'work') for (const j of ui.life.jobs || []) pin({ ...j, name: j.title, cat: 'work', job: j }, 'briefcase', 30, { label: 0.5, dot: true });
+    if (only === 'plots') for (const p of this.plots) if (/free|sale|mine/.test(p.status)) pin(p, p.status === 'mine' ? 'star' : 'home', s < 0.8 ? 16 : 24, { dot: true });
+    if (only === 'free') for (const p of this.places) if (p.owner === 2) pin({ ...p, cat: 'free', own: p }, 'key', s < 0.8 ? 16 : 24, { dot: true, label: 4 });
+    if (on('sight')) for (const p of this.sights) pin(p, 'star', s < 0.5 ? 20 : 26, { label: s < 0.5 ? 9 : 0.85, dot: only === 'sight' });
+    if (only && this.places.length) for (const p of this.places) if (p.cat === only) pin(p, SIGN[p.kind] || CAT[p.cat][2], s < 0.8 ? 18 : 26, { dot: true, label: 3 });
+    if (on('ride')) for (const p of this.ride) if (p.metro ? s > 0.4 || only : s > 2.6 || only) pin(p, p.metro ? 'metro' : 'it-tram', p.metro ? 24 : 20, { label: p.metro ? 1.2 : 2.6, dot: Boolean(only) });
+    if (!only && s < 1.15) for (const d of this.areas) word(d.name.toUpperCase(), X(d.x), Y(d.z), s < 0.5 ? 10.5 : 12.5, { ink: '#5b3a22', weight: 800 });
+    if (!only && s > 1.9) for (const p of this.places) pin(p, SIGN[p.kind] || CAT[p.cat][2], s > 3.5 ? 26 : 22, { label: 4.2 });
+    if (!only && s > 3) for (const p of this.plots) if (/free|sale|mine/.test(p.status)) pin(p, 'home', 20);
+    if (s > 1) for (const r of this.streets) if (r.w >= 7.9 || s > 2.4) word(r.name, X(r.x), Y(r.z), s > 4 ? 13 : 11.5, { a: r.a, ink: '#4f4a44', weight: 600 });
+    if (s > 1.4 && !only) for (const p of this.parks) word(p.name, X(p.x), Y(p.z), 12, { ink: '#2f5a1c' });
+    if (s > 4.5) { const q = Math.max(W, H) / 2 / s + 12; for (const e of this.P.w.buildings || []) if (e.address && Math.abs(e.x - this.v.x) < q && Math.abs(e.z - this.v.z) < q) { const n = e.address.split(', ').pop(); if (/^\d/.test(n)) word(n, X(e.x), Y(e.z), 11.5, { ink: '#3a2112', weight: 700 }); } }
+    for (const e of ui.ents()) { if (e.self || !(e.kind === 'player' || (e.kind === 'npc' && s > 2 && !only))) continue; const px = X(e.x), py = Y(e.z); if (px < -9 || py < -9 || px > W + 9 || py > H + 9) continue; MK[e.kind](g, px, py); hits.push([px, py, 14, { ent: e, name: e.name, x: e.x, z: e.z }]); if (e.kind === 'player' ? s > 1.5 || only === 'people' : s > 9) word(e.name, px, py - 15, 12); }
+    for (const e of ui.events.values()) if (e.x != null) { MK.event(g, X(e.x), Y(e.z)); hits.push([X(e.x), Y(e.z), 17, { name: e.title, text: e.place || '', x: e.x, z: e.z }]); }
+    if (job) { const c = sign('briefcase', '#c9472f', 30, redraw); if (c) g.drawImage(c, X(job.x) - 15, Y(job.z) - 15, 30, 30); hits.push([X(job.x), Y(job.z), 18, { name: job.title, text: 'Ваша смена', x: job.x, z: job.z }]); }
+    if (hb) { MK.home(g, X(hb.x), Y(hb.z)); hits.push([X(hb.x), Y(hb.z), 17, { name: 'Мой дом', text: hb.address || '', x: hb.x, z: hb.z, house: hb.id }]); }
+    for (const q of T) { MK.target(g, X(q.x), Y(q.z)); hits.push([X(q.x), Y(q.z) - 16, 18, { name: q.text || q.label, text: q.label || 'Задание', x: q.x, z: q.z }]); }
+    if (this.flag) { const px = X(this.flag.x), py = Y(this.flag.z); g.lineCap = 'round'; g.beginPath(); g.moveTo(px, py); g.lineTo(px, py - 30); g.strokeStyle = '#fff'; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#3a2112'; g.lineWidth = 3; g.stroke(); g.beginPath(); g.moveTo(px + 1, py - 31); g.lineTo(px + 20, py - 25); g.lineTo(px + 1, py - 17); g.closePath(); g.fillStyle = '#1f8dff'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.fill(); }
+    if (me) MK.me(g, X(me.x), Y(me.z), angle(me.rot));
+  }
+
+  // ── tapping: a way marker at once, with the card of what stands there ──
+  tap(px, py) {
+    const hit = (this.hits || []).filter(([x, y, r]) => Math.hypot(x - px, y - py) < r).sort((a, b) => Math.hypot(a[0] - px, a[1] - py) - Math.hypot(b[0] - px, b[1] - py))[0]?.[3], x = this.v.x + (px - this.W / 2) / this.v.s, z = this.v.z + (py - this.H / 2) / this.v.s;
+    this.say(hit || { x, z });
+  }
+  card(p) {
+    const ui = this.ui, at = this._at(p.x, p.z, 1), ask = (what, id) => () => ui.send('ask', { what, id });
+    if (p.ent) { const e = p.ent; return { title: e.name, text: e.kind === 'npc' ? 'Житель города' : 'Игрок', more: ['Подробнее', e.kind === 'npc' ? ask('card', e.id) : () => ui.playerCard({ telegramId: e.id.replace('p:', ''), name: e.name, id: e.id })] }; }
+    if (p.job) return { title: p.job.title, text: `${p.job.placeName}, около ${fmt(p.job.shiftPay)} за смену` };
+    if (p.cat === 'plots') return { title: PLOT[p.status] || 'Участок', text: p.address || this._plotName(p.id), more: /free|sale|mine/.test(p.status) ? ['Посмотреть', () => ui.prop.open(p.id)] : null };
+    if (p.owner != null) return { title: p.name, text: [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z), p.owner === 1 ? 'дело игрока' : ''].filter(Boolean).join(', '), more: p.owner === 2 ? ['Открыть дело', () => ui.open('premise', p.id)] : p.owner === 1 ? ['Товары', () => { ui.biz_.S = null; ui.open('bizshop', p.id); }] : null };
+    if (p.metro || p.cat === 'ride') return { title: p.name, text: p.metro ? 'Метро' : 'Остановка' };
+    if (p.name) return { title: p.name, text: p.text ?? (p.cat === 'sight' ? this._address(p.x, p.z) : ''), more: p.house ? ['Подробнее', ask('house', p.house)] : null };
+    if (at) { const b = ui.houseOf(at.id) || at, o = (b.owners || []).map((k) => k.name || k).filter((k) => typeof k === 'string').join(', '), known = ui.list.some((q) => q.id === at.id); return { title: at.kind === 'landmark' ? at.name : b.address || b.name, text: at.kind === 'landmark' ? '' : o ? `Живёт: ${o}` : /^b_/.test(at.id) ? 'Многоквартирный дом' : 'Дом', more: known ? ['Подробнее', ask('house', at.id)] : null }; }
+    let st = null, bd = 26; for (const r of this.streets) { const d = Math.hypot(r.x - p.x, r.z - p.z); if (d < bd + 40 && d < (st ? st[0] : 70)) st = [d, r.name]; } return { title: 'Метка на карте', text: st ? st[1] : '' };
+  }
+  _plotName(id) { return (this.P.w.plots || []).find((q) => q.building === id)?.address || ''; }
+  /** Puts the flag and the way marker of the game on the place. */
+  say(p, { mark = true } = {}) {
+    const ui = this.ui, v = ui.view(), c = this.card(p), d = v ? distText(Math.hypot(p.x - v.x, p.z - v.z)) : '', go = { x: p.x, z: p.z, label: c.title === 'Метка на карте' ? 'Метка' : c.title };
+    const set = () => { this.flag = { x: p.x, z: p.z }; ui.h.onLocate?.(go); }; if (mark) set();
+    clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))), h('button.x', { 'aria-label': mark ? 'Убрать метку' : 'Закрыть', click: () => (mark ? this.clear() : clear(this.tip)) }, icon('close')),
+      h('div.map__do', c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null, btn('Идти', () => { set(); ui.win.close(); }, { cls: 'btn--sm', ic: 'pin' })))); this._clearOf(p); this.draw();
+  }
+  /** The card must not lie on the place it speaks of. */
+  _clearOf(p) {
+    if (!this.cv || !this.v || this.goal) return; const t = this.tip.firstChild, r = t?.getBoundingClientRect(), b = this.cv.getBoundingClientRect(); if (!r?.width) return;
+    const px = b.left + (p.x - this.v.x) * this.v.s + this.W / 2, py = b.top + (p.z - this.v.z) * this.v.s + this.H / 2, over = py + 16 - r.top; if (over > 0 && px > r.left - 14 && px < r.right + 14) this.goal = { s: this.v.s, x: this.v.x, z: this.v.z + over / this.v.s };
+  }
+  clear() { clear(this.tip); if (this.flag) { this.flag = null; this.ui.h.onLocate?.(null); } this.draw(); }
+
+  // ── what to show ──
+  _count(id) { return id === 'plots' ? this.plots.filter((p) => p.status === 'free' || p.status === 'sale').length : id === 'free' ? this.places.filter((p) => p.owner === 2).length : id === 'sight' ? this.sights.length : this.places.filter((p) => p.cat === id).length; }
+  _chips() {
+    if (!this.cv || !this.P) return; const y = this.bar.scrollLeft;
+    clear(this.bar, CATS.map(([id, t, ic]) => { const n = ['ride', 'work', 'people'].includes(id) ? null : this._count(id); if (n === 0) return null; return h('button', { cls: this.only === id ? 'on' : '', 'aria-pressed': String(this.only === id), click: () => this.pick(this.only === id ? null : id) }, icon(ic), t, n ? h('i', n) : null); })); this.bar.scrollLeft = y;
+  }
+  /** One kind alone on the map, with the nearest of them in the card. */
+  pick(id, again) {
+    this.only = id; this._chips(); this.bar.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); if (id === 'work' && !again) this.ui.life.ask(true); if (!this.flag) clear(this.tip); if (!id) return this.draw();
+    const v = this.ui.view(), L = id === 'plots' ? this.plots.filter((p) => p.status === 'free') : id === 'free' ? this.places.filter((p) => p.owner === 2).map((p) => ({ ...p, cat: 'free' })) : id === 'sight' ? this.sights : id === 'ride' ? this.ride : id === 'work' ? (this.ui.life.jobs || []).map((j) => ({ ...j, name: j.title, job: j })) : this.places.filter((p) => p.cat === id); let best = null, bd = 1e9; if (v) for (const p of L) { const d = Math.hypot(p.x - v.x, p.z - v.z); if (d < bd) { bd = d; best = p; } }
+    if (best) { this.say(best, { mark: false }); if (Math.abs(best.x - this.v.x) * this.v.s > this.W / 2 - 30 || Math.abs(best.z - this.v.z) * this.v.s > this.H / 2 - 90) this.goal = { s: clamp((Math.min(this.W, this.H) * 0.55) / Math.max(bd, 30), this.min, Math.max(this.v.s, 3)), x: (best.x + v.x) / 2, z: (best.z + v.z) / 2 }; } this.draw();
+  }
+
+  // ── finding a place or an address ──
+  _search() {
+    if (!this.find.hidden) return this._hideFind(); const out = h('div.map__hits.scroll', { role: 'listbox' });
+    const inp = h('input', { type: 'search', placeholder: 'Место, улица или адрес', 'aria-label': 'Место, улица или адрес', autocomplete: 'off', on: { input: () => this._found(inp.value, out), keydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); this._hideFind(); return; } if (e.key === 'Enter') out.querySelector('button')?.click(); e.stopPropagation(); } } });
+    clear(this.find, h('div.find', inp), out); this.find.hidden = false; clear(this.tip); inp.focus(); this._found('', out);
+  }
+  _hideFind() { if (this.find && !this.find.hidden) { this.find.hidden = true; document.activeElement?.blur?.(); } }
+  get index() {
+    if (this._index) return this._index; const O = [], put = (p, t, sub, ic, rank) => O.push({ p, t, sub, ic, rank, k: plain(`${t} ${sub}`) });
+    for (const p of this.sights) put(p, p.name, '', 'star', 0); for (const p of this.ride) put(p, p.name, p.metro ? '' : 'Остановка', p.metro ? 'map' : 'it-tram', p.metro ? 0 : 3); for (const p of this.parks) put(p, p.name, '', 'leaf', 1);
+    for (const p of this.places) put(p, p.name, [PLACE[p.kind] !== p.name ? PLACE[p.kind] : '', this._address(p.x, p.z)].filter(Boolean).join(', '), SIGN[p.kind] || CAT[p.cat][2], 2);
+    const st = new Set(); for (const r of this.streets) if (!st.has(r.name)) { st.add(r.name); put({ x: r.x, z: r.z, name: r.name, text: '' }, r.name, 'Улица', 'walk', 0.5); } for (const d of this.areas) put({ x: d.x, z: d.z, name: d.name, text: 'Район' }, d.name, 'Район', 'map', 1);
+    const ad = new Set(); for (const b of [...(this.P.w.buildings || []), ...this.ui.list]) if (b.address && !ad.has(b.address)) { ad.add(b.address); put({ x: b.x, z: b.z }, b.address, '', 'home', 4); } return (this._index = O);
+  }
+  _found(q, out) {
+    const W = plain(q).split(' ').filter(Boolean), v = this.ui.view(), far = (p) => (v ? Math.hypot(p.x - v.x, p.z - v.z) : 0);
+    const L = !W.length ? this.index.filter((o) => o.rank === 0).map((o) => [far(o.p), o]) : this.index.filter((o) => W.every((t) => (/^\d+$/.test(t) ? new RegExp(`(^| )${t}( |$)`).test(o.k) : o.k.includes(t)))).map((o) => [(o.k.startsWith(W[0]) ? 0 : W.some((t) => plain(o.t).split(' ').some((n) => n.startsWith(t))) ? 700 : 1e5) + o.rank * 120 + far(o.p), o]);
+    L.sort((a, b) => a[0] - b[0]); out.scrollTop = 0;
+    clear(out, L.length ? L.slice(0, 24).map(([, o]) => h('button', { role: 'option', click: () => { this._hideFind(); this.only = null; this._chips(); this.fly(o.p.x, o.p.z, 3.4); this.say(o.p); } }, icon(o.ic), h('span.grow', h('b', o.t), o.sub ? h('small', o.sub) : null), h('small', distText(far(o.p))))) : h('p', 'Ничего не нашлось. Попробуйте короче: только улицу или название.'));
+  }
+}

@@ -168,7 +168,7 @@ class Mover:
 
     def hop(self) -> None:
         """A small jump by the same physics as the players'. Nobody looks: nothing happens."""
-        if self.near_player and not self.seated and (self.pace < 3.5 or not self.moving):        # `pace` stays from the last run
+        if self.near_player and not self.seated and (self.pace < 3.5 or self.pi >= len(self.path)):        # `pace` stays from the last run, also while a way is searched
             self.jump.ask()
 
     def _air(self, dt: float, vx: float = 0.0, vz: float = 0.0, near: Any = ()) -> None:
@@ -188,6 +188,8 @@ class Mover:
 
     def advance(self, dt: float) -> None:
         """One movement step along the path."""
+        if self.jump.rest > 0 and not self._jumping():
+            self.jump.rest -= dt                        # the pause after a landing ends also when nobody jumps: else every second hop was refused
         if self._job is not None:
             self._take_job()
         if self.pi >= len(self.path):
@@ -210,6 +212,13 @@ class Mover:
         else:
             self._walk_far(dt)
 
+    def _leaf_ahead(self, did: str, p: Any) -> bool:
+        """The node before the door is behind the body, the leaf itself still lies between it and the next node."""
+        d = self.sim.doors.doors[did]
+        ux, uz, vx, vz = p[0] - self.x, p[2] - self.z, d["x"] - self.x, d["z"] - self.z
+        n = ux * ux + uz * uz
+        return 0.0 < ux * vx + uz * vz <= n and vx * vx + vz * vz < 2.0
+
     def _walk_far(self, dt: float) -> None:
         """Nobody watches: the same path, the same doors, without collision queries."""
         left = self.pace * dt
@@ -220,6 +229,13 @@ class Mover:
             d = math.hypot(dx, dz)
             if d > 1e-4:
                 self.rot = math.atan2(dx, dz)
+            back = self._door_at(self.pi - 1) if self.pi else None
+            if back and self._closed(back) and self._leaf_ahead(back, p):
+                # stood in front of the leaf so long (a talk, a far slow step) that it has closed again
+                if not self.sim.doors.open(back, self.eid):
+                    self.nav_error = "locked"
+                    self.stop()
+                return
             did = self._door_at(self.pi)
             if did and d < left + 0.9:              # the node lies in front of the leaf: stop there until it is open
                 wait = self._doors()
@@ -1843,9 +1859,10 @@ class Npc(Mover):
     def follow(self, lead: Any, keep: Any, dist: float = 0.85) -> Act:
         """Keeps beside `lead`; straight steps when the way is clear, nav otherwise."""
         side = 1.0 if self.rng.random() < 0.5 else -1.0
-        t_path, still = 0.0, 0.0
+        t_path, still, turn = 0.0, 0.0, 5.0
         while keep():
             still = 0.0 if self.moving else still + self.dt
+            turn = turn if still else 5.0
             a = lead.rot + side * 1.45
             tx, tz = lead.x + math.sin(a) * dist, lead.z + math.cos(a) * dist
             d = math.hypot(tx - self.x, tz - self.z)
@@ -1854,7 +1871,8 @@ class Npc(Mover):
                 if self.anim in ("walk", "run") or still < 5:
                     self.anim = "idle"
                     self.face_to(lead.x, lead.z)
-                elif self.rng.random() < 0.12:              # the leader rests: do not stand like a post
+                elif still >= turn:                         # the leader rests: do not stand like a post
+                    turn = still + self.rng.uniform(4, 9)
                     self.anim = self.vary(("idle", "stretch", "gesture", "phone") if self.age >= 12 else ("idle", "stretch", "play"))
                 yield from self.pause(0.6)
                 still += 0.6

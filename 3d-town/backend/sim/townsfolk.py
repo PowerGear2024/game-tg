@@ -40,12 +40,12 @@ TREE = (512.0, -92.0)                      # the New Year tree of the city (Пл
 TREE_POI, TREE_FAR = "poi_sq_svobody", 750.0
 COUNTERS = ("cash_desk", "counter", "reception_desk", "ticket_desk", "bakery_oven", "car_lift", "display_case", "coffee_machine", "desk", "exam_table")
 SKIP = {"toilet", "sink", "shop", "sit", "stove", "bed", "bath", "wardrobe", "lights"}
-STAND = {"wait": ("idle", "phone", "stretch", "idle"), "phone": ("phone", "phone", "talk"), "study": ("read", "phone", "idle", "talk"), "photo": ("phone", "gesture", "idle"),
+STAND = {"sell": ("gesture", "talk", "idle", "pickup", "idle", "talk"), "wait": ("idle", "phone", "stretch", "idle"), "phone": ("phone", "phone", "talk"), "study": ("read", "phone", "idle", "talk"), "photo": ("phone", "gesture", "idle"),
          "feed": ("gesture", "idle", "pickup"), "music": ("guitar",), "chat": ("idle", "phone", "stretch"),
          "guide": ("gesture", "talk", "idle", "cheer", "talk"), "tree": ("idle", "cheer", "phone", "gesture", "idle", "laugh")}
 LABEL = {"wait": "Ждёт транспорт", "phone": "Говорит по телефону", "study": "Готовится к занятиям", "photo": "Фотографирует", "feed": "Кормит птиц", "music": "Играет музыку", "chat": "Болтает со знакомыми", "sit": "Отдыхает",
          "stroll": "Гуляет", "jog": "Бегает", "play": "Играет", "shop": "Выбирает покупки", "cafe": "Сидит в кафе", "work": "Работает", "tree": "Гуляет у ёлки", "sweep": "Подметает"}
-POST = {"street_cleaner": "sweep", "musician": "music", "photographer": "photo", "bus_guide": "guide", "vet_helper": "stroll"}      # work on a square -> what it looks like
+POST = {"street_cleaner": "sweep", "musician": "music", "photographer": "photo", "bus_guide": "guide", "vet_helper": "stroll", "fair_seller": "sell"}      # work on a square -> what it looks like
 KIND = {"guide": "work", "work": "work", "sweep": "work_out", "shop": "shop", "cafe": "eat_cafe", "sit": "bench", "jog": "jog", "play": "play", "chat": "walk"}
 
 
@@ -217,7 +217,7 @@ class Folk(Npc):
         sim, rng = self.sim, self.rng
         act = s.act
         if act == "work" and s.place in sim.places.pois:
-            act = POST.get(self.person.post, "chat")
+            act = "sell" if s.place.startswith("poi_fair") else POST.get(self.person.post, "chat")
             yield from (self._around(s, act) if act in ("sweep", "stroll") else self._idle(s, act))
             return
         if act in ("shop", "cafe", "work") and s.place not in sim.places.pois:
@@ -255,7 +255,9 @@ class Folk(Npc):
             self.look_at = None
             self.anim = self.vary(anims)
             self.prop = {"phone": "phone", "read": "book", "guitar": "guitar"}.get(self.anim)
-            if act == "tree" and rng.random() < 0.7:           # looks at the tree
+            if act == "sell":                                     # behind the stall, face to the customers
+                self.face = float(self.sim.places.pois.get(s.place, {}).get("rotY") or 0.0)
+            elif act == "tree" and rng.random() < 0.7:           # looks at the tree
                 self.face = math.atan2(TREE[0] - self.x, TREE[1] - self.z) + rng.uniform(-0.3, 0.3)
             elif act != "music":
                 self.face = self.rot + rng.uniform(-0.9, 0.9)
@@ -512,6 +514,9 @@ class Townsfolk:
                 it, n = rng.choice(seats)
                 s = it["slots"][n]
                 return (s["ax"], s["ay"], s["az"]), (it["id"], n)
+        if float(poi.get("r") or 6) < 1.0:                    # a post of one person: exactly there
+            q = sim.nav.nearest_free(poi["x"], self.ground(poi["x"], poi["z"]), poi["z"], 2.0)
+            return (tuple(q[:3]), None) if q else None
         k = rng.randrange(6)
         got = self._spots.get((place, k), 0)
         if got == 0:
@@ -981,6 +986,7 @@ class Townsfolk:
             if m.id in v:
                 v.remove(m.id)
         m.off = place is None
+        m.post = m.data.get("post")                            # the trade of the last place is over
         m.job = None if place is None else [float(start), float(end), act, place]
         if place is not None:
             self._staff.setdefault(place, []).append(m.id)

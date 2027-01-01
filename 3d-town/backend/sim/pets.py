@@ -229,6 +229,10 @@ class Pet(Mover):
                 spot = None
         if not spot:
             p = self.spot() if self.species == "cat" else self._beside(self.owner) or self.spot()
+            for _ in range(6):                                       # not where a front door swings
+                if not sim.physics.doors_near(p[0], p[1], p[2], 1.7):
+                    break
+                p = self.spot()
             yield from self.goto(p[0], p[1], p[2], 1.1, 0.4)
         self.anim = "lie"
         yield from self.pause(4)
@@ -244,7 +248,8 @@ class Pet(Mover):
         if o.building != self.house or o.building != self.building:
             return None
         a = self.rng.random() * 6.28
-        return self.sim.nav.nearest_free(o.x + math.sin(a) * 0.9, o.y if not o.seated else self.y, o.z + math.cos(a) * 0.9, 1.5)
+        p = self.sim.nav.nearest_free(o.x + math.sin(a) * 0.9, o.y if not o.seated else self.y, o.z + math.cos(a) * 0.9, 1.5)
+        return p if p and self.sim.building_of_point(p) == self.house else None       # the owner stands by the wall: not on its other side
 
     def _near_owner(self) -> Act:
         p = self._beside(self.owner)

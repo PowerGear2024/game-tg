@@ -55,6 +55,7 @@ FACTS = {
     'circus': ('V/M', 'State circus, 1974: round concrete-and-glass drum with a shallow folded conical roof.'),
     'fountain_k': ('V/M', 'Independence monument on Constitution Square, 2012: about 16 m, slender column, gilded winged woman (Nike) on a globe, light stone plinth.'),
     'wheel': ('V', 'Ferris wheel of Central Park, 55 m real height (31 m in the game), white steel, closed cabins, evening lights.'),
+    'park_fountain': ('V', 'Round fountain on the main alley of Central Park: granite basin 11 m, bowl in the middle, ring of jets, curved flower beds.'),
     'colonnade': ('V', 'Entrance colonnade of Central Park, 1952, renewed 2006: white semi-open double colonnade with entablature, wide free passage, flower beds, Sumska 81.'),
     'cable_p': ('V', 'Cable car station «Парк»: 1971 line, 1387 m, over Sarzhyn Yar to Pavlove Pole; two-seat open cabins of bright colours; light steel pylons.'),
     'cable_pp': ('V', 'Cable car station «Павлово Поле»: twin of the park station.'),

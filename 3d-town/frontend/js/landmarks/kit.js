@@ -13,7 +13,7 @@ class Grow {
 export class Kit {
   /** id = number of the landmark in the lighting table of the material */
   constructor(id = 0, q = 1) {
-    this.id = id; this.q = q; this.seed = 1; this.F = new Grow(Float32Array, 9000 * 9); this.B = new Grow(Uint8Array, 9000 * 8); this.I = new Grow(Uint32Array, 16000); this.v = 0;
+    this.id = id; this.q = q; this.seed = 1; this.g0 = 0; this.F = new Grow(Float32Array, 9000 * 9); this.B = new Grow(Uint8Array, 9000 * 8); this.I = new Grow(Uint32Array, 16000); this.v = 0;
     this.X = 0; this.Y = 0; this.Z = 0; this.C = 1; this.S = 0; this.stack = [];
   }
   /** Local frame: forward (+z) looks along rot, like everything in the game. */
@@ -24,6 +24,7 @@ export class Kit {
   pop() { [this.X, this.Y, this.Z, this.C, this.S] = this.stack.pop(); return this; }
   at(x, y, z, rot, fn) { this.push(x, y, z, rot); fn(this); return this.pop(); }
   _v(x, y, z, nx, ny, nz, u, w, dw, dh, st, col, a) {
+    if (a < this.g0 && ny < 0.7) a = this.g0;   // flood light that every wall and moulding gets at least
     const F = this.F, B = this.B; F.need(9); B.need(8); const f = F.a, b = B.a; let i = F.n, j = B.n;
     f[i++] = this.X + x * this.C + z * this.S; f[i++] = this.Y + y; f[i++] = this.Z - x * this.S + z * this.C; f[i++] = u; f[i++] = w; f[i++] = dw; f[i++] = dh; f[i++] = st + this.id * 64; f[i++] = this.seed; F.n = i;
     b[j++] = Math.round((nx * this.C + nz * this.S) * 127) & 255; b[j++] = Math.round(ny * 127) & 255; b[j++] = Math.round((-nx * this.S + nz * this.C) * 127) & 255; b[j++] = 0; b[j++] = col[0]; b[j++] = col[1]; b[j++] = col[2]; b[j++] = Math.max(0, Math.min(255, a * 255)); B.n = j; return this.v++;

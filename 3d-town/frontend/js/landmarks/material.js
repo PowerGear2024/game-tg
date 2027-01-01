@@ -49,6 +49,10 @@ const S = {
   white: [[0.46, 0.2, 0.8, 0.22], [2, 2, 0.07, 1], [0.86, 0.84, 0.8, 1], [0, 0, 0, 0.9]],
   arch: [[0.55, 0.16, 0.9, 0.35], [2, 3, 0.07, 5], [0.34, 0.24, 0.17, 1.2], [1.2, 0.5, 0.04, 0.9]],
   archPlain: [[0.5, 0.16, 0.9, 0.3], [2, 3, 0.06, 5], [0.8, 0.78, 0.74, 1.2], [0, 0, 0, 0.9]],
+  brk: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0.36, 0.17, 0.014, 0.9]],
+  brkArch: [[0.62, 0.14, 0.88, 0.3], [2, 3, 0.06, 5], [0.86, 0.84, 0.8, 1.1], [0.36, 0.17, 0.014, 0.9]],
+  brkWin: [[0.66, 0.2, 0.82, 0.28], [2, 2, 0.06, 1], [0.86, 0.84, 0.8, 1], [0.36, 0.17, 0.014, 0.9]],
+  dkArch: [[0.5, 0.06, 0.93, 0.4], [3, 4, 0.08, 5], [0.2, 0.15, 0.11, 1.3], [1.1, 0.5, 0.035, 0.8]],
   slit: [[0.75, 0.12, 0.86, 0.35], [1, 3, 0.06, 5], [0.2, 0.17, 0.14, 1], [0, 0, 0, 0.9]],
   brick: [[0.75, 0.12, 0.86, 0.35], [2, 4, 0.06, 7], [0.2, 0.15, 0.12, 1], [0.5, 0.5, 0, 0.9]],
   curtain: [[0.03, 0.02, 0.98, 0.05], [1, 1, 0.06, 2], [0.1, 0.16, 0.18, 1], [0, 0, 0, 0.3]],
@@ -138,11 +142,15 @@ const FMAP = `
   // lying snow: sills, cornices, heads and shoulders turn white between 0.02 and 0.15
   if (kind < 2.5 || kind > 3.5) { float sk = smoothstep(0.02, 0.15, bSnow), sn = smoothstep(0.34, 0.66, Nw.y + (nf.r - 0.5) * 0.35) * clamp(sk * 1.7 - nz.r * 0.75, 0.0, 1.0) * (kind > 10.5 && kind < 11.5 ? 0.62 : 0.95); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.875, 0.94), sn); lRough = mix(lRough, 0.85, sn); if (kind > 3.5 && kind < 4.5) lEmi *= 1.0 - 0.0 * sn; }
   diffuseColor.a = 1.0;
-  if (vF.a > 0.0) { float a = vColA.a; lEmi += diffuseColor.rgb * vF.rgb * vF.a * a * a * (0.25 + 0.75 * wallN) * bLamps; }`;
+  if (vF.a > 0.0) { float a = vColA.a; vec3 e = diffuseColor.rgb * vF.rgb * vF.a * a * a * (0.25 + 0.75 * wallN) * bLamps;
+    #ifdef USE_COLOR
+      e *= vColor.rgb; // painted cabins (instances)
+    #endif
+    lEmi += e; }`;
 
 export function makeMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide });
-  weatherize(m, { snow: 1, wet: 0.7, extraKey: 'landmark8', extra: (sh) => {
+  weatherize(m, { snow: 1, wet: 0.7, extraKey: 'landmark10', extra: (sh) => {
     Object.assign(sh.uniforms, { tStyle: { value: tStyle ||= tex(FLAT, 4, N) }, tLight: { value: tLight ||= tex(LD, 2, MAXL) }, uHoli: HOLI, tNoise: { value: noiseTexture() }, bNight: G.night, bLamps: G.lamps, bSnow: G.snow });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VPARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VMAIN);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FPARS).replace('#include <map_fragment>', FMAP)

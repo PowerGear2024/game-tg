@@ -1,6 +1,6 @@
 /** Street fronts of the town houses around the squares: everything is drawn in the frame of one wall (x along it, y up, +z out of it, wall at z = 0). */
 import { at, mix } from './parts.js';
-import { ball, TAU } from './classic.js';
+import { ball, planter, flowers, TAU } from './classic.js';
 const SH = '#40342a';
 /** fn draws one front; (x, z) = middle of the wall, rot = where it looks (0 = +z). */
 export const front = (P, x, z, rot, fn) => at(P, x, 0, z, rot, () => fn(P));
@@ -29,6 +29,8 @@ export function obelisk(k, x, y, z, w, h, col, o = {}) { const r = (e) => [[x - 
 export function vase(k, x, y, z, h, col, o = {}) { k.lathe(x, z, [[0.2, 0], [0.2, 0.07], [0.08, 0.14], [0.08, 0.24], [0.26, 0.42], [0.34, 0.66], [0.3, 0.76], [0.38, 0.82], [0.38, 0.88], [0.05, 0.98]].map(([r, t]) => [r * h * 0.9, y + t * h]), 8, col, { glow: o.glow ?? 0.4 }); }
 /** Shop front in a ground floor: glass with a frame, a strip for a sign that stays empty, an awning. */
 export function shop(P, x, w, y0, y1, o = {}) { const { shell: k, core: c } = P, fr = o.frame || '#4b3a2e'; k.wall(x - w / 2, 0.05, x + w / 2, 0.05, y0, y1, fr, { s: 'shop', n: 1, m: 1 }); for (const s of [-1, 1]) c.box(x + s * w / 2, 0.1, 0.14, 0.2, y0, y1, fr, { s: SIDES, top: false }); c.box(x, 0.12, w + 0.14, 0.24, y1 - 0.12, y1 + 0.3, o.board || '#5d4636', { s: SIDES, bot: true }); if (o.awning) { const a = w / 2 + 0.1, n = 6; for (let i = 0; i < n; i++) { const p = x - a + i * 2 * a / n, q = x - a + (i + 1) * 2 * a / n, col = i % 2 ? '#f2eadb' : o.awning; c.quad([[p, y1 - 0.55, 1.05], [q, y1 - 0.55, 1.05], [q, y1 - 0.05, 0.1], [p, y1 - 0.05, 0.1]], col); c.quad([[q, y1 - 0.57, 1.05], [p, y1 - 0.57, 1.05], [p, y1 - 0.07, 0.1], [q, y1 - 0.07, 0.1]], mix(col, SH, 0.3)); c.quad([[p, y1 - 0.77, 1.05], [q, y1 - 0.77, 1.05], [q, y1 - 0.55, 1.05], [p, y1 - 0.55, 1.05]], col); } } }
+/** Long granite box with flowers in summer. */
+export function bed(P, x, z, w, d, h, cols = ['#d8456a', '#f4e6d6', '#f0b63c']) { planter(P, x, z, w, d, h); flowers(P.core.q < 1 ? P.fine : P.core, x, z, w - 0.35, d - 0.35, h, 0.62, cols); }
 /** Rectangle with round corners, seen from above; e = offset outwards. */
 export function rounded(w, d, r, e = 0, n = 3) { const p = [], a = w / 2 - r, b = d / 2 - r, R = r + e; for (const [sx, sz, t0] of [[1, 1, 0], [1, -1, 1], [-1, -1, 2], [-1, 1, 3]]) for (let i = 0; i <= n; i++) { const t = t0 * Math.PI / 2 + i / n * Math.PI / 2; p.push([sx * a + Math.sin(t) * R, sz * b + Math.cos(t) * R]); } return p; }
 export { ball, TAU, SIDES, SH };

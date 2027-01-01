@@ -671,6 +671,9 @@ class Sim:
             self.command(o, "follow", k.get("label") or "Идёт вместе с вами", float(k.get("hours") or 3), hard=True, who=str(k["who"]) if ":" in str(k["who"]) else f"p:{k['who']}", score=97)
         elif order == "goto":
             self._free(o)
+            b = self.building_of_point((float(k["x"]), float(k["y"]), float(k["z"])))
+            if b and b != o.house:                       # called into somebody's house (a burst pipe): the hosts let the repairman in
+                self.doors.grant_guest(o.eid, b, self.clock.abs_hours + float(k.get("hours") or 2))
             self.command(o, "order", k.get("label") or "Спешит по делу", float(k.get("hours") or 2), hard=True, score=97, x=float(k["x"]), y=float(k.get("y") or 0), z=float(k["z"]), anim=k.get("anim"))
         elif o.act_name in ("follow", "order"):
             o.end_act()

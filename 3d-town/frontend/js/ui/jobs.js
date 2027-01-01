@@ -238,7 +238,7 @@ export function mountJobs(ui) {
   }
 
   return {
-    open, track, shift: showShift, busy: () => Boolean(J.shift),
+    open, track, shift: showShift, busy: () => Boolean(J.shift), spot: () => { const t = J.shift?.step?.target; return t ? { x: t.x, z: t.z, title: J.shift.title } : null; },
     msg(m) {
       if (m.what === 'board') { J.board = m; if (m.place) J.pick = null; if (J.wait || m.place || !['jobs'].includes(ui.win.name)) showBoard(); else ui.win.refresh('jobs'); J.wait = false; }
       else if (m.what === 'shift') setShift(m);
