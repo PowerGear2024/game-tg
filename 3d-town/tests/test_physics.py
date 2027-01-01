@@ -11,7 +11,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'backend'))
-from world.areas import split  # noqa: E402
+from world.arch import things  # noqa: E402
+from world.areas import load as load_areas, split  # noqa: E402
 from world.physics import (Physics, Jump, BODY_R, STEP_UP, MAX_DROP, LIFT, HEAD, JUMP_COYOTE, JUMP_REST,  # noqa: E402
                            TOOK_OFF, LANDED, _dist, _segment_hits)
 
@@ -562,9 +563,9 @@ def test_areas(ph, world=None, size=16, spots=3000):
     for p in rng.sample(order, len(order) // 3):            # walk away and come back
         assert a.drop_area(p['id']) and not a.drop_area(p['id'])
         a.add_area(p)
-    assert a.land.keys() == whole.land.keys() and a.cells.keys() == whole.cells.keys()
+    assert a.tiles == whole.tiles and a.land.keys() == whole.land.keys() and a.cells.keys() == whole.cells.keys()
     assert a.doors.keys() == whole.doors.keys() and a.absent == whole.absent and len(a.colliders) == len(whole.colliders)
-    keys = list(whole.land)
+    keys = [ix * 4096 + iz for ix in range(-50, 51) for iz in range(-41, 41)] if size == 16 else list(whole.land)
     for _ in range(spots):
         k = rng.choice(keys)
         iz = (k + 2048) % 4096 - 2048
@@ -575,8 +576,8 @@ def test_areas(ph, world=None, size=16, spots=3000):
         assert all(abs(p - q) < 1e-9 for p, q in zip(m, n)), (x, y, z, m, n)
     for p in order:
         a.drop_area(p['id'])
-    assert not (a.land or a.cells or a.sup_cells or a.b_cells or a.doors or a.door_cells or a.marks or a._parts), 'leftovers'
-    assert not (a.b_index or a.absent or a.areas or a._land_of or a._doors or any(a.buildings))
+    assert not (a.tiles or a.land or a.cells or a.sup_cells or a.b_cells or a.doors or a.door_cells or a.marks or a._parts), 'leftovers'
+    assert not (a.b_index or a.absent or a.areas or a._land_of or a.shells or a.kits or a.awake or any(a.buildings))
     # a house that a player builds on an empty lot
     c = Physics({k: v for k, v in world.items() if k != 'buildings'})
     b = world['buildings'][0]
@@ -704,6 +705,188 @@ def parity(world, world_file, moves=5000, size=0):
           + (f'; in {len(parts)} areas, the slowest came in {data["area"]:.1f} ms' if size else ''))
 
 
+CITY_JS = """
+import { readFileSync } from 'node:fs';
+const [phys, exp, folder, jobFile] = process.argv.slice(2);
+const { Physics } = await import(phys);
+const { expand } = await import(exp);
+const read = (n) => JSON.parse(readFileSync(folder + '/' + n, 'utf8'));
+const index = read('index.json'), lib = { templates: read('templates.json'), arch: {} };
+const { ids, jobs, storeys } = JSON.parse(readFileSync(jobFile, 'utf8'));
+for (const n of index.arch) lib.arch[n] = read('arch/' + n + '.json');
+const time = { start: 0, area: 0, step: 0, drop: 0 };
+let t = performance.now();
+const p = new Physics(index);
+time.start = performance.now() - t;
+const add = (part) => {
+  const a = performance.now();
+  let b = a, n = 0;
+  for (const _ of p.addAreaSteps(part)) { const c = performance.now(); if (n++ >= 0) time.step = Math.max(time.step, c - b); b = c; }
+  time.area = Math.max(time.area, performance.now() - a);
+};
+const compact = {};
+const parts = ids.map((a) => read('c_' + a.replace(':', '_') + '.json'));
+for (const q of parts) {
+  q.buildings = (q.buildings || []).map((b) => { compact[b.id] = b; return expand(b, lib); });
+}
+for (const q of parts) add(q);
+for (const q of parts) {
+  t = performance.now();
+  for (const _ of p.dropAreaSteps(q.id)) { const c = performance.now(); time.drop = Math.max(time.drop, c - t); t = c; }
+}
+for (const k of ['land', 'cells', 'supCells', 'bCells', 'doors', 'tiles', 'marks', '_parts', '_doors', '_landOf', '_inner', '_adding', 'areas', 'absent']) if (p[k].size) throw new Error(k + ' is not empty');
+for (const q of parts) {                            // called off half way, then again
+  const s = p.addAreaSteps(q);
+  s.next(); s.next();
+  p.dropArea(q.id);
+  for (const _ of s);
+  if (p.areas.has(q.id)) throw new Error('goes on after dropArea');
+  add(q);
+}
+for (const [id, f] of storeys) {
+  const shell = expand(compact[id], lib), full = expand(compact[id], lib, { storey: f });
+  const part = { id: id + '@' + f, building: id, levels: full.levels };
+  for (const k of ['colliders', 'supports', 'doors']) {
+    const have = new Set(shell[k].map((q) => JSON.stringify(q)));
+    part[k] = full[k].filter((q) => !have.has(JSON.stringify(q)));
+  }
+  add(part);
+}
+const out = jobs.map(([x, y, z, dx, dz]) => [p.ground(x, z, y), p.move(x, y, z, dx, dz), p.locate(x, y, z), p.canStand(x, z, y)]);
+process.stdout.write(JSON.stringify({ time, out }));
+"""
+CITY = os.path.join(ROOT, 'shared', 'world')
+
+
+def test_city(moves=6000):
+    """The browser takes the chunks of the big town one by one, the server has lazy houses: the same ground and walls."""
+    exp = os.path.join(ROOT, 'frontend', 'js', 'buildings', 'expand.js')
+    node = shutil.which('node')
+    if not node or not os.path.exists(exp) or not os.path.exists(os.path.join(CITY, 'index.json')):
+        print('  no city yet, skipped')
+        return
+    rng = random.Random(5)
+    with open(os.path.join(CITY, 'index.json'), encoding='utf8') as f:
+        index = json.load(f)
+    x0, z0, step, nx, nz, h = (index['relief'][k] for k in ('x0', 'z0', 'step', 'nx', 'nz', 'h'))
+    k = max(range(len(h) - nx - 1), key=lambda k: abs(h[k + 1] - h[k]) + abs(h[k + nx] - h[k]))      # the steepest place
+    spots = [(x0 + k % nx * step, z0 + k // nx * step), (index['spawn']['x'], index['spawn']['z'])]
+    spots += [(b['x'], b['z']) for b in rng.sample(load_areas(CITY)['buildings'], 3)]
+    jobs, want, ids, storeys = [], [], [], []
+    for sx, sz in spots:
+        c = [f'{math.floor(sx / 64) + i}:{math.floor(sz / 64) + j}' for i in (-1, 0, 1) for j in (-1, 0, 1)]
+        ids += [a for a in c if a in index['chunks'] and a not in ids]
+    ph = Physics(load_areas(CITY, set(ids)))
+    seeds = []
+    number = {b['id']: i for i, b in enumerate(ph.world['buildings'])}
+    for b in ph.world['buildings']:
+        f = rng.randrange(b['floors']) if b['arch'] == 'block' else 0
+        if b['arch'] == 'block' and rng.random() < 0.7:
+            storeys.append((b['id'], f))
+            lv = things(b, 'levels', f)
+        elif b['arch'] == 'block':
+            continue
+        else:
+            lv = b['levels'][-1]
+        for r in lv['rooms']:
+            q = r['rects'][0]
+            x, z, _ = ph.to_world(b['id'], (q[0] + q[2]) / 2, (q[1] + q[3]) / 2)
+            seeds.append((x, lv['y'], z, b['id']))
+    seeds = rng.sample(seeds, min(len(seeds), moves // 60))
+    chunk = lambda v: math.floor(v / 64)
+    while len(jobs) < moves:
+        inside = rng.random() < 0.4 and seeds
+        if inside:
+            x, y, z, _ = seeds.pop()
+        else:
+            a, b = map(int, rng.choice(ids).split(':'))
+            x, z = (a + rng.random()) * 64, (b + rng.random()) * 64
+            y = ph.height(x, z)
+        a = rng.uniform(0, 6.28)
+        for _ in range(20):
+            a += rng.uniform(-0.3, 0.3)
+            dx, dz = math.sin(a) * 0.4, math.cos(a) * 0.4
+            if not all(f'{chunk(x + i)}:{chunk(z + j)}' in ids for i in (-4, 4) for j in (-4, 4)):
+                break                        # the browser has no ground behind its chunks
+            b, f, _ = at = ph.locate(x, y, z)
+            if b and ph.world['buildings'][number[b]]['arch'] == 'block' and (b, f) not in storeys:
+                break                        # nor rooms on the storeys that it has not opened
+            m = ph.move(x, y, z, dx, dz)
+            if y - m[1] > 2.0:
+                break                        # down the well of a staircase
+            jobs.append((x, y, z, dx, dz))
+            want.append((ph.ground(x, z, y), m, at, ph.can_stand(x, z, y)))
+            x, y, z = m[:3]
+    with tempfile.TemporaryDirectory() as tmp:
+        for src, name in ((os.path.join(ROOT, 'frontend', 'js', 'physics.js'), 'physics.mjs'), (exp, 'expand.mjs')):
+            shutil.copyfile(src, os.path.join(tmp, name))
+        with open(os.path.join(tmp, 'run.mjs'), 'w', encoding='utf8') as f:
+            f.write(CITY_JS)
+        with open(os.path.join(tmp, 'jobs.json'), 'w') as f:
+            json.dump({'ids': ids, 'jobs': jobs, 'storeys': storeys}, f)
+        url = 'file:///' + tmp.replace('\\', '/')
+        res = subprocess.run([node, os.path.join(tmp, 'run.mjs'), url + '/physics.mjs', url + '/expand.mjs', CITY, os.path.join(tmp, 'jobs.json')],
+                             capture_output=True, text=True, encoding='utf8', timeout=120)
+        assert res.returncode == 0, res.stderr
+        data = json.loads(res.stdout)
+    bad = 0
+    for i, ((g, m, at, free), (g2, m2, at2, free2)) in enumerate(zip(want, data['out'])):
+        ok = (g is None) == (g2 is None) and (g is None or abs(g - g2) < 1e-6) and all(abs(m[k] - m2[k]) < 1e-6 for k in range(3))
+        if not (ok and m[3] == m2[3] and list(at) == at2 and free == free2):
+            bad += 1
+            if bad < 6:
+                print('  DIFF', i, jobs[i], want[i], data['out'][i])
+    assert not bad, f'{bad} of {len(jobs)} differ'
+    print(f"  city ok: {len(jobs)} moves in {len(ids)} chunks and {len(storeys)} storeys, ms in js: "
+          + ', '.join(f'{k} {v:.1f}' for k, v in data['time'].items()))
+
+
+def test_lazy(world=None, houses=40, steps=2500):
+    """Storeys are put up and packed in small steps: whoever asks in the middle gets the right answer."""
+    if world is None:
+        if not os.path.exists(os.path.join(CITY, 'index.json')):
+            return
+        rng = random.Random(8)
+        world = load_areas(CITY)
+        world['buildings'] = rng.sample(world['buildings'], houses)
+    rng = random.Random(9)
+    lazy, full = Physics(world), Physics(world, lazy=False)
+    gens = []
+    n = 0
+    for _ in range(steps):
+        b = rng.choice(world['buildings'][:12])
+        lx, lz = rng.uniform(-b['w'] / 2 - 1, b['w'] / 2 + 1), rng.uniform(-b['d'] / 2 - 1, b['d'] / 2 + 1)
+        x, z, _ = full.to_world(b['id'], lx, lz)
+        y = (b.get('y') or 0.0) + 0.2 + 3.0 * rng.randrange(b['floors'] if b['arch'] == 'block' else len(b['levels']))
+        k = rng.random()
+        if k < 0.35:
+            gens.append(lazy.open_steps(x, y, z))
+        elif k < 0.38:
+            for p in (lazy, full):
+                p.set_building(b['id'], b['id'] in p.absent)
+        elif k < 0.75:
+            dx, dz = rng.uniform(-0.3, 0.3), rng.uniform(-0.3, 0.3)
+            assert lazy.ground(x, z, y) == full.ground(x, z, y), (b['id'], x, y, z)
+            assert lazy.can_stand(x, z, y) == full.can_stand(x, z, y), (b['id'], x, y, z)
+            a, c = lazy.move(x, y, z, dx, dz), full.move(x, y, z, dx, dz)
+            # nobody steps into the well of a staircase: a fall of several storeys meets walls one step later
+            assert y - c[1] > 2.0 or max(abs(p - q) for p, q in zip(a, c)) < 1e-9, (b['id'], x, y, z, a, c)
+            a, c = lazy.doors_near(x, y, z, 1.0), full.doors_near(x, y, z, 1.0)
+            # from the street the inner doors behind the wall are not seen
+            assert a == c or full.locate(x, y, z)[0] is None and set(a) < set(c), (b['id'], x, y, z, a, c)
+            n += 1
+        for _ in range(rng.randrange(6)):
+            lazy.sweep(rng.choice((0, 3)))
+            if gens:
+                g = rng.choice(gens)
+                if next(g, self_end) is self_end:
+                    gens.remove(g)
+    print(f'  lazy storeys ok: {n} places')
+
+
+self_end = object()
+
+
 def test_real_world():
     if not os.path.exists(WORLD):
         print('  shared/world.json is absent, skipped')
@@ -754,12 +937,14 @@ def main():
     world = fixture_world()
     ph = Physics(world)
     for name, fn in list(globals().items()):
-        if name.startswith('test_') and name != 'test_real_world':
+        if name.startswith('test_') and name not in ('test_real_world', 'test_city', 'test_lazy'):
             fn(ph)
             print('ok', name)
     parity(world, None)
     parity(world, None, 2000, 16)
     test_real_world()
+    test_city()
+    test_lazy()
     print('ALL OK')
 
 

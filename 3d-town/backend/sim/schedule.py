@@ -327,7 +327,8 @@ class Planner:
         if ev is not None and not (w and w["a"] - 0.5 < t < w["b"]) and not asleep_window:
             k = 44 + 14 * npc.friendliness + 6 * (npc.eff.get("novelty", 1.0) - 1) - 12 * (npc.eff.get("solitude", 1.0) - 1) + npc.whim(ev["id"]) * 26
             if k > 52 and not npc.failed("event"):
-                out.append(Option(k, "event", "Идёт на праздник: " + ev["title"], until=min(ev["until"], t + 3.0), place=ev["place"], args={"event": ev["id"]}, hard=True))
+                stay = 3.0 if npc.id in (ev.get("invited") or ()) else max(1.0, min(3.5, 1.0 + (k - 52) / 9))      # the sociable stay to the end, the quiet ones look in
+                out.append(Option(k, "event", "Идёт на праздник: " + ev["title"], until=min(ev["until"], t + stay), place=ev["place"], args={"event": ev["id"]}, hard=True))
         return out
 
     def _food(self, npc: Any, score: float) -> Option:

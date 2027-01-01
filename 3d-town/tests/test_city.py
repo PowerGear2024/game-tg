@@ -33,7 +33,7 @@ def test_old_quarter_kept():
     lost = [o['id'] for o in OLD['interact'] if o['id'] not in left]
     assert len(lost) <= 6, lost
     for b in OLD['buildings']:
-        assert ARCH[b['id']] == b
+        assert ARCH[b['id']] == b, b['id']
 
 
 def test_agreed_place_ids():
@@ -81,7 +81,7 @@ def test_templates_usable():
 def test_ground_level_under_buildings():
     r = W['relief']
     for b in W['buildings'] + W['landmarks']:
-        if b['id'] in ARCH or b['id'] == 'lm_foma' or 'foot' in b:
+        if b['id'] in {q['id'] for q in OLD['buildings']} or b['id'] == 'lm_foma' or 'foot' in b:
             continue
         c, s = math.cos(b['rotY']), math.sin(b['rotY'])
         for lx in (-b['w'] / 2, 0, b['w'] / 2):
@@ -95,6 +95,77 @@ def test_bridges_have_supports():
     for b in W['bridges']:
         assert b['id'] in s, b['id']
         assert s[b['id']]['rise'] == b['rise']
+
+
+def test_version_5():
+    assert W['version'] == 7
+    ids = {q[-1] for q in W['far']}
+    at = {b['id']: b for b in W['buildings']}
+    assert all(b[k] == at[b['id']][k] for b in W['blocks'] for k in ('x', 'y', 'z', 'rotY', 'w', 'type', 'style', 'floors', 'entrances'))
+    assert ids == {b['id'] for b in W['buildings'] + W['landmarks']} and all(len(q) == 10 for q in W['far'])
+    ring = [o['id'] for k in ('props', 'trees', 'bushes', 'beds') for o in W[k] if 'x' in o and math.hypot(o['x'] - 428, o['z'] + 138) < 51 and not o['id'].startswith(('lm_svobody', 'wire_pole'))]
+    assert not ring, ring[:9]
+    use = [p['use'] for b in W['buildings'] for p in b.get('premises', ())]
+    kinds = json.load(open(os.path.join(ROOT, 'shared', 'economy.json'), encoding='utf8'))['business']
+    assert {kinds['uses'].get(u, u) for u in use} <= set(kinds['premises'])
+    assert 2 <= use.count('cinema') <= 4 and all(use.count(u) >= 10 for u in ('bakery', 'workshop', 'furniture'))
+    cat = json.load(open(os.path.join(ROOT, 'shared', 'catalog.json'), encoding='utf8'))['props']
+    assert not {p['kind'] for p in W['props']} - set(cat), 'prop kinds without a catalog entry'
+
+
+def test_steps():
+    r = W['relief']
+    t = sorted((s for s in W['supports'] if s.get('tag') == 'steps_kaskad'), key=lambda s: s['y'])
+    assert len(t) > 30 and t[0]['rise'] <= .17
+    assert all(abs(b['y'] - a['y'] - .15) < .006 and b['rise'] == .15 for a, b in zip(t, t[1:-1])) and 0 < t[-1]['rise'] <= .17
+    for s in t:
+        c, q = math.cos(s['rotY']), math.sin(s['rotY'])
+        for lx in (-3, -1.5, 0, 1.5, 3):
+            for lz in (-s['hd'], 0, s['hd'] - .1):
+                assert area.height(r, s['x'] + lx * c + lz * q, s['z'] - lx * q + lz * c) < s['y'], s['id']
+    line = next(q for q in W['roads'] if q['id'] == 'pa_kaskad')['points']
+    for k in ('props', 'trees', 'bushes'):
+        for o in W[k]:
+            if 290 < o['x'] < 380 and -5 < o['z'] < 35:
+                for a, b in zip(line, line[1:]):
+                    L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+                    u = min(1, max(0, ((o['x'] - a[0]) * (b[0] - a[0]) + (o['z'] - a[1]) * (b[1] - a[1])) / L2))
+                    assert math.hypot(a[0] + (b[0] - a[0]) * u - o['x'], a[1] + (b[1] - a[1]) * u - o['z']) >= 3.75, o['id']
+
+
+def test_houses_apart():
+    from world import overlap
+    old = {b['id'] for b in OLD['buildings']}
+    B = [(b['id'], (b['x'], b['z'], s['w'] / 2, s['d'] / 2, b['rotY'])) for b in W['buildings'] for s in [dict(ARCH[b['arch']], **b) if b.get('arch') in ARCH else b]]
+    B += [(q['ref'], (q['x'], q['z'], q['hw'], q['hd'], q['rotY'])) for q in W['colliders'] if q['tag'] == 'landmark' and q['t'] == 'b' and q['y1'] - q['y0'] > 2]
+    n, fixed = len(W['buildings']), lambda i: i in old or i[:3] == 'lm_' or i[:4] == 'shed'
+    bad = [(i, j) for k, (i, a) in enumerate(B[:n]) for j, b in B[k + 1:] if not (fixed(i) and fixed(j)) and abs(a[0] - b[0]) + abs(a[1] - b[1]) < 90 and overlap(a, b)[0] > .01]
+    assert not bad, bad[:9]
+
+
+def test_depot_and_landmark_stairs():
+    d = next(b for b in W['buildings'] if b['id'] == 'pub_tramdepot')
+    assert d['jobs'] == ['transport_driver'] and d['address'] and 'pub_tramdepot' in ARCH
+    data = json.load(open(os.path.join(CITY, 'landmark_data.json'), encoding='utf8'))
+    have = {s['id']: s for s in W['supports']}
+    y = {l['id']: l['y'] for l in W['landmarks']}
+    for k, v in data.items():
+        for s in v.get('supports', ()) if k != 'layout' else ():
+            assert abs(have[s['id']]['y'] - s['y'] - y.get(k, 6.0)) < .011, s['id']
+            assert have[s['id']]['ref'] == k
+            from world import gap_to
+            for kind in ('props', 'trees', 'bushes'):
+                for o in W[kind]:
+                    if k != 'lm_svobody' and abs(o['x'] - s['x']) + abs(o['z'] - s['z']) < 50:
+                        assert gap_to((s['x'], s['z'], s['hw'], s['hd'], s['rotY']), o['x'], o['z']) > .5, (s['id'], o['id'])
+
+
+def test_nothing_in_houses():
+    from world import gap_to
+    src = [dict(ARCH[b['arch']], **b) if b.get('arch') in ARCH else b for b in W['buildings']]
+    old = {o['id'] for k in ('bushes', 'trees', 'props') for o in OLD[k]}
+    bad = [(o['id'], b['id']) for k in ('bushes', 'trees') for o in W[k] if o['id'] not in old for b in src if abs(b['x'] - o['x']) + abs(b['z'] - o['z']) < 60 and gap_to((b['x'], b['z'], b['w'] / 2, b['d'] / 2, b['rotY']), o['x'], o['z']) < o['r']]
+    assert not bad, (len(bad), bad[:9])
 
 
 def test_transit():

@@ -18,12 +18,12 @@ from furnish import DENSITY, SEATS, TABLES, corner_parts, counts_as_furniture  #
 from plans import BODY_H, BODY_R, FLOOR, STEP_UP, aabb, fwd, loc2w, overlap  # noqa: E402
 
 C, DROP = 0.1, 0.6
-WALLISH = {'picture', 'mirror', 'curtains', 'clock_wall', 'towel_rail', 'kitchen_wall', 'hood', 'blackboard', 'notice_board', 'pendant', 'chandelier', 'ceiling_lamp', 'rug', 'tv', 'table_lamp',
+WALLISH = {'picture', 'mirror', 'curtains', 'clock_wall', 'towel_rail', 'kitchen_wall', 'hood', 'blackboard', 'notice_board', 'route_board', 'pendant', 'chandelier', 'ceiling_lamp', 'rug', 'tv', 'table_lamp',
            'computer', 'plant_small', 'coffee_machine', 'globe'}
 NEED_HOUSE = [('sofa', 'sofa_corner'), ('armchair',), ('coffee_table',), ('tv',), ('tv_stand',), ('rug',), ('floor_lamp',), ('picture',), ('plant_big',), ('kitchen_sink',), ('stove',), ('hood',), ('fridge',),
               ('kitchen_base', 'kitchen_corner'), ('kitchen_wall',), ('dining_table', 'round_table'), ('chair',), ('pendant',), ('wardrobe',), ('coat_rack', 'wardrobe'), ('shoe_rack',), ('mirror',), ('toilet',), ('bath_sink',),
               ('shower', 'bathtub'), ('washing_machine',), ('bed_double',), ('bed_single',), ('nightstand',), ('dresser',), ('desk',), ('computer',), ('chest',), ('curtains',), ('ceiling_lamp', 'chandelier')]
-STAFF = dict(pub_shop=1, pub_cafe=2, pub_bakery=2, pub_clinic=2, pub_school=1, pub_garage=3, pub_police=2, pub_post=2, pub_farm=2, pub_flowers=1, pub_hall=2, pub_inn=1)
+STAFF = dict(pub_tramdepot=3, pub_shop=1, pub_cafe=2, pub_bakery=2, pub_clinic=2, pub_school=1, pub_garage=3, pub_police=2, pub_post=2, pub_farm=2, pub_flowers=1, pub_hall=2, pub_inn=1)
 
 
 def in_box(X, Z, o, pad=0.0):

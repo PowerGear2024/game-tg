@@ -22,8 +22,10 @@ S->C `job {what,...}`:
 careers.json step: at (spot), t (text), do (riddle, none = timed action `sec`), a (anim), p (prop), person (the customer must have come), find (from rank 2 the
 customer has to be found by name), carry/drop, thing (visible thing at the spot), fx (effect on the world), follow/with (customer walks along).
 Spots: '<prefix>' = furniture of the work place · 'w:<kind>' outdoor interact, 'w:#<id prefix>' · 'p:<prop kind,..>' · 'h:/h2:/h3:<kind|mailbox>' houses
-of the task · 'broken:lamp' · '@client' '@pet' · '=' the same spot. '|' separates alternatives.
-Work places: the place of economy.json, every building or poi with `jobs:[id..]` in the world, and buildings whose id starts with `where` of the job.
+of the task · 'broken:lamp' · '@client' '@pet' · '=' the same spot. '|' separates alternatives, '||' the ones used only when nothing before them exists here.
+A task with `for:[uses]` is done only in premises of that use, and there instead of the common ones.
+Work places: the place of economy.json, every building or poi with `jobs:[id..]` in the world, buildings whose id starts with `where` of the job,
+and premises on the ground floor of a block (`premises [{id:'b_012/1', use, name, jobs}]`, their things are `b_012/cash_desk_1~1`): the place is the premises, never the whole block.
 A job switches itself on where the furniture for its first tasks exists. Many players may share a place, a spot and, when residents are short, a customer.
 Watch: inhuman aim, identical timing and impossible speed over several shifts lower the pay (never below half, never a ban); `ledger.flag` tells the governor.
 Emits: work_started, work_progress, worked(minutes, pay=0, net) for quests; service(who, service, id, place) for the city services; shift_done(who, job, rank, accuracy).
@@ -53,8 +55,12 @@ PLAN_SEC = 285.0           # normal time of the work in one shift
 WAIT = 12.0                # seconds at the spot for a customer who is late; they are paid
 GRACE = 45.0               # seconds the shift survives a lost connection
 START_R = 14.0
+LIVED = {f"house_{r[2]:02d}" for r in RESIDENTS.values()}
+GONE = 60.0                 # m: a customer this far away who has waited long enough is not chased through the city
+FAR = 250.0                 # m from the work place beyond which nobody is sent
 COINS = (1, 2, 5, 10, 20, 50)
 CLIENT_TEXT = {"happy": "praise", "ok": "meh", "late": "late"}
+CITY_KINDS = {"lamp_city": "lamp_street", "lamp_mast": "lamp_street", "bench_city": "bench", "bin_city": "bin", "kiosk_city": "kiosk"}     # props of the big city do the work of the old ones
 QUIET = ("sleep", "work", "event", "busy", "follow")
 
 
@@ -318,13 +324,21 @@ class Careers:
         self.props: dict[str, list] = {}
         self.boxes: dict[str, dict] = {}
         for p in w.get("props", ()):
-            self.props.setdefault(p["kind"], []).append(p)
+            self.props.setdefault(CITY_KINDS.get(p["kind"], p["kind"]), []).append(p)
             if p["kind"] == "mailbox" and p.get("b"):
                 self.boxes[p["b"]] = p
+        self.units: dict[str, dict] = {}      # premises of the blocks
+        doors = getattr(getattr(sim, "doors", None), "doors", None) or {}
+        for b in self.b.values():
+            for p in b.get("premises", ()):
+                d = doors.get(f"{b['id']}/door_shop~{p['id'].rpartition('/')[2]}") or b
+                self.units[p["id"]] = {**p, "b": b["id"], "x": d["x"], "y": d.get("y", 0.0), "z": d["z"], "address": b.get("address", "")}
+        self.blocks = {u["b"] for u in self.units.values()}
         self.inner: dict[str, list] = {}
         self.outer: list[dict] = []
         for i in sim.slots.items.values():
-            (self.inner.setdefault(i["b"], []) if i.get("b") else self.outer).append(i)
+            (self.inner.setdefault(self._unit(i["b"], i["id"]), []) if i.get("b") else self.outer).append(i)
+        self._from: dict[str, Optional[tuple]] = {}
         self._spots: dict[str, Optional[dict]] = {}
         self._ways: dict[tuple, float] = {}
         self.watch: dict[str, dict] = {}      # player -> habits of his hands, see Watch
@@ -340,25 +354,34 @@ class Careers:
     # -- places --------------------------------------------------------------------------------------
     def _candidates(self, job: str, j: dict) -> list[str]:
         L = [self.wages["playerJobs"][job]["place"]]
-        for i, q in [*self.b.items(), *self.pois.items()]:
+        for i, q in [*self.b.items(), *self.pois.items(), *self.units.items()]:
+            if i in self.blocks:
+                continue
             if job in (q.get("jobs") or ()) or any(i.startswith(x) for x in j.get("where", ())):
                 L.append(i)
-        return [i for i in dict.fromkeys(L) if i in self.b or i in self.pois]
+        return [i for i in dict.fromkeys(L) if i in self.b or i in self.pois or i in self.units]
 
     def _fits(self, j: dict, place: str) -> bool:
         """Is there everything here for at least two tasks of a beginner?"""
         x, z = self.at(place)
         near = [i for i in self.outer if math.hypot(i["x"] - x, i["z"] - z) <= max(j.get("area", 60), 60)]
-        names = [i["id"][len(place) + 1:] for i in self.inner.get(place, ())]
+        names = [i["id"].partition("/")[2] for i in self.inner.get(place, ())]
 
         def ok(sel: str) -> bool:
             kind, _, arg = sel.partition(":")
+            if kind in ("h", "h2", "h3"):
+                return any(h in LIVED and math.hypot(p["x"] - x, p["z"] - z) <= FAR for h, p in self.boxes.items())
             if kind == "w":
                 return any(i["id"].startswith("w/" + arg[1:]) if arg[0] == "#" else i["kind"] == arg for i in near)
             if kind == "p":
-                return any(k in self.props for k in arg.split(","))
+                return any(math.hypot(p["x"] - x, p["z"] - z) <= FAR for k in arg.split(",") for p in self.props.get(k, ()))
             return bool(arg) or sel[0] in "@=" or any(n.startswith(sel) for n in names)
-        return sum(all(any(ok(a) for a in s["at"].split("|")) for s in t["steps"]) for t in j["tasks"] if t.get("rank", 1) == 1) >= 2
+        return sum(all(any(ok(a) for a in s["at"].split("|") if a) for s in t["steps"]) for t in self._tasks(j, place) if t.get("rank", 1) == 1) >= 2
+
+    def _tasks(self, j: dict, place: str) -> list[dict]:
+        """Tasks `for` the use of these premises (a clothes shop sells no milk), otherwise the common ones."""
+        use = self.units.get(place, {}).get("use")
+        return [t for t in j["tasks"] if use in t.get("for", ())] or [t for t in j["tasks"] if "for" not in t]
 
     def place_for(self, w: str, job: str, only: Optional[str] = None) -> str:
         """The nearest place with this work."""
@@ -367,41 +390,70 @@ class Careers:
         b = player_body(self.sim, w)
         if only in L or len(L) == 1 or b is None:
             return only if only in L else L[0]
-        inside = self._where(b.x, b.y, b.z)
+        inside = self._room(b.x, b.y, b.z)
         return inside if inside in L else min(L, key=lambda p: math.hypot(self.at(p)[0] - b.x, self.at(p)[1] - b.z))
 
     def _public(self, b: str) -> bool:
-        return b.startswith("pub_") or bool(self.b.get(b, {}).get("jobs"))
+        return b.startswith("pub_") or b in self.units or b not in self.blocks and bool(self.b.get(b, {}).get("jobs"))
+
+    def _unit(self, b: Optional[str], inner: Optional[str]) -> Optional[str]:
+        """The building, or the premises of a block when the room or thing `inner` belongs to one."""
+        u = f"{b}/{inner.rpartition('~')[2]}" if inner and b in self.blocks and "~" in inner else b
+        return u if u in self.units else b
+
+    def _room(self, x: float, y: float, z: float) -> Optional[str]:
+        ph = getattr(self.sim, "physics", None)
+        if ph is None:
+            return None
+        b, _, room = ph.locate(x, y, z)
+        return self._unit(b, room)
+
+    def _home(self, n: Any) -> Optional[str]:
+        """Where a resident is: the same as n.building, but in a block the premises."""
+        b = getattr(n, "building", None)
+        return self._room(n.x, n.y, n.z) if b in self.blocks else b
+
+    def _place(self, place: str) -> dict:
+        return self.b.get(place) or self.pois.get(place) or self.units.get(place) or {}
 
     def at(self, place: str) -> tuple[float, float]:
-        q = self.b.get(place) or self.pois.get(place) or {"x": 0.0, "z": 0.0}
-        return q["x"], q["z"]
+        q = self._place(place)
+        return q.get("x", 0.0), q.get("z", 0.0)
 
     def place_name(self, place: str) -> str:
-        q = self.b.get(place) or self.pois.get(place) or {}
-        return q.get("name") or place
+        q = self._place(place)
+        name = q.get("name") or place
+        return f"{name}, {q['address']}" if place in self.units and q["address"] else name
 
-    def _prop_spot(self, p: dict, label: str = "") -> Optional[dict]:
+    def _ground(self, x: float, z: float) -> float:
+        fn = getattr(getattr(self.sim, "physics", None), "terrain", None)
+        return (fn(x, z) if fn else 0.0) or 0.0
+
+    def _prop_spot(self, p: dict, place: str, label: str = "") -> Optional[dict]:
         """A free place to stand in front of a prop."""
         if p["id"] not in self._spots:
             r, q, nav = p.get("rotY", 0.0), None, getattr(self.sim, "nav", None)
             for a in (0.0, math.pi, math.pi / 2, -math.pi / 2):
                 x, z = p["x"] + math.sin(r + a) * 1.0, p["z"] + math.cos(r + a) * 1.0
-                q = nav.nearest_free(x, 0.0, z, 1.2) if nav is not None else (x, 0.0, z)
-                if q and math.hypot(q[0] - p["x"], q[2] - p["z"]) < 1.9 and self._where(*q[:3]) is None and self._reach(q):
+                y = self._ground(x, z)
+                q = nav.nearest_free(x, y, z, 1.2) if nav is not None else (x, y, z)
+                if q and math.hypot(q[0] - p["x"], q[2] - p["z"]) < 1.9 and self._where(*q[:3]) is None and self._reach(q, place):
                     break
                 q = None
             self._spots[p["id"]] = q and {"id": p["id"], "x": q[0], "y": q[1], "z": q[2], "rot": math.atan2(p["x"] - q[0], p["z"] - q[2]), "b": None, "prop": p}
         q = self._spots[p["id"]]
         return {**q, "label": label} if q else None
 
-    def _reach(self, q: Any) -> bool:
-        """Can one walk there from the square (some lamps stand behind fences)."""
-        nav, c = getattr(self.sim, "nav", None), self.pois.get("poi_plaza")
+    def _reach(self, q: Any, place: str) -> bool:
+        """Can one walk there from the work place (some lamps stand behind fences)."""
+        nav, c = getattr(self.sim, "nav", None), self._place(place)
         if nav is None or not c:
             return True
-        self._from = getattr(self, "_from", None) or nav.nearest_free(c["x"], 0.0, c["z"], 12.0)
-        return nav.find(self._from[:3], tuple(q[:3])) is not None
+        if place not in self._from:
+            e = getattr(getattr(self.sim, "places", None), "entry", {}).get(place) or c
+            x, z = e["x"] + e.get("nx", 0) * 1.6, e["z"] + e.get("nz", 0) * 1.6
+            self._from[place] = nav.nearest_free(x, e.get("y") or self._ground(x, z), z, 12.0)
+        return self._from[place] is None or nav.find(self._from[place][:3], tuple(q[:3])) is not None
 
     def _where(self, x: float, y: float, z: float) -> Optional[str]:
         ph = getattr(self.sim, "physics", None)
@@ -419,7 +471,7 @@ class Careers:
         lx, lz = (last["x"], last["z"]) if last else (ax, az)
         area = job.get("area", 60)
         crowd = Counter(q["id"] for r in self.runs.values() if r is not run and r.get("task") for q in r["task"]["spots"] if "id" in q)
-        for alt in self.rng.sample(sel.split("|"), k=sel.count("|") + 1):
+        for alt in (a for g in sel.split("||") for a in self.rng.sample(g.split("|"), k=g.count("|") + 1)):      # `||`: only when nothing before it is here
             kind, _, arg = alt.partition(":")
             if alt == "=":
                 return dict(last) if last else None
@@ -430,7 +482,7 @@ class Careers:
             if kind in ("h", "h2", "h3"):
                 h = task["houses"][{"h": 0, "h2": 1, "h3": 2}[kind]] if len(task["houses"]) > {"h": 0, "h2": 1, "h3": 2}[kind] else None
                 if h and arg == "mailbox":
-                    return self._prop_spot(self.boxes[h], task["vars"]["addr"])
+                    return self._prop_spot(self.boxes[h], place, task["vars"]["addr"])
                 c = [i for i in self.inner.get(h or "", ()) if i["kind"] == arg]
                 if c:
                     return self._iact(self.rng.choice(c))
@@ -443,16 +495,16 @@ class Careers:
                     return {"id": o, "x": q["x"], "y": q["y"], "z": q["z"], "rot": q.get("rotY", 0), "b": None, "label": "Сломанный фонарь"}
                 kind, arg = "p", "lamp_street,lamp_park"
             if kind == "p":
-                pool = [p for k in arg.split(",") for p in self.props.get(k, ()) if math.hypot(p["x"] - ax, p["z"] - az) <= max(area, 60)] or [p for k in arg.split(",") for p in self.props.get(k, ())]
+                pool = [p for k in arg.split(",") for p in self.props.get(k, ()) if math.hypot(p["x"] - ax, p["z"] - az) <= max(area, 60)] or [p for k in arg.split(",") for p in self.props.get(k, ()) if math.hypot(p["x"] - ax, p["z"] - az) <= FAR]
             elif kind == "w":
                 pool = [i for i in self.outer if (i["id"].startswith("w/" + arg[1:]) if arg[0] == "#" else i["kind"] == arg) and math.hypot(i["x"] - ax, i["z"] - az) <= max(area, 60)]
             else:
-                pool = [i for i in self.inner.get(place, ()) if i["id"].startswith(f"{place}/{alt}")]
+                pool = [i for i in self.inner.get(place, ()) if i["id"].partition("/")[2].startswith(alt)]
             fresh = [p for p in pool if p["id"] not in run["used"][-4:]]
             pool = sorted(fresh or pool, key=lambda p: math.hypot(p["x"] - lx, p["z"] - lz) + 5 * crowd[p["id"]] + (0 if not last or p["id"] != last.get("id") else 50))[:5 if kind == "p" else 4]
             self.rng.shuffle(pool)
             for p in pool:
-                q = self._prop_spot(p) if kind == "p" else self._iact(p)
+                q = self._prop_spot(p, place) if kind == "p" else self._iact(p)
                 if q:
                     return q
         return None
@@ -476,7 +528,8 @@ class Careers:
                 continue
             if (getattr(n, "age", 30) < 18) != pupils and not (pupils is False and getattr(n, "age", 30) >= 14):
                 continue
-            here, inside, kind = getattr(n, "building", None), getattr(n, "building", None) == place, str(getattr(n, "kind_out", ""))
+            here = self._home(n)
+            inside, kind = here == place, str(getattr(n, "kind_out", ""))
             if getattr(n, "work", None) == place and not pupils or not inside and kind.startswith(("sleep", "event", "busy", "follow")):
                 continue
             d, comes = math.hypot(n.x - ax, n.z - az), "counter" in job
@@ -499,14 +552,16 @@ class Careers:
         others = [r["task"] for r in self.runs.values() if r is not run and r.get("task") and r["task"].get("client")]
         if any(o["client"] == task["client"] and o.get("called") for o in others):
             return                                          # already waits for a colleague
-        if not leaves and ("counter" not in job or getattr(n, "building", None) == place) and (str(getattr(n, "kind_out", "")).startswith(QUIET) or getattr(n, "seated", None)):
+        if not leaves and ("counter" not in job or self._home(n) == place) and (str(getattr(n, "kind_out", "")).startswith(QUIET) or getattr(n, "seated", None)):
             return                                          # sits or works in place: stays there anyway
         if "counter" in job:
-            c = next((i for i in self.inner.get(place, ()) if i["id"].startswith(f"{place}/{job['counter']}")), None)
+            c = next((i for i in self.inner.get(place, ()) if i["id"].partition("/")[2].startswith(job["counter"])), None)
             k = sum(1 for o in others if o.get("called"))   # they stand around the counter, not in each other
             q = c and self.sim.nav.nearest_free(c["x"] + 0.55 * math.sqrt(k) * math.cos(2.4 * k), c["y"], c["z"] + 0.55 * math.sqrt(k) * math.sin(2.4 * k), 2.0)
             if q:
                 x, y, z = q[:3]
+                if place in self.units and getattr(self.sim, "doors", None) is not None:      # the way finder lets residents into a block only by name
+                    self.sim.doors.grant_guest(task["client"], self.units[place]["b"], self.sim.clock.abs_hours + task["patience"] * 1.3 / self.hour_sec, "job")
         task["called"] = self.sim.order(task["client"], "goto", x=x, y=y, z=z, hours=task["patience"] * 1.3 / self.hour_sec, label="Ждёт свой заказ" if "counter" in job else "Остановился поговорить" if getattr(n, "g", "m") == "m" else "Остановилась поговорить")
 
     def _release(self, task: Optional[dict]) -> None:
@@ -522,7 +577,7 @@ class Careers:
         pets = getattr(self.sim, "pets", None)
         ax, az = (run["last"]["x"], run["last"]["z"]) if run["last"] else self.at(run["place"])
         c = [p for p in (pets.values() if pets is not None else ()) if getattr(p, "species", "") in ("dog", "cat") and not getattr(p, "hidden", False) and math.hypot(p.x - ax, p.z - az) < 65]
-        ok = [p for p in c if not (self._where(p.x, p.y, p.z) or "pub_").startswith("house_")]
+        ok = [p for p in c if not (self._where(p.x, p.y, p.z) or "pub_").startswith(("house_", "b_"))]
         ok = [p for p in ok if f"a:{p.id}" not in run["clients"][-2:]] or ok
         return f"a:{min(ok, key=lambda p: math.hypot(p.x - ax, p.z - az)).id}" if ok else None
 
@@ -530,7 +585,7 @@ class Careers:
         gone = getattr(getattr(self.sim, "places", None), "absent", ())
         taken = Counter(h for r in self.runs.values() if r is not run and r.get("task") for h in r["task"]["houses"])
         lived = {getattr(n, "house", None) or f"house_{RESIDENTS[n.id][2]:02d}" for n in (getattr(self.sim, "npcs", None) or {}).values() if n.id in RESIDENTS}
-        L = [h for h in self.boxes if h not in gone and h not in run["used"][-6:] and h in lived]
+        L = [h for h in self.boxes if h not in gone and h not in run["used"][-6:] and h in lived and math.hypot(self.boxes[h]["x"] - near[0], self.boxes[h]["z"] - near[1]) <= FAR]
         out: list[str] = []
         x, z = near
         for _ in range(n):
@@ -553,7 +608,7 @@ class Careers:
 
     def _colleague(self, place: str) -> Optional[str]:
         L = [n for n in (getattr(self.sim, "npcs", None) or {}).values() if getattr(n, "work", None) == place and getattr(n, "age", 30) >= 18]
-        near = [n for n in L if getattr(n, "building", None) == place and not getattr(n, "asleep", False)]
+        near = [n for n in L if self._home(n) == place and not getattr(n, "asleep", False)]
         return f"n:{self.rng.choice(near).id}" if near else None
 
     # -- ranks and demand -----------------------------------------------------------------------------
@@ -575,12 +630,14 @@ class Careers:
 
     def _open(self, job: str, place: str) -> tuple[bool, list[int]]:
         j, h = self.jobs[job], float(self.sim.clock.hour)
-        a, b = j.get("hours", (0, 24) if place not in self.b else self._hours(place))
+        a, b = j.get("hours", (0, 24) if place in self.pois else self._hours(place, job))
         t = h + 24 if h < b - 24 else h
         return a <= t < b - (1 if (a, b) != (0, 24) else 0), [int(a), int(b)]
 
-    def _hours(self, place: str) -> tuple[float, float]:
+    def _hours(self, place: str, job: str) -> tuple[float, float]:
         from .objects import OPENING_HOURS
+        if place in self.units:                             # a cafe in a block works as long as the cafe of the old quarter
+            return OPENING_HOURS.get(self.wages["playerJobs"][job]["place"], (8, 21))
         a, b = OPENING_HOURS.get(place) or self.b.get(place, {}).get("hours") or (0, 24)
         s = getattr(getattr(self.sim, "economy", None), "shops", {}).get(place)
         if s and "open" in s:
@@ -594,7 +651,9 @@ class Careers:
         if place in self.b:
             q = self.b[place]
             return self._where(b.x, b.y, b.z) == place or math.hypot(b.x - q["x"], b.z - q["z"]) <= max(q.get("w", 8), q.get("d", 8)) / 2 + 5
-        p = self.pois.get(place)
+        if place in self.units and self._room(b.x, b.y, b.z) == place:
+            return True
+        p = self.pois.get(place) or self.units.get(place)
         return bool(p) and math.hypot(b.x - p["x"], b.z - p["z"]) <= max(START_R, p.get("r", 6) + 4)
 
     def tired(self, w: str) -> float:
@@ -627,7 +686,7 @@ class Careers:
             out.append({"id": k, "title": m["title"], "icon": j["icon"], "place": place, "placeName": self.place_name(place), "places": len(self.where[k]), "x": round(x, 1), "z": round(z, 1), "does": j["does"],
                         "rank": r, "rankTitle": j["ranks"][r - 1], "ranks": j["ranks"], "shifts": n.get("n", 0), "next": need[r] if r < len(need) else None, "best": n.get("best", 0),
                         "perHour": round(per), "shiftPay": round(per * PLAN_SEC / self.hour_sec), "tips": m["tips"] > 0, "demand": self.demand(k), "hours": hours, "open": opened,
-                        "here": self._here(w, place), "service": m["payer"] == "city", "tasks": [{"title": t["title"], "rank": t.get("rank", 1)} for t in j["tasks"]]})
+                        "here": self._here(w, place), "service": m["payer"] == "city", "tasks": [{"title": t["title"], "rank": t.get("rank", 1)} for t in self._tasks(j, place)]})
         return {"jobs": out, "place": only, "today": self.today(w), "max": self.wages["maxGameMinutesPerDay"], "busy": w in self.runs}
 
     def _view(self, w: str) -> None:
@@ -707,7 +766,7 @@ class Careers:
             return False
         if not work and (it.get("kind") != "work" or not any(t.startswith("job:") for t in tags)):
             return False                                    # the shop window, the town hall and the garden beds come first
-        place = it.get("b") or next((p for p in dict.fromkeys(p for L in self.where.values() for p in L) if p in self.pois and math.hypot(self.pois[p]["x"] - it["x"], self.pois[p]["z"] - it["z"]) < self.pois[p].get("r", 8) + 8), None)
+        place = self._unit(it.get("b"), iid) or next((p for p in dict.fromkeys(p for L in self.where.values() for p in L) if p in self.pois and math.hypot(self.pois[p]["x"] - it["x"], self.pois[p]["z"] - it["z"]) < self.pois[p].get("r", 8) + 8), None)
         if "farm" in it["tags"]:
             place = "pub_farm"
         if not any(place in L for L in self.where.values()):
@@ -769,7 +828,8 @@ class Careers:
     def _next(self, run: dict) -> bool:
         """Prepares the next task; False when the world offers none now."""
         job = self.jobs[run["job"]]
-        L = [i for i, t in enumerate(job["tasks"]) if t.get("rank", 1) <= run["rank"]]
+        fit = self._tasks(job, run["place"])
+        L = [i for i, t in enumerate(job["tasks"]) if t.get("rank", 1) <= run["rank"] and t in fit]
         self.rng.shuffle(L)
         L.sort(key=lambda i: run["kind"].count(i))
         if run["kind"] and len(L) > 1 and L[0] == run["kind"][-1]:
@@ -864,7 +924,7 @@ class Careers:
         if key not in self._ways:                            # furniture stands still: colleagues walk the same ways
             if len(self._ways) > 20000:
                 self._ways.clear()
-            way = nav.find((a["x"], a.get("y", 0.0), a["z"]), (b["x"], b["y"], b["z"]), set(access))
+            way = nav.find((a["x"], a.get("y", 0.0), a["z"]), (b["x"], b["y"], b["z"]), {*access, *self.blocks})
             self._ways[key] = d * DETOUR if not way else sum(math.dist(p[:3], q[:3]) for p, q in zip(way, way[1:]))
         return self._ways[key]
 
@@ -1101,7 +1161,7 @@ class Careers:
         need = self.wages["rankXpShifts"]
         out.update(rank=now_rank, rankTitle=job["ranks"][now_rank - 1], rankUp=now_rank > rank, shifts=self.rec.get(w, {}).get(run["job"], {}).get("n", 0), next=need[now_rank] if now_rank < len(need) else None)
         if now_rank > rank:
-            out["news"] = [t["title"] for t in job["tasks"] if rank < t.get("rank", 1) <= now_rank]
+            out["news"] = [t["title"] for t in self._tasks(job, run["place"]) if rank < t.get("rank", 1) <= now_rank]
         mate = self._colleague(run["place"])
         if mate and L:
             line = "Отличная смена, приходите ещё!" if acc >= 0.8 else "Для начала неплохо." if acc >= 0.5 else "Ничего, завтра получится лучше."
@@ -1169,6 +1229,10 @@ class Careers:
             if doors:
                 run["doors"] = now + 1.0
             if q is None or doors and q.get("who") and q["b"] and not self._may_enter(w, q["b"]):      # left the town or went home
+                self._skip(run)
+                continue
+            if doors and q.get("who") and q["who"] == t.get("client") and now - t["t0"] > t["patience"] and math.hypot(q["x"] - b.x, q["z"] - b.z) > GONE:
+                self.toast(w, f"{self._name(t['client'])}: пора идти, дождаться не получилось", "info")
                 self._skip(run)
                 continue
             if doors and q["b"] and q["b"] not in t["houses"] and not q.get("who") and not self._may_enter(w, q["b"]) and self._where(b.x, b.y, b.z) != q["b"]:

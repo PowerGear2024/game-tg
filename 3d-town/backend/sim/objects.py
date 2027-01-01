@@ -52,6 +52,8 @@ class Doors:
             for d in b.get("doors", ()):
                 x, z, rot = to_world(b, d["x"], d["z"], d.get("rotY", 0.0))
                 self.doors[d["id"]] = {**d, "building": b["id"], "x": x, "z": z, "rotY": rot}
+                if physics is not None:
+                    physics.set_door(d["id"], 0.0)              # every leaf starts closed, whatever the last town left in the same physics
 
     # -- access -----------------------------------------------------------
     def add_member(self, building_id: str, who: str) -> None:
@@ -155,8 +157,11 @@ class Doors:
             self.bus.push("all", {"type": "door", "id": door_id, "open": int(s["target"]), "locked": s["locked"]})
 
     def tick(self, dt: float) -> None:
+        leaves = getattr(self.physics, "doors", None) or {}
         for did, s in list(self._st.items()):
             t, o = s["target"], s["open01"]
+            if o == t and did in leaves and leaves[did].open != o:      # the house was rebuilt around an open door
+                self.physics.set_door(did, o)
             if o != t:
                 o = min(1.0, o + dt / DOOR_TIME) if t else max(0.0, o - dt / DOOR_TIME)
                 s["open01"] = o

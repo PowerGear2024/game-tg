@@ -24,6 +24,7 @@ export function block(P, x, z, w, d, o) {
 /** Classical column: base, shaft with a slight swelling, capital. */
 export function column(k, x, z, r, y0, y1, col, o = {}) {
   const h = y1 - y0, n = o.n || 10; if (o.sq) { k.box(x, z, r * 2, r * 2, y0, y1, col, { top: false, glow: o.glow }); k.box(x, z, r * 2.5, r * 2.5, y0, y0 + r * 0.7, col, { glow: o.glow }); k.box(x, z, r * 2.6, r * 2.6, y1 - r * 0.7, y1, col, { bot: true }); return; }
+  if (o.lite || k.q < 1) { const g = o.glow || [0, 0], p = { top: false, glow: [g[0], g[0]] }; if (k.q === 1) k.box(x, z, r * 2.6, r * 2.6, y0, y0 + r * 0.8, col, { glow: [g[0], g[0]] }); k.cyl(x, z, r, r * 0.86, k.q === 1 ? y0 + r * 0.8 : y0, y1 - r * 0.9, n, col, { top: false, glow: g }); k.box(x, z, r * 2.5, r * 2.5, y1 - r * 0.9, y1, col, { ...p, glow: [g[1], g[1]], bot: true }); return; }
   k.box(x, z, r * 2.7, r * 2.7, y0, y0 + r * 0.5, col, { glow: o.glow }); k.lathe(x, z, [[r * 1.22, y0 + r * 0.5], [r * 1.22, y0 + r * 0.8], [r, y0 + r * 1.05], [r * 0.99, y0 + h * 0.35], [r * 0.84, y1 - r * 1.5], [r * 1.0, y1 - r * 1.3], [r * 0.9, y1 - r * 1.2], [r * 1.3, y1 - r * 0.4]], n, col, { glow: o.glow ? o.glow[0] * 0.8 : 0 }); k.box(x, z, r * 2.8, r * 2.8, y1 - r * 0.42, y1, col, { bot: true });
 }
 /** Balcony with a slab, brackets and a railing; faces +z from the wall at z. */

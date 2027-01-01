@@ -511,6 +511,7 @@ def test_goods():
     approve_all(sim)
     assert b.money == m and not g.has(5, "vehicles:bicycle") and e.audit() == 0
     g.enable(*goods_mod.GROUPS)
+    assert g.title("furniture:sofa:premium") == "Диван · Премиум" and not [k for k in goods_mod.T["furniture"] if k not in goods_mod.NAMES]
     e.handle(5, {"type": "goods", "cmd": "wish", "id": "pets:cat"})
     assert g.mine_msg(5)["wish"] == "pets:cat" and not g.set_wish(5, "estate:nowhere") and not g.set_wish(5, "pets") and g.buy(5, "pets:cat") and g.wish(5) is None
     assert g.set_wish(5, "estate:house_40") and g.wish(5) == "estate:house_40" and g.set_wish(5, None) and g.wish(5) is None and g.set_wish(5, "estate:house_40")

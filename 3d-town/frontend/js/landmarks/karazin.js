@@ -29,5 +29,7 @@ export function solids() {
   const out = [[0, 1, 10, 5, 0, -1, 32], [0, R0 - 69.6, 5.2, 5.5, 0, -1, 40]], put = (a, r, w, d, h) => { const [x, z] = pol(a, r); out.push([x, z, w / 2, d / 2, -a * rad, -1, h]); };
   for (const s of [-1, 1]) { put(s * 10.6, 71, 7.6, 13.4, 29); put(s * 15.6, 71.8, 9.4, 10.4, 24); put(s * 20.6, 70, 8, 17.6, 24); } for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i + 0.5) / 10 * Math.PI; out.push([Math.sin(a) * 5.6, R0 - 64.1 + Math.cos(a) * 5.6 * 0.72, 0.4, 0.4, 0, -1, 6.4]); } return out;
 }
+/** two low steps in half ellipses, laid out as rectangles */
+export const supports = () => { const e = R0 - 64.1, f = (hw, d, y) => ({ kind: 'flat', x: 0, z: e + d / 2, hw, hd: d / 2, y }); return [f(6.1, 2.2, 0.25), f(4.6, 3.7, 0.25), f(2.9, 4.5, 0.25), f(5.5, 2.1, 0.5), f(4.1, 3.5, 0.5), f(2.5, 4.2, 0.5)]; };
 export const doors = [{ id: 'main', x: 0, y: 0.5, z: R0 - 64.1, rotY: 0, w: 1.8, h: 3, kind: 'double' }];
 export const light = { office: 1, share: 0.8, flood: [1.0, 0.95, 0.86], power: 0.75 };

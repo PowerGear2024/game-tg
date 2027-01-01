@@ -142,11 +142,13 @@ export class Mesher {
     if (!o.noBack) this.polyW([...pts].reverse().map((p) => W(p, z0)), [...pts].reverse().map((p) => o.swap ? [p[1], p[0]] : p));
     let u = 0; for (let i = 0; i < k; i++) { const a = pts[i], b = pts[(i + 1) % k], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > 1e-5 && !(o.skipEdges || []).includes(i)) this.quad([a[0], a[1], z1], [a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [u, 0, u + 0.001, l], this.ao, this.ao); u += l; }
   }
-  build() {
+  build() { const g = this.buildSliced(); let r; do r = g.next(); while (!r.done); return r.value; }
+  /** The same with pauses between the copies of a big mesh. */
+  * buildSliced() {
     const g = new THREE.BufferGeometry(), n = this.n; if (!n) return null;
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(this.nor.slice(0, n * 4), 4, true)); g.setAttribute('aUv', new THREE.BufferAttribute(this.uv.slice(0, n * 2), 2));
-    g.setAttribute('aCol', new THREE.BufferAttribute(this.col.slice(0, n * 4), 4, true)); g.setAttribute('aMeta', new THREE.BufferAttribute(this.meta.slice(0, n * 4), 4));
-    g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(this.idx.subarray(0, this.ni)) : this.idx.slice(0, this.ni), 1)); g.computeBoundingSphere(); return g;
+    if (n > 9000) yield; g.setAttribute('aCol', new THREE.BufferAttribute(this.col.slice(0, n * 4), 4, true)); g.setAttribute('aMeta', new THREE.BufferAttribute(this.meta.slice(0, n * 4), 4));
+    if (n > 9000) yield; g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(this.idx.subarray(0, this.ni)) : this.idx.slice(0, this.ni), 1)); if (n > 9000) yield; g.computeBoundingSphere(); return g;
   }
 }
 const BLOB_V = [], BLOB_I = [];

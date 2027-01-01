@@ -340,3 +340,24 @@ Goal: a player walks from «Старый квартал» to Freedom Square in t
 - CITY: data only; every format change goes into docs/CITY.md first and raises `version`.
 - `physics.js` ground height = relief bilinear + hills + building floors; the server and the client must agree within 5 cm.
 - Everyone: own port 83xx and own DB, stop own processes, port 8090 belongs to the user. Files of others: message the owner. Before stopping write docs/PROGRESS_<NAME>.md (done / not done / next).
+
+## 25. Release check with bots (user's request, 1 Jan 2027 — binding)
+User: «Как будет готова игра на 85-90 %, запустишь ботов, чтобы всё проверить перед релизом на сервер и подключением к тг-боту webapp».
+Starts when every item of the user's list exists in the real game with `TOWN_WORLD=city` and only polishing is left. Order: bots → fixes → bots again → hosting → Telegram.
+1. Living bots (network protocol only, like a real client): 50 bots for 24 game hours, then 500 for one real hour. Each registers (nickname, look), gets a flat, eats, sleeps, takes quests, works shifts until the pay, buys, waits for the governor's approval, builds, renovates, makes friends, chats, uses transport, leaves and returns.
+2. Governor bot: approves, refuses, demolishes, changes taxes, writes on the board. An ordinary bot tries the same and is refused.
+3. Cheating bots (SEC, own local server only): forged Telegram data, coins, teleport, speed, walls, foreign homes, double purchase, repeated messages, floods.
+4. Client bots: real browser, 360x640 to 1920x1080, walk through every district, open every window, look for errors, blank screens, freezes, memory growth over an hour.
+5. Failures on purpose: kill -9 in the middle of a purchase, restart, broken DB, lost connection; nothing is lost or doubled.
+6. World: the 8 gameplay tests and 19 acceptance criteria; every one of the 660 scenarios on foot (not teleported) in samples.
+Pass: 0 lost coins or things, 0 tick failures, 0 bots stuck > 60 s, p95 tick ≤ 50 ms with 500, no script errors, ≥ 30 fps on an ordinary phone, first load ≤ 8 s on 4G. The report lists every failure honestly.
+7. Then hosting (HTTPS, domain, backups, DEV_MODE off, secrets only in `.env` on the server), a closed trial with the user and a few friends, and only after that the Web App button in the bot for everybody.
+
+## 26. Bot workers, and everybody has to earn a living (user's request, 1 Jan 2027 — binding)
+User: «Если кто-то из людей не стал работать в кофейне, создаётся бот, который будет работать в кофейне, и так везде, деньги заработанные идут губернатору! Без работы жители не могут, не на что насобирать, деньги закончатся, и придётся работать где-то».
+1. Every workplace in the city is always staffed in its opening hours. No player on it → a bot worker (a townsperson with name, face, clothes of the trade, who comes to work, really serves customers and goes home). A player who wants the job always goes first: the bot finishes the current customer and hands over; when the player leaves, a bot returns within a game hour.
+2. Earnings of bot workers go to the governor's own purse. In a player's own business the owner keeps the sales as before and pays the bot's wage, and that wage goes to the governor. Money comes from what customers really pay plus a small fixed turnover per workplace with a daily cap in shared/economy.json; no endless coins. The governor sees in his office: today / week, by workplace, number of bots and of working players, and a switch per kind of workplace.
+3. Living costs money: food, water, utilities or rent, transport, clothes in winter. The start capital of 1000 lasts a player who never works about 5-7 game days of normal life. Clear warnings come early («денег на 2 дня»), with the nearest vacant or bot-held jobs and a route.
+4. No dead end: at zero coins there is always a job without conditions which can be started hungry, one simple free meal a day in the social canteen, and debts for utilities grow slowly with an instalment plan. The starter flat is never taken away. Death from hunger stays possible for those who ignore everything (as decided before).
+5. Nobody gets coins for doing nothing: idle standing at a workplace pays nothing; daily gifts stay smaller than one shift.
+7. (User, same day: «Нужно делать так, чтобы человек по-любому где-то работал, потому что деньги закончатся».) Living for long without work must be impossible: daily gifts, quests, finds, fishing and garden together cover at most half of the ordinary daily costs. The free canteen meal only saves from hunger, is given at most 3 days running and again only after a finished shift. Work = any job, own business that the player runs himself, or trade in things he made; deposits and rent income alone may not replace it for ordinary players. Bots prove it: the strategies "never works", "only quests", "only gifts", "only fishing/garden", "only deposits" all run out of money; every one is saved by one shift.

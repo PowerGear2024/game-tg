@@ -247,7 +247,7 @@ def label(im, c, T, px):
     # title, compass, scale
     d.rounded_rectangle([14 * px, 12 * px, 262 * px, 62 * px], 6 * px, fill=(255, 251, 238), outline=(150, 130, 110), width=3)
     d.text((22 * px, 16 * px), 'Харьков: карта игрового города', font=font(14 * px, True), fill=(90, 34, 40))
-    d.text((22 * px, 36 * px), f'{plan.BOUNDS[2] - plan.BOUNDS[0]} × {plan.BOUNDS[3] - plan.BOUNDS[1]} м · участков под дом: {len(c.lots)} · городских зданий: {len(c.buildings)}', font=font(8 * px), fill=(80, 70, 66))
+    d.text((22 * px, 36 * px), f'{plan.BOUNDS[2] - plan.BOUNDS[0]} × {plan.BOUNDS[3] - plan.BOUNDS[1]} м · участков под дом: {len(c.lots) - len(range(2, len(c.lots), 7))} · готовых домов: {len(range(2, len(c.lots), 7))}', font=font(8 * px), fill=(80, 70, 66))
     d.text((22 * px, 47 * px), 'красным — узнаваемые места, цветные линии — трамваи и троллейбус', font=font(7 * px), fill=(110, 96, 90))
     x, y = im.width - 40 * px, im.height - 24 * px
     d.line([x - 100 * px, y, x, y], fill=(60, 50, 50), width=5)

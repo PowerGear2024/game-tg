@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { G, weatherize, rng } from '../lib/shared.js';
 
 // style: [pier m, sill, head (share of the storey), recess m] [panes x, panes y, frame m, kind] [frame r,g,b, lit share] [block w, block h, joint m, roughness]
-// kind: 0 wall · 1 window · 2 curtain glass · 3 lamp · 4 holiday line · 5 arched window · 6 dark glass door · 7 striped brick
+// kind: 0 wall · 1 window · 2 curtain glass · 3 lamp · 4 holiday line · 5 arched window · 6 dark glass door · 7 striped brick · 11 polished metal or stone (reflects a painted sky, share = frame r) · 12 striped brick without windows
 const S = {
   plain: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0.9]],
   roof: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [1.2, 6, 0.02, 0.95]],
@@ -23,6 +23,16 @@ const S = {
   festW: [[0, 0, 0, 0], [0, 0, 0, 4], [0.92, 0.96, 1.0, 2.2], [0, 0, 0, 0.5]],
   leaf: [[0, 0, 0, 0], [0, 0, 0, 10], [0, 0, 0, 0], [0, 0, 0, 1]],
   summer: [[0, 0, 0, 0], [0, 0, 0, 9], [0, 0, 0, 0], [0, 0, 0, 0.9]],
+  gold: [[0, 0, 0, 0], [0, 0, 0, 11], [1.0, 0, 0, 0], [0, 0, 0, 0.3]],
+  bronze: [[0, 0, 0, 0], [0, 0, 0, 11], [0.55, 0, 0, 0], [0, 0, 0, 0.42]],
+  labr: [[0, 0, 0, 0], [0, 0, 0, 11], [0.35, 0, 0, 0], [1.3, 0.62, 0.01, 0.22]],
+  copper: [[0, 0, 0, 0], [0, 0, 0, 11], [0.3, 0, 0, 0], [0.7, 2.4, 0.025, 0.6]],
+  stripe: [[0, 0, 0, 0], [0, 0, 0, 12], [0, 0, 0, 0], [0, 0, 0, 0.9]],
+  foyer: [[0.05, 0.0, 0.99, 0.12], [2, 4, 0.07, 1], [0.13, 0.12, 0.11, 1.3], [0, 0, 0, 0.6]],
+  archOne: [[0.02, 0.0, 0.995, 0.3], [2, 4, 0.07, 5], [0.8, 0.78, 0.74, 1.2], [0, 0, 0, 0.9]],
+  octW: [[0.42, 0.08, 0.92, 0.35], [2, 4, 0.07, 5], [0.36, 0.28, 0.2, 1.1], [0, 0, 0, 0.9]],
+  archDark: [[0.02, 0.0, 0.995, 0.4], [2, 3, 0.09, 5], [0.24, 0.14, 0.08, 1.3], [0, 0, 0, 0.9]],
+  brickT: [[0.42, 0.1, 0.9, 0.35], [2, 4, 0.06, 7], [0.2, 0.15, 0.12, 1], [0, 0, 0, 0.9]],
   line: [[0, 0, 0, 0], [0, 0, 0, 4], [1.0, 0.74, 0.42, 2.0], [0, 0, 0, 0.5]],
   // Derzhprom
   dz: [[0.2, 0.22, 0.84, 0.32], [4, 2, 0.05, 1], [0.12, 0.13, 0.14, 1], [2.6, 2.66, 0.015, 0.9]],
@@ -75,6 +85,8 @@ export function noiseTexture() {
   noise = new THREE.DataTexture(d, n, n); noise.wrapS = noise.wrapT = THREE.RepeatWrapping; noise.magFilter = THREE.LinearFilter; noise.minFilter = THREE.LinearMipmapLinearFilter; noise.generateMipmaps = true; noise.anisotropy = 4; noise.needsUpdate = true; return noise;
 }
 
+/** Frees the shared tables on the GPU; they upload again by themselves when a landmark needs them. */
+export function freeTextures() { noise?.dispose(); tStyle?.dispose(); tLight?.dispose(); }
 const VPARS = `
   attribute vec2 aUv; attribute vec4 aDim; attribute vec4 aCol; uniform highp sampler2D tStyle, tLight; uniform vec2 uHoli;
   varying vec2 vUvA; varying vec4 vColA; flat varying vec4 vDim; flat varying vec4 vA, vB, vC, vD, vL, vF;`;
@@ -95,8 +107,8 @@ const FMAP = `
   wall *= 0.90 + 0.17 * nz.r + (nf.g - 0.5) * 0.10 * nearK - 0.10 * nz.a * nz.b * step(abs(Nw.y), 0.7);
   if (vD.z > 0.0) { vec2 b = mm / vD.xy; b.x += step(0.5, fract(floor(b.y) * 0.5)) * 0.5; vec2 e = min(fract(b), 1.0 - fract(b)) * vD.xy; float j = 1.0 - lin(min(e.x, e.y) - vD.z * 0.5, max(px, 0.006)); float fade = 1.0 - smoothstep(vD.y * 0.18, vD.y * 0.5, px);
     wall *= (1.0 - 0.42 * j * fade * smoothstep(0.0, 0.03, vD.z)) * (1.0 + (lh(floor(b) + 7.0) - 0.5) * 0.09 * fade); }
-  if (kind > 6.5 && kind < 8.5) { float b = fract(mm.y / 1.0); float s = smoothstep(0.5 - px, 0.5 + px, b) * (1.0 - smoothstep(1.0 - px, 1.0, b)); wall = mix(wall, vec3(0.80, 0.68, 0.50) * (0.9 + 0.15 * nz.r), mix(s, 0.5, smoothstep(0.3, 1.0, px)) * 0.85); }
-  if (kind > 9.5) { vec2 u = abs(Nw.y) > 0.7 ? vWzPos.xz : vec2(vWzPos.x + vWzPos.z, vWzPos.y); vec4 a = texture2D(tNoise, u * 0.42), b = texture2D(tNoise, u * 1.3 + 0.4); wall *= 0.42 + 0.75 * a.r + 0.6 * mix(0.5, b.g, nearK) ; wall = mix(wall, wall * vec3(1.35, 1.12, 0.7), b.r * 0.5); wall = mix(wall, vec3(0.84, 0.88, 0.95), smoothstep(0.05, 0.6, bSnow) * (Nw.y > 0.7 ? 0.95 : smoothstep(0.55, 0.85, b.g) * 0.28)); }
+  if (kind > 6.5 && kind < 8.5 || kind > 11.5) { float b = fract(mm.y * 2.0), p2 = px * 2.0; float s = smoothstep(0.56 - p2, 0.56 + p2, b) * (1.0 - smoothstep(1.0 - p2, 1.0, b)); wall = mix(wall, vec3(0.80, 0.68, 0.50) * (0.9 + 0.15 * nz.r), mix(s, 0.42, smoothstep(0.10, 0.30, px)) * 0.8); }
+  if (kind > 9.5 && kind < 10.5) { vec2 u = abs(Nw.y) > 0.7 ? vWzPos.xz : vec2(vWzPos.x + vWzPos.z, vWzPos.y); vec4 a = texture2D(tNoise, u * 0.42), b = texture2D(tNoise, u * 1.3 + 0.4); wall *= 0.42 + 0.75 * a.r + 0.6 * mix(0.5, b.g, nearK) ; wall = mix(wall, wall * vec3(1.35, 1.12, 0.7), b.r * 0.5); wall = mix(wall, vec3(0.84, 0.88, 0.95), smoothstep(0.02, 0.15, bSnow) * (Nw.y > 0.7 ? 0.97 : smoothstep(0.44, 0.66, a.r * 0.45 + b.r * 0.35 + b.g * 0.2) * 0.55)); }
   float wallN = 1.0;
   if (kind > 2.5 && kind < 4.5) { diffuseColor.rgb = kind < 3.5 ? mix(vec3(0.9), vC.rgb, 0.25) : wall; lEmi = vC.rgb * (kind < 3.5 ? mix(0.05, 3.2, bLamps) : vC.w * mix(0.12, 1.0, bLamps)); }
   else if (kind > 0.5 && kind < 8.5) {
@@ -105,7 +117,7 @@ const FMAP = `
     vec3 V = normalize(cameraPosition - vWzPos), T = normalize(vec3(Nw.z, 0.0, -Nw.x) + vec3(1e-5, 0.0, 0.0)); float vn = max(dot(V, Nw), 0.14); vec2 off = -vec2(dot(V, T), V.y) / vn;
     float eg = hole(m + off * vA.w, cell, qg), glass = mix(lin(eg, px), 0.80, far); vec2 g = clamp(mix(qg, vec2(0.5), far), 0.0, 1.0);
     // reveal: soffit dark, sill light (snow lies on it)
-    vec3 rev = wall * (qg.y > 1.0 ? 0.36 : qg.y < 0.0 ? 0.95 : 0.58); if (qg.y < 0.0) rev = mix(rev, vec3(0.86, 0.90, 0.98), smoothstep(0.1, 0.6, bSnow));
+    vec3 rev = wall * (qg.y > 1.0 ? 0.36 : qg.y < 0.0 ? 0.95 : 0.58); if (qg.y < 0.0) rev = mix(rev, vec3(0.86, 0.90, 0.98), smoothstep(0.02, 0.15, bSnow));
     // frames
     vec2 gs = (cell * vec2(1.0, vA.z - vA.y) - vec2(2.0 * vA.x, 0.0)), pw = gs / vB.xy, gm = g * gs, fe = min(mod(gm, pw), pw - mod(gm, pw)); float fr = 1.0 - lin(min(fe.x, fe.y) - vB.z * 0.5, px); fr = mix(fr, vB.z * (vB.x / gs.x + vB.y / gs.y), smoothstep(pw.x * 0.25, pw.x * 0.7, px)); fr = clamp(fr, 0.0, 1.0);
     // room behind the glass
@@ -121,13 +133,16 @@ const FMAP = `
     vec3 inner = mix(rev, mix(pane, vC.rgb, fr), glass); diffuseColor.rgb = mix(wall * (1.0 - 0.18 * nearK * smoothstep(0.12, 0.0, -e) * step(e, 0.0)), inner, open);
     float r3 = lh(id * 2.3 + seed * 0.7 + 5.1), dim = mix(0.38, 1.35, r3 * r3); if (r3 > 0.86) warm = vec3(0.80, 0.88, 1.0); vec2 lp = (g - vec2(0.5, 0.95)) * vec2(1.0, 1.5); back *= mix(0.72 + 0.75 * exp(-dot(lp, lp) * 5.0), 1.0, far); dim = mix(dim, 0.75, far);
     lEmi = warm * on * dim * back * (1.0 - 0.35 * blind) * 1.25 * isG + warm * wall * on * open * (1.0 - glass) * 0.35; lGlass = isG;
-  } else diffuseColor.rgb = wall;
+  } else { diffuseColor.rgb = wall;
+    if (kind > 10.5 && kind < 11.5) { vec3 V = normalize(cameraPosition - vWzPos), R = reflect(-V, Nw); float h = R.y + (nz.r - 0.5) * 0.25, k = vC.x; diffuseColor.rgb = wall * mix(1.0, mix(0.42, 1.30, smoothstep(-0.25, 0.55, h)) + 0.9 * smoothstep(0.16, 0.0, abs(h - 0.12)), k) + vec3(0.10, 0.12, 0.15) * k * (1.0 - vD.w) * smoothstep(-0.1, 0.8, h); } }
+  // lying snow: sills, cornices, heads and shoulders turn white between 0.02 and 0.15
+  if (kind < 2.5 || kind > 3.5) { float sk = smoothstep(0.02, 0.15, bSnow), sn = smoothstep(0.34, 0.66, Nw.y + (nf.r - 0.5) * 0.35) * clamp(sk * 1.7 - nz.r * 0.75, 0.0, 1.0) * (kind > 10.5 && kind < 11.5 ? 0.62 : 0.95); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.875, 0.94), sn); lRough = mix(lRough, 0.85, sn); if (kind > 3.5 && kind < 4.5) lEmi *= 1.0 - 0.0 * sn; }
   diffuseColor.a = 1.0;
   if (vF.a > 0.0) { float a = vColA.a; lEmi += diffuseColor.rgb * vF.rgb * vF.a * a * a * (0.25 + 0.75 * wallN) * bLamps; }`;
 
 export function makeMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide });
-  weatherize(m, { snow: 1, wet: 0.7, extraKey: 'landmark6', extra: (sh) => {
+  weatherize(m, { snow: 1, wet: 0.7, extraKey: 'landmark8', extra: (sh) => {
     Object.assign(sh.uniforms, { tStyle: { value: tStyle ||= tex(FLAT, 4, N) }, tLight: { value: tLight ||= tex(LD, 2, MAXL) }, uHoli: HOLI, tNoise: { value: noiseTexture() }, bNight: G.night, bLamps: G.lamps, bSnow: G.snow });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VPARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VMAIN);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FPARS).replace('#include <map_fragment>', FMAP)

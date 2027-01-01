@@ -254,7 +254,11 @@ class Social:
         e = next((e for e in self.sim.events_now().values() if e["kind"] == "newyear"), None)
         h = self.sim.holiday
         if e is None or h is None:
-            self.feast = None
+            if self.feast is not None:
+                self.feast = None
+                for t in self.talks:                        # talks outlive the night: the next line opens an ordinary topic
+                    if t.topic[0] == "wish":
+                        t.topic = ("done", "")
             return
         ev, _, left = h.current()
         w = WORDS[ev]
@@ -1172,10 +1176,16 @@ class Parties:
         when = "Гости соберутся через минуту" if wait == 0.5 else "Все спят, гости придут утром к десяти"
         self.sim.economy.toast(who, f"{PARTIES[kind]['title']}: приглашения разосланы. {when}", "good")
 
-    def guests(self, who: str, n: int) -> list[str]:
+    def _busy(self, n: Any, hours: float) -> bool:
+        """At work or at school for most of the feast: such a guest would only promise."""
+        t, w = self.sim.clock.abs_hours, self.sim.planner.work_block(n)
+        return bool(w) and min(t + hours, w["b"]) - max(t, w["a"]) > hours * 0.4
+
+    def guests(self, who: str, n: int, hours: float) -> list[str]:
+        """The best friends of the host among those who are free now; the busy ones only when there is nobody else."""
         rel = self.sim.relations
         c = [x for x in self.sim.npcs.values() if not x.ill and not getattr(x, "visitor", False) and rel.value(x.eid, who) > -10]
-        c.sort(key=lambda x: (rel.value(x.eid, who) + 10 * x.friendliness, x.id), reverse=True)
+        c.sort(key=lambda x: (not self._busy(x, hours), rel.value(x.eid, who) + 10 * x.friendliness, x.id), reverse=True)
         return [x.id for x in c[:n]]
 
     def _where(self, who: str, d: dict) -> Optional[dict]:
@@ -1213,10 +1223,11 @@ class Parties:
             b = sim.player(s["who"].removeprefix("p:"))
             if b is not None and getattr(b, "online", True) and math.hypot(b.x - e["x"], b.z - e["z"]) < 14:
                 s["stay"] += 1
-            if not s["late"] and t - e["start"] > 0.4:         # whoever promised and got stuck in the own affairs
-                s["late"] = True
-                for n in (sim.npcs.get(k) for k in e["invited"]):
-                    if n is not None and n.act_name not in ("event", "sleep", "work", "school") and n.convo is None and n.dialog_pid is None:
+            if t - e["start"] > 0.4 and e["until"] - t > 0.5:   # whoever promised and got stuck in the own affairs is called once, as soon as he is free
+                late = s.setdefault("called", [])
+                for n in (sim.npcs.get(k) for k in e["invited"] if k not in late and k not in e.get("came", ())):
+                    if n is not None and n.act_name not in ("event", "sleep", "work", "school", "order", "follow") and n.convo is None and n.dialog_pid is None:
+                        late.append(n.id)
                         q = sim.party_point(e)
                         sim.order(n.eid, "goto", x=q[0], y=q[1], z=q[2], hours=max(0.4, min(1.5, e["until"] - t)), anim=n.rng.choice(e["anims"]), label="На празднике: " + e["title"])
 
@@ -1227,12 +1238,12 @@ class Parties:
     def _begin(self, who: str, kind: str) -> None:
         sim, d = self.sim, PARTIES[kind]
         at = self._where(who, d)
-        e = at and sim.events.start("party", host=who, at=at, invited=self.guests(who, d["guests"]), hours=d["hours"], title=d["title"])
+        e = at and sim.events.start("party", host=who, at=at, invited=self.guests(who, d["guests"], d["hours"]), hours=d["hours"], title=d["title"])
         if not e:
             self.plans.append({"who": who, "kind": kind, "at": sim.clock.abs_hours + 1.0})      # no place now: the money is not lost
             return
         e.update(anims=list(d["anims"]), r=6.0, inside=at.get("inside"), flat=at.get("flat"), at=at.get("at"))
-        self.on[e["id"]] = {"who": who, "kind": kind, "stay": 0, "late": False}
+        self.on[e["id"]] = {"who": who, "kind": kind, "stay": 0, "called": []}
         if at.get("inside"):
             for i in e["invited"]:
                 for b in (at["inside"], at.get("flat")):

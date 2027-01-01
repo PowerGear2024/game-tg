@@ -16,9 +16,10 @@ PI = math.pi
 D2 = 5.5
 WIN = 5.39            # centre line of the outer walls
 STO = 3.0             # storey height
-USES = ('grocery', 'clothes', 'cafe', 'salon')
-USE_NAME = dict(grocery='Продукты', clothes='Одежда', cafe='Кофейня', salon='Парикмахерская')
-USE_JOBS = dict(grocery=['shop_assistant'], clothes=['shop_assistant'], cafe=['barista', 'waiter'], salon=['hairdresser'])
+USES = ('grocery', 'clothes', 'cafe', 'salon', 'bakery', 'flowers', 'furniture', 'workshop', 'cinema')     # kinds of economy.json business
+WIDE = ('workshop', 'cinema')        # only in the 8.9 m wide premises of type A
+USE_NAME = dict(grocery='Продукты', clothes='Одежда', cafe='Кофейня', salon='Парикмахерская', bakery='Булочная', flowers='Цветы', furniture='Мебель', workshop='Мастерская', cinema='Кинотеатр')
+USE_JOBS = dict(grocery=['shop_assistant'], clothes=['shop_assistant'], cafe=['barista', 'waiter'], salon=['hairdresser'], bakery=['baker'], flowers=['florist'], furniture=['shop_assistant'], workshop=['mechanic'], cinema=['cinema_worker'])
 CAT = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'shared', 'catalog.json'), encoding='utf8'))['furniture']
 FLAT = {'mirror', 'picture', 'rug', 'tv', 'computer', 'ceiling_lamp', 'coffee_machine', 'curtains'}
 SURF = dict(sofa='fabric', armchair='fabric', bed_double='fabric', bed_single='fabric', toilet='stone', bath_sink='stone', shower='glass', stove='metal', fridge='metal', washing_machine='metal', plant_big='foliage', shop_fridge='metal')
@@ -309,14 +310,20 @@ def unit(sg, xd, W, strip, use):
     """premises on the ground floor with an own door to the street"""
     p = Part(sg, xd)
     zm, m, out = -1.2, W / 2, 'right' if sg > 0 else 'left'
-    p.room('sales', 'cafe_hall' if use == 'cafe' else 'shop_floor', USE_NAME[use], [[0, zm, W, WIN]], 'wood' if use == 'cafe' else 'tile', '#c9b796', '#efe4cb')
-    p.room('store', 'kitchen' if use == 'cafe' else 'storage', 'Кухня' if use == 'cafe' else 'Подсобка', [[-strip, -WIN, W, zm], [-strip, zm, 0, .2]], 'stone', '#a8a296', '#d8d2c4')
+    food, zh = use in ('cafe', 'bakery'), 2.2 if use == 'cinema' else zm
+    p.room('sales', dict(cafe='cafe_hall', workshop='workshop', cinema='lobby').get(use, 'shop_floor'), 'Фойе' if use == 'cinema' else USE_NAME[use], [[0, zh, W, WIN]], 'stone' if use == 'workshop' else 'wood' if use in ('cafe', 'furniture') else 'tile', '#c9b796', '#efe4cb')
+    if use == 'cinema':
+        p.room('hall', 'cafe_hall', 'Кинозал', [[0, zm, W, zh]], 'carpet', '#5b2a35', '#6e3a44')
+        p.wall(0, zh, W, zh, 'sales', room2='hall', op=[(1.0, 1.0, 'door', dict(id='door_hall', color='#7a2f3a'))])
+        p.wall(0, zm, 0, zh, 'hall', room2='stair')
+        p.wall(W, zm, W, zh, 'hall', out)
+    p.room('store', 'kitchen' if food else 'storage', 'Кухня' if food else 'Подсобка', [[-strip, -WIN, W, zm], [-strip, zm, 0, .2]], 'stone', '#a8a296', '#d8d2c4')
     big_w = dict(h=1.75, sill=.45)
     p.wall(0, WIN, W, WIN, 'sales', 'front', op=[(m - 2.1, 1.8, 'window', big_w), (m, 1.15, 'door', dict(id='door_shop', h=2.2, style='glass', color='#3f5148')), (m + 2.1, 1.8, 'window', big_w)])
-    p.wall(0, zm, 0, WIN, 'sales', room2='stair')
-    p.wall(W, zm, W, WIN, 'sales', out)
+    p.wall(0, zh, 0, WIN, 'sales', room2='stair')
+    p.wall(W, zh, W, WIN, 'sales', out)
     p.wall(W, -WIN, W, zm, 'store', out)
-    p.wall(0, zm, W, zm, 'sales', room2='store', op=[(.75, .9, 'door', dict(id='door_store', swing=-1))])
+    p.wall(0, zm, W, zm, 'hall' if use == 'cinema' else 'sales', room2='store', op=[(.75, .9, 'door', dict(id='door_store', swing=-1))])
     p.wall(-strip, -WIN, W, -WIN, 'store', 'back', op=[((W + strip) / 2, 1.2, 'window', dict(h=.8, sill=1.4))])
     p.wall(-strip, .2, 0, .2, 'store', room2='stair')
     if strip > 2:
@@ -354,6 +361,49 @@ def unit(sg, xd, W, strip, use):
             for du, dr in ((-.74, 'o'), (.74, 'i')):
                 p.put('chair', u + du, z, dr, 'sales', 'sit', side=(1 if dr == 'o' else -1) * sg, tags=('cafe',), **wood)
         p.put('plant_big', .4, 5.0, 'o', 'sales')
+    elif use == 'bakery':
+        till('cash_desk', 3.0, .75, 'f')
+        p.put('display_case', 4.7, .75, 'f', 'sales', 'shop', tags=('shop', 'food'), label='Выбрать выпечку', staff=('job:baker', 'anim:sell'), **wood)
+        for z in (.6, 2.0):
+            p.put('bread_rack', e - .27, z + .3, 'i', 'sales', 'work', tags=('work', 'job:baker', 'anim:pickup'), label='Раскладывать хлеб', **wood)
+        p.put('bench_indoor', .36, 2.6, 'o', 'sales', 'sit')
+        p.put('plant_big', .4, 5.0, 'o', 'sales')
+    elif use == 'flowers':
+        flo = lambda kind, u, z, d, lab, a='water': p.put(kind, u, z, d, 'sales', 'work', tags=('work', 'job:florist', 'anim:' + a), label=lab, **wood)
+        till('cash_desk', 1.4, 2.4, 'o')
+        for u in (2.9, 4.6):
+            flo('flower_shelf', u, b + .29, 'f', 'Расставлять букеты', 'sell')
+        for z in (.2, 1.0, 1.8, 2.6):
+            flo('flower_bucket', e - .22, z, 'i', 'Менять воду')
+        flo('planter_table', 3.7, 2.0, 'f', 'Поливать цветы')
+        p.put('plant_big', .4, 5.0, 'o', 'sales')
+    elif use == 'furniture':
+        till('cash_desk', 1.4, 3.0, 'o')
+        p.put('bed_single', 2.9, b + 1.02, 'f', 'sales', col='#8a5a38', col2='#b9c7d2')
+        p.put('chest', 4.2, b + .27, 'f', 'sales', col='#8a5a38')
+        p.put('sofa', e - .47, 1.3, 'i', 'sales', 'sit', col='#7d5a6b')
+        p.put('bookshelf', 5.4, b + .19, 'f', 'sales', col='#8a5a38')
+        p.put('dining_table', 3.6, 2.6, 'f', 'sales', **wood)
+        p.put('armchair', e - .45, 3.2, 'i', 'sales', 'sit', col='#4f7a72')
+        p.put('plant_big', .4, 5.0, 'o', 'sales')
+    elif use == 'workshop':
+        fix = lambda kind, u, z, d, lab: p.put(kind, u, z, d, 'sales', 'work', tags=('work', 'job:mechanic', 'anim:repair'), label=lab, **wood)
+        till('counter', 1.4, 3.2, 'o', lab='Заказать ремонт')
+        fix('workbench', 2.6, b + .39, 'f', 'Работать за верстаком')
+        fix('tool_cabinet', 4.2, b + .26, 'f', 'Взять инструменты')
+        p.put('car_lift', 7.1, 1.6, 'f', 'sales', 'work', tags=('work', 'job:mechanic', 'anim:repair'), label='Поднять машину', slot=(5.55, 2.4, 0, 5.55, 2.4), col='#c0392b')
+        fix('tire_stack', e - .37, 4.75, 'i', 'Выбрать шину')
+    elif use == 'cinema':
+        job = ('job:cinema_worker', 'anim:sell')
+        p.put('reception_desk', 7.2, 3.6, 'i', 'sales', 'shop', i='ticket_desk_1', tags=('shop', 'cinema'), label='Купить билет', staff=job, col='#7a2f3a')
+        p.put('vending', 2.3, zh + .47, 'f', 'sales', 'work', i='popcorn_machine_1', tags=('work', 'food', 'job:cinema_worker', 'anim:cook'), label='Приготовить попкорн', col='#c0392b')
+        p.put('notice_board', 4.2, zh + .1, 'f', 'sales', 'work', i='poster_1', y=.9, tags=('work', 'job:cinema_worker', 'anim:examine'), label='Посмотреть афишу')
+        p.put('plant_big', .4, 5.0, 'o', 'sales')
+        for r in range(4):
+            for q, z in enumerate((-.62, .32)):
+                p.put('armchair', 2.35 + r * 1.55, z, 'o', 'hall', 'sit', i=p.nid('cinema_seat'), tags=('cinema', 'watch'), col='#8f2430')
+        p.put('tv', e - .06, -.1, 'i', 'hall', 'tv', i='screen_1', y=1.1, tags=('cinema', 'watch'), col='#e9e9ee', slot=(7.9, 1.4, 0, 7.9, 1.4))
+        p.lamp(4.4, 1.5, 'hall')
     else:
         till('reception_desk', 1.4, 3.0, 'o', lab='Записаться')
         for z in (.2, 1.75, 3.3):
@@ -362,7 +412,7 @@ def unit(sg, xd, W, strip, use):
         p.put('bath_sink', 2.6, b + .25, 'f', 'sales', 'work', i='wash_basin_1', tags=('work', 'hair', 'wash'), label='Вымыть голову', col='#f7f7f4')
         p.put('tool_cabinet', 3.8, b + .26, 'f', 'sales', 'work', i='cabinet_1', tags=('work', 'hair'), label='Взять инструменты')
         p.put('plant_big', .4, 5.0, 'o', 'sales')
-    p.lamp(m, 2.4, 'sales')
+    p.lamp(m, 3.6 if use == 'cinema' else 2.4, 'sales')
     zb = -WIN + .11
     if use == 'cafe':
         p.put('stove', 2.4, zb + .31, 'f', 'store', 'stove', tags=('cook', 'work'))
@@ -370,13 +420,18 @@ def unit(sg, xd, W, strip, use):
         p.put('fridge', 4.2, zb + .35, 'f', 'store', 'fridge', tags=('food', 'work'))
         p.put('kitchen_island', 3.4, -3.0, 'f', 'store', 'work', tags=('work', 'cook'), label='Готовить блюдо')
         p.put('bakery_oven', 5.6, zb + .56, 'f', 'store', 'work', tags=('work', 'bake'), label='Печь')
+    elif use == 'bakery':
+        p.put('bakery_oven', 2.7, zb + .56, 'f', 'store', 'work', tags=('work', 'bake', 'job:baker', 'anim:cook'), label='Печь хлеб')
+        p.put('bakery_oven', 4.4, zb + .56, 'f', 'store', 'work', tags=('work', 'bake', 'job:baker', 'anim:cook'), label='Печь хлеб')
+        p.put('kitchen_sink', 5.7, zb + .31, 'f', 'store', 'sink', tags=('wash', 'drink', 'work'))
+        p.put('work_table', 3.6, zm - .47, 'b', 'store', 'work', tags=('work', 'job:baker', 'anim:cook'), label='Месить тесто')
+        p.put('fridge', 5.2, zm - .41, 'b', 'store', 'fridge', tags=('food', 'work'))
     else:
         p.put('parcel_shelf', 2.6, zb + .26, 'f', 'store', 'work', tags=('work', 'job:seller', 'anim:pickup'), label='Разобрать товар')
         p.put('work_table', 4.6, zb + .41, 'f', 'store', 'work', tags=('work',), label='Упаковать')
         p.put('crate', 6.0, zb + .27, 'f', 'store', 'work', tags=('work', 'anim:pickup'), label='Принести ящик')
         p.put('desk', 4.6, zm - .4, 'b', 'store')
-        p.put('computer', 4.6, zm - .3, 'b', 'store', 'computer', y=.75, tags=('work',), slot=(4.6, zm - 1.05, 0, 4.6, zm - 1.05))
-    p.put('toilet', -strip + .45, -.25, 'b', 'store', 'toilet', col='#f7f7f4')
+        p.put('computer', 4.6, zm - .3, 'b', 'store', 'work' if use == 'cinema' else 'computer', i='projector_1' if use == 'cinema' else None, label='Запустить проектор' if use == 'cinema' else None, y=.75, tags=('work',), slot=(4.6, zm - 1.05, 0, 4.6, zm - 1.05))
     p.put('sink_utility', e - .28, -3.2, 'i', 'store', 'sink', tags=('wash',))
     p.lamp(m, -3.2, 'store')
     return p.o
@@ -395,6 +450,8 @@ def templates():
         t['F' + k] = flat1(*a) if k[0] == 'C' else flat(*a, k == 'A')
         if k[0] != 'C':
             for u in USES:
+                if u in WIDE and k != 'A':
+                    continue
                 t[f'U{k}_{u}'] = unit(*a, u)
     return t
 

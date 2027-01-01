@@ -15,7 +15,7 @@ import { createMaterials } from './materials.js';
 import { KINDS } from './kinds/index.js';
 import { look } from './looks.js';
 
-const WALL = new Set(['picture', 'mirror', 'curtains', 'kitchen_wall', 'hood', 'clock_wall', 'blackboard', 'notice_board', 'towel_rail']);
+const WALL = new Set(['picture', 'mirror', 'curtains', 'kitchen_wall', 'hood', 'clock_wall', 'blackboard', 'notice_board', 'route_board', 'towel_rail']);
 const CEIL = new Set(['pendant', 'chandelier', 'ceiling_lamp']);
 const LAMPS = new Set([...CEIL, 'floor_lamp', 'table_lamp']);
 const BREAK = { tv: .4, computer: .3, stove: .9, fridge: 1.5, washing_machine: .8, coffee_machine: .4, oven_tall: 1.4, vending: 1.6, shop_fridge: 1.7, kitchen_sink: 0, bath_sink: 0, sink_utility: 0, treadmill: 1 };
@@ -44,14 +44,16 @@ export class Furniture {
   setClock(c) { this.hour = c?.hour ?? c; }
 
   // ---- templates ---------------------------------------------------------------------------------------------------
-  template(kind, variant = 0, color, color2, opt = '', size = null, art) {
+  template(...a) { const g = this.templateSliced(...a); let r; do r = g.next(); while (!r.done); return r.value; }
+  /** The same in small steps: the shape, its bounds, then one material group after the other. */
+  * templateSliced(kind, variant = 0, color, color2, opt = '', size = null, art) {
     const L = look(kind, variant, color, color2), key = `${kind}|${variant}|${L.c || ''}|${L.c2 || ''}|${L.w || ''}|${opt}|${size ? size.join() : ''}|${art ?? ''}|${this.quality[0]}`;
     let t = this.tpl.get(key); if (t) return t;
     const K = KINDS[kind], [W, H, D] = size || (({ w, h, d }) => [w, h, d])(this.catalog[kind] || { w: .5, h: .5, d: .5 });
     const k = new Kit({ low: .6, medium: .82 }[this.quality] || 1, rng(kind + variant)), v = Math.abs(variant | 0);
-    if (K) K(k, { W, H, D, v, c: L.c, c2: L.c2, w: L.w, art, opt, r: k.r }); else { console.warn('furniture: unknown kind', kind); k.wood().box(0, 0, 0, W, H, D, .02); }
+    if (K) { const parts = K(k, { W, H, D, v, c: L.c, c2: L.c2, w: L.w, art, opt, r: k.r }); if (parts?.next) yield* parts; } else { console.warn('furniture: unknown kind', kind); k.wood().box(0, 0, 0, W, H, D, .02); }
     if (BREAK[kind] !== undefined) { const y = BREAK[kind] || H * .8; k.sprite('broken', 9, 0, y - .15, D * .3, W * .8, .5); k.sprite('broken', 1, 0, y, 0, W * .8, .8, { color: '#6a6660' }); }
-    // bounds of everything except loose decor
+    yield; // bounds of everything except loose decor
     const skip = {}; for (const p of k.parts) if (p.decor) for (const g in p.rg) (skip[g] = skip[g] || []).push(p.rg[g]);
     const lo = [9, 9, 9], hi = [-9, -9, -9];
     for (const g of TG) { const P = k.b[g].p, sk = skip[g] || []; for (let i = 0; i < P.length; i += 3) { if (sk.some((r) => i / 3 >= r[0] && i / 3 < r[1])) continue; for (let a = 0; a < 3; a++) { const q = P[i + a]; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; } } }
@@ -61,7 +63,7 @@ export class Furniture {
     const ao = !WALL.has(kind) && !CEIL.has(kind);
     t = { kind, key, b: {}, parts: k.parts, fx: k.fx, shadows: k.shadows, lights: k.lights, anim: k.anim, over, lo, hi, W, H, D, tris: 0 };
     for (const g of TG) {
-      const b = k.b[g]; if (!b.p.length) continue; const n = b.p.length / 3;
+      const b = k.b[g]; if (!b.p.length) continue; yield; const n = b.p.length / 3;
       for (let i = 0; i < n; i++) {
         const y = b.p[i * 3 + 1]; if (fit) for (let a = 0; a < 3; a++) b.p[i * 3 + a] = b.p[i * 3 + a] * F[a][0] + F[a][1];
         if (ao && g !== 'g' && y < .32 && !b.s[i * 4 + 2]) { const f = .72 + .28 * Math.sqrt(Math.max(0, y) / .32); b.c[i * 4] *= f; b.c[i * 4 + 1] *= f; b.c[i * 4 + 2] *= f; }
@@ -71,12 +73,13 @@ export class Furniture {
     if (fit) { for (const p of t.parts) if (p.pivot && !p.fish) p.pivot = p.pivot.map((q, a) => q * F[a][0] + F[a][1]); for (const f of t.fx) f.q = f.q.map((q) => q.map((e, a) => e * F[a][0] + F[a][1])); }
     this.tpl.set(key, t); return t;
   }
-  _tplFor(f, relY) {
+  _tplFor(f, relY) { return this.template(...this._tplArgs(f, relY)); }
+  _tplArgs(f, relY) {
     let opt = ''; if (f.kind === 'tv' && relY > .75) opt = 'wall';
     let size = null, art; const q = (x, m) => Math.round(x * m) / m;
     if (SIZED.has(f.kind) && f.w) size = [q(f.w, 10), q(f.h, 100), f.kind === 'rug' ? q(f.d, 10) : q(f.d, 100)];
     if (f.kind === 'picture' || f.kind === 'car_lift') { let h = 0; for (const ch of f.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; art = h % 12; }
-    return this.template(f.kind, f.variant || 0, f.color, f.color2, opt, size, art);
+    return [f.kind, f.variant || 0, f.color, f.color2, opt, size, art];
   }
 
   // ---- sets --------------------------------------------------------------------------------------------------------
@@ -84,12 +87,12 @@ export class Furniture {
   * buildRoomSetSliced(building, level) {
     const lv = typeof level === 'object' ? level : (building.levels || []).find((l) => l.level === level) || { level, y: 0 };
     const list = (building.furniture || []).filter((f) => f.level === lv.level);
-    for (const f of list) { this._tplFor(f, f.y - lv.y); yield; }
+    for (const f of list) { yield* this.templateSliced(...this._tplArgs(f, f.y - lv.y)); yield; }
     return yield* this._merge(building, lv, list);
   }
   buildRoomSet(building, level) { const g = this.buildRoomSetSliced(building, level); let r; do r = g.next(); while (!r.done); return r.value; }
   /** Generator that only warms the template cache for a building. */
-  * prewarm(building) { for (const lv of building.levels || []) for (const f of building.furniture || []) if (f.level === lv.level) { this._tplFor(f, f.y - lv.y); yield; } }
+  * prewarm(building) { for (const lv of building.levels || []) for (const f of building.furniture || []) if (f.level === lv.level) { yield* this.templateSliced(...this._tplArgs(f, f.y - lv.y)); yield; } }
 
   * _merge(building, lv, list) {
     const root = new THREE.Group(); root.name = `furniture:${building.id}:${lv.level}`;
@@ -112,7 +115,7 @@ export class Furniture {
       const P = new Float32Array(nv * 3), N = new Int8Array(nv * 4), T = new Float32Array(nv * 2), C = new Uint8Array(nv * 4), Sf = new Uint8Array(nv * 4), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
       let v = 0, q = 0, w = 0;
       for (const r of recs) {
-        if ((w += r.t.b[g]?.n0 || 0) > 6000) { w = 0; yield; }
+        if ((w += r.t.b[g]?.n0 || 0) > 2500) { w = 0; yield; }
         const b = r.t.b[g]; if (!b) continue; r.base[g] = v; r.idx[g] = [q, b.i.length];
         this._xf(b, 0, b.n0, P, N, v, r, null); T.set(b.t, v * 2); C.set(b.c, v * 4); Sf.set(b.s, v * 4);
         const bi = b.i, fl = r.S[0] < 0; if (!fl) for (let i = 0; i < bi.length; i++) I[q + i] = bi[i] + v; else for (let i = 0; i < bi.length; i += 3) { I[q + i] = bi[i] + v; I[q + i + 1] = bi[i + 2] + v; I[q + i + 2] = bi[i + 1] + v; }
@@ -124,13 +127,13 @@ export class Furniture {
       geo.setAttribute('color', new THREE.BufferAttribute(C, 4, true)); geo.setAttribute('surf', new THREE.BufferAttribute(Sf, 4, true)); geo.setIndex(new THREE.BufferAttribute(I, 1));
       const m = M[g] = new THREE.Mesh(geo, this.mats[g]); m.userData.shade = g !== 'g'; m.castShadow = g !== 'g' && this.quality !== 'low'; m.receiveShadow = g !== 'g'; if (g === 'g') m.renderOrder = 2;
     }
-    yield; this._shadows(set); this._fx(set); yield;
+    yield; this._shadows(set); yield; this._fx(set); yield;
     // common culling sphere
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, y1 = lv.y; for (const r of recs) { x0 = Math.min(x0, r.f.x - 1.3); x1 = Math.max(x1, r.f.x + 1.3); z0 = Math.min(z0, r.f.z - 1.3); z1 = Math.max(z1, r.f.z + 1.3); y1 = Math.max(y1, r.f.y + r.t.H); }
     const sp = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (lv.y + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - lv.y + 1, z1 - z0) / 2);
     for (const g in M) { M[g].geometry.boundingSphere = sp; M[g].name = `furn-${g}`; root.add(M[g]); for (const n in M[g].geometry.attributes) M[g].geometry.attributes[n].owner = set; M[g].geometry.index.owner = set; M[g].onBeforeRender = () => { set.seen = this._t + .5; }; }
-    for (const r of recs) {
-      r.set = set; const { f } = r; this.items.set(f.id, r); if (f.room) { const a = this.rooms.get(f.room) || []; a.push(r); this.rooms.set(f.room, a); }
+    let step = 0; for (const r of recs) {
+      if (++step % 12 === 0) yield; r.set = set; const { f } = r; this.items.set(f.id, r); if (f.room) { const a = this.rooms.get(f.room) || []; a.push(r); this.rooms.set(f.room, a); }
       const relY = f.y - lv.y, wall = WALL.has(f.kind) || (f.kind === 'tv' && relY > .75), ceil = CEIL.has(f.kind);
       if (wall || ceil) this._proxy(r, wall, ceil);
       for (const a of r.t.anim || []) if (a.type === 'clock') set.clocks.push(r); else if (a.type === 'fish' || a.type === 'pendulum') r.anim.push({ ...a, free: true });

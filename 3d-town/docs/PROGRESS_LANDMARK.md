@@ -1,27 +1,31 @@
 # LANDMARK: progress
 
-Files: `frontend/js/landmarks/*`, `dev/preview-landmarks.html`.
-Look: `python dev/serve.py 8350`, then `/dev/preview-landmarks.html?h=18&s=winter&snow=1`; `&area=1&R=190` = real surroundings from `shared/world/area_svobody_flat.json` (loads for about 50 s), `&tree=1` = New Year tree, `&q=low`, `&ids=karazin`.
+Files: `frontend/js/landmarks/*`, `dev/preview-landmarks.html`, `dev/export-landmarks.mjs`.
+Look: `python dev/serve.py 8410`, then `/dev/preview-landmarks.html?h=18&s=winter&snow=0.15&ids=opera` (camera `&p=x,y,z&t=x,y,z`, world coordinates; flat ground at y = 0); `&area=1&R=190` = real surroundings of the square only; `&q=low`.
 
-## Done: Freedom Square set
-- Derzhprom, Karazin main building, northern building, hotel «Харьков», regional administration (governor's chancellery), hotel by the square, the round square itself (`lm_svobody`: paving, lawns, hedges, flowers, benches, two kinds of lamps, flat fountain with jets, winter deer in a golden ring, glazed metro pavilion, New Year tree spot).
-- Seen rendered: summer day and winter evening, eye level and air, with and without the real surroundings, no script errors.
-- Measured from the square: high 50.7k triangles, low 20.2k, 8 draw calls.
-- `colliders(id)` and `doors(id)` return data for all of them; nobody walked through them yet.
+## Done (15)
+- Freedom Square set (7): Derzhprom, Karazin, northern building, hotel (new crisp sign), chancellery, hotel by the square, the square (hedges, lawns, paving turn white at snow 0.02..0.15).
+- New (8): `shevchenko`, `mirror`, `opera`, `shev_theatre`, `blagovest`, `uspen`, `pokrov`, `station`. Each seen rendered: summer day and winter evening.
+- Shared parts: `classic.js` (arches, domes, crosses, beds), `figures.js` (people), `letters.js` (signs), `water.js` (pool, film, jets; ice in winter).
+
+## Measured (preview, this PC)
+- Near triangles, medium: opera 6.7k, mirror 6.4k, shevchenko 7.8k, pokrov 6.9k, uspen 11.8k, shev_theatre 4.8k, blagovest 9.2k, station 11.8k. 1 draw call each, mirror 2.
+- Low near: 1.9k..4.8k, except shevchenko 5.03k and uspen 6.2k (above the 5k target).
+- Longest build slice 1..5 ms, Derzhprom 6.6 ms; single runs reached more on the busy PC. `dispose()` frees all landmark meshes and shared textures.
+
+## Facts
+- From articles: pylon with 16 figures climbing counter-clockwise from Kateryna, pose of the poet; opera = slab of Artik tuff on six piers; Annunciation 5 domes, 80 m tiered tower, striped rows; Assumption plan, 5 domes, 3.7 m dials, 89.5 / 68 m; Intercession 3 domes, gallery, tent bell tower; station ten-column portico, 42 m towers, clock on the southern one; mirror: white pavilion with a spire.
+- From general knowledge: facade of `shev_theatre` (no description found), number of columns and the dome of `mirror`, folded panels and stairs of `opera`, tier details and colours of the churches, lanterns, wings and hipped roof of the station. No photo was compared.
+- On purpose: soldiers, flag and rifle of the last monument groups are plain townspeople; no emblems.
 
 ## Not checked
-- In the game itself: `app.js` does not create `Landmarks` yet. Relief (y about 6) not tried, preview is flat.
-- Frame rate on a phone. Longest build slice was 8.5 ms on a busy machine against the 5 ms target.
-- Night after 21:00, rain, close looks at the hotel by the square, the chancellery and the fountain/deer.
+- The game itself, relief, frame rate on a phone, rain, walking up the stairs, the 8 new ones among their real neighbours.
+- `setQuality` at run time does not rebuild: coarse geometry is chosen when a landmark is built.
 
-## Wiring for others
-- APP: `import { Landmarks } from './landmarks/index.js'`; `new Landmarks(ctx)`, `await load()` (one world) or `addChunk(part.id, part)` / `removeChunk(id)`; `setClock`, `setHoliday(active)`, `setQuality`, `update(dt, camera.position)`.
-- `lm_svobody` is added by the module together with `lm_derzhprom`.
-- CITY: `layout(rec)` in `square.js` gives trees, bushes, benches, lamps, lawns (`forbid`) and `treeSpot` (512, -92). Inside the round (r 51 at 428, -138) and the neck `sq_svobody` remove own trees, bushes, beds, `fountain_main`, kiosk, statue, street lamps. Replace the solid boxes with `landmarks.colliders(id)`.
-- CITY: Derzhprom street gaps are at +-16.45 degrees from the axis; `foot` sectors: 158..178.5, 186..211, 218.5..239 (r 61..92).
-- HOLIDAY: tree position (512, -92).
+## Wiring
+- API in the head of `index.js`; new: `supports(id)` (stairs and terraces), in the world data since version 7 (CITY).
+- After any change here: `node dev/export-landmarks.mjs 8411` rewrites `landmark_data.json` and warns about doors that cannot be reached; then CITY regenerates `shared/world`.
+- After an export tell CITY, who rebuilds the world. HOLIDAY: tree at (512, -92).
 
 ## Next
-1. `LANDMARKS.md` with facts and sources; the "not checked" list above.
-2. Shevchenko monument and garden entrance.
-3. Mirror Stream, Opera, Shevchenko theatre, Annunciation / Assumption / Pokrovsky cathedrals, railway station, Constitution Square, house with the spire, house with chimeras, Central Park and Ferris wheel, cable car, Metalist, Barabashovo, circus, choral synagogue, mosque.
+Constitution Square (`shpil`, `horsovet`, `pratsi`, `fountain_k`), park (`colonnade`, turning `wheel`, cable car along `transit` id `cable`), then chimera, synagogue, mosque, circus, Metalist, the rest of CITY.md §7.

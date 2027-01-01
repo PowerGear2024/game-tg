@@ -67,6 +67,7 @@ class Mover:
         self.acc = self.sec = 0.0                  # time owed to tick / slow_tick
         self._block_t = 0.0
         self._best = 1e9
+        self._rest: list[float] = []
         self._best_t = 0.0
         self._ghost = 0.0
         self._side = 1.0
@@ -81,8 +82,23 @@ class Mover:
         self.pace = pace
         self.nav_error = ""
         self._best, self._best_t, self._block_t, self._replans = 1e9, 0.0, 0.0, 0
-        if self.path and math.hypot(self.path[0][0] - self.x, self.path[0][2] - self.z) < 0.3 and not self._door_at(0):
+        self._rest = [0.0] * len(self.path)          # metres from every node to the end
+        for i in range(len(self.path) - 2, -1, -1):
+            a, b = self.path[i], self.path[i + 1]
+            self._rest[i] = self._rest[i + 1] + math.hypot(a[0] - b[0], a[2] - b[2])
+        if self.path and math.hypot(self.path[0][0] - self.x, self.path[0][2] - self.z) < 0.3 and not self._door_at(0) and (len(self.path) < 2 or self._free_leg(self.path[1])):
             self.pi = 1
+
+    def _free_leg(self, p: Any) -> bool:
+        """The first metre towards p touches no corner (the way was measured from its own first node, not from the body)."""
+        dx, dz, ph = p[0] - self.x, p[2] - self.z, self.sim.physics
+        d = math.hypot(dx, dz) or 1.0
+        return all(ph.can_stand(self.x + dx / d * k * 0.12, self.z + dz / d * k * 0.12, self.y, self.r * 0.8) for k in range(1, int(min(d, 1.0) / 0.12) + 1))
+
+    def _moved_off(self, job: Any) -> bool:
+        """The body was led away while the search waited in the queue (a talk): the way does not start here any more."""
+        a = job.start
+        return math.hypot(a[0] - self.x, a[2] - self.z) > 0.1 and bool(job.path) and not self.straight(*job.path[0][:3])
 
     def ask_path(self, goal: Any, pace: float) -> None:
         """A new way to the same goal. The search waits in the queue of the navigator, the old way is used until then."""
@@ -100,10 +116,15 @@ class Mover:
         if not job.done:
             return
         self._job = None
-        if job.path:
+        if job.path and not self.near_player and self._moved_off(job):
+            self.path, self.pi = [], 0
+            self.ask_path(job.path[-1], pace)
+        elif job.path:
             n, bt = self._replans, self._block_t
             self.set_path(job.path, pace)
             self._replans, self._block_t = n, bt
+            p = self.path[min(self.pi, len(self.path) - 1)]
+            self._best = math.hypot(p[0] - self.x, p[2] - self.z) + self._rest[min(self.pi, len(self.path) - 1)]      # a new way is not yet progress
         elif self.pi >= len(self.path):
             self.nav_error = "no_path"
 
@@ -147,7 +168,7 @@ class Mover:
 
     def hop(self) -> None:
         """A small jump by the same physics as the players'. Nobody looks: nothing happens."""
-        if self.near_player and not self.seated and self.pace < 3.5:
+        if self.near_player and not self.seated and (self.pace < 3.5 or not self.moving):        # `pace` stays from the last run
             self.jump.ask()
 
     def _air(self, dt: float, vx: float = 0.0, vz: float = 0.0, near: Any = ()) -> None:
@@ -233,7 +254,6 @@ class Mover:
         d = math.hypot(dx, dz)
         while d < (0.05 if last else 0.16) or (not last and self._passed(dx, dz, d)):
             self.pi += 1
-            self._best, self._best_t = 1e9, 0.0
             if last:
                 self.speed *= 0.3
                 return
@@ -311,7 +331,7 @@ class Mover:
 
     def _watch(self, p: Any, dt: float) -> None:
         """Progress watchdog: sidestep the other way -> new path -> pass through people (never through walls) -> fail."""
-        d = math.hypot(p[0] - self.x, p[2] - self.z)
+        d = math.hypot(p[0] - self.x, p[2] - self.z) + self._rest[self.pi]      # the whole way left: swaying between two nodes is not progress
         if d < self._best - 0.12:
             self._best, self._best_t = d, 0.0
             self._block_t = max(0.0, self._block_t - 0.5)
@@ -361,7 +381,8 @@ class Mover:
 
     def goto(self, x: float, y: float, z: float, pace: float = WALK, tol: float = 0.2) -> Act:
         """Walks to a point. Raises ActFail when there is no way."""
-        for attempt in range(3):
+        attempt = again = 0
+        while attempt < 3:
             if abs(y - self.y) < 0.6 and (x - self.x) ** 2 + (z - self.z) ** 2 < tol * tol:
                 self.stop()
                 return
@@ -379,13 +400,17 @@ class Mover:
                 finally:
                     if not job.done:                # changed the mind: do not burden the queue
                         job.cancel()
+                if self._moved_off(job) and again < 4:
+                    again += 1
+                    continue
                 path = job.path
-            if not path and attempt < 2 and self.off_stairs(y):
+            attempt += 1
+            if not path and attempt < 3 and self.off_stairs(y):
                 while self.moving:
                     yield
                 continue
             if not path:
-                near = self.sim.nav.nearest_free(x, y, z) if attempt == 0 else None
+                near = self.sim.nav.nearest_free(x, y, z) if attempt == 1 else None
                 if near and math.hypot(near[0] - x, near[2] - z) < 1.5:
                     x, y, z = near
                     continue
@@ -1161,8 +1186,13 @@ class Npc(Mover):
                     pass
                 yield from self.micro(sec=self.rng.uniform(15, 40), anims=("rest", "sit_phone") if not self.child else ("sit", "rest"))
                 yield from self.leave_slot()
-            else:
-                self.anim, self.prop = ("sweep", "broom") if not self.child else ("play", None)
+            else:                                           # every time in another corner: with no free seat this is all there is to do
+                q = self.sim.random_in(self.house)
+                try:
+                    yield from self.goto(q[0], q[1], q[2], WALK * 0.7, 0.5)
+                except ActFail:
+                    yield from self.pause(1.0)
+                self.anim, self.prop = ("sweep", "broom") if not self.child else (self.vary(("play", "play", "dance", "laugh")), None)
                 yield from self.pause(self.rng.uniform(8, 14))
                 self.prop = None
 

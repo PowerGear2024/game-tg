@@ -18,6 +18,7 @@
 //       {id, rect: [x0, z0, x1, z1], hills, forbid, colliders, supports, buildings} in any order
 //       (backend/world/areas.py cuts a world into them); without rect a part adds things to ground that is there.
 // Door leaf: hinge -1/+1 = jamb at local x = -w/2 / +w/2; swing +1/-1 opens towards local +z / -z; 100 deg.
+// world.relief = {x0, z0, step, nx, nz, h: [cm, rows along x]}: height of the land, bilinear between the nodes; p.height(x, z)
 // bodies: [x,y,z,r,h?] circles, [x,y,z,hw,hd,rotY,h?] boxes, or objects with the same names.
 
 export const BODY_R = 0.25;
@@ -75,6 +76,8 @@ function rowsOf(poly) {
   }
   return out;
 }
+
+const reliefOf = (r) => (r && r.h.some((v) => v) ? [r.x0, r.z0, r.step, r.nx, r.nz, Int16Array.from(r.h)] : null);
 
 const rowOf = (key) => (key + KEY / 2) - floor((key + KEY / 2) / KEY) * KEY - KEY / 2;
 
@@ -142,6 +145,11 @@ function push(q, x, z, r) {
   P[0] = q[0] + lx * c + lz * s; P[1] = q[1] - lx * s + lz * c;
 }
 
+function before(a, b) {
+  for (let i = 0; i < 9; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
 export function bodyShape(b) {
   if (Array.isArray(b)) {
     const n = b.length, y = b[1];
@@ -154,6 +162,31 @@ export function bodyShape(b) {
     return box(b.x, b.z, b.hw, b.hd, cos(rot), sin(rot), y, y + h);
   }
   return circle(b.x, b.z, b.r || BODY_R, y, y + h);
+}
+
+function take(cells, item, keys) {
+  for (const k of keys) {
+    const a = cells.get(k);
+    if (!a) continue;
+    if (a.length === 1) { if (a[0] === item) cells.delete(k); continue; }
+    const left = a.filter((q) => q !== item);
+    if (left.length) cells.set(k, left); else cells.delete(k);
+  }
+}
+
+function run(steps) {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+function levelOf(lv) {
+  const rooms = [];
+  for (const r of lv.rooms || NONE) {
+    for (const q of r.rects) rooms.push([r.id, min(q[0], q[2]), min(q[1], q[3]), max(q[0], q[2]), max(q[1], q[3])]);
+  }
+  return [lv.level, lv.y, lv.outline || NONE, rooms, lv.y + (lv.h || 2.8)];
 }
 
 function put(map, key, item) {
@@ -281,7 +314,9 @@ export class Physics {
     this.world = world;
     this.cells = new Map();
     this.supCells = new Map();
-    this.land = new Map();
+    this.tiles = new Map();                          // 64 m square -> a byte per cell: 0 none, 1 plain, 2 see land
+    this.land = new Map();                           // key -> [tests, hills] of the cells that are not plain
+    this.relief = reliefOf(world.relief);
     this.marks = new Map();
     this.bCells = new Map();
     this.doors = new Map();
@@ -295,13 +330,19 @@ export class Physics {
     this._landOf = new Map();
     this._polys = new Map();
     this._out = [0, 0, 0, false];
-    this._addMarks(world, null);
-    if (world.edge && world.edge.length) this._layLand(null, world.hills || NONE);
-    this._addThings(world, null);
+    run(this._addMarks(world, null));
+    this._rims = null;                                // 64 m square -> [[polygon, its border cells there], ...]
+    this._inner = new Map();                          // building -> areas with its storeys
+    this._adding = new Set();                         // areas that addAreaSteps() is working on
+    this._dropping = new Set();
+    // a town in chunks (index.json of shared/world) gets its ground with the chunks
+    if (world.edge && world.edge.length && !world.chunks) run(this._layLand(null, world.hills || NONE, new Set()));
+    run(this._addThings(world, null));
+    if (world.chunks && world.edge) this._borders();
   }
 
   // ---------------------------------------------------------------- build
-  _addMarks(part, area) {
+  * _addMarks(part, area) {
     for (const f of part.forbid || NONE) {
       if (f.shape === 'poly') continue;
       let t, r;
@@ -314,11 +355,13 @@ export class Physics {
         r = sqrt(t[5] * t[5] + t[6] * t[6]);
       }
       this._mark(t, cellKeys(f.x, f.z, r), ownerOf(f) || area, true);
+      yield;
     }
     for (const b of part.buildings || NONE) {
       const rot = b.rotY || 0;
       const t = [3, b.x, b.z, cos(rot), sin(rot), b.w / 2, b.d / 2];
       this._mark(t, cellKeys(b.x, b.z, sqrt(t[5] * t[5] + t[6] * t[6])), b.id, true);
+      yield;
     }
   }
 
@@ -328,71 +371,168 @@ export class Physics {
       let m = this.marks.get(k) || NONE;
       m = on ? m.concat([t]) : m.filter((q) => q !== t);
       if (m.length) this.marks.set(k, m); else this.marks.delete(k);
-      const cur = this.land.get(k);
-      if (cur === undefined) continue;
-      const old = cur ? cur[0] : NONE, hills = cur ? cur[1] : NONE;
-      const tests = on ? old.concat([t]) : old.filter((q) => q !== t);
-      this.land.set(k, tests.length || hills.length ? [tests, hills] : null);
+      const iz = rowOf(k), ix = (k - iz) / KEY, tile = this.tiles.get((ix >> 6) * KEY + (iz >> 6));
+      if (!tile || !tile[(ix & 63) << 6 | iz & 63]) continue;
+      const cur = this.land.get(k), old = cur ? cur[0] : NONE;
+      this._cell(k, on ? old.concat([t]) : old.filter((q) => q !== t), cur ? cur[1] : NONE);
     }
   }
 
-  _layLand(rect, hillList) {
+  _cell(k, tests, hills) {
+    const iz = rowOf(k), ix = (k - iz) / KEY, c = (ix >> 6) * KEY + (iz >> 6);
+    let tile = this.tiles.get(c);
+    if (!tile) this.tiles.set(c, tile = new Uint8Array(4096));
+    const plain = !tests.length && !hills.length;
+    if (plain) this.land.delete(k); else this.land.set(k, [tests, hills]);
+    tile[(ix & 63) << 6 | iz & 63] = plain ? 1 : 2;
+  }
+
+  _borders() {
+    // borders of the land and of the water, sorted into squares once
+    this._rims = new Map();
+    for (const poly of [this.world.edge, ...(this.world.forbid || NONE).filter((f) => f.shape === 'poly').map((f) => f.poly)]) {
+      const c = [rowsOf(poly), Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, z] of poly) { c[1] = min(c[1], x); c[2] = min(c[2], z); c[3] = max(c[3], x); c[4] = max(c[4], z); }
+      this._polys.set(poly, c);
+      for (const k of outlineCells(poly)) {
+        const iz = rowOf(k), ix = (k - iz) / KEY, q = (ix >> 6) * KEY + (iz >> 6);
+        let m = this._rims.get(q);
+        if (!m) this._rims.set(q, m = new Map());
+        put(m, poly, k);
+      }
+    }
+  }
+
+  * _layLand(rect, hillList, inside) {
+    // the land of a rectangle or all of it; `inside` collects the cells
     const edge = this.world.edge;
-    if (!edge || !edge.length) return NONE;
-    const tests = new Map(), inside = new Set();
-    for (const poly of [edge, ...(this.world.forbid || NONE).filter((f) => f.shape === 'poly').map((f) => f.poly)]) {
-      let c = this._polys.get(poly);
-      if (!c) this._polys.set(poly, c = [outlineCells(poly), rowsOf(poly)]);
-      let rim = c[0];
-      if (rect) {
-        rim = new Set();
-        for (const k of c[0]) {
+    if (!edge || !edge.length) return;
+    if (!this._rims) this._borders();
+    const tests = new Map(), rims = new Map();
+    const [x0, z0, x1, z1] = rect || [-1e9, -1e9, 1e9, 1e9];
+    const take = (m) => {
+      for (const [poly, keys] of m) {
+        let rim = rims.get(poly);
+        if (!rim) rims.set(poly, rim = new Set());
+        for (const k of keys) {
           const iz = rowOf(k), ix = (k - iz) / KEY;
-          if (ix >= rect[0] && ix < rect[2] && iz >= rect[1] && iz < rect[3]) rim.add(k);
+          if (ix >= x0 && ix < x1 && iz >= z0 && iz < z1) rim.add(k);
         }
       }
+    };
+    if (rect) {
+      for (let a = x0 >> 6; a <= (x1 - 1) >> 6; a++) {
+        for (let b = z0 >> 6; b <= (z1 - 1) >> 6; b++) take(this._rims.get(a * KEY + b) || NONE);
+      }
+    } else for (const m of this._rims.values()) take(m);
+    yield;
+    for (const [poly, c] of this._polys) {
+      if (c[1] > x1 || c[3] < x0 || c[2] > z1 || c[4] < z0) continue;
+      const rim = rims.get(poly) || new Set();
       const full = fill(poly, rim, rect);
       if (poly === edge) {
         for (const k of full) inside.add(k);
         for (const k of rim) inside.add(k);
       } else for (const k of full) inside.delete(k);
-      for (const k of rim) put(tests, k, [poly === edge ? 0 : 1, cellEdges(c[1], k)]);
+      for (const k of rim) put(tests, k, [poly === edge ? 0 : 1, cellEdges(c[0], k)]);
+      yield;
     }
     const hills = new Map();
-    for (const h of hillList) eachCell(h.x, h.z, h.r, (k) => put(hills, k, [h.x, h.z, h.r * h.r, h.h]));
+    for (const h of hillList) {
+      if (h.x + h.r >= x0 && h.x - h.r <= x1 && h.z + h.r >= z0 && h.z - h.r <= z1) {
+        eachCell(h.x, h.z, h.r, (k) => { if (inside.has(k)) put(hills, k, [h.x, h.z, h.r * h.r, h.h]); });
+      }
+    }
+    yield;
+    let n = 0;
     for (const k of inside) {
-      const t = (tests.get(k) || NONE).concat(this.marks.get(k) || NONE), h = hills.get(k);
-      this.land.set(k, t.length || h ? [t, h || NONE] : null);
+      const t = tests.get(k), m = this.marks.get(k);
+      this._cell(k, t ? m ? t.concat(m) : t : m || NONE, hills.get(k) || NONE);
+      if (++n % 400 === 0) yield;
     }
-    return inside;
   }
 
-  _addThings(part, area) {
-    for (const c of part.colliders || NONE) this._addCollider(c, 0, 0, 1, 0, 0, ownerOf(c) || area);
+  * _addThings(part, area) {
+    let n = 0;
+    for (const c of part.colliders || NONE) {
+      this._addCollider(c, 0, 0, 1, 0, 0, ownerOf(c) || area);
+      if (++n % 40 === 0) yield;
+    }
     for (const s of part.supports || NONE) this._addSupport(s, 0, 0, 1, 0, 0, ownerOf(s) || area);
-    for (const b of part.buildings || NONE) this._addBuilding(b);
-    for (const b of part.buildings || NONE) if (b.initial === 'plot') this.setBuilding(b.id, false);
+    for (const b of part.buildings || NONE) {
+      yield* this._addBuilding(b);
+      if (b.initial === 'plot') this.setBuilding(b.id, false);
+    }
   }
 
+  /* A part of the town: {id, rect?, colliders, supports, forbid, hills, buildings} (a chunk of shared/world with full
+     houses), or storeys of a house that is already there: {id, building, colliders, supports, doors, levels?} with
+     x and z local to the house. Returns false when the area is known. */
   addArea(part) {
-    const a = part.id;
-    if (this.areas.has(a)) return false;
-    this._addMarks(part, '@' + a);
-    let ground = NONE;
-    if (part.rect) {
-      const all = this.world.hills || NONE, ids = new Set(all.map((h) => `${h.x}:${h.z}:${h.r}`));
-      ground = Int32Array.from(this._layLand(part.rect, all.concat((part.hills || NONE).filter((h) => !ids.has(`${h.x}:${h.z}:${h.r}`)))));
+    if (this._adding.has(part.id)) return false;
+    return run(this.addAreaSteps(part));
+  }
+
+  // the same in small steps: for (const _ of physics.addAreaSteps(part)) { ... }. dropArea() in between calls it off:
+  // the next step then cleans up and returns false.
+  * addAreaSteps(part) {
+    const a = part.id, own = '@' + a, bid = part.building;
+    if (this.areas.has(a) || this._adding.has(a) || this._dropping.has(a) || (bid && !this.bIndex.has(bid))) return false;
+    this._adding.add(a);
+    const ids = [], ground = new Set();
+    const work = bid ? this._addStorey(part, own) : this._addPart(part, own, ids, ground);
+    for (;;) {
+      if (work.next().done) break;
+      yield;
+      if (!this._adding.has(a)) { yield* this._forget(ids, own, ground); return false; }
     }
-    this._addThings(part, '@' + a);
-    this.areas.set(a, [(part.buildings || NONE).map((b) => b.id), ground]);
+    this._adding.delete(a);
+    this.areas.set(a, [ids, Int32Array.from(ground), bid || null]);
+    if (bid) {
+      put(this._inner, bid, a);
+      if (this.absent.has(bid)) this.setBuilding(own, false);
+    }
     return true;
   }
 
-  dropArea(area) {
-    if (!this.areas.has(area) && !this.bIndex.has(area)) return false;
-    const [ids, ground] = this.areas.get(area) || [[area], NONE];
-    this.areas.delete(area);
-    for (const o of [...ids, '@' + area]) {
+  * _addPart(part, own, ids, ground) {
+    for (const b of part.buildings || NONE) ids.push(b.id);
+    yield* this._addMarks(part, own);
+    if (part.rect) {
+      const all = this.world.hills || NONE, known = new Set(all.map((h) => `${h.x}:${h.z}:${h.r}`));
+      yield* this._layLand(part.rect, all.concat((part.hills || NONE).filter((h) => !known.has(`${h.x}:${h.z}:${h.r}`))), ground);
+    }
+    yield* this._addThings(part, own);
+  }
+
+  * _addStorey(part, own) {
+    const e = this.buildings[this.bIndex.get(part.building)], [bid, X, Z, C, S, levels, b] = e, rot = b.rotY || 0;
+    let n = 0;
+    for (const c of part.colliders || NONE) {
+      this._addCollider(c, X, Z, C, S, rot, own);
+      if (++n % 40 === 0) yield;
+    }
+    for (const s of part.supports || NONE) this._addSupport(s, X, Z, C, S, rot, own);
+    for (const d of part.doors || NONE) this._addDoor(d, bid, X, Z, C, S, rot, own);
+    for (const lv of part.levels || NONE) {
+      const now = levelOf(lv), old = levels.findIndex((l) => l[0] === now[0]);
+      if (old < 0) levels.push(now); else if (now[3].length > levels[old][3].length) levels[old] = now;
+    }
+    levels.sort((p, q) => p[0] - q[0]);
+  }
+
+  * _forget(ids, own, ground) {
+    let n = 0;
+    for (const o of [...ids, own]) {
+      for (const a of this._inner.get(o) || NONE) yield* this.dropAreaSteps(a);
+      if (!this.absent.has(o)) {
+        for (const [cells, item, keys] of this._parts.get(o) || NONE) {
+          take(cells, item, keys);
+          if (++n % 40 === 0) yield;
+        }
+        this._parts.delete(o);
+      }
+      this._inner.delete(o);
       this.setBuilding(o, false);
       this.absent.delete(o);
       this._parts.delete(o);
@@ -401,7 +541,32 @@ export class Physics {
       if (this.bIndex.has(o)) this.buildings[this.bIndex.get(o)] = null;
       this.bIndex.delete(o);
     }
-    for (const k of ground) this.land.delete(k);
+    const touched = new Map();
+    for (const k of ground) {
+      this.land.delete(k);
+      const iz = rowOf(k), ix = (k - iz) / KEY, c = (ix >> 6) * KEY + (iz >> 6), tile = this.tiles.get(c);
+      if (!tile) continue;
+      tile[(ix & 63) << 6 | iz & 63] = 0;
+      touched.set(c, tile);
+      if (++n % 2048 === 0) yield;
+    }
+    for (const [c, tile] of touched) if (!tile.some((v) => v)) this.tiles.delete(c);
+  }
+
+  dropArea(area) {
+    return run(this.dropAreaSteps(area));
+  }
+
+  // the same in small steps; the area can be added again after the last one
+  * dropAreaSteps(area) {
+    if (this._adding.delete(area)) return true;       // addAreaSteps() cleans up at its next step
+    if (!this.areas.has(area) && !this.bIndex.has(area)) return false;
+    const [ids, ground, bid] = this.areas.get(area) || [[area], NONE, null];
+    this.areas.delete(area);
+    if (bid && this._inner.has(bid)) this._inner.set(bid, this._inner.get(bid).filter((a) => a !== area));
+    this._dropping.add(area);
+    yield* this._forget(ids, '@' + area, ground);
+    this._dropping.delete(area);
     return true;
   }
 
@@ -442,10 +607,9 @@ export class Physics {
     if ((!this.bIndex.has(buildingId) && !this._parts.has(buildingId) && !this._landOf.has(buildingId))
       || present === !this.absent.has(buildingId)) return false;
     for (const [cells, item, keys] of this._parts.get(buildingId) || NONE) {
-      for (const k of keys) {
-        if (present) { put(cells, k, item); continue; }
-        const left = cells.get(k).filter((q) => q !== item);
-        if (left.length) cells.set(k, left); else cells.delete(k);
+      if (!present) take(cells, item, keys);
+      else for (const k of keys) {
+        put(cells, k, item);
       }
     }
     for (const o of this._doors.get(buildingId) || NONE) {
@@ -453,10 +617,11 @@ export class Physics {
         o.open = 0;
         o.solid = true;
         this.doors.set(o.id, o);
-      } else this.doors.delete(o.id);
+      } else if (this.doors.get(o.id) === o) this.doors.delete(o.id);
     }
     for (const [t, keys] of this._landOf.get(buildingId) || NONE) this._mark(t, keys, null, present);
     if (present) this.absent.delete(buildingId); else this.absent.add(buildingId);
+    for (const a of this._inner.get(buildingId) || NONE) this.setBuilding('@' + a, present);
     return true;
   }
 
@@ -478,21 +643,21 @@ export class Physics {
     this._put(this.supCells, q, keys, owner);
   }
 
-  _addBuilding(b) {
+  * _addBuilding(b) {
     const X = b.x, Z = b.z, rot = b.rotY || 0;
     const C = cos(rot), S = sin(rot);
-    for (const c of b.colliders || NONE) this._addCollider(c, X, Z, C, S, rot, b.id);
+    let n = 0;
+    for (const c of b.colliders || NONE) {
+      this._addCollider(c, X, Z, C, S, rot, b.id);
+      if (++n % 40 === 0) yield;
+    }
     for (const s of b.supports || NONE) this._addSupport(s, X, Z, C, S, rot, b.id);
     const levels = [];
     let reach = sqrt(b.w * b.w + b.d * b.d) / 2;
     for (const lv of b.levels || NONE) {
-      const rooms = [];
-      for (const r of lv.rooms || NONE) {
-        for (const q of r.rects) rooms.push([r.id, min(q[0], q[2]), min(q[1], q[3]), max(q[0], q[2]), max(q[1], q[3])]);
-      }
-      const outline = lv.outline || NONE;
-      for (const p of outline) reach = max(reach, sqrt(p[0] * p[0] + p[1] * p[1]));
-      levels.push([lv.level, lv.y, outline, rooms, lv.y + (lv.h || 2.8)]);
+      const l = levelOf(lv);
+      for (const p of l[2]) reach = max(reach, sqrt(p[0] * p[0] + p[1] * p[1]));
+      levels.push(l);
     }
     levels.sort((a, c) => a[0] - c[0]);
     let i = this.buildings.indexOf(null);
@@ -500,10 +665,10 @@ export class Physics {
     this.buildings[i] = [b.id, X, Z, C, S, levels, b];
     this.bIndex.set(b.id, i);
     this._put(this.bCells, i, cellKeys(X, Z, reach), b.id);
-    for (const d of b.doors || NONE) this._addDoor(d, b.id, X, Z, C, S, rot);
+    for (const d of b.doors || NONE) this._addDoor(d, b.id, X, Z, C, S, rot, b.id);
   }
 
-  _addDoor(d, bid, X, Z, C, S, rot) {
+  _addDoor(d, bid, X, Z, C, S, rot, owner) {
     const w = d.w;
     const o = {
       id: d.id, b: bid, level: d.level || 0, kind: d.kind || 'room', style: d.style || 'panel',
@@ -524,15 +689,29 @@ export class Physics {
         ux * c + uz * s, ux * s - uz * c, y0, y1);
     });
     this.doors.set(o.id, o);
-    put(this._doors, bid, o);
-    this._register(this.doorCells, circle(o.x, o.z, w * 1.12 + LEAF_HALF, y0, y1), o, bid);
+    put(this._doors, owner, o);
+    this._register(this.doorCells, circle(o.x, o.z, w * 1.12 + LEAF_HALF, y0, y1), o, owner);
   }
 
   // ---------------------------------------------------------------- queries
+  height(x, z) {
+    const [x0, z0, step, nx, nz, h] = this.relief;
+    let u = (x - x0) / step, v = (z - z0) / step;
+    const i = min(max(floor(u), 0), nx - 2), j = min(max(floor(v), 0), nz - 2), k = j * nx + i;
+    const a = h[k], b = h[k + 1], c = h[k + nx], d = h[k + nx + 1];
+    if (a === b && b === c && c === d) return a * 0.01;
+    u = min(max(u - i, 0), 1);
+    v = min(max(v - j, 0), 1);
+    return ((a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v) * 0.01;
+  }
+
   terrain(x, z) {
-    const t = this.land.get(floor(x) * KEY + floor(z));
-    if (t === null) return 0;
-    if (t === undefined) return null;
+    const ix = floor(x), iz = floor(z), t = this.land.get(ix * KEY + iz);
+    if (t === undefined) {
+      const tile = this.tiles.get((ix >> 6) * KEY + (iz >> 6));
+      if (tile === undefined || !tile[(ix & 63) << 6 | iz & 63]) return null;
+      return this.relief ? this.height(x, z) : 0;
+    }
     const tests = t[0], hills = t[1];
     for (let i = 0; i < tests.length; i++) {
       const q = tests[i], k = q[0];
@@ -547,7 +726,7 @@ export class Physics {
         } else if (abs(dx * q[3] - dz * q[4]) < q[5] && abs(dx * q[4] + dz * q[3]) < q[6]) return null;
       }
     }
-    let y = 0;
+    let y = this.relief ? this.height(x, z) : 0;
     for (let i = 0; i < hills.length; i++) {
       const q = hills[i], dx = x - q[0], dz = z - q[1];
       const k = 1 - (dx * dx + dz * dz) / q[2];
@@ -609,6 +788,7 @@ export class Physics {
   }
 
   locate(x, y, z) {
+    let rank = 0, best = null, level = 0;            // 2 inside of the outline, 1 on a balcony
     for (const i of this.bCells.get(floor(x) * KEY + floor(z)) || NONE) {
       const [bid, X, Z, C, S, levels] = this.buildings[i];
       const dx = x - X, dz = z - Z;
@@ -620,9 +800,22 @@ export class Physics {
       for (const r of cur[3]) {
         if (r[1] <= lx && lx <= r[3] && r[2] <= lz && lz <= r[4]) return [bid, cur[0], r[0]];
       }
-      if ((cur[2].length && pointInPoly(lx, lz, cur[2])) || cur[1] > 1.5) return [bid, cur[0], null];
+      let k = 0;
+      if (cur[2].length && pointInPoly(lx, lz, cur[2])) k = 2;
+      else if (cur !== levels[0] && this._hangs(cur[2], lx, lz, x, y, z)) k = 1;
+      if (k > rank || (k && k === rank && bid < best)) { rank = k; best = bid; level = cur[0]; }
     }
-    return [null, 0, null];
+    return [best, level, null];
+  }
+
+  _hangs(outline, lx, lz, x, y, z) {
+    if (outline.length) {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const p of outline) { x0 = min(x0, p[0]); x1 = max(x1, p[0]); z0 = min(z0, p[1]); z1 = max(z1, p[1]); }
+      if (lx <= x0 - 3.5 || lx >= x1 + 3.5 || lz <= z0 - 3.5 || lz >= z1 + 3.5) return false;
+    }
+    const t = this.terrain(x, z);
+    return t === null || y > t + 1;
   }
 
   toWorld(buildingId, lx, lz, rot = 0) {
@@ -825,13 +1018,19 @@ export class Physics {
       const d = dist(q, x, z);
       if (d >= reach || d <= 0) continue;
       if (act === null) act = [];
-      act.push(q, d >= r - 0.001 ? r : d);
+      let at = act.length;                    // nearest first, equal ones by position: no matter in what order areas came
+      act.push(q, 0, 0);
+      while (at > 0 && (act[at - 1] > d || (act[at - 1] === d && before(q, act[at - 3])))) {
+        act[at] = act[at - 3]; act[at + 1] = act[at - 2]; act[at + 2] = act[at - 1];
+        at -= 3;
+      }
+      act[at] = q; act[at + 1] = d >= r - 0.001 ? r : d; act[at + 2] = d;
     }
     if (act) {
       let settled = false;
       for (let it = 0; it < 5; it++) {
         let moved = false;
-        for (let i = 0; i < act.length; i += 2) {
+        for (let i = 0; i < act.length; i += 3) {
           if (dist(act[i], nx, nz) < act[i + 1] - 1e-9) {
             push(act[i], nx, nz, act[i + 1]);
             nx = P[0]; nz = P[1];
@@ -841,7 +1040,7 @@ export class Physics {
         if (!moved) { settled = true; break; }
       }
       if (!settled) {
-        for (let i = 0; i < act.length; i += 2) if (dist(act[i], nx, nz) < act[i + 1] - EPS) return null;
+        for (let i = 0; i < act.length; i += 3) if (dist(act[i], nx, nz) < act[i + 1] - EPS) return null;
       }
       const ax = nx - x, az = nz - z;
       if (ax * ax + az * az > 0.0225 || ax * dx + az * dz < -1e-9) return null;

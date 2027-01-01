@@ -64,11 +64,12 @@ export function* buildShell(m, g, P, signs) {
   if (b.style.jetty) jetty(m, P);
   for (const f of roofs.towers || []) towerWalls(m, g, f, P, eaveY);
   for (const q of roofs.glass) glassRoof(m, g, q, P);
-  m.group = P.gRoof; m.ao = 0.85; wingGables(m, P, roofs, eaveY, { stone: L.STONE, brick: L.BRICK, siding: L.SIDING, logs: L.WOOD, panel: L.PANEL }[S.wall] ?? L.PLASTER); m.ao = 1;
+  yield;
+  m.group = P.gRoof; m.ao = 0.85; wingGables(m, P, roofs, eaveY, { stone: L.STONE, brick: L.BRICK, siding: L.SIDING, logs: L.WOOD, panel: L.PANEL }[S.wall] ?? L.PLASTER); m.ao = 1; yield;
   if (roofs.main.vols.length) { const q = roofParts(m, roofs.main, S, { overhang: roofs.ov }); P.tileJobs.push({ faces: q.faces, group: P.gRoof }); }
   yield;
   if (roofs.flat) flatRoof(m, P, roofs, eaveY);
-  if (roofs.low.vols.length) { m.group = P.gSlab[1] || 0; const q = roofParts(m, roofs.low, S, { overhang: Math.min(roofs.ov, 0.3) }); P.tileJobs.push({ faces: q.faces, group: m.group }); lowWalls(m, P, roofs.low); }
+  yield; if (roofs.low.vols.length) { m.group = P.gSlab[1] || 0; const q = roofParts(m, roofs.low, S, { overhang: Math.min(roofs.ov, 0.3) }); P.tileJobs.push({ faces: q.faces, group: m.group }); lowWalls(m, P, roofs.low); }
   for (const e of roofs.gapGable || []) gapGable(m, e, P, eaveY);
   yield;
   for (const f of feats) { const fn = FEATURES[f.kind]; if (fn) { m.group = 0; m.flags = 0; m.ao = 1; m.o = [0, 0, 0]; m.x = [1, 0, 0]; m.y = [0, 1, 0]; m.z = [0, 0, 1]; m.stack.length = 0; fn(m, f, P, g); m.group = 0; yield; } }

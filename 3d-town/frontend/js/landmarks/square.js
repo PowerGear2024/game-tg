@@ -57,9 +57,9 @@ export function* build(P) {
     const O = bedPoly(sx, sz), I = bedPoly(sx, sz, 0.32), n = O.length, flip = sx * sz < 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n, [a, b] = flip ? [i, j] : [j, i]; k.wall(...O[a], ...O[b], 0, 0.24, GR, { s: 'granite' }); k.quad([[O[a][0], 0.24, O[a][1]], [O[b][0], 0.24, O[b][1]], [I[b][0], 0.24, I[b][1]], [I[a][0], 0.24, I[a][1]]], GR, { s: 'granite' }); } yield;
     const run = (poly, i0, i1, w, h, kit, col, st) => { for (let i = i0; i < i1; i++) { const A = poly[i], B = poly[i + 1], l = Math.hypot(B[0] - A[0], B[1] - A[1]); kit.push((A[0] + B[0]) / 2, 0.1, (A[1] + B[1]) / 2, -Math.atan2(B[1] - A[1], B[0] - A[0])); kit.box(0, 0, l + 0.12, w, 0, h, col, { s: st }); kit.pop(); } };
     const H = bedPoly(sx, sz, 1.0); run(H, 0, 14, 0.75, 0.85, k, HG, 'leaf'); run(H, 15, 22, 0.6, 0.6, k, HG, 'leaf'); yield;
-    const F = bedPoly(sx, sz, 1.75), cols = ['#d8456a', '#f0b63c', '#e87038', '#c84fa8', '#f4e6d6']; for (let i = 15; i < 22; i++) for (let q = 0; q < 9; q++) { const t = q / 9, x = F[i][0] + (F[i + 1][0] - F[i][0]) * t, z = F[i][1] + (F[i + 1][1] - F[i][1]) * t; for (let r = 0; r < 2; r++) { const o = r * 0.42, l = Math.hypot(x, z), X = x + x / l * o, Z = z + z / l * o; (r ? f : c).lathe(X, Z, [[0.2, 0.12], [0.26, 0.3], [0.13, 0.46], [0.02, 0.5]], 5, '#5a8a3c', { s: 'summer', cols: ['#4e7a34', '#5f8f3e', cols[(q + i + r * 2) % 5], cols[(q + i + r * 2) % 5]] }); } } yield;
+    const F = bedPoly(sx, sz, 1.75), cols = ['#d8456a', '#f0b63c', '#e87038', '#c84fa8', '#f4e6d6']; for (let i = 15; i < 22; i++) for (let q = 0; q < 9; q++) { if (!q && i % 2) yield; const t = q / 9, x = F[i][0] + (F[i + 1][0] - F[i][0]) * t, z = F[i][1] + (F[i + 1][1] - F[i][1]) * t; for (let r = 0; r < 2; r++) { const o = r * 0.42, l = Math.hypot(x, z), X = x + x / l * o, Z = z + z / l * o; (r ? f : c).lathe(X, Z, [[0.2, 0.12], [0.26, 0.3], [0.13, 0.46], [0.02, 0.5]], 5, '#5a8a3c', { s: 'summer', cols: ['#4e7a34', '#5f8f3e', cols[(q + i + r * 2) % 5], cols[(q + i + r * 2) % 5]] }); } } yield;
   }
-  for (let i = 0; i < L.benches.length; i++) { bench(P, L.benches[i]); if (i % 12 === 11) yield; } yield; for (let i = 0; i < L.lamps.length; i++) { lamp(P, L.lamps[i]); if (i % 10 === 9) yield; } yield;
+  for (let i = 0; i < L.benches.length; i++) { bench(P, L.benches[i]); if (i % 6 === 5) yield; } yield; for (let i = 0; i < L.lamps.length; i++) { lamp(P, L.lamps[i]); if (i % 5 === 4) yield; } yield;
   for (const b of L.bins) { c.cyl(b.x, b.z, 0.2, 0.24, 0.08, 0.72, 8, '#4a4e52', { s: 'metal' }); c.cyl(b.x, b.z, 0.26, 0.26, 0.72, 0.78, 8, '#2f3235', { s: 'metal' }); }
   // fountain: low granite rim and rows of nozzles
   for (let i = 0; i < 36; i++) { const a = i / 36 * TAU, b = (i + 1) / 36 * TAU, r0 = R.basin, r1 = R.basin + 0.55, p = (t, r, y) => [Math.sin(t) * r, y, Math.cos(t) * r]; k.quad([p(a, r1, 0), p(b, r1, 0), p(b, r1 - 0.12, 0.14), p(a, r1 - 0.12, 0.14)], '#4b4a4e', { s: 'granite' }); k.quad([p(a, r1 - 0.12, 0.14), p(b, r1 - 0.12, 0.14), p(b, r0, 0.05), p(a, r0, 0.05)], '#5a585c', { s: 'granite' }); }
@@ -79,7 +79,7 @@ function pavilion(P) {
 const PV = `attribute float aT; flat varying float vT; varying vec2 vP;`;
 function paveMaterial(rec) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), [sx, sz] = local(rec, TREE.x, TREE.z);
-  weatherize(m, { snow: 0, wet: 1, extraKey: 'lmpave2', extra: (sh) => {
+  weatherize(m, { snow: 0, wet: 1, extraKey: 'lmpave3', extra: (sh) => {
     Object.assign(sh.uniforms, { tNoise: { value: noiseTexture() }, bSnow: G.snow, bWinter: G.winter, bAutumn: G.autumn, bSpring: G.spring, uStar: { value: new THREE.Vector2(sx, sz) } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + PV).replace('#include <begin_vertex>', '#include <begin_vertex>\n vT = aT; vP = position.xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
@@ -99,7 +99,7 @@ function paveMaterial(rec) {
       else { float a = an / 6.2832 * 32.0, k = abs(fract(a) - 0.5) * 2.0; float ring = fract(rr / 1.4); st = stones(vec2(a, rr / 0.7), vec2(6.2832 * rr / 32.0, 0.7), 0.045, px); col = mix(vec3(0.075, 0.08, 0.09), vec3(0.17, 0.175, 0.19), step(0.5, ring)) * (0.8 + 0.4 * st.y); col = mix(col, vec3(0.42, 0.42, 0.43), smoothstep(px, -px, abs(fract(rr / 2.8 + 0.5) - 0.5) * 2.8 - 0.05)); joint = st.x * 0.5; pRough = mix(0.10, 0.6, max(bWinter, step(0.3, bSnow))); keep = 0.4; }
       col *= (1.0 - 0.55 * joint) * (0.86 + 0.28 * n1.r) * (0.93 + 0.14 * n3.g);
       // snow: lawns are white, paving is swept and trodden – joints and quiet corners keep more
-      float sn = smoothstep(0.05, 0.75, bSnow), cover = vT > 2.5 && vT < 3.5 ? sn : sn * clamp(0.30 + (1.0 - keep) * 0.45 + (n1.r - 0.5) * 1.5 + (n2.r - 0.5) * 0.6 + joint * 0.35, 0.10, 0.96);
+      float sn = vT > 2.5 && vT < 3.5 ? smoothstep(0.02, 0.15, bSnow) : 0.6 * smoothstep(0.02, 0.15, bSnow) + 0.4 * smoothstep(0.15, 0.75, bSnow), cover = vT > 2.5 && vT < 3.5 ? sn : sn * clamp(0.30 + (1.0 - keep) * 0.45 + (n1.r - 0.5) * 1.5 + (n2.r - 0.5) * 0.6 + joint * 0.35, 0.10, 0.96);
       col = mix(col, vec3(0.84, 0.875, 0.94) * (0.93 + 0.1 * n2.r) * (vT > 2.5 && vT < 3.5 ? 1.0 : 0.90), cover); pRough = mix(pRough, 0.82, cover); diffuseColor.rgb = col;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor *= pRough;');
   } }); return m;
@@ -131,6 +131,6 @@ export function extra({ rec, parent }) {
 export function solids() {
   const L = plan(), out = []; for (const b of L.benches) out.push([b.x, b.z, 1.2, 0.3, b.rot, 0, 0.92]); for (const l of L.lamps) out.push([l.x, l.z, 0.2, 0.2, 0, 0, 6]); for (const b of L.bins) out.push([b.x, b.z, 0.22, 0.22, 0, 0, 0.8]); out.push([0, 0, 3.4, 3.4, 0, 0, 1.1], [0, 0, 3.4, 3.4, Math.PI / 4, 0, 1.1]); const t = METRO.a * Math.PI / 180; out.push([Math.sin(t) * METRO.r, Math.cos(t) * METRO.r, 2.1, 3.3, t + Math.PI, 0, 3.2]); return out;
 }
-export const doors = [{ id: 'metro', x: Math.sin(METRO.a * Math.PI / 180) * METRO.r, y: 0.3, z: Math.cos(METRO.a * Math.PI / 180) * METRO.r, rotY: METRO.a * Math.PI / 180 + Math.PI, w: 1.8, h: 2.4, kind: 'metro' }];
+export const doors = [{ id: 'metro', x: Math.sin(METRO.a * Math.PI / 180) * (METRO.r - 3.3), y: 0.3, z: Math.cos(METRO.a * Math.PI / 180) * (METRO.r - 3.3), rotY: METRO.a * Math.PI / 180 + Math.PI, w: 1.8, h: 2.4, kind: 'metro' }];
 export const lamps = plan().lamps.map((l) => ({ pos: [l.x, 5.4, l.z], color: l.k === 'twin' ? '#ffdcae' : '#ffc583', intensity: l.k === 'twin' ? 26 : 30, range: 13 }));
 export const light = { by: 'none', line: 1, flood: [1, 1, 1], power: 0 };

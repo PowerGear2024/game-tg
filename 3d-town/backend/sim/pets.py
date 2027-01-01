@@ -74,6 +74,7 @@ class Pet(Mover):
         self.label = "Дома"
         self.stranger = 0.0                   # seconds of barking left
         self.greet_t = -9.0
+        self.stay = -9.0                      # abs hour until which a pet sent home does not go out
         self.love: dict[str, float] = {}
         self.hidden = False
 
@@ -167,6 +168,7 @@ class Pet(Mover):
         if self.stranger > 0 and self.building == self.house:
             return self._bark()
         night = h >= 22.5 or h < 6.2
+        stay = self.sim.clock.abs_hours < self.stay
         if n["hunger"] < 35 and not night:
             return self._eat()
         if night or n["sleep"] < 25:
@@ -174,9 +176,9 @@ class Pet(Mover):
         if self.species == "dog":
             if self.owner.building == self.house and self.building == self.house and self.sim.clock.abs_hours - self.greet_t > 3 and self.owner.kind_out == "go" and self.dist_xz(self.owner) < 9:
                 return self._greet()
-            c = [(self._nap(0.35), 3.0), (self._wander(), 2.2), (self._near_owner(), 3.0), (self._yard(), 2.0 if not self.sim.weather.precipitation else 0.1), (self._play(), 1.2 if n["fun"] < 60 else 0.4)]
+            c = [(self._nap(0.35), 3.0), (self._wander(), 2.2), (self._near_owner(), 3.0), (self._yard(), 0.0 if stay else 2.0 if not self.sim.weather.precipitation else 0.1), (self._play(), 1.2 if n["fun"] < 60 else 0.4)]
         else:
-            c = [(self._nap(0.6), 4.0), (self._wander(), 2.6), (self._wash(), 1.8), (self._yard(), 1.6 if not self.sim.weather.precipitation and self.sim.weather.temp > 2 else 0.05), (self._play(), 1.0 if n["fun"] < 60 else 0.3)]
+            c = [(self._nap(0.6), 4.0), (self._wander(), 2.6), (self._wash(), 1.8), (self._yard(), 0.0 if stay else 1.6 if not self.sim.weather.precipitation and self.sim.weather.temp > 2 else 0.05), (self._play(), 1.0 if n["fun"] < 60 else 0.3)]
         g = rng.choices([a for a, _ in c], [w for _, w in c])[0]
         for a, _ in c:
             if a is not g:
@@ -206,6 +208,8 @@ class Pet(Mover):
         self.label = "Бежит домой"
         p = self.spot()
         yield from self.goto(p[0], p[1], p[2], 2.6, 0.5)
+        if self.order_ is not None:
+            self.stay = self.sim.clock.abs_hours + 1.0      # sent home: not at once out into the yard
         self.order_ = None
         self.label = "Дома"
 

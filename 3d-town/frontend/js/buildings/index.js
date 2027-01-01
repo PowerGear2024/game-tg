@@ -4,8 +4,10 @@
  *   setDoor(id, open01) · setLight(roomId, on) · setObject(id, state) → furniture · setOwners({buildingId: 'имя' | [names]})
  *   buildingAt(x, z) → {id, level0} for a camera hovering over a roof · smoke/lantern emitters are registered with env automatically
  *   setBuildingState(id, 'built'|'plot'|'construction'|'demolition', progress01, styleOverride?) progress = share of that work already done
- *   addBuildings(list) / removeBuildings(ids) stream a map chunk in and out at runtime, time-sliced; doors, lights, owners and building states set
- *   for a house that is not loaded are remembered. Far houses of one 128 m cell are drawn as one mesh.
+ *   addBuildings(list) / removeBuildings(ids) or addBuildings(key, list) / removeBuildings(key) stream a map chunk in and out at runtime, time-sliced;
+ *   doors, lights, owners and building states set for a house that is not loaded are remembered. Far houses of one 128 m cell are drawn as one mesh.
+ *   Records may be compact (`arch`) or come from expand.js. Apartment blocks (`arch:'block'`) live in blocks.js; before the first compact record: setParts({templates, arch})
+ *   setFar(list) all blocks of the city as one instanced mesh · setStorey(id, rec) accepted for blocks, the storey really comes from setFocus
  *   flush() finishes all pending work synchronously (loading screen, previews) · stats()
  */
 import * as THREE from 'three';
@@ -18,6 +20,8 @@ import { buildShell, buildFar, buildFrame, FRAME } from './shell.js';
 import { buildInterior, doorPose } from './interior.js';
 import { tiles } from './roof.js';
 import { Signs } from './signs.js';
+import { Blocks } from './blocks.js';
+import { expand } from './expand.js';
 
 const NONE = 1e4, GONE = -100, CELL = 128, SLOTS = 26;
 const Q = { // metres from camera or focus; solid = beyond it a light proxy casts the shadow; cell = beyond it houses are merged by map cell; ms = no new build step starts after this much of a frame; `inner` = real rooms behind the windows of houses nobody is in
@@ -33,7 +37,7 @@ export class Buildings {
     this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'buildings'; this.q = Q[ctx.quality] || Q.medium; this.quality = ctx.quality || 'medium';
     const it = buildTextures(this.q.tex, Math.min(8, ctx.renderer?.capabilities.getMaxAnisotropy() || 4)); let s = it.next(); while (!s.done) s = it.next(); this.tex = s.value;
     this.signs = new Signs(this.quality === 'low', ctx.renderer); this.tex.sign = this.signs.texture; this.signs.inUse = (id) => { const h = this.houses.get(id); return !!h && (!!h.shell || h.q_shell); };
-    this.houses = new Map(); this.list = []; this.doors = new Map(); this.rooms = new Map(); this.jobs = []; this.focus = null; this.cam = new THREE.Vector3(); this.furniture = null; this.pending = []; this._lod = 0; this.mem = { door: new Map(), light: new Map(), state: new Map() }; this.cells = new Map(); this.tick = 0; this.count = 0;
+    this.houses = new Map(); this.list = []; this.doors = new Map(); this.rooms = new Map(); this.jobs = []; this.focus = null; this.cam = new THREE.Vector3(); this.furniture = null; this.pending = []; this._lod = 0; this.mem = { door: new Map(), light: new Map(), state: new Map() }; this.cells = new Map(); this.tick = 0; this.count = 0; this.keys = new Map(); this.blocks = new Blocks(this);
     this.loadNames(ctx.world.buildings || []); for (const b of ctx.world.buildings || []) this.addHouse(b); this.warmUp(); this.ready = this.loadFurniture();
   }
   async loadFurniture() {
@@ -48,15 +52,30 @@ export class Buildings {
     if (b.initial && b.initial !== 'built') { h.state = b.initial; h.prog = h.goal = b.progress || 0; this.enterState(h); } const q = this.mem.state.get(b.id); if (q) this.setBuildingState(b.id, q.state, q.p, q.style); return h;
   }
   /** Stream houses in: one is prepared per step, the far view first, details when somebody comes near. */
-  addBuildings(list) {
-    this.loadNames(list); const f = this.ctx.focus, self = this;
+  addBuildings(key, list) {
+    if (Array.isArray(key)) list = key; else { if (this.keys.has(key)) this.removeBuildings(key); this.keys.set(key, list.map((b) => b.id)); } const isBlock = (b) => (b.compact || b).arch === 'block';
+    for (const b of list) if (isBlock(b)) this.blocks.add(b); list = list.filter((b) => !isBlock(b)).map((b) => this.ground(b)); this.loadNames(list); const f = this.ctx.focus, self = this;
     for (const b of list) if (!this.houses.has(b.id) && !this.jobs.some((j) => j.kind === 'make' && j.h.b.id === b.id)) this.job({ b, d: f ? Math.hypot(b.x - f.x, b.z - f.z) : 1e3 }, 'make', (function* () { yield 'heavy'; if (!self.houses.has(b.id)) { self.addHouse(b); self._lod = 0; } })());
   }
   removeBuildings(ids) {
+    if (!Array.isArray(ids)) { const k = ids; ids = this.keys.get(k) || []; this.keys.delete(k); }
     for (const id of ids) {
+      if (this.blocks.has(id)) { this.blocks.remove(id); continue; }
       this.jobs = this.jobs.filter((j) => !(j.kind === 'make' && j.h.b.id === id)); const h = this.houses.get(id); if (!h) continue; if (h.next) { this.retire(h.next); h.next = null; } this.leaveCell(h); this.retire(h); this.houses.delete(id); this.list.splice(this.list.indexOf(h), 1);
       for (const r of h.plan.roomList) this.rooms.delete(r.id); for (const d of h.plan.doors.values()) this.doors.delete(d.id); this.signs.release(h.b); if (this.focus?.buildingId === id) this.focus = null;
     }
+  }
+
+  setParts(parts) {
+    this.parts = parts; this.blocks.setParts(parts); const self = this, h = { b: { id: 'furniture' }, d: 1e3 }; // every kind of furniture of the flats once ahead of time, when nothing else is to do: new code is the slowest
+    this.job(h, 'warm', (function* () { for (let i = 0; i < 600 && !self.furniture; i++) yield 'heavy'; const seen = new Set(), F = self.furniture; if (!F?.templateSliced) return; for (const t of Object.values(parts.templates)) for (const f of t.furniture || []) { if (seen.has(f.kind)) continue; seen.add(f.kind); yield* F.templateSliced(...F._tplArgs(f, 0)); yield; } })());
+  }
+  setFar(list) { this.blocks.setFar(list); }
+  setStorey(id, rec) { void id; if (rec?.parts && !this.parts) this.setParts(rec.parts); }
+  /** A house on a hill is built at height 0 and its group is lifted by rec.y. */
+  ground(b) {
+    const c = b.compact || b, parts = b.parts || this.parts; if (c.arch) return Object.assign(expand({ ...c, y: 0 }, parts), { y: c.y || 0 }); if (!b.y || Math.abs(b.levels[0].y - b.y) > 0.5) return b; // plain records with absolute heights
+    const o = JSON.parse(JSON.stringify(b)), dn = (e, ...ks) => { for (const k of ks) if (typeof e[k] === 'number') e[k] -= b.y; }; for (const l of o.levels) dn(l, 'y'); for (const k of ['doors', 'furniture', 'lights', 'supports', 'colliders', 'interact']) for (const e of o[k] || []) { dn(e, 'y', 'y0', 'y1'); for (const q of e.slots || []) dn(q, 'y'); } for (const q of o.stairs || []) for (const e of [...q.parts, ...q.rails]) dn(e, 'y', 'y1', 'ay', 'by'); for (const e of o.features || []) dn(e, 'y', 'y0', 'y1', 'roofY'); return o;
   }
 
   // ---- far houses of one map cell in a single mesh --------------------------------------------------------------------
@@ -70,7 +89,7 @@ export class Buildings {
     const P = new Float32Array(nv * 3), N = new Int8Array(nv * 4), U = new Float32Array(nv * 2), C = new Uint8Array(nv * 4), M = new Uint8Array(nv * 4), I = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni); let v = 0, q = 0;
     for (const h of hs) {
       const g = h.far.geometry, p = g.attributes.position.array, n = g.attributes.normal.array, m = g.attributes.aMeta.array, x = g.index.array, k = g.attributes.position.count, dx = h.b.x - c.x, dz = h.b.z - c.z; U.set(g.attributes.aUv.array, v * 2); C.set(g.attributes.aCol.array, v * 4); M.set(m, v * 4);
-      for (let i = 0; i < k; i++) { const a = i * 3, b = i * 4, A = (v + i) * 3, B = (v + i) * 4; P[A] = p[a] * h.cos + p[a + 2] * h.sin + dx; P[A + 1] = p[a + 1]; P[A + 2] = -p[a] * h.sin + p[a + 2] * h.cos + dz; N[B] = n[b] * h.cos + n[b + 2] * h.sin; N[B + 1] = n[b + 1]; N[B + 2] = -n[b] * h.sin + n[b + 2] * h.cos; M[B + 1] = h.slot; if (m[b + 2] & 4) { C[B + 3] = Math.max(2, (h.rank.get(m[b + 3]) ?? 0.35) * 255); M[B + 3] = h.slot; } }
+      for (let i = 0; i < k; i++) { const a = i * 3, b = i * 4, A = (v + i) * 3, B = (v + i) * 4; P[A] = p[a] * h.cos + p[a + 2] * h.sin + dx; P[A + 1] = p[a + 1] + (h.b.y || 0); P[A + 2] = -p[a] * h.sin + p[a + 2] * h.cos + dz; N[B] = n[b] * h.cos + n[b + 2] * h.sin; N[B + 1] = n[b + 1]; N[B + 2] = -n[b] * h.sin + n[b + 2] * h.cos; M[B + 1] = h.slot; if (m[b + 2] & 4) { C[B + 3] = Math.max(2, (h.rank.get(m[b + 3]) ?? 0.35) * 255); M[B + 3] = h.slot; } }
       for (let i = 0; i < x.length; i++) I[q + i] = x[i] + v; v += k; q += x.length; yield;
     }
     if (!this.cells.has(c.k)) return; const g = new THREE.BufferGeometry(), S = (n, a, k, z) => g.setAttribute(n, new THREE.BufferAttribute(a, k, z)); S('position', P, 3); S('normal', N, 4, true); S('aUv', U, 2); S('aCol', C, 4, true); S('aMeta', M, 4); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere();
@@ -81,13 +100,13 @@ export class Buildings {
   /** One invisible triangle per material variant for the first frames, so that no shader is compiled in the middle of the game. */
   warmUp() {
     this.unwarm(); const st = makeState(), m = new Mesher(8), w = (this.warm = new THREE.Group()); m.quad([0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 1, 1]); const g = m.build(), D = makeDepth(st); w.frames = 12;
-    this.warmMats ??= [makeMaterial(this.tex, st, 'shell', false), makeMaterial(this.tex, st, 'shell', true), makeMaterial(this.tex, st, 'shell', 'cell'), makeMaterial(this.tex, st, 'inner', true), makeGlass(st), D, shadowOnly];
-    for (const a of this.warmMats) if (!a.isMeshDepthMaterial) { const o = new THREE.Mesh(g, a); o.name = 'warm'; o.frustumCulled = false; o.receiveShadow = true; o.castShadow = !a.transparent; o.customDepthMaterial = this.warmMats[5]; w.add(o); } this.group.add(w);
+    this.warmMats ??= [makeMaterial(this.tex, st, 'shell', false), makeMaterial(this.tex, st, 'shell', true), makeMaterial(this.tex, st, 'shell', 'cell'), makeMaterial(this.tex, st, 'inner', true), makeGlass(st), D, shadowOnly]; if (this.blocks.mat && !this.warmBlk) this.warmMats.push(...(this.warmBlk = this.blocks.warmMats(st)));
+    for (const a of this.warmMats) if (!a.isMeshDepthMaterial) { const o = a === this.blocks.mat || a === this.blocks.matClip ? this.blocks.warmMesh(g, a) : new THREE.Mesh(g, a); o.name = 'warm'; o.frustumCulled = false; o.receiveShadow = true; o.castShadow = !a.transparent; if (!o.isBatchedMesh) o.customDepthMaterial = this.warmMats[5]; w.add(o); } this.group.add(w);
   }
-  unwarm() { if (this.warm) { this.warm.children[0]?.geometry.dispose(); this.warm.removeFromParent(); this.warm = null; } }
+  unwarm() { if (this.warm) { for (const o of this.warm.children) if (o.isBatchedMesh) o.dispose(); this.warm.children[0]?.geometry.dispose(); this.warm.removeFromParent(); this.warm = null; } }
   bind(h) { for (const r of h.plan.roomList) { const o = this.rooms.get(r.id); this.rooms.set(r.id, { h, r, set: o?.set ?? this.mem.light.get(r.id), on: o?.on || 0 }); } for (const d of h.plan.doors.values()) { const t = this.mem.door.get(d.id), o = this.doors.get(d.id)?.d || (t ? { target: t, cur: t } : null); if (o && o !== d) { d.target = o.target; d.cur = o.cur; const e = d.cur * d.cur * (3 - 2 * d.cur); for (const q of h.plan.doorList) if (q.id === d.id) { q.cur = d.cur; h.st.doors[q.i * 4 + 2] = q.a * e; } h.doorsMove = true; } this.doors.set(d.id, { h, d }); } }
   makeHouse(b) {
-    const g = new THREE.Group(); g.position.set(b.x, 0, b.z); g.rotation.y = b.rotY || 0; g.updateMatrixWorld(true); this.group.add(g);
+    const g = new THREE.Group(); g.position.set(b.x, b.y || 0, b.z); g.rotation.y = b.rotY || 0; g.updateMatrixWorld(true); this.group.add(g);
     const plan = makePlan(b), st = makeState(), h = { b, plan, st, g, i: this.count++, cos: Math.cos(b.rotY || 0), sin: Math.sin(b.rotY || 0), R: Math.hypot(b.w, b.d) / 2 + 1.5, state: 'built', prog: 1, goal: 1, cur: new Float32Array(MAXG).fill(NONE), focusLevel: -1, live: false, lights: [], furn: [], glow: new Float32Array(28) };
     h.matOut = makeMaterial(this.tex, st, 'shell', false); plan.signs = this.signs; h.baseGroups = plan.groups.list.length;
     plan.doorList.forEach((d) => { const p = doorPose(d), i = d.i * 4; st.doors[i] = p.x; st.doors[i + 1] = p.z; d.a = p.a; d.cur = 0; d.target = 0; });
@@ -119,6 +138,7 @@ export class Buildings {
   }
   cutMat(h) { return (h.matCut ??= makeMaterial(this.tex, h.st, 'shell', true)); }
   depth(h) { return (h.matDepth ??= makeDepth(h.st)); }
+  glassMat(st) { return makeGlass(st); }
   regLight(o) { const e = this.ctx.env, f = e?.registerLight ? e : e?.lights; return f?.registerLight ? f.registerLight(o) : null; }
   registerOutside(h) {
     if (h.outLights) return; h.outLights = h.plan.lampPos.map((p) => this.regLight({ pos: new THREE.Vector3(...p).applyMatrix4(h.g.matrixWorld), color: '#ffb35c', intensity: 6, range: 6.5, isOn: () => h.state === 'built' && G.lamps.value > 0.25 && !(p.g !== undefined && h.cur[p.g] < p[1]) })); const r = rng(h.b.id + 'smoke')();
@@ -136,7 +156,7 @@ export class Buildings {
   dist(h, p) { const dx = p.x - h.b.x, dz = p.z - h.b.z; return Math.max(0, Math.hypot(dx, dz) - h.R); }
   updateLod() {
     const f = this.ctx.focus, c = this.ctx.camera?.position, q = this.q;
-    for (const h of this.list) { const a = f ? this.dist(h, f) : 1e3, e = c ? Math.hypot(this.dist(h, c), Math.max(0, c.y - 8)) : 1e3; h.near = this.focus?.buildingId === h.b.id; h.d = h.near ? -1 : Math.min(e, a + 6); h.di = h.near ? -1 : Math.min(a, e); }
+    for (const h of this.list) { const a = f ? this.dist(h, f) : 1e3, e = c ? Math.hypot(this.dist(h, c), Math.max(0, c.y - (h.b.y || 0) - 8)) : 1e3; h.near = this.focus?.buildingId === h.b.id; h.d = h.near ? -1 : Math.min(e, a + 6); h.di = h.near ? -1 : Math.min(a, e); }
     const near = this.list.filter((h) => h.state === 'built').sort((a, b) => a.di - b.di).slice(0, q.maxInner), site = this.list.filter(busy).sort((a, b) => a.d - b.d).slice(0, 2);
     for (const h of this.list) this.lodOf(h, q, busy(h) ? site.includes(h) && h.d < Math.max(24, q.shell * 0.7) : near.includes(h) && (h.near || h.di < q.inner), near);
     this.updateCells(); this.jobs.sort((a, b) => a.h.d - b.h.d || 0);
@@ -152,7 +172,8 @@ export class Buildings {
     if (busy(h) && h.d < q.shell * 1.6 && !h.frame) { const m = new Mesher(5000); m.seed = 3; buildFrame(m, h.plan); h.frame = this.mesh(h, m.build(), this.cutMat(h), 'frame', true); if (h.frame) h.frame.customDepthMaterial = this.depth(h); }
   }
   runJobs(ms) {
-    const t0 = performance.now(); while (this.jobs.length) { const j = this.jobs[0]; let r; const t1 = performance.now(); try { r = j.gen.next(); if (this.prof) { const d = performance.now() - t1, k = this.prof[j.kind] ||= [0, 0, 0]; k[0] = Math.max(k[0], d); k[1] += d; k[2]++; } } catch (e) { console.error('buildings:', j.h.b.id, j.kind, e); r = { done: true }; } if (r.done) { this.jobs.shift(); if (j.kind === 'furn' || j.kind === 'cell') j.h['q_' + j.kind] = false; if (j.kind === 'shell') this._lod = 0; } if (performance.now() - t0 > ms || r.value === 'heavy') break; }
+    const t0 = performance.now(), E = (this.est ||= {}); while (this.jobs.length) { const j = this.jobs[0]; let r; const t1 = performance.now(); if (t1 > t0 && t1 - t0 + (E[j.kind] || 0) > Math.max(ms, 1)) break; // the next step would not fit any more
+      try { r = j.gen.next(); if (this.prof) { const d = performance.now() - t1, k = this.prof[j.kind] ||= [0, 0, 0]; k[0] = Math.max(k[0], d); k[1] += d; k[2]++; } const q = performance.now() - t1; E[j.kind] = Math.max(q, (E[j.kind] || 0) * 0.97); } catch (e) { console.error('buildings:', j.h.b.id, j.kind, e); r = { done: true }; } if (r.done) { this.jobs.shift(); if (j.kind === 'furn' || j.kind === 'cell') j.h['q_' + j.kind] = false; if (j.kind === 'shell') this._lod = 0; } if (performance.now() - t0 > ms || r.value === 'heavy') break; }
   }
   flush() { for (let i = 0; i < 6; i++) { this.updateLod(); for (const h of [...this.list]) if (h.next) this.stepDraft(h); while (this.jobs.length) this.runJobs(1e9); } }
 
@@ -196,9 +217,9 @@ export class Buildings {
   setDoor(id, open01) { this.mem.door.set(id, clamp(+open01 || 0, 0, 1)); const d = this.doors.get(id); if (d) { d.d.target = clamp(+open01 || 0, 0, 1); d.h.doorsMove = true; } }
   setLight(roomId, on) { this.mem.light.set(roomId, !!on); const r = this.rooms.get(roomId); if (r) { r.set = !!on; } this.furniture?.setLight?.(roomId, !!on); }
   setObject(id, st) { if (this.furniture) this.furniture.setObject?.(id, st); else this.pending.push([id, st]); }
-  setQuality(q) { this.quality = q; this.q = Q[q] || Q.medium; this._lod = 0; for (const h of this.list) if (h.hasTiles && !this.q.tiles) this.drop(h, 'tiles'); this.furniture?.setQuality?.(q); this.warmUp(); }
-  setFocus(f, cam) { if (cam) this.cam.copy(cam); else if (this.ctx.camera) this.cam.copy(this.ctx.camera.position); const id = f?.buildingId ?? null; if (id !== (this.focus?.buildingId ?? null)) this._lod = 0; this.focus = id && this.houses.has(id) ? { buildingId: id, level: f.level || 0 } : null; }
-  buildingAt(x, z) { for (const h of this.list) { if (h.state !== 'built') continue; const dx = x - h.b.x, dz = z - h.b.z; if (dx * dx + dz * dz > h.R * h.R * 2) continue; const lx = dx * h.cos - dz * h.sin, lz = dx * h.sin + dz * h.cos; if (inPoly(h.b.levels[0].outline, lx, lz)) return { id: h.b.id, buildingId: h.b.id, level: h.b.levels.length - 1 }; } return null; }
+  setQuality(q) { this.quality = q; this.q = Q[q] || Q.medium; this._lod = 0; for (const h of this.list) if (h.hasTiles && !this.q.tiles) this.drop(h, 'tiles'); this.furniture?.setQuality?.(q); this.blocks.setQuality(q); this.warmUp(); }
+  setFocus(f, cam) { if (cam) this.cam.copy(cam); else if (this.ctx.camera) this.cam.copy(this.ctx.camera.position); const id = f?.buildingId ?? null; if (id !== (this.focus?.buildingId ?? null)) this._lod = 0; this.blocks.setFocus(id, f?.level); this.focus = id && this.houses.has(id) ? { buildingId: id, level: f.level || 0 } : null; }
+  buildingAt(x, z) { for (const h of this.list) { if (h.state !== 'built') continue; const dx = x - h.b.x, dz = z - h.b.z; if (dx * dx + dz * dz > h.R * h.R * 2) continue; const lx = dx * h.cos - dz * h.sin, lz = dx * h.sin + dz * h.cos; if (inPoly(h.b.levels[0].outline, lx, lz)) return { id: h.b.id, buildingId: h.b.id, level: h.b.levels.length - 1 }; } return this.blocks.at(x, z); }
   setLive(h, on) { if (h.live === on) return; h.live = on; const m = on ? this.cutMat(h) : h.matOut; if (h.shell) h.shell.material = m; if (h.tilesMesh) h.tilesMesh.material = m; }
 
   /** Decide which walls sink; hysteresis keeps an orbiting camera from flickering. */
@@ -228,19 +249,24 @@ export class Buildings {
   }
   furnitureShadows(h) { const f = h.focusLevel; if (h.furnShadow === f) return; h.furnShadow = f; for (const s of h.furn) for (const c of s.children) if (c.isMesh) { c.userData.cast ??= c.castShadow; c.castShadow = c.userData.cast && s.userData.level === f; } }
   update(dt) {
-    dt = clamp(dt || 0, 0, 0.1); plantSeason(); this.signs.upload(); if (this.warm && --this.warm.frames < 0) this.unwarm(); this.tick++; if ((this._lod -= dt) <= 0) { this._lod = 0.25; this.updateLod(); } this.runJobs(this.q.ms);
+    dt = clamp(dt || 0, 0, 0.1); plantSeason(); this.signs.upload(); if (this.warm && --this.warm.frames < 0) this.unwarm(); this.tick++; if ((this._lod -= dt) <= 0) { this._lod = 0.25; this.updateLod(); } if (this.jobs.length) { const ms = this.ctx.perf ? this.ctx.perf.slice('buildings', this.q.ms, !!this.jobs[0].h.near) : this.q.ms; if (ms > 0) this.runJobs(Math.min(ms, 3)); }
     const lamps = G.lamps.value, dtNow = dt;
     for (const h of [...this.list]) {
       if (h.next) { this.stepDraft(h); if (!this.list.includes(h)) continue; } if (h.state === 'plot') continue; if (!h.shell && !busy(h)) { if ((h.i + this.tick) % 16) continue; dt = dtNow * 16; } else dt = dtNow; // distant houses take turns
       if (busy(h)) { if (h.prog !== h.goal) h.prog = Math.abs(h.goal - h.prog) < dt * 0.05 ? h.goal : h.prog + (h.goal - h.prog) * Math.min(1, dt * 1.6); if (h.prog !== h.siteP) this.applySite(h); h.open = 1; h.st.uOpen.value = h.inner ? 1 : 0; continue; }
-      const f = this.focus?.buildingId === h.b.id && h.inner ? Math.min(this.focus.level, h.b.levels.length - 1) : -1; if (f !== h.focusLevel) { h.focusLevel = f; h.cutBusy = true; } if (f >= 0) { this.setLive(h, true); this.chooseWalls(h, f); this.applyCut(h, false, dt); } else if (h.cutBusy) { this.applyCut(h, false, dt); }
-      this.furnitureShadows(h);
-      if (h.inner) { if (h.open < 1) { h.open = Math.min(1, h.open + dt * 3); this.setLive(h, true); } h.st.uOpen.value = h.open; }
-      if (h.doorsMove) { let mv = false; for (const d of h.plan.doorList) { const t = d.second ? h.plan.doors.get(d.id).target : d.target; if (d.cur !== t) { const s = dt / 0.32; d.cur = Math.abs(t - d.cur) <= s ? t : d.cur + Math.sign(t - d.cur) * s; mv = mv || d.cur !== t; const e = d.cur * d.cur * (3 - 2 * d.cur); h.st.doors[d.i * 4 + 2] = d.a * e; } } h.doorsMove = mv; }
-      let attic = 0; for (const r of h.plan.roomList) { const q = this.rooms.get(r.id), on = q.set !== undefined ? q.set : lamps > 0.5 && (r.hash ??= rng(r.id)()) < 0.62, v = q.on + ((on ? 1 : 0) - q.on) * Math.min(1, dt * 7); if (Math.abs(v - q.on) > 1e-4 || q.on !== h.st.rooms[r.i * 4 + 3]) { q.on = Math.abs(v - (on ? 1 : 0)) < 0.004 ? (on ? 1 : 0) : v; h.st.rooms[r.i * 4 + 3] = q.on; for (const d of r.doors) h.st.doors[d.i * 4 + 3] = q.on; } if (r.level) attic = Math.max(attic, q.on); } h.st.rooms[27 * 4 + 3] = attic * 0.8; if (h.cell) { let k = 0; for (const r of h.plan.roomList) k += h.st.rooms[r.i * 4 + 3]; h.cell.st.rooms[h.slot * 4 + 3] = k / Math.max(1, h.plan.roomList.length); }
+      this.live1(h, this.focus?.buildingId === h.b.id && h.inner ? Math.min(this.focus.level, h.b.levels.length - 1) : -1, dt, lamps);
     }
+    this.blocks.update(dtNow); this.blocks.late();
     this.furniture?.update?.(dt);
   }
-  stats() { const o = { draws: 0, tris: 0, shells: 0, tiles: 0, inner: 0, jobs: this.jobs.length }; for (const h of this.list) { if (h.shell) o.shells++; if (h.tilesMesh) o.tiles++; if (h.inner) o.inner++; h.g.traverse((m) => { if (m.isMesh && m.visible && m.geometry.index) { o.draws++; o.tris += m.geometry.index.count / 3; } }); } return o; }
-  dispose() { this.unwarm(); for (const m of this.warmMats || []) if (m !== shadowOnly) m.dispose(); for (const c of this.cells.values()) if (c.mesh) { c.mesh.geometry.dispose(); c.mat.dispose(); } for (const h of this.list) { if (h.next) this.retire(h.next); this.retire(h); } this.tex.albedo.dispose(); this.tex.normal.dispose(); this.signs.dispose(); this.group.removeFromParent(); }
+  /** Cutaway, open panes, doors and lights of one house; f = storey in view or -1. */
+  live1(h, f, dt, lamps) {
+    if (f !== h.focusLevel) { h.focusLevel = f; h.cutBusy = true; } if (f >= 0) { this.setLive(h, true); this.chooseWalls(h, f); this.applyCut(h, false, dt); } else if (h.cutBusy) { this.applyCut(h, false, dt); }
+    this.furnitureShadows(h);
+    if (h.inner) { if (h.open < 1) { h.open = Math.min(1, h.open + dt * 3); this.setLive(h, true); } h.st.uOpen.value = h.open; }
+    if (h.doorsMove) { let mv = false; for (const d of h.plan.doorList) { const t = d.second ? h.plan.doors.get(d.id).target : d.target; if (d.cur !== t) { const s = dt / 0.32; d.cur = Math.abs(t - d.cur) <= s ? t : d.cur + Math.sign(t - d.cur) * s; mv = mv || d.cur !== t; const e = d.cur * d.cur * (3 - 2 * d.cur); h.st.doors[d.i * 4 + 2] = d.a * e; } } h.doorsMove = mv; }
+    let attic = 0; for (const r of h.plan.roomList) { const q = this.rooms.get(r.id), on = q.set !== undefined ? q.set : lamps > 0.5 && (r.hash ??= rng(r.id)()) < 0.62, v = q.on + ((on ? 1 : 0) - q.on) * Math.min(1, dt * 7); if (Math.abs(v - q.on) > 1e-4 || q.on !== h.st.rooms[r.i * 4 + 3]) { q.on = Math.abs(v - (on ? 1 : 0)) < 0.004 ? (on ? 1 : 0) : v; h.st.rooms[r.i * 4 + 3] = q.on; for (const d of r.doors) h.st.doors[d.i * 4 + 3] = q.on; } if (r.level) attic = Math.max(attic, q.on); } h.st.rooms[27 * 4 + 3] = attic * 0.8; if (h.cell) { let k = 0; for (const r of h.plan.roomList) k += h.st.rooms[r.i * 4 + 3]; h.cell.st.rooms[h.slot * 4 + 3] = k / Math.max(1, h.plan.roomList.length); }
+  }
+  stats() { const o = { draws: 0, tris: 0, shells: 0, tiles: 0, inner: 0, jobs: this.jobs.length }; for (const h of this.list) { if (h.shell) o.shells++; if (h.tilesMesh) o.tiles++; if (h.inner) o.inner++; h.g.traverse((m) => { if (m.isMesh && m.visible && m.geometry.index) { o.draws++; o.tris += m.geometry.index.count / 3; } }); } if (this.blocks.mat) o.blocks = this.blocks.stats(); return o; }
+  dispose() { this.blocks.dispose(); this.unwarm(); for (const m of this.warmMats || []) if (m !== shadowOnly) m.dispose(); for (const c of this.cells.values()) if (c.mesh) { c.mesh.geometry.dispose(); c.mat.dispose(); } for (const h of this.list) { if (h.next) this.retire(h.next); this.retire(h); } this.tex.albedo.dispose(); this.tex.normal.dispose(); this.signs.dispose(); this.group.removeFromParent(); }
 }

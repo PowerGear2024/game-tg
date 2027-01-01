@@ -463,6 +463,44 @@ def pub_garage(seed):
     return p.done('Автосервис', 'garage', 3)
 
 
+# ---------------------------------------------------------------- tram depot (big city only: not part of the old quarter)
+
+
+def pub_tramdepot(seed):
+    W, D = 16.4, 12.4
+    hx, hz, xo = W / 2 - .11, D / 2 - .11, 3.0
+    rooms = (dict(shop=('workshop', [(-hx, -hz, xo, hz)]), office=('office', [(xo, .9, hx, hz)]), storage=('storage', [(xo, -3.2, hx, .9)]), bath=('bath', [(xo, -hz, hx, -3.2)])),)
+    doors = ([('shop', 'office', 'door', .95, 2.2, 'office'), ('shop', 'storage', 'door', 1.0, -1.6, 'storage'), ('shop', 'bath', 'door', .9, -4.4, 'bath')],)
+    p = Pub('pub_tramdepot', W, D, rooms, doors, style('terrace', 'brick', 'none', '#9c5140', '#efe3cb', 'shed', 'z', 10, 'metal', '#3f4d57', '#2f5f4a', 'plain', None, .45, sign='ТРАМВАЙНОЕ ДЕПО'),
+            entry=dict(room='office', x=5.6, side='front', w=1.05, style='glass', porch=dict(w=2.2, d=1.2, roof='flat', mat='stone')),
+            extra=[dict(room='shop', x=-2.6, side='front', w=3.0, name='gate', style='double', porch=dict(w=4.2, d=1.4, roof='none', mat='stone', stepW=3.6))],
+            names=dict(shop='Вагонный зал', office='Диспетчерская', storage='Склад запчастей'), pal=paint('tile', '#b9b4a8', '#dfd3b8', shop=('stone', '#9d978b', '#cdbf9f')),
+            feats=[sign('ТРАМВАЙНОЕ ДЕПО', D, x=-2.6, y=3.25, w=5.2), dict(kind='solar', x=-2.0, z=-2.0, count=8)],
+            theme=dict(wood='#8d6a45', wood2='#4b4f55', fabric='#4f6672', accent='#c23a2c'), seed=seed)
+    s, of, st, job = p.r['shop'], p.r['office'], p.r['storage'], 'transport_driver'
+    s.put('tram_cab', -2.6, -.55, 0.0, act=work('Готовить вагон', job, 'examine'), around=True, ap=[(-1.5, 2.3), (1.5, 2.3), (-1.5, -1.8), (1.5, -1.8), (0, 3.9)])
+    s.put('workbench', -7.3 + .11 + .395 - .25, -2.0, R, act=work('Работать за верстаком', job, 'hammer'))
+    s.put('tool_cabinet', -hx + .11 + .27, -.2, R, act=work('Искать инструмент', job, 'pickup'))
+    s.put('workbench', .7, -hz + .11 + .395, 0.0, act=work('Работать за верстаком', job, 'hammer'))
+    s.put('tool_cabinet', 2.25, -hz + .11 + .27, 0.0, act=work('Искать инструмент', job, 'pickup'))
+    s.wall(single('locker', .4), 'any', tries=20)
+    s.wall(single('locker', .4), 'any', tries=20)
+    s.wall(single('sink_utility', .4), 'any', tries=20)
+    s.wall(single('bench_indoor', .4), 'any', tries=20)
+    s.wall(single('barrel'), 'corner', tries=20)
+    p.deco(s, 1, 0, False, (3, 3), clock=True)
+    of.put('route_board', 5.6, .9 + .06 + .05, 0.0, y=1.15, act=work('Сверить расписание', job, 'examine'), at=(0, .9))
+    p.till(of, 'counter', 5.6, 3.3, 0.0, job, 'Выдать путевой лист', shop=False)
+    p.desk(of, 7.45, 2.1, LFT, job, 'Заполнить путевой лист')
+    of.wall(single('bench_indoor', .4), 'any', tries=20)
+    p.deco(of, 1, 1, True, clock=True)
+    for k in ('parcel_shelf', 'parcel_shelf', 'crate', 'crate', 'barrel'):
+        st.wall(single(k, .4 if k[0] == 'p' else 0, act=None), 'any', tries=20)
+    p.lamps(st, 1, 1)
+    p.wc(p.r['bath'], True)
+    return p.done('Трамвайное депо', 'depot', 3)
+
+
 # ---------------------------------------------------------------- police
 
 def pub_police(seed):
@@ -799,7 +837,8 @@ def pub_inn(seed):
 
 
 BUILDERS = dict(pub_shop=pub_shop, pub_cafe=pub_cafe, pub_bakery=pub_bakery, pub_clinic=pub_clinic, pub_school=pub_school, pub_garage=pub_garage, pub_police=pub_police, pub_post=pub_post,
-                pub_farm=pub_farm, pub_flowers=pub_flowers, pub_hall=pub_hall, pub_inn=pub_inn)
+                pub_farm=pub_farm, pub_flowers=pub_flowers, pub_hall=pub_hall, pub_inn=pub_inn,
+                pub_tramdepot=pub_tramdepot)
 
 
 def build(bid, attempts=8):

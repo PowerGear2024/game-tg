@@ -167,7 +167,7 @@ class Events:
         if oid:
             cand = [(oid, None)]
         elif kind == "lamp":
-            cand = [(p["id"], None) for k in ("lamp_street", "lamp_park") for p in pl.props.get(k, ())]
+            cand = [(p["id"], None) for k in ("lamp_street", "lamp_park", "lamp_city", "lamp_mast") for p in pl.props.get(k, ())]
         elif kind == "fence":
             cand = [(f, None) for f in pl.fences]
         cand = [c for c in cand if c[0] not in self.broken]

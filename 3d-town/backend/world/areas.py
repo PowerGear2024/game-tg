@@ -6,9 +6,15 @@ index: `edge` and the water polygons plus everything that is no list of placed t
 parts: {'0:-1': {id, rect: [x0, z0, x1, z1], buildings, colliders, supports, forbid, hills, ...}}. The square ix:iz covers
 [ix * size, (ix + 1) * size). A thing belongs to the square of its centre and is in that part only; whatever is tagged
 'b:<id>' goes with its building; hills are repeated in every square that they reach. Physics.add_area takes the parts.
+
+    save(world, folder, templates, archetypes)     index.json, c_<ix>_<iz>.json, templates.json, arch/<id>.json
+    world = load(folder)                           the whole world; compact houses answer like full ones (arch.py)
 """
+import json
+import os
 from math import floor
 
+from .arch import unpack
 from .physics import owner_of
 
 PLACED = ('buildings', 'colliders', 'supports', 'forbid', 'fences', 'gates', 'trees', 'bushes', 'beds', 'rocks', 'props',
@@ -66,3 +72,48 @@ def split(world, size=64):
                 if f'{ix}:{iz}' in parts:
                     parts[f'{ix}:{iz}'].setdefault('hills', []).append(h)
     return index, parts
+
+
+def save(world, folder, templates=None, arch=None, size=64):
+    """Writes the files of a world. Files of areas that are gone are removed. -> {file name: bytes}"""
+    index, parts = split(world, size)
+    index['chunks'], index['arch'] = sorted(parts), sorted(arch or ())
+    files = {'index.json': index, 'templates.json': templates or {}}
+    files.update((f"c_{a.replace(':', '_')}.json", p) for a, p in parts.items())
+    files.update((f'arch/{k}.json', v) for k, v in (arch or {}).items())
+    os.makedirs(os.path.join(folder, 'arch'), exist_ok=True)
+    for sub, head in ((folder, 'c_'), (os.path.join(folder, 'arch'), '')):
+        for n in os.listdir(sub):
+            if n.startswith(head) and n.endswith('.json') and (n if head else f'arch/{n}') not in files:
+                os.remove(os.path.join(sub, n))
+    out = {}
+    for n, v in files.items():
+        data = json.dumps(v, ensure_ascii=False, separators=(',', ':')).encode('utf8')
+        out[n] = len(data)
+        with open(os.path.join(folder, n), 'wb') as f:
+            f.write(data)
+    return out
+
+
+def load(folder, only=None):
+    """The town of shared/world as one world dict; its houses are lazy (arch.House). only: ids of the chunks to take"""
+    def read(*n):
+        with open(os.path.join(folder, *n), 'rb') as f:
+            return json.load(f)
+    world = read('index.json')
+    hills = {}
+    for a in world.pop('chunks'):
+        if only is not None and a not in only:
+            continue
+        part = read(f"c_{a.replace(':', '_')}.json")
+        for k, v in part.items():
+            if k not in ('id', 'rect', 'hills'):
+                world.setdefault(k, []).extend(v)
+        for h in part.get('hills') or ():        # repeated in every area that they reach
+            hills[h['x'], h['z'], h['r']] = h
+    if hills:
+        world['hills'] = list(hills.values())
+    world.pop('area', None)
+    names = world.pop('arch', ())
+    return unpack(world, read('templates.json') if os.path.exists(os.path.join(folder, 'templates.json')) else {},
+                  {n: read('arch', n + '.json') for n in names})

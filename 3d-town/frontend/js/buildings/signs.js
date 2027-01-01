@@ -5,18 +5,18 @@ import { shade, mixc } from './facade.js';
 import { enter } from './plan.js';
 
 export const TEXT = 32;
-const W = 2048, H = 2048, SERIF = '"Georgia","Times New Roman",serif', SANS = '"Trebuchet MS","Segoe UI",sans-serif';
+const SERIF = '"Georgia","Times New Roman",serif', SANS = '"Trebuchet MS","Segoe UI",sans-serif';
 
 export class Signs {
-  constructor(low, renderer) {
-    this.renderer = renderer; this.free = new Map(); this.dirty = [];
-    this.k = low ? 0.5 : 1; this.canvas = document.createElement('canvas'); this.canvas.width = W * this.k; this.canvas.height = H * this.k; this.g = this.canvas.getContext('2d', { willReadFrequently: true }); this.g.scale(this.k, this.k); this.x = 4; this.y = 4; this.row = 0; this.plates = new Map(); this.cache = new Map();
+  constructor(low, renderer, size = 2048) {
+    this.W = this.H = size; this.renderer = renderer; this.free = new Map(); this.dirty = [];
+    this.k = low ? 0.5 : 1; this.canvas = document.createElement('canvas'); this.canvas.width = size * this.k; this.canvas.height = size * this.k; this.g = this.canvas.getContext('2d', { willReadFrequently: true }); this.g.scale(this.k, this.k); this.x = 4; this.y = 4; this.row = 0; this.plates = new Map(); this.cache = new Map();
     this.texture = new THREE.CanvasTexture(this.canvas); this.texture.colorSpace = THREE.SRGBColorSpace; this.texture.anisotropy = 8;
   }
-  slot(w, h) { const old = this.free.get(w + 'x' + h)?.pop(); if (old) return old; if (this.x + w + 4 > W) { this.x = 4; this.y += this.row + 6; this.row = 0; } const r = { x: this.x, y: this.y, w, h }; this.x += w + 6; this.row = Math.max(this.row, h); if (this.y + h > H) { this.y -= this.row + 6; this.x = W; return this.evict(w, h) || this.warnFull(r, h); } return r; }
+  slot(w, h) { const { W, H } = this, old = this.free.get(w + 'x' + h)?.pop(); if (old) return old; if (this.x + w + 4 > W) { this.x = 4; this.y += this.row + 6; this.row = 0; } const r = { x: this.x, y: this.y, w, h }; this.x += w + 6; this.row = Math.max(this.row, h); if (this.y + h > H) { this.y -= this.row + 6; this.x = W; return this.evict(w, h) || this.warnFull(r, h); } return r; }
   /** Atlas full: take the plate of a house nobody is near (inUse is set by Buildings). */
   evict(w, h) { for (const [k, r] of this.cache) if (r.w === w && r.h === h && (k[0] === 'n' || k[0] === 'p') && !this.inUse?.(k.slice(1))) { this.cache.delete(k); if (k[0] === 'p') { this.plates.delete(k.slice(1)); if (this.shown) delete this.shown[k.slice(1)]; } return r; } return null; }
-  warnFull(r, h) { if (!this.warned) console.warn('buildings: sign atlas full'); this.warned = true; r.x = 4; r.y = H - h; return r; }
+  warnFull(r, h) { if (!this.warned) console.warn('buildings: sign atlas full'); this.warned = true; r.x = 4; r.y = this.H - h; return r; }
   paint(r, text, { bg, fg, border, font = SERIF, weight = 'bold', size = r.h * 0.6, sub }) {
     const g = this.g; g.save(); g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip(); g.fillStyle = bg; g.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
     const n = parseInt(bg.slice(1), 16), dark = ((n >> 16) + (n >> 8 & 255) + (n & 255)) < 380; for (let i = 0; i < 26; i++) { g.fillStyle = dark ? 'rgba(255,230,190,.035)' : 'rgba(80,50,20,.04)'; g.fillRect(r.x, r.y + ((i * 37) % r.h), r.w, 1 + (i % 3)); }
@@ -40,7 +40,7 @@ export class Signs {
   namePlate(b) { return this.once('p' + b.id, 224, 72, (q) => { this.plates.set(b.id, q); this.plate(b.id, this.names?.[b.id]); }); }
   /** Textured quad in the current frame, facing +z. */
   quad(m, r, x0, y0, x1, y1, z, ao = 1) {
-    const f = m.flags; m.flags |= TEXT; m.mat(L.PLAIN, '#ffffff'); const [su, sv] = SCALE[L.PLAIN], u0 = r.x / W * su, u1 = (r.x + r.w) / W * su, v1 = (1 - r.y / H) * sv, v0 = (1 - (r.y + r.h) / H) * sv; m.quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [u0, v0, u1, v1], ao, ao); m.flags = f;
+    const f = m.flags, { W, H } = this; m.flags |= TEXT; m.mat(L.PLAIN, '#ffffff'); const [su, sv] = SCALE[L.PLAIN], u0 = r.x / W * su, u1 = (r.x + r.w) / W * su, v1 = (1 - r.y / H) * sv, v0 = (1 - (r.y + r.h) / H) * sv; m.quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [u0, v0, u1, v1], ao, ao); m.flags = f;
   }
   once(key, w, h, draw) { let r = this.cache.get(key); if (!r) { r = this.slot(w, h); this.cache.set(key, r); draw(r); } return r; }
   /** House number and the owners' plate below it, beside the door. */

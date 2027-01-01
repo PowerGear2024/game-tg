@@ -21,7 +21,7 @@ const M = {
   fridge: (v, a) => (v % 4 === 1 ? {} : { c: a }), stove: (v, a) => (v % 4 === 1 ? {} : { c: a }), hood: (v, a) => ({ c: a }), washing_machine: (v, a) => ({ c: a }), toilet: (v, a) => ({ c: a }),
 };
 for (const k of ['tv', 'computer', 'piano', 'guitar_stand', 'bird_cage', 'telescope', 'statue_small', 'pet_bed', 'pet_bowl', 'weights', 'treadmill', 'umbrella_stand', 'coffee_machine', 'bath_sink', 'bathtub', 'shower', 'sink_utility',
-  'laundry_basket', 'toys', 'shop_fridge', 'bakery_oven', 'hospital_bed', 'exam_table', 'medicine_cabinet', 'iv_stand', 'locker', 'vending', 'parcel_shelf', 'car_lift', 'tool_cabinet', 'tire_stack', 'anvil', 'hay_bale', 'feed_sack',
+  'laundry_basket', 'toys', 'shop_fridge', 'bakery_oven', 'hospital_bed', 'exam_table', 'medicine_cabinet', 'iv_stand', 'locker', 'vending', 'parcel_shelf', 'car_lift', 'tram_cab', 'route_board', 'tool_cabinet', 'tire_stack', 'anvil', 'hay_bale', 'feed_sack',
   'flower_bucket', 'jail_bars', 'globe', 'aquarium']) M[k] = own;
 M.aquarium = wood;
 export const look = (kind, v, a, b) => (a || b ? (M[kind] || wood)(v, a || undefined, b || undefined) : {});

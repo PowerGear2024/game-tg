@@ -294,7 +294,7 @@ def arc(cx, cz, a0, a1, r0, r1, n=8):
 FC = (428, -138)      # centre of the round part of Freedom Square
 DER = math.radians(198.5)     # axis centre -> Derzhprom
 lm('derzhprom', 'Госпром', FC[0] + math.cos(DER) * 76, FC[1] + math.sin(DER) * 76, math.atan2(-math.cos(DER), -math.sin(DER)), 118, 30, 39,
-   foot=[arc(*FC, 158, 181, 62, 88), arc(*FC, 185, 212, 60, 92), arc(*FC, 216, 239, 62, 88)], real='высота 63 м (108 м с мачтой), 13 этажей')
+   foot=[arc(*FC, 158, 178.5, 61, 92), arc(*FC, 186, 211, 61, 92), arc(*FC, 218.5, 239, 61, 92)], real='высота 63 м (108 м с мачтой), 13 этажей')
 lm('karazin', 'Университет им. Каразина', FC[0] + math.cos(math.radians(128)) * 74, FC[1] + math.sin(math.radians(128)) * 74, math.atan2(-math.cos(math.radians(128)), -math.sin(math.radians(128))), 56, 26, 34, foot=[arc(*FC, 106, 150, 60, 82)])
 lm('pivn', 'Северный корпус университета', FC[0] + math.cos(math.radians(283)) * 71, FC[1] + math.sin(math.radians(283)) * 71, math.atan2(-math.cos(math.radians(283)), -math.sin(math.radians(283))), 40, 20, 27, foot=[arc(*FC, 262, 300, 60, 78)])
 lm('hotel', 'Гостиница «Харьков»', 505, -140, 0.44, 48, 20, 24, on='svob_n')

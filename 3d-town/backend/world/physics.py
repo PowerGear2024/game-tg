@@ -12,16 +12,26 @@ Conventions other modules rely on
 * set_building(id, False) turns a house into plain terrain together with the outdoor colliders, supports and forbid
   zones tagged 'b:<id>'; buildings with initial == 'plot' start absent.
   A body never pushes: overlap that already exists is tolerated, it only may not grow.
+* all heights are absolute. relief = {x0, z0, step, nx, nz, h: [cm, rows along x]}: the land between the nodes is bilinear.
 * big worlds: Physics(index) with only `edge` and the water polygons, then add_area(part) / drop_area(id) for every
   area (backend/world/areas.py cuts a world into them; the client streams them); any order gives the same result.
   part = {id, rect: [x0, z0, x1, z1] whole metres of ground that come with it, hills, forbid, colliders, supports,
   buildings}. Without rect it adds things to existing ground, e.g. a house that a player has built.
+* houses: only the shell of the ground floor always stands. A storey (of a block: of one section) is unpacked by ground() when a body comes to it and
+  packed again by sweep() (call it every tick) when nobody walked there for a while; copies of one house share the packs.
+  physics.doors hangs doors on demand: ask by id, do not iterate. lazy=False: everything stands, for tests.
 * jumping: one Jump per body, step() instead of move(). (x, y, z) stays the point on the ground, jump.h is the height
   of the feet above it. Collisions always use the ground point, so a jump opens no way that walking does not have:
   nothing taller than a kerb is ever crossed and no roof reached. Draw the body at y + jump.h, never pass that to move().
 """
+import marshal
+import zlib
 from array import array
+from collections import OrderedDict
+from itertools import islice
 from math import sqrt, sin, cos, floor, pi
+
+from .arch import HALF as _HALF, STOREY, TYPES, House, block_level, block_list, kind_of, middle_of, parts_of
 
 BODY_R = 0.25
 BODY_H = 1.5
@@ -207,28 +217,362 @@ class Jump:
         return self.h > 0 or self.v > 0
 
 
+class Doors(dict):
+    """door id -> Door. The doors of a house are hung when somebody asks for one of them."""
+    hang = None
+
+    def __missing__(self, key):
+        if type(key) is str and self.hang(key.partition('/')[0]):
+            return self[key]
+        raise KeyError(key)
+
+    def __contains__(self, key):
+        return self.get(key) is not None
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+
+class Kit:
+    """What all copies of a house have in common, in the frame of the house, heights above its base."""
+    __slots__ = ('shell', 'packs', 'spans', 'levels', 'box', 'doors')
+
+
+class Shell:
+    """A house that stands: which of its storeys are unpacked. No look at them is needed while a body stays at heights
+    lo..hi and at local x west..east."""
+    __slots__ = ('b', 'kit', 'X', 'Y', 'Z', 'C', 'S', 'rot', 'lo', 'hi', 'west', 'east', 'awake', 'used', 'doors', 'box')
+
+
 class Physics:
-    def __init__(self, world):
+    def __init__(self, world, lazy=True):
         self.world = world
+        self.lazy = lazy
+        self.kits = {}           # what a copy is made of -> Kit
+        self._same = {}          # packs of block sections, common to all kits
+        self.shells = {}         # building id -> Shell
+        self.awake = OrderedDict()   # (building id, storey) -> [(cell table, item, keys)]
+        self.quiet = False       # True: ground() opens nothing (the outdoor grid is being measured)
         self.cells = {}          # key -> [collider]
         self.sup_cells = {}      # key -> [support]
-        self.land = {}           # key -> None (plain flat land) | (tests, hills)
+        self.tiles = {}          # 64 m square -> a byte per cell: 0 no ground, 1 plain ground, 2 look into land
+        self.land = {}           # key -> (tests, hills) of the cells that are not plain
+        self._ones = {}          # id(test) -> land value of a cell that has only this test
         self.marks = {}          # key -> tests of forbid zones and houses, kept for ground that is not loaded yet
         self.b_cells = {}        # key -> [building index]
-        self.doors = {}
+        self.doors = Doors()
+        self.doors.hang = self._hang
         self.door_cells = {}
+        self.packing = None          # (key, parts, number of those already packed): a storey that sweep() is at
+        self.opening = {}            # key -> [items to come, parts that stand]: storeys that open_steps() are at
         self.buildings = []      # (id, X, Z, cos, sin, levels, building), None = a free place
         self.b_index = {}
         self.absent = set()
-        self.areas = {}          # area id -> (building ids, keys of its ground)
+        self.areas = {}          # area id -> (building ids, rectangle of its ground)
         self._parts = {}         # building id or '@area' -> [(cell table, item, keys)], everything that goes with it
-        self._doors = {}         # building id -> [Door]
         self._land_of = {}       # building id or '@area' -> [(test, keys)]
+        self.relief = _relief(world.get('relief'))
         self._polys = {}         # id(polygon) -> (rim cells, edges by rows)
         self._add_marks(world, None)
         if world.get('edge'):
             self._lay_land(None, world.get('hills') or ())
         self._add_things(world, None)
+
+    # ---------------------------------------------------------------- houses
+    def _kit(self, b):
+        """Sorts the things of a house into the shell and the packs of its storeys."""
+        kind = b.get('arch') if isinstance(b, House) else None       # a plain record is taken as it is
+        key = ('block', b['type'], b['entrances'], b['floors'], repr(b.get('shops'))) if kind == 'block' else kind or ('own', b['id'])
+        kit = self.kits.get(key)
+        if kit is not None:
+            return kit
+        if kind == 'block':
+            kit = self.kits[key] = self._block_kit(b)
+            return kit
+        Y = b.get('y') or 0.0
+        n = len(b['id'])
+        kit = Kit()
+        levels = sorted(b.get('levels') or (), key=lambda lv: lv['level'])
+        ys = [lv['y'] - Y for lv in levels]
+        kit.levels = []
+        for lv, y in zip(levels, ys):
+            rooms = []
+            for r in lv.get('rooms') or ():
+                i = r['id']
+                for q in r['rects']:
+                    rooms.append((i[n:] if i.startswith(b['id'] + '/') else i, min(q[0], q[2]), min(q[1], q[3]),
+                                  max(q[0], q[2]), max(q[1], q[3])))
+            outline = [tuple(p) for p in lv.get('outline') or ()]
+            kit.levels.append((lv['level'], y, outline, rooms, y + (lv.get('h') or 2.8)))
+        outline = kit.levels[0][2] if kit.levels else None
+        kit.shell = []
+        packs = [[] for _ in ys] or [kit.shell]
+        x1, z1 = b['w'] / 2, b['d'] / 2
+        x0, z0 = -x1, -z1
+        for _, _, o, _, _ in kit.levels:
+            for p in o:
+                x0, x1, z0, z1 = min(x0, p[0]), max(x1, p[0]), min(z0, p[1]), max(z1, p[1])
+        walls = b.get('colliders') or ()
+        if 'arch' in b and not walls and not levels:       # a compact record that nobody has unpacked: a solid block
+            walls = [dict(t='b', x=0.0, z=0.0, hw=x1, hd=z1, y0=Y - 1.0, y1=Y + 0.6 + STOREY * (b.get('floors') or 1))]
+        for table, things in enumerate((walls, b.get('supports') or ())):
+            for q in things:
+                top = q['y'] if table else q['y1']
+                y = (q['y'] if table else q['y0']) - Y
+                f = max((i for i, v in enumerate(ys) if v - 0.5 <= y), default=0)
+                if not outline or f == 0 and not _within(q, outline, 0.4 if table and q.get('kind', 'flat') == 'flat' else 0.32) \
+                        or f + 2 < len(ys) and top - Y > ys[f + 2]:
+                    kit.shell.append(_local(q, table, Y))
+                    continue
+                packs[f].append(_local(q, table, Y + ys[f]))
+                if table:                # balconies hang outside of the outline
+                    c, s = abs(cos(q.get('rotY') or 0.0)), abs(sin(q.get('rotY') or 0.0))
+                    ex, ez = q['hw'] * c + q['hd'] * s, q['hw'] * s + q['hd'] * c
+                    x0, x1, z0, z1 = min(x0, q['x'] - ex), max(x1, q['x'] + ex), min(z0, q['z'] - ez), max(z1, q['z'] + ez)
+        kit.doors = {}               # storey -> doors, None = those that are always hung
+        for d in b.get('doors') or ():
+            f = next((i for i, lv in enumerate(kit.levels) if lv[0] == (d.get('level') or 0)), 0)
+            f = None if not outline or f == 0 and d.get('kind') in ('entry', 'back') else f
+            kit.doors.setdefault(f, []).append({**d, 'id': d['id'][n:] if d['id'].startswith(b['id'] + '/') else d['id'], 'y': d['y'] - Y})
+        kit.packs = [(zlib.compress(marshal.dumps(p), 1), y) for p, y in zip(packs, ys)] if outline else []
+        kit.spans = _spans_of(ys)
+        kit.box = ((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)
+        self.kits[key] = kit
+        return kit
+
+    def _block_kit(self, b):
+        """An apartment house: only its lowest, second and highest storeys are different."""
+        Y = b.get('y') or 0.0
+        top = b['floors'] - 1
+        kit = Kit()
+        w, d = b['w'] / 2, _HALF
+        outline = [(-w, -d), (w, -d), (w, d), (-w, d)]
+        ys = [0.2 + f * STOREY for f in range(top + 1)]
+        kit.levels = [(f, y, outline, None, y + 2.8) for f, y in enumerate(ys)]
+        kit.box = (0.0, 0.0, w, d)
+        kit.shell = []
+        kit.doors = {None: []}
+        kit.packs, kit.spans = [], []
+        n = len(b['id'])
+        lib = b.lib['templates']
+        w = TYPES[b['type']][0]
+        for f, (lo, hi, _, _) in enumerate(_spans_of(ys)):
+            for e in range(b['entrances']):
+                x = middle_of(b, e)
+                key = (kind_of(b, f), b['type'], x, f == 0 and b['entrances'], *[t for _, t in parts_of(b, f, e)])     # end walls belong to the shell
+                if key not in self._same or f == 0:
+                    mine = []
+                    for table, k in enumerate(('colliders', 'supports')):
+                        for q in block_list(b, k, lib, (f,), e):
+                            if f == 0 and not _within(q, outline, 0.4 if table and q.get('kind', 'flat') == 'flat' else 0.32):
+                                kit.shell.append(_local(q, table, Y))
+                            else:
+                                mine.append(_local(q, table, Y + ys[f]))
+                    self._same.setdefault(key, zlib.compress(marshal.dumps(mine), 1))
+                kit.doors[len(kit.packs)] = (f, e)
+                kit.packs.append((self._same[key], ys[f]))
+                kit.spans.append((lo, hi, x - w / 2 - 1.2 if e else -1e9, x + w / 2 + 1.2 if e < b['entrances'] - 1 else 1e9))
+        for d in block_list(b, 'doors', lib, (0,)):
+            if d['kind'] in ('entry', 'back'):
+                kit.doors[None].append({**d, 'id': d['id'][n:], 'y': d['y'] - Y})
+        return kit
+
+    def _put_up(self, h, item, floor_y=0.0):
+        """An item of a kit at its place in the world -> (cell table, item, keys)."""
+        up = h.Y + floor_y
+        if item[0] == 0:
+            _, x, z, hw, hd, rot, y0, y1 = item
+            X = h.X + x * h.C + z * h.S
+            Z = h.Z - x * h.S + z * h.C
+            if hw < 0:
+                q = _circle(X, Z, hd, y0 + up, y1 + up)
+            else:
+                a = rot + h.rot
+                q = _box(X, Z, hw, hd, cos(a), sin(a), y0 + up, y1 + up)
+            return self.cells, q, _reach_keys(q)
+        _, x, z, hw, hd, rot, kind, y, v = item
+        a = rot + h.rot
+        q = (h.X + x * h.C + z * h.S, h.Z - x * h.S + z * h.C, hw, hd, cos(a), sin(a), kind, y + up, v)
+        return self.sup_cells, q, _sup_keys(q)
+
+    def _look(self, h, y, x):
+        """A body is in a house at height y, x to the side of its middle: unpacks what is there. -> True: something new"""
+        if self.quiet or not h.kit.packs:
+            return False
+        y -= h.Y
+        lo, hi, west, east = -1e9, 1e9, -1e9, 1e9
+        new = False
+        for f, (a, b, c, d) in enumerate(h.kit.spans):
+            for e in (a, b):
+                if e <= y:
+                    lo = max(lo, e)
+                else:
+                    hi = min(hi, e)
+            for e in (c, d):
+                if e <= x:
+                    west = max(west, e)
+                else:
+                    east = min(east, e)
+            if a <= y < b and c <= x < d:
+                h.used |= 1 << f
+                if not h.awake >> f & 1:
+                    self._unpack(h, f)
+                    new = True
+        h.lo, h.hi, h.west, h.east = lo + h.Y, hi + h.Y, west, east
+        return new
+
+    def _unpack(self, h, f):
+        """Puts up a storey at once, also one that open_steps() or sweep() are in the middle of."""
+        key = (h.b['id'], f)
+        h.awake |= 1 << f
+        if self.packing and self.packing[0] == key:
+            _, parts, n = self.packing
+            self.packing = None
+            for p in parts[:n]:
+                _give(*p)
+            self.awake[key] = parts
+            return
+        half = self.opening.pop(key, None) or self._open(h, f)
+        mine = self.awake[key] = half[1]
+        floor_y = h.kit.packs[f][1]
+        for item in half[0]:
+            p = self._put_up(h, item, floor_y)
+            _give(*p)
+            mine.append(p)
+        for o in self._hung(h, f):
+            q = _circle(o.x, o.z, o.w * 1.12 + LEAF_HALF, o.y, o.y + o.h)
+            keys = _reach_keys(q)
+            _give(self.door_cells, o, keys)
+            mine.append((self.door_cells, o, keys))
+
+    def _open(self, h, f):
+        return [iter(marshal.loads(zlib.decompress(h.kit.packs[f][0]))), []]
+
+    def open_steps(self, x, y, z):
+        """Unpacks the storey around a point in small steps (a generator)."""
+        for i in self.b_cells.get(floor(x) * _KEY + floor(z), ()):
+            b = self.buildings[i]
+            h = self.shells.get(b[0])
+            if h is None or not h.kit.packs:
+                continue
+            lx = (x - h.X) * h.C - (z - h.Z) * h.S
+            for f, (lo, hi, west, east) in enumerate(h.kit.spans):
+                if not (lo <= y - h.Y < hi and west <= lx < east) or h.awake >> f & 1 or b[0] in self.absent:
+                    continue
+                key = (b[0], f)
+                if self.packing and self.packing[0] == key:
+                    continue
+                half = self.opening.get(key)
+                if half is None:
+                    half = self.opening[key] = self._open(h, f)
+                    yield
+                floor_y = h.kit.packs[f][1]
+                while self.opening.get(key) is half:
+                    some = list(islice(half[0], 24))
+                    for item in some:
+                        p = self._put_up(h, item, floor_y)
+                        _give(*p)
+                        half[1].append(p)
+                    if len(some) < 24:
+                        self._unpack(h, f)
+                    yield
+
+    def _half(self, building_id):
+        """Finishes what is under way in a house."""
+        if self.packing and self.packing[0][0] == building_id:
+            for p in self.packing[1][self.packing[2]:]:
+                _take(*p)
+            self.packing = None
+        for key in [k for k in self.opening if k[0] == building_id]:
+            self._unpack(self.shells[building_id], key[1])
+
+    def wake(self, building_id):
+        """Unpacks a house. -> True when there was something to do."""
+        h = self.shells.get(building_id)
+        if h is None or building_id in self.absent:
+            return False
+        todo = [f for f in range(len(h.kit.packs)) if not h.awake >> f & 1]
+        for f in todo:
+            self._unpack(h, f)
+        return bool(todo)
+
+    def sleep(self, building_id, storey=None):
+        """Packs a house or one of its storeys. Its doors stay as they are."""
+        h = self.shells.get(building_id)
+        if h is None:
+            return
+        self._half(building_id)
+        for f in range(len(h.kit.packs)) if storey is None else (storey,):
+            if h.awake >> f & 1:
+                h.awake &= ~(1 << f)
+                h.lo, h.hi = 1.0, 0.0
+                for p in self.awake.pop((building_id, f)):
+                    _take(*p)
+
+    def sweep(self, spare=200):
+        """Packs the storeys that nobody walks in, a bit at every call. Costs nothing while less than `spare` are unpacked."""
+        if self.packing:
+            key, parts, n = self.packing
+            e = n + (40 if len(self.awake) < spare + 100 else 100)
+            for p in parts[n:e]:
+                _take(*p)
+            self.packing = (key, parts, e) if e < len(parts) else None
+            return
+        if len(self.awake) <= spare or not self.lazy:
+            return
+        (bid, f), parts = self.awake.popitem(last=False)
+        self.awake[(bid, f)] = parts
+        h = self.shells[bid]
+        if h.used >> f & 1:              # somebody was here since the last look
+            h.used &= ~(1 << f)
+            h.lo, h.hi = 1.0, 0.0
+        else:
+            h.awake &= ~(1 << f)
+            h.lo, h.hi = 1.0, 0.0
+            self.packing = ((bid, f), self.awake.pop((bid, f)), 0)
+
+    def _hung(self, h, f):
+        """Doors of a storey, hung on the first need."""
+        have = h.doors.get(f)
+        if have is None:
+            have = h.doors[f] = []
+            doors = h.kit.doors.get(f, ())
+            if doors and type(doors) is tuple:     # a storey of a section of a block
+                n, y = len(h.b['id']), h.Y
+                doors = [{**d, 'id': d['id'][n:], 'y': d['y'] - y}
+                         for d in block_list(h.b, 'doors', h.b.lib['templates'], (doors[0],), doors[1])
+                         if doors[0] or d['kind'] not in ('entry', 'back')]
+            for d in doors:
+                o = self._door({**d, 'id': h.b['id'] + d['id'] if d['id'][:1] == '/' else d['id'], 'y': d['y'] + h.Y},
+                               h.b['id'], h.X, h.Z, h.C, h.S, h.rot)
+                have.append(o)
+                if h.b['id'] not in self.absent:
+                    self.doors[o.id] = o
+        return have
+
+    def _hang(self, building_id):
+        """All doors of a house. -> True when there are new ones."""
+        h = self.shells.get(building_id)
+        if h is None or building_id in self.absent:
+            return False
+        n = len(self.doors)
+        for f in h.kit.doors:
+            self._hung(h, f)
+        return len(self.doors) > n
+
+    def _rooms(self, i, lv):
+        """Rooms of a storey with their full ids."""
+        bid = self.buildings[i][0]
+        for src in self.shells[bid].kit.levels:
+            if src[0] == lv[0] and src[3] is None:
+                h = self.shells[bid]
+                lv[3] = [(r['id'], *q) for r in block_level(h.b, lv[0], h.b.lib['templates'])['rooms'] for q in r['rects']]
+            elif src[0] == lv[0]:
+                lv[3] = [(bid + r[0] if r[0][:1] == '/' else r[0], *r[1:]) for r in src[3]]
+        return lv[3]
 
     # ---------------------------------------------------------------- build
     @property
@@ -250,69 +594,146 @@ class Physics:
             else:
                 rot = f.get('rotY') or 0.0
                 t = (3, f['x'], f['z'], cos(rot), sin(rot), f['w'] / 2, f['d'] / 2)
-                r = sqrt(t[5] * t[5] + t[6] * t[6])
-            self._mark(t, _keys(f['x'], f['z'], r), owner_of(f) or area)
+            self._mark(t, _keys(f['x'], f['z'], r) if t[0] == 2 else _rect_keys(t), owner_of(f) or area)
         for b in part.get('buildings') or ():
             rot = b.get('rotY') or 0.0
             t = (3, b['x'], b['z'], cos(rot), sin(rot), b['w'] / 2, b['d'] / 2)
-            self._mark(t, _keys(b['x'], b['z'], sqrt(t[5] * t[5] + t[6] * t[6])), b['id'])
+            self._mark(t, _rect_keys(t), b['id'])
 
     def _mark(self, t, keys, owner=None, on=True):
         if owner:
             self._land_of.setdefault(owner, []).append((t, keys))
         marks, land = self.marks, self.land
+        one = (t,)
         for k in keys:
-            m = marks.get(k, ())
-            m = m + (t,) if on else tuple(q for q in m if q is not t)
+            m = marks.get(k)
+            if on:
+                m = one if m is None else m + one
+            else:
+                m = tuple(q for q in m or () if q is not t)
             if m:
                 marks[k] = m
             else:
                 marks.pop(k, None)
-            if k in land:
-                tests, hills = land[k] or ((), ())
-                tests = tests + (t,) if on else tuple(q for q in tests if q is not t)
-                land[k] = (tests, hills) if tests or hills else None
+            if self._has(k):
+                tests, hills = land.get(k) or ((), ())
+                self._cell(k, (tests + one if tests else one) if on else tuple(q for q in tests if q is not t), hills)
+
+    def _has(self, k):
+        """Is there ground in the cell?"""
+        iz = (k + _KEY // 2) % _KEY - _KEY // 2
+        ix = (k - iz) // _KEY
+        t = self.tiles.get((ix >> 6) * _KEY + (iz >> 6))
+        return t is not None and t[(ix & 63) << 6 | iz & 63] > 0
+
+    def _cell(self, k, tests, hills):
+        iz = (k + _KEY // 2) % _KEY - _KEY // 2
+        ix = (k - iz) // _KEY
+        c = (ix >> 6) * _KEY + (iz >> 6)
+        t = self.tiles.get(c)
+        if t is None:
+            t = self.tiles[c] = bytearray(4096)
+        if tests or hills:
+            v = (tests, hills)
+            if len(tests) == 1 and not hills:        # most of them: keep one value for all cells of a house
+                v = self._ones.setdefault(id(tests[0]), v)
+                if v[0][0] is not tests[0]:
+                    v = self._ones[id(tests[0])] = (tests, hills)
+            self.land[k] = v
+            t[(ix & 63) << 6 | iz & 63] = 2
+        else:
+            self.land.pop(k, None)
+            t[(ix & 63) << 6 | iz & 63] = 1
 
     def _outline(self, poly):
         c = self._polys.get(id(poly))
         if c is None:
-            c = self._polys[id(poly)] = (_outline_cells(poly), _rows(poly))
+            rim = {}                 # by 64 m squares
+            for k in _outline_cells(poly):
+                iz = (k + _KEY // 2) % _KEY - _KEY // 2
+                rim.setdefault(((k - iz) // _KEY >> 6, iz >> 6), []).append(k)
+            c = self._polys[id(poly)] = (rim, _rows(poly), min(p[0] for p in poly) - 2, min(p[1] for p in poly) - 2,
+                                         max(p[0] for p in poly) + 2, max(p[1] for p in poly) + 2)
         return c
 
     def _lay_land(self, rect, hill_list):
         """Ground inside of the island outline and outside of water, all of it or the cells of a rectangle."""
         edge = self.world.get('edge')
         if not edge:
-            return ()
-        x0, z0, x1, z1 = rect or (-1e9, -1e9, 1e9, 1e9)
+            return
+        if not rect:
+            rect = (floor(min(p[0] for p in edge)) - 1, floor(min(p[1] for p in edge)) - 1,
+                    floor(max(p[0] for p in edge)) + 2, floor(max(p[1] for p in edge)) + 2)
+        x0, z0, x1, z1 = rect
+        width = z1 - z0
+        state = [bytearray(width) for _ in range(x1 - x0)]       # a column for every ix
         tests = {}
-        inside = set()
-        water = [f['poly'] for f in self.world.get('forbid') or () if f.get('shape') == 'poly']
-        for poly in [edge] + water:
-            rim, rows = self._outline(poly)
-            if rect:
-                rim = {k for k in rim if x0 <= (k + _KEY // 2) // _KEY < x1 and z0 <= (k + _KEY // 2) % _KEY - _KEY // 2 < z1}
-            full = _fill(poly, rim, rect)
-            if poly is edge:
-                inside.update(full)
-                inside.update(rim)
-            else:
-                inside.difference_update(full)
-            kind = 0 if poly is edge else 1
-            for k in rim:
-                iz = (k + _KEY // 2) % _KEY - _KEY // 2
-                ix = (k - iz) // _KEY
-                tests.setdefault(k, []).append((kind, [e for e in rows.get(iz, ()) if max(e[0], e[2]) >= ix]))
+        for poly in [edge] + [f['poly'] for f in self.world.get('forbid') or () if f.get('shape') == 'poly']:
+            rims, rows, bx0, bz0, bx1, bz1 = self._outline(poly)
+            if bx0 >= x1 or bx1 <= x0 or bz0 >= z1 or bz1 <= z0:
+                continue
+            land = poly is edge
+            keep = []                # what the outline comes near keeps its state and gets an exact test
+            for sx in range(x0 >> 6, (x1 - 1 >> 6) + 1):
+                for sz in range(z0 >> 6, (z1 - 1 >> 6) + 1):
+                    for k in rims.get((sx, sz), ()):
+                        iz = (k + _KEY // 2) % _KEY - _KEY // 2
+                        ix = (k - iz) // _KEY
+                        if x0 <= ix < x1 and z0 <= iz < z1:
+                            keep.append((ix - x0, iz - z0, 1 if land else state[ix - x0][iz - z0]))
+                            tests.setdefault(k, []).append((0 if land else 1,
+                                                            tuple(e for e in rows.get(iz, ()) if max(e[0], e[2]) >= ix)))
+            _spans(poly, state, x0, z0, width, b'\1' if land else b'\0')
+            for a, b, v in keep:
+                state[a][b] = v
         hills = {}
         for h in hill_list:
+            v = (h['x'], h['z'], h['r'] * h['r'], h['h'])
             for k in _keys(h['x'], h['z'], h['r']):
-                hills.setdefault(k, []).append((h['x'], h['z'], h['r'] * h['r'], h['h']))
-        land, marks = self.land, self.marks
-        for k in inside:
-            t = tuple(tests.get(k, ())) + marks.get(k, ())
-            h = hills.get(k)
-            land[k] = (t, tuple(h or ())) if t or h else None
-        return inside
+                hills[k] = hills.get(k, ()) + (v,)
+        for ix in range(x0, x1):
+            col = state[ix - x0]
+            iz = z0
+            while iz < z1:           # pieces of 64 m squares
+                n = min(z1, (iz >> 6) + 1 << 6) - iz
+                piece = col[iz - z0:iz - z0 + n]
+                if any(piece):
+                    c = (ix >> 6) * _KEY + (iz >> 6)
+                    t = self.tiles.get(c)
+                    if t is None:
+                        t = self.tiles[c] = bytearray(4096)
+                    a = (ix & 63) << 6 | iz & 63
+                    t[a:a + n] = piece
+                iz += n
+        marks = self.marks
+        if len(marks) > (x1 - x0) * width:
+            keys = [k for k in (ix * _KEY + iz for ix in range(x0, x1) for iz in range(z0, z1)) if k in marks]
+        else:
+            keys = list(marks)
+        for k in {*keys, *tests, *hills}:
+            iz = (k + _KEY // 2) % _KEY - _KEY // 2
+            ix = (k - iz) // _KEY
+            if x0 <= ix < x1 and z0 <= iz < z1 and state[ix - x0][iz - z0]:
+                t = tests.get(k)
+                m = marks.get(k, ())
+                self._cell(k, tuple(t) + m if t else m, hills.get(k, ()))
+
+    def _wipe(self, rect):
+        """The ground of an area is forgotten."""
+        x0, z0, x1, z1 = rect
+        for sx in range(x0 >> 6, (x1 - 1 >> 6) + 1):
+            for sz in range(z0 >> 6, (z1 - 1 >> 6) + 1):
+                t = self.tiles.get(sx * _KEY + sz)
+                if t is None:
+                    continue
+                for ix in range(max(x0, sx << 6), min(x1, sx + 1 << 6)):
+                    for iz in range(max(z0, sz << 6), min(z1, sz + 1 << 6)):
+                        i = (ix & 63) << 6 | iz & 63
+                        if t[i] == 2:
+                            self.land.pop(ix * _KEY + iz, None)
+                        t[i] = 0
+                if not any(t):
+                    del self.tiles[sx * _KEY + sz]
 
     def _add_things(self, part, area):
         for c in part.get('colliders') or ():
@@ -331,30 +752,32 @@ class Physics:
         if a in self.areas:
             return False
         self._add_marks(part, '@' + a)
-        ground = ()
         if part.get('rect'):
             hills = {(h['x'], h['z'], h['r']): h for h in (*(self.world.get('hills') or ()), *(part.get('hills') or ()))}
-            ground = array('i', self._lay_land(part['rect'], hills.values()))
+            self._lay_land(part['rect'], hills.values())
         self._add_things(part, '@' + a)
-        self.areas[a] = ([b['id'] for b in part.get('buildings') or ()], ground)
+        self.areas[a] = ([b['id'] for b in part.get('buildings') or ()], part.get('rect'))
         return True
 
     def drop_area(self, area):
         """Forgets an area with its ground, houses and things, or a single building of the world."""
         if area not in self.areas and area not in self.b_index:
             return False
-        ids, ground = self.areas.pop(area, None) or ([area], ())
+        ids, rect = self.areas.pop(area, None) or ([area], None)
         for o in (*ids, '@' + area):
             self.set_building(o, False)
             self.absent.discard(o)
             self._parts.pop(o, None)
-            self._doors.pop(o, None)
+            self.shells.pop(o, None)
+            self.kits.pop(('own', o), None)
             self._land_of.pop(o, None)
             i = self.b_index.pop(o, None)
             if i is not None:
                 self.buildings[i] = None
-        for k in ground:
-            self.land.pop(k, None)
+        if rect:
+            self._wipe(rect)
+        if len(self._ones) > 5000:
+            self._ones = {}
         return True
 
     def _add_collider(self, c, X, Z, C, S, rot, owner=None):
@@ -365,22 +788,10 @@ class Physics:
         else:
             a = (c.get('rotY') or 0.0) + rot
             q = _box(x, z, c['hw'], c['hd'], cos(a), sin(a), c['y0'], c['y1'])
-        self._register(self.cells, q, q, owner)
-
-    def _register(self, cells, q, item, owner=None):
-        if q[2] < 0:
-            ex = ez = q[3] + INFLATE
-        else:
-            ex = abs(q[2] * q[4]) + abs(q[3] * q[5]) + INFLATE
-            ez = abs(q[2] * q[5]) + abs(q[3] * q[4]) + INFLATE
-        keys = array('i', [ix * _KEY + iz for ix in range(floor(q[0] - ex), floor(q[0] + ex) + 1)
-                           for iz in range(floor(q[1] - ez), floor(q[1] + ez) + 1)
-                           if _dist(q, ix + 0.5, iz + 0.5) <= INFLATE + 0.7072])
-        self._put(cells, item, keys, owner)
+        self._put(self.cells, q, _reach_keys(q), owner)
 
     def _put(self, cells, item, keys, owner):
-        for k in keys:
-            cells.setdefault(k, []).append(item)
+        _give(cells, item, keys)
         if owner:
             self._parts.setdefault(owner, []).append((cells, item, keys))
 
@@ -389,17 +800,14 @@ class Physics:
         if building_id not in self.b_index and building_id not in self._parts and building_id not in self._land_of \
                 or present == (building_id not in self.absent):
             return False
+        self.sleep(building_id)
         for cells, item, keys in self._parts.get(building_id, ()):
-            for k in keys:
-                if present:
-                    cells.setdefault(k, []).append(item)
-                    continue
-                left = [q for q in cells[k] if q is not item]     # indices are small ints, shared by CPython
-                if left:
-                    cells[k] = left
-                else:
-                    del cells[k]
-        for o in self._doors.get(building_id, ()):
+            if not present:
+                _take(cells, item, keys)
+                continue
+            _give(cells, item, keys)
+        h = self.shells.get(building_id)
+        for o in [o for f in h.doors.values() for o in f] if h else ():
             if present:
                 o.open = 0.0
                 o.solid = True
@@ -410,66 +818,54 @@ class Physics:
             self._mark(t, keys, None, present)
         if present:
             self.absent.discard(building_id)
+            if not self.lazy:
+                self.wake(building_id)
         else:
             self.absent.add(building_id)
         return True
 
     def _add_support(self, s, X, Z, C, S, rot, owner=None):
-        a = (s.get('rotY') or 0.0) + rot
-        c = cos(a)
-        sn = sin(a)
-        x = X + s['x'] * C + s['z'] * S
-        z = Z - s['x'] * S + s['z'] * C
-        hw = s['hw']
-        hd = s['hd']
-        kind = s.get('kind') or 'flat'
-        y = s['y']
-        if kind == 'ramp':
-            k = 1
-            v = s['y1'] - y
-        elif kind == 'arch':
-            k = 2
-            v = s.get('rise') or 0.0
-        else:
-            k = 0
-            v = 0.0
+        _, sx, sz, hw, hd, a, k, y, v = _local(s, 1, 0.0)
+        a += rot
         # 0:x 1:z 2:hw 3:hd 4:cos 5:sin 6:kind 7:y 8:delta
-        q = (x, z, hw, hd, c, sn, k, y, v)
-        ex = abs(hw * c) + abs(hd * sn) + SEAM
-        ez = abs(hw * sn) + abs(hd * c) + SEAM
-        self._put(self.sup_cells, q, array('i', [ix * _KEY + iz for ix in range(floor(x - ex), floor(x + ex) + 1)
-                                                 for iz in range(floor(z - ez), floor(z + ez) + 1)]), owner)
+        q = (X + sx * C + sz * S, Z - sx * S + sz * C, hw, hd, cos(a), sin(a), k, y, v)
+        self._put(self.sup_cells, q, _sup_keys(q), owner)
 
     def _add_building(self, b):
-        X = b['x']
-        Z = b['z']
-        rot = b.get('rotY') or 0.0
-        C = cos(rot)
-        S = sin(rot)
-        for c in b.get('colliders') or ():
-            self._add_collider(c, X, Z, C, S, rot, b['id'])
-        for s in b.get('supports') or ():
-            self._add_support(s, X, Z, C, S, rot, b['id'])
-        levels = []
-        reach = sqrt(b['w'] * b['w'] + b['d'] * b['d']) / 2
-        for lv in b.get('levels') or ():
-            rooms = []
-            for r in lv.get('rooms') or ():
-                for q in r['rects']:
-                    rooms.append((r['id'], min(q[0], q[2]), min(q[1], q[3]), max(q[0], q[2]), max(q[1], q[3])))
-            outline = [tuple(p) for p in lv.get('outline') or ()]
-            for p in outline:
-                reach = max(reach, sqrt(p[0] * p[0] + p[1] * p[1]))
-            levels.append((lv['level'], lv['y'], outline, rooms, lv['y'] + (lv.get('h') or 2.8)))
-        levels.sort()
+        kit = self._kit(b)
+        h = Shell()
+        h.b = b
+        h.kit = kit
+        h.X, h.Y, h.Z = b['x'], b.get('y') or 0.0, b['z']
+        h.rot = b.get('rotY') or 0.0
+        h.C, h.S = cos(h.rot), sin(h.rot)
+        h.lo, h.hi, h.west, h.east = 1.0, 0.0, 0.0, 0.0
+        h.awake = h.used = 0
+        h.doors = {}
+        bid = b['id']
+        self.shells[bid] = h
+        for item in kit.shell:
+            self._put(*self._put_up(h, item), bid)
+        h.box = None
+        if kit.packs:                # seen only by ground(): somebody comes in
+            x, z, hw, hd = kit.box
+            h.box = (h.X + x * h.C + z * h.S, h.Z - x * h.S + z * h.C, hw, hd, h.C, h.S, 9, 0.0, h)
+            self._put(self.sup_cells, h.box, _sup_keys(h.box), bid)
+        levels = [[lv[0], lv[1] + h.Y, lv[2], None, lv[4] + h.Y] for lv in kit.levels]
         i = next((k for k, q in enumerate(self.buildings) if q is None), len(self.buildings))
-        self.buildings[i:i + 1] = [(b['id'], X, Z, C, S, levels, b)]
-        self.b_index[b['id']] = i
-        self._put(self.b_cells, i, _keys(X, Z, reach), b['id'])
-        for d in b.get('doors') or ():
-            self._add_door(d, b['id'], X, Z, C, S, rot)
+        self.buildings[i:i + 1] = [(bid, h.X, h.Z, h.C, h.S, levels, b)]
+        self.b_index[bid] = i
+        x, z, hw, hd = kit.box
+        t = (3, h.X + x * h.C + z * h.S, h.Z - x * h.S + z * h.C, h.C, h.S, hw + 0.3, hd + 0.3)
+        self._put(self.b_cells, i, _rect_keys(t), bid)
+        for o in self._hung(h, None):
+            q = _circle(o.x, o.z, o.w * 1.12 + LEAF_HALF, o.y, o.y + o.h)
+            self._put(self.door_cells, o, _reach_keys(q), bid)
+        if not self.lazy:
+            self.wake(bid)
 
-    def _add_door(self, d, bid, X, Z, C, S, rot):
+    @staticmethod
+    def _door(d, bid, X, Z, C, S, rot):
         o = Door()
         o.id = d['id']
         o.b = bid
@@ -501,18 +897,37 @@ class Physics:
             leaves.append(_box(o.x + lx * c + lz * s, o.z - lx * s + lz * c, lw / 2, LEAF_HALF,
                                ux * c + uz * s, ux * s - uz * c, y0, y1))
         o.leaves = tuple(leaves)
-        self.doors[o.id] = o
-        self._doors.setdefault(bid, []).append(o)
-        self._register(self.door_cells, _circle(o.x, o.z, w * 1.12 + LEAF_HALF, y0, y1), o, bid)
+        return o
 
     # ---------------------------------------------------------------- queries
+    def height(self, x, z):
+        """Relief of the land: bilinear between the nodes of the height grid."""
+        x0, z0, step, nx, nz, h = self.relief
+        u = (x - x0) / step
+        v = (z - z0) / step
+        i = min(max(floor(u), 0), nx - 2)
+        j = min(max(floor(v), 0), nz - 2)
+        k = j * nx + i
+        a = h[k]
+        b = h[k + 1]
+        c = h[k + nx]
+        d = h[k + nx + 1]
+        if a == b == c == d:
+            return a * 0.01
+        u = min(max(u - i, 0.0), 1.0)
+        v = min(max(v - j, 0.0), 1.0)
+        return ((a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v) * 0.01
+
     def terrain(self, x, z):
         """Height of walkable terrain, None in water, under houses and outside of the island."""
-        t = self.land.get(floor(x) * _KEY + floor(z), 0)
+        ix = floor(x)
+        iz = floor(z)
+        t = self.land.get(ix * _KEY + iz)
         if t is None:
-            return 0.0
-        if t == 0:
-            return None
+            t = self.tiles.get((ix >> 6) * _KEY + (iz >> 6))
+            if t is None or not t[(ix & 63) << 6 | iz & 63]:
+                return None
+            return self.height(x, z) if self.relief else 0.0
         for q in t[0]:
             k = q[0]
             if k == 0:
@@ -531,7 +946,7 @@ class Physics:
                 dz = z - q[2]
                 if abs(dx * q[3] - dz * q[4]) < q[5] and abs(dx * q[4] + dz * q[3]) < q[6]:
                     return None
-        y = 0.0
+        y = self.height(x, z) if self.relief else 0.0
         for q in t[1]:
             dx = x - q[0]
             dz = z - q[1]
@@ -556,6 +971,11 @@ class Physics:
                 continue
             h = q[7]
             k = q[6]
+            if k == 9:                       # somebody walks in a house
+                k = q[8]
+                if (y < k.lo or y >= k.hi or lx < k.west or lx >= k.east) and self._look(k, y, lx):
+                    return self.ground(x, z, y)
+                continue
             if k:
                 lz = -1.0 if lz < -hd else 1.0 if lz > hd else lz / hd
                 h += q[8] * (lz + 1) / 2 if k == 1 else q[8] * (1 - lz * lz)
@@ -594,6 +1014,7 @@ class Physics:
 
     def locate(self, x, y, z):
         """(building_id | None, level, room_id | None). On stairs the level switches half way up."""
+        best = (0, None, 0)          # (2 inside of the outline | 1 on a balcony, building, level)
         for i in self.b_cells.get(floor(x) * _KEY + floor(z), ()):
             bid, X, Z, C, S, levels, _ = self.buildings[i]
             dx = x - X
@@ -606,13 +1027,27 @@ class Physics:
                     cur = lv
             if cur is None or y < cur[1] - 0.5:
                 continue
-            for r in cur[3]:
+            for r in cur[3] if cur[3] is not None else self._rooms(i, cur):
                 if r[1] <= lx <= r[3] and r[2] <= lz <= r[4]:
                     return bid, cur[0], r[0]
             # balconies and roof terraces belong to the house, porches do not
-            if (cur[2] and point_in_poly(lx, lz, cur[2])) or cur[1] > 1.5:
-                return bid, cur[0], None
-        return None, 0, None
+            if cur[2] and point_in_poly(lx, lz, cur[2]):
+                k = 2
+            elif cur is not levels[0] and self._hangs(cur[2], lx, lz, x, y, z):
+                k = 1
+            else:
+                continue
+            if k > best[0] or k == best[0] and bid < best[1]:       # houses that stand wall to wall
+                best = k, bid, cur[0]
+        return best[1], best[2], None
+
+    def _hangs(self, outline, lx, lz, x, y, z):
+        """A place near the walls and high above the street."""
+        if outline and not (min(p[0] for p in outline) - 3.5 < lx < max(p[0] for p in outline) + 3.5
+                            and min(p[1] for p in outline) - 3.5 < lz < max(p[1] for p in outline) + 3.5):
+            return False
+        t = self.terrain(x, z)
+        return t is None or y > t + 1.0
 
     def to_world(self, building_id, lx, lz, rot=0.0):
         _, X, Z, C, S, _, b = self.buildings[self.b_index[building_id]]
@@ -626,6 +1061,7 @@ class Physics:
 
     def doors_near(self, x, y, z, r):
         """Door ids within r metres on the same storey, nearest first."""
+        self.ground(x, z, y)             # the storey may be packed
         out = []
         for ix in range(floor(x - r), floor(x + r) + 1):
             for iz in range(floor(z - r), floor(z + r) + 1):
@@ -646,6 +1082,8 @@ class Physics:
         dz = z1 - z0
         dy = y1 - y0
         n = floor(sqrt(dx * dx + dz * dz) / 0.5) + 1
+        self.ground(x0, z0, y0)
+        self.ground(x1, z1, y1)
         prev = None
         for i in range(n + 1):
             t = i / n
@@ -673,6 +1111,8 @@ class Physics:
                 top = q[6]
         key = floor(x) * _KEY + floor(z)
         for q in self.sup_cells.get(key, ()):
+            if q[6] == 9:
+                continue
             if q[7] + max(q[8], 0.0) - SLAB < lo:
                 continue
             dx = x - q[0]
@@ -832,18 +1272,20 @@ class Physics:
                 continue
             if act is None:
                 act = []
-            act.append((q, r if d >= r - 0.001 else d))
+            act.append((d, q, r if d >= r - 0.001 else d))
         if act:
+            if len(act) > 1:
+                act.sort()               # nearest first: the result does not depend on the order of loading
             for _ in range(5):
                 moved = False
-                for q, e in act:
+                for _, q, e in act:
                     if _dist(q, nx, nz) < e - 1e-9:
                         nx, nz = _push(q, nx, nz, e)
                         moved = True
                 if not moved:
                     break
             else:
-                for q, e in act:
+                for _, q, e in act:
                     if _dist(q, nx, nz) < e - EPS:
                         return None
             ax = nx - x
@@ -868,10 +1310,95 @@ class Physics:
         return nx, g, nz, False
 
 
+def _spans_of(ys):
+    """Heights of a body that needs each storey unpacked, stairs from below and the ceiling included."""
+    return [(y - 2.7 if i else -1e9, ys[i + 1] + 0.5 if i + 1 < len(ys) else 1e9, -1e9, 1e9) for i, y in enumerate(ys)]
+
+
+def _local(q, table, Y):
+    """A collider (0, x, z, hw | -1, hd | r, rot, y0, y1) or a support (1, x, z, hw, hd, rot, kind, y, delta), y above Y."""
+    if table == 0:
+        if q.get('t') == 'c':
+            return 0, q['x'], q['z'], -1.0, q['r'], 0.0, q['y0'] - Y, q['y1'] - Y
+        return 0, q['x'], q['z'], q['hw'], q['hd'], q.get('rotY') or 0.0, q['y0'] - Y, q['y1'] - Y
+    kind = q.get('kind') or 'flat'
+    k, v = (1, q['y1'] - q['y']) if kind == 'ramp' else (2, q.get('rise') or 0.0) if kind == 'arch' else (0, 0.0)
+    return 1, q['x'], q['z'], q['hw'], q['hd'], q.get('rotY') or 0.0, k, q['y'] - Y, v
+
+
+def _give(cells, item, keys):
+    """Adds an item to a cell table. Cells hold tuples: the same one for all cells where the item is alone."""
+    one = (item,)
+    for k in keys:
+        c = cells.get(k)
+        cells[k] = one if c is None else c + one
+
+
+def _take(cells, item, keys):
+    """Removes an item from a cell table."""
+    number = type(item) is int
+    for k in keys:
+        if len(cells[k]) == 1:
+            del cells[k]
+            continue
+        left = tuple(q for q in cells[k] if (q != item if number else q is not item))
+        if left:
+            cells[k] = left
+        else:
+            del cells[k]
+
+
+def _reach_keys(q):
+    """Hash cells that a collider can be felt from."""
+    if q[2] < 0:
+        ex = ez = q[3] + INFLATE
+    else:
+        ex = abs(q[2] * q[4]) + abs(q[3] * q[5]) + INFLATE
+        ez = abs(q[2] * q[5]) + abs(q[3] * q[4]) + INFLATE
+    zs = range(floor(q[1] - ez), floor(q[1] + ez) + 1)
+    if abs(q[4] * q[5]) < 0.05 or q[8] < 0.5:         # nothing to win by looking at every cell
+        return array('i', [k + iz for k in range(floor(q[0] - ex) * _KEY, floor(q[0] + ex) * _KEY + 1, _KEY) for iz in zs])
+    return array('i', [ix * _KEY + iz for ix in range(floor(q[0] - ex), floor(q[0] + ex) + 1) for iz in zs
+                       if _dist(q, ix + 0.5, iz + 0.5) <= INFLATE + 0.7072])
+
+
+def _sup_keys(q):
+    ex = abs(q[2] * q[4]) + abs(q[3] * q[5]) + SEAM
+    ez = abs(q[2] * q[5]) + abs(q[3] * q[4]) + SEAM
+    return array('i', [ix * _KEY + iz for ix in range(floor(q[0] - ex), floor(q[0] + ex) + 1)
+                       for iz in range(floor(q[1] - ez), floor(q[1] + ez) + 1) if _dist(q, ix + 0.5, iz + 0.5) <= 0.72])
+
+
+def _within(q, poly, pad):
+    """Is a box or a support completely inside of the outline, at least pad away from it (at eight points)?"""
+    c, s = cos(q.get('rotY') or 0.0), sin(q.get('rotY') or 0.0)
+    hw, hd = (q['r'], q['r']) if q.get('t') == 'c' else (q['hw'], q['hd'])
+    hw += pad
+    hd += pad
+    return all(point_in_poly(q['x'] + a * hw * c + b * hd * s, q['z'] - a * hw * s + b * hd * c, poly)
+               for a in (-1, 0, 1) for b in (-1, 0, 1))
+
+
+def _relief(r):
+    """{x0, z0, step, nx, nz, h: [centimetres, rows along x]} -> tuple, None when the land is flat."""
+    if not r or not any(r['h']):
+        return None
+    return r['x0'], r['z0'], r['step'], r['nx'], r['nz'], array('h', r['h'])
+
+
 def _keys(x, z, r):
     """Cells of the square around a point."""
     return array('i', [ix * _KEY + iz for ix in range(floor(x - r), floor(x + r) + 1)
                        for iz in range(floor(z - r), floor(z + r) + 1)])
+
+
+def _rect_keys(t):
+    """Cells that a rectangular test (3, x, z, cos, sin, hw, hd) can matter in."""
+    q = (t[1], t[2], t[5], t[6], t[3], t[4])
+    ex = abs(q[2] * q[4]) + abs(q[3] * q[5])
+    ez = abs(q[2] * q[5]) + abs(q[3] * q[4])
+    return array('i', [ix * _KEY + iz for ix in range(floor(q[0] - ex), floor(q[0] + ex) + 1)
+                       for iz in range(floor(q[1] - ez), floor(q[1] + ez) + 1) if _dist(q, ix + 0.5, iz + 0.5) <= 0.7072])
 
 
 def _outline_cells(poly):
@@ -886,25 +1413,26 @@ def _outline_cells(poly):
     return {k + a + b for k in line for a in (-_KEY, 0, _KEY) for b in (-1, 0, 1)}
 
 
-def _fill(poly, rim, rect):
-    """Cells of a polygon that its outline does not come near."""
-    x0, z0, x1, z1 = rect or (-10 ** 9, -10 ** 9, 10 ** 9, 10 ** 9)
-    full = []
-    for iz in range(max(z0, floor(min(p[1] for p in poly))), min(z1 - 1, floor(max(p[1] for p in poly))) + 1):
-        z = iz + 0.5
-        xs = []
-        for i in range(len(poly)):
-            ax, az = poly[i][0], poly[i][1]
-            bx, bz = poly[i - 1][0], poly[i - 1][1]
-            if (az > z) != (bz > z):
-                xs.append((bx - ax) * (z - az) / (bz - az) + ax)
-        xs.sort()
-        for i in range(0, len(xs) - 1, 2):
-            for ix in range(max(x0, floor(xs[i])), min(x1 - 1, floor(xs[i + 1])) + 1):
-                key = ix * _KEY + iz
-                if xs[i] <= ix + 0.5 <= xs[i + 1] and key not in rim:
-                    full.append(key)
-    return full
+def _spans(poly, state, x0, z0, width, v):
+    """Writes v into the cells whose centre is inside of the polygon. state: columns of a rectangle at x0, z0."""
+    cross = [[] for _ in state]
+    n = len(state)
+    bx, bz = poly[-1][0], poly[-1][1]
+    for p in poly:
+        ax, az = p[0], p[1]
+        lo, hi = (ax, bx) if ax < bx else (bx, ax)
+        for i in range(max(0, floor(lo - 0.5) - x0), min(n - 1, floor(hi + 0.5) - x0) + 1):
+            x = x0 + i + 0.5
+            if (ax > x) != (bx > x):
+                cross[i].append((bz - az) * (x - ax) / (bx - ax) + az)
+        bx, bz = ax, az
+    for i, zs in enumerate(cross):
+        zs.sort()
+        for j in range(0, len(zs) - 1, 2):
+            a = max(0, floor(zs[j] + 0.5) - z0)            # first centre behind the crossing
+            b = min(width, floor(zs[j + 1] + 0.5) - z0)
+            if b > a:
+                state[i][a:b] = v * (b - a)
 
 
 def _segment_hits(q, x0, y0, z0, dx, dy, dz, r):

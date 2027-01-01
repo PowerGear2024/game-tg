@@ -27,8 +27,19 @@ from core import HS, NX, NZ, PI, RES, ROOT, X0, X1, Z0, Z1, Line, l2w, norm_a, p
 R2 = lambda v: round(float(v) + 0.0, 2)
 R3 = lambda v: round(float(v) + 0.0, 3)
 KEEP_LISTS = ('hills', 'zones', 'roads', 'plazas', 'bridges', 'piers', 'fences', 'gates', 'trees', 'bushes', 'beds', 'rocks', 'props', 'supports', 'colliders', 'forbid', 'interact', 'pois', 'crossings', 'parkings', 'buildings', 'lots')
-# kinds that PROPS has to add; `size` is the collider box
-NEW = dict(metro_entrance=(4.2, 7.0, 3.4), garage_row=(20.0, 6.0, 2.7), garage_pair=(13.2, 6.0, 2.7), sale_sign=(0.6, 0.12, 1.3), city_sign=(1.9, 0.25, 2.6), goal=(3.0, 1.0, 2.0))
+# city kinds of PROPS (frontend/js/props/kinds/city.js): sizes and colliders from shared/catalog.json, places to use from here
+_CAT = json.load(open(os.path.join(ROOT, 'shared', 'catalog.json'), encoding='utf8'))['props']
+NEW = {k: (_CAT[k]['w'], _CAT[k]['d'], _CAT[k]['h']) for k in ('lamp_city', 'lamp_mast', 'wire_pole', 'tram_stop', 'metro_entrance', 'traffic_light', 'bollard', 'billboard', 'citylight', 'street_plate', 'city_sign', 'bench_city', 'bin_city',
+                                                               'kiosk_city', 'garage_row', 'garage_pair', 'goal', 'sale_sign') if k in _CAT}
+NEW.setdefault('sale_sign', (0.6, 0.12, 1.3))
+SPEC = dict(town.SPEC)
+for _k, _like in dict(lamp_city=0, lamp_mast=0, wire_pole=0, tram_stop='bus_stop', traffic_light=0, bollard=0, billboard=0, citylight=0, city_sign=0, bench_city='bench', bin_city=0, kiosk_city='kiosk', garage_row=0, garage_pair=0, goal=0).items():
+    SPEC[_k] = dict(c=[tuple(q) for q in _CAT[_k]['colliders']], **({'i': copy.deepcopy(town.SPEC[_like]['i'])} if _like else {}))
+SPEC['tram_stop']['i'][0].update(kind='tramstop', label='Ждать трамвай')
+THIN = dict(town.THIN, lamp_city=.23, lamp_mast=.2, wire_pole=.2, traffic_light=.16, bollard=.18)
+LM = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'landmark_data.json'), encoding='utf8'))    # colliders, doors and layout of frontend/js/landmarks
+SHARE = dict(grocery=80, cafe=90, clothes=55, salon=45, bakery=48, flowers=26, furniture=24, workshop=22)              # wanted mix of the shop premises
+CINEMA = ('centre', 'saltivka', 'zalop', 'nauky_s')                                                                    # one cinema each, as far as there is room
 FAMILY = dict(
     center=dict(walls=('#e8d6a8', '#d9b98c', '#c98f6b', '#e3dcc8', '#b7c3b0', '#d8a48f', '#cfc3ad'), trim='#f6efdf', roof='hip', roofColor=('#7c4a3a', '#5f666b', '#6e4e40'), wall='plaster', shop=.8),
     center2=dict(walls=('#dcc79a', '#c79a77', '#a9654b', '#d9d0ba', '#b9b08f', '#cda27c'), trim='#f0e6d0', roof='hip', roofColor=('#7a4636', '#6b5a4c', '#5d6468'), wall='brick', shop=.45),
@@ -36,6 +47,9 @@ FAMILY = dict(
     khru=dict(walls=('#d9d5c8', '#cfc6b2', '#c4b8a6', '#d6cdb8', '#b98d74'), trim='#efece2', roof='flat', roofColor=('#6d7073',), wall='brick', shop=.12),
     panel=dict(walls=('#dcdcd6', '#cdd6da', '#d9cfc0', '#c9d3c4', '#d8c6b8'), trim='#f2f3f0', roof='flat', roofColor=('#6d7073',), wall='panel', shop=.12))
 ZONE = dict(center='commercial', center2='residential', stalin='residential', khru='residential', panel='residential', industry='site', private='residential', park='park', garden='garden', forest='forest')
+# trolleybus on the ring of Freedom Square and along the south edge of its neck, clear of the garden and the New Year tree
+SVOB = [(411, -186), (428, -182.5), (446, -178.5), (460, -169), (469, -155), (472.5, -138), (471, -122), (470, -106), (474, -93), (487, -84), (505, -75.5), (534, -62.5), (544, -58)]
+TREADS = ('kaskad',)          # paths whose steps are real (supports + TERRAIN's drawing); the other `stairs` paths are slopes
 BASE = dict(center=5, center2=3, stalin=4, khru=3, panel=2, industry=1, private=2)      # class of the land price, 1..5
 
 
@@ -53,21 +67,71 @@ def thin(pts, tol=.06):
     return thin(pts[:k + 1], tol)[:-1] + thin(pts[k:], tol) if k else [pts[0], pts[-1]]
 
 
+def gap_to(q, x, z):
+    """distance of a point to a turned rectangle (x, z, hw, hd, rotY); 0 inside"""
+    C, S = math.cos(q[4]), math.sin(q[4])
+    X, Z = x - q[0], z - q[1]
+    return math.hypot(max(abs(X * C - Z * S) - q[2], 0), max(abs(X * S + Z * C) - q[3], 0))
+
+
+def overlap(a, b):
+    """two turned rectangles (x, z, hw, hd, rotY): (depth, ux, uz), the shortest way to push b out of a; depth <= 0: apart"""
+    best = (9e9, 0, 0)
+    for q in (a, b):
+        for k in (0, 1):
+            t = q[4] + k * PI / 2
+            ux, uz = math.cos(t), -math.sin(t)
+            r = lambda e: e[2] * abs(math.cos(e[4]) * ux - math.sin(e[4]) * uz) + e[3] * abs(math.sin(e[4]) * ux + math.cos(e[4]) * uz)
+            s = (b[0] - a[0]) * ux + (b[1] - a[1]) * uz
+            o = r(a) + r(b) - abs(s)
+            if o < best[0]:
+                best = (o, ux if s >= 0 else -ux, uz if s >= 0 else -uz)
+    return best
+
+
 class World:
     def __init__(self, c):
         self.c, self.rng, self.n, self.log = c, random.Random(41), {}, []
         self.old = {b['id']: b for b in c.old['buildings']}
+        self.first = set(self.old)
         self.w = {k: copy.deepcopy(c.old[k]) for k in KEEP_LISTS}
-        self.w.update(version=4, seed=c.old['seed'], bounds=list(plan.BOUNDS), edge=[[R2(x), R2(z)] for x, z in c.edge], quarter=c.old['edge'], bus=c.old['bus'], spawn=c.old['spawn'], memorial=c.old['memorial'],
+        self.w.update(version=7, seed=c.old['seed'], bounds=list(plan.BOUNDS), edge=[[R2(x), R2(z)] for x, z in c.edge], quarter=c.old['edge'], bus=c.old['bus'], spawn=c.old['spawn'], memorial=c.old['memorial'],
                       water=dict(level=-.45, bodies=copy.deepcopy(c.old['water']['bodies']), falls=[]), landmarks=[], yards=[], districts=[], transit=[], railways=[], blocks=[], plots=[], embankments=[], rail_crossings=[])
         c.L['solid'] = np.zeros((NZ, NX), bool)
         c.L['door'] = np.zeros((NZ, NX), bool)
-        for f in ('pads', 'links', 'water', 'roads', 'bridges', 'junctions', 'squares', 'houses', 'blocks', 'landmarks', 'numbers', 'transport', 'yards', 'street_furniture', 'parks', 'trees', 'zones', 'finish'):
+        for f in ('spread', 'depot', 'pads', 'links', 'water', 'roads', 'bridges', 'junctions', 'squares', 'houses', 'blocks', 'landmarks', 'freedom', 'stairs', 'rails', 'numbers', 'transport', 'yards', 'path_ends', 'street_furniture', 'parks', 'trees', 'zones', 'finish'):
             t = time.time()
             getattr(self, 'make_' + f)()
             self.log.append(f'{f} {time.time() - t:.1f}s')
 
     # ------------------------------------------------------------ helpers
+    def at_landmark(self, x, z, R):
+        """closer than R to a wall or stair of a landmark"""
+        if not hasattr(self, '_lm'):
+            self._lm = [(q['x'], q['z'], q['hw'], q['hd'], q['rotY']) for k, v in LM.items() if k != 'layout' for q in v['solids'] + v.get('supports', [])]
+            self._lx = np.array([q[:2] for q in self._lm])
+        return any(gap_to(self._lm[k], x, z) < R for k in np.nonzero(np.hypot(self._lx[:, 0] - x, self._lx[:, 1] - z) < 60)[0])
+
+    def in_house(self, x, z, R):
+        """closer than R to the outer wall of a building, by its true rectangle (the 0.5 m raster is too coarse for that)"""
+        if not hasattr(self, '_box'):
+            src = [dict(self.old[b['arch']], **b) if b.get('arch') in self.old else b for b in self.w['buildings']]
+            self._box = [(b['x'], b['z'], b['w'] / 2, b['d'] / 2, b['rotY']) for b in src]
+            self._bx = np.array([q[:2] for q in self._box])
+        return any(gap_to(self._box[k], x, z) < R for k in np.nonzero(np.hypot(self._bx[:, 0] - x, self._bx[:, 1] - z) < 45)[0])
+
+    def square(self, x, z):
+        """Freedom Square belongs to the landmark module: nothing of ours stands there"""
+        return math.hypot(x - 428, z + 138) < 51.5 or town.in_poly(x, z, next(q['poly'] for q in self.c.sq if q['id'] == 'svobody'))
+
+    def on_stairs(self, x, z):
+        """3.8 m on both sides of every flight of outdoor steps stay free"""
+        return any(p['line'].near(x, z)[0] < 3.8 for i, p in self.c.paths.items() if i in TREADS)
+
+    def city_style(self, x, z):
+        D = self.c.district(x, z)
+        return bool(D) and D[2] in ('center', 'stalin')
+
     def nid(self, p):
         self.n[p] = self.n.get(p, 0) + 1
         return f'{p}_k{self.n[p]}'
@@ -84,8 +148,8 @@ class World:
 
     def foot(self, kind, x, z, rot, m=0.0):
         w, d = NEW[kind][:2] if kind in NEW else (town.PSIZE[kind]['w'], town.PSIZE[kind]['d'])
-        if kind in town.THIN:
-            return self.c.circ(x, z, max(.3, town.THIN[kind] + m))
+        if kind in THIN:
+            return self.c.circ(x, z, max(.3, THIN[kind] + m))
         return self.c.obb(x, z, max(.26, w / 2 + m), max(.26, d / 2 + m), rot)
 
     NO = ('solid', 'bld', 'water', 'road', 'rail', 'kids', 'quarter', 'door', 'deck', 'lot')
@@ -93,7 +157,7 @@ class World:
     def fits(self, kind, x, z, rot, m=.3, no=NO):
         if self.c.hit(self.foot(kind, x, z, rot, m), no):
             return False
-        for it in town.SPEC.get(kind, {}).get('i', ()):
+        for it in SPEC.get(kind, {}).get('i', ()):
             for ax, az in [(it['ax'], it['az'])] + [(s['ax'], s['az']) for s in it['slots'] if 'ax' in s]:
                 if self.c.hit(self.c.circ(*l2w(x, z, rot, ax, az), .7), ('solid', 'bld', 'water', 'deck') + (('road',) if 'road' in no else ())):
                     return False
@@ -101,13 +165,13 @@ class World:
 
     def prop(self, kind, x, z, rot=0.0, params=None, m=.3, no=NO, force=False, label=None, tags=(), ref=None):
         """one prop with its colliders, supports and interacts; None if there is no room"""
-        if not force and not self.fits(kind, x, z, rot, m, no):
+        if self.on_stairs(x, z) or not force and (self.at_landmark(x, z, .6) or not self.fits(kind, x, z, rot, m, no) or kind not in ('metro_entrance', 'wire_pole') and self.square(x, z)):
             return None
         y, pid = self.h(x, z), ref or self.nid(kind)
         d = dict(id=pid, kind=kind, x=R2(x), z=R2(z), rotY=R3(norm_a(rot)))
         if y:
             d['y'] = R2(y)
-        spec = town.SPEC.get(kind) or dict(c=[('b', 0, 0, NEW[kind][0] / 2, NEW[kind][1] / 2, 0, NEW[kind][2], 'stone')])
+        spec = SPEC.get(kind) or dict(c=[('b', 0, 0, NEW[kind][0] / 2, NEW[kind][1] / 2, 0, NEW[kind][2], 'stone')])
         if kind == 'metro_entrance':
             spec = dict(c=[('b', -1.95, 0, .15, 3.5, 0, 3.4, 'glass'), ('b', 1.95, 0, .15, 3.5, 0, 3.4, 'glass'), ('b', 0, -1.2, 1.95, 2.3, 0, 3.4, 'stone')],
                         i=[town.I('metro', 'Войти в метро', 0, 1.6, [town.stand(0, 1.6)], ['metro', 'transit'])])
@@ -175,6 +239,76 @@ class World:
         self.c.mark('solid', self.c.obb((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, .3, L / 2, rot))
 
     # ------------------------------------------------------------ level ground under every building
+    def make_spread(self):
+        """the 0.5 m raster lets walls of neighbours run into each other by some decimetres: push such houses apart"""
+        c = self.c
+        B = [dict(b=b, hw=b['w'] / 2, hd=b['d'] / 2, x0=b['x'], z0=b['z']) for b in c.buildings]
+        q = lambda e: (e['b']['x'], e['b']['z'], e['hw'], e['hd'], e['b']['rotY'])
+        fix = [(s['x'], s['z'], s['hw'], s['hd'], s['rotY']) for k, v in LM.items() if k not in ('layout', 'lm_svobody') for s in v['solids'] if s['y1'] - s['y0'] > 2]
+        R = lambda e: math.hypot(e['hw'], e['hd'])
+        near = [(a, b) for i, a in enumerate(B) for b in B[i + 1:] if math.hypot(a['x0'] - b['x0'], a['z0'] - b['z0']) < R(a) + R(b) + 4]
+        wall = [(f, b) for b in B for f in fix if math.hypot(f[0] - b['x0'], f[1] - b['z0']) < math.hypot(f[2], f[3]) + R(b) + 4]
+        for turn in range(300):
+            n = 0
+            for a, b in near:
+                o, ux, uz = overlap(q(a), q(b))
+                if o > -.02:
+                    n += 1
+                    for e, s in ((a, -1), (b, 1)):
+                        e['b']['x'] += s * ux * (o + .05) / 2
+                        e['b']['z'] += s * uz * (o + .05) / 2
+            for f, b in wall:
+                o, ux, uz = overlap(f, q(b))
+                if o > -.02:
+                    n += 1
+                    b['b']['x'] += ux * (o + .05)
+                    b['b']['z'] += uz * (o + .05)
+            if not n:
+                break
+        way = lambda e: math.hypot(e['b']['x'] - e['x0'], e['b']['z'] - e['z0'])
+        moved = [e for e in B if way(e) > .001]
+        for e in moved:
+            m = c.obb(e['x0'], e['z0'], e['hw'], e['hd'], e['b']['rotY'])
+            c.L['bld'][m[0]] &= ~m[1]
+            e['b']['x'], e['b']['z'] = R2(e['b']['x']), R2(e['b']['z'])
+        for e in B:
+            if any(math.hypot(e['x0'] - m['x0'], e['z0'] - m['z0']) < 70 for m in moved):
+                c.mark('bld', c.obb(*q(e)))
+        hit = [(round(e['b']['x']), round(e['b']['z'])) for e in moved if c.hit(c.obb(e['b']['x'], e['b']['z'], e['hw'] - .3, e['hd'] - .3, e['b']['rotY']), ('road', 'water', 'rail', 'lot', 'quarter'))]
+        self.log.append(f'houses pushed apart: {len(moved)}, farthest {max(map(way, moved), default=0):.2f} m, rounds {turn}, on a street or in water: {hit}')
+
+    def make_depot(self):
+        """tram depot of BUILD beside a tram line, front to the rails; the block numbers do not change"""
+        import public_buildings
+        rec, _, F = public_buildings.build('pub_tramdepot')
+        assert not F.errors, F.errors
+        c, self.old['pub_tramdepot'] = self.c, rec
+        W, D, best = rec['w'], rec['d'], None
+        no = ('bld', 'pave', 'road', 'water', 'rail', 'kids', 'lot', 'quarter', 'plaza', 'path')
+        for sid in sorted({i for t in plan.TRAMS for i in t['via'] if i in c.st}):
+            s = c.st[sid]
+            for t in np.arange(12, s['line'].len - 12, 2):
+                for sd in (1, -1):
+                    for back in (1.9, 3.5, 6.0):
+                        x, z = s['line'].off(t, sd * (s['w'] / 2 + s['sw'] + back + D / 2))
+                        a = s['line'].at(t)
+                        rot = math.atan2(a[0] - x, a[1] - z)
+                        if c.hit(c.obb(x, z, W / 2 + 1, D / 2 + .8, rot), no) or c.hit(c.obb(x, z, W / 2, D / 2, rot), ('keep',)):
+                            continue
+                        hs = [c.h(*p) for p in rect_poly(x, z, W / 2, D / 2, rot)]
+                        bad = (max(hs) - min(hs)) * 8 + back + 6 * sum(math.hypot(y['x'] - x, y['z'] - z) < 16 for y in c.yards)
+                        if max(hs) - min(hs) < 1.5 and (best is None or bad < best[0]):
+                            best = (bad, x, z, rot, sid)
+        if not best:
+            return self.log.append('no room: tram depot')
+        _, x, z, rot, sid = best
+        for y in c.yards:
+            if overlap((x, z, W / 2 + .6, D / 2 + .6, rot), (y['x'], y['z'], y['w'] / 2, y['d'] / 2, y['rotY']))[0] > 0:
+                y['skip'] = True
+        c.buildings.append(dict(x=R2(x), z=R2(z), rotY=R3(norm_a(rot)), w=W, d=D, floors=1, style='civic', y=0, arch='pub_tramdepot', name=rec['name'], ext=(-W / 2, -D / 2, W / 2, D / 2 + 1.6)))
+        c.mark('bld', c.obb(x, z, W / 2, D / 2, rot))
+        self.log.append(f'tram depot at {x:.0f},{z:.0f} on {sid}')
+
     def make_pads(self):
         c, H = self.c, self.c.H
         items = []
@@ -397,7 +531,7 @@ class World:
                     x, z = (p[a] + q[b]) / 2
                     self.joint.append(dict(x=float(x), z=float(z), a=s, b=t, ta=s['line'].near(x, z)[1], tb=t['line'].near(x, z)[1]))
                     d[np.hypot(p[:, 0] - x, p[:, 1] - z) < 30] = 99
-        zebra = []
+        zebra, self.signals = [], []
 
         def put(s, t, w=3.4):
             if not 3 < t < s['line'].len - 3:
@@ -410,14 +544,19 @@ class World:
             if any(not c.at('pave', *q) or c.at('road', *q) or c.at('water', *q) for q in sides):
                 return
             zebra.append((x, z))
+            hit.append(1)
             self.w['crossings'].append(dict(id=self.nid('cross'), x=R2(x), z=R2(z), rotY=R3(norm_a(math.atan2(tx, tz) + PI / 2)), width=w, length=s['w'], street=s['id']))
             c.mark('door', c.obb(x, z, w / 2 + .4, s['w'] / 2 + s['sw'], math.atan2(tx, tz) + PI / 2))
+        hit = []
         for q in self.joint:
             for s, t, o in ((q['a'], q['ta'], q['b']), (q['b'], q['tb'], q['a'])):
                 if s['cls'] == 'drive' or o['cls'] == 'drive' and s['cls'] == 'lane':
                     continue
                 for k in (-1, 1):
+                    n = len(hit)
                     put(s, t + k * (o['w'] / 2 + o['sw'] + 2.2))
+                    if len(hit) > n and {s['cls'], o['cls']} <= {'avenue', 'street'} and 'avenue' in (s['cls'], o['cls']):
+                        self.signals.append((s, t + k * (o['w'] / 2 + o['sw'] + 4.6), k))
         for s in st:
             if s['cls'] in ('avenue', 'street'):
                 t = 60.0
@@ -524,14 +663,15 @@ class World:
         jobs = {}
         for j, v in econ.items():
             jobs.setdefault(v['place'], []).append(j)
-        uses = {}
+        uses, cine = {}, set()
         k = 0
         for b in c.buildings:
             if b['style'] == 'civic':
                 a = b['arch']
                 src = self.old[a]
                 self.n[a] = self.n.get(a, 1) + 1
-                o = dict(id=f'{a}_{self.n[a]}', arch=a, name=b['name'], kind=src['kind'], access='public', jobs=jobs.get(a, []), x=b['x'], z=b['z'], rotY=b['rotY'], y=b['y'], w=src['w'], d=src['d'], owners=[])
+                own = a in self.first                            # the second and later copies get a number
+                o = dict(id=f'{a}_{self.n[a]}' if own else a, arch=a, name=b['name'], kind=src['kind'], access='public', jobs=['transport_driver'] if a == 'pub_tramdepot' else [j for j in jobs.get(a, []) if (a, j) != ('pub_flowers', 'hairdresser')], x=b['x'], z=b['z'], rotY=b['rotY'], y=b['y'], w=src['w'], d=src['d'], owners=[])
                 w['buildings'].append(o)
                 b['rec'] = o
                 for d in src['doors']:
@@ -560,7 +700,11 @@ class World:
                      style=dict(family=b['style'], wall=fam['wall'], wallColor=wc, trimColor=fam['trim'], roof=fam['roof'], roofColor=rng.choice(fam['roofColor']), variant=rng.randrange(4), balcony=b['style'] in ('khru', 'panel', 'stalin')), district=(c.district(b['x'], b['z']) or [''])[0])
             for no, e, f, name in sections.units(o):
                 if f == 0 and t != 'C' and rng.random() < shop:
-                    u = min(sections.USES, key=lambda u: (uses.get(u, 0) + rng.random() * 3, u))
+                    u = min((q for q in SHARE if t == 'A' or q not in sections.WIDE), key=lambda u: ((uses.get(u, 0) + rng.random() * 3) / SHARE[u], u))
+                    D = self.c.district(b['x'], b['z'])
+                    if t == 'A' and D and D[0] in CINEMA and D[0] not in cine:
+                        cine.add(D[0])
+                        u = 'cinema'
                     uses[u] = uses.get(u, 0) + 1
                     o.setdefault('shops', {})[str(no)] = u
                     prem.append(dict(id=f'{bid}/{no}', use=u, name=sections.USE_NAME[u], jobs=sections.USE_JOBS[u]))
@@ -586,8 +730,18 @@ class World:
                 rec['foot'] = [[[R2(a), R2(b)] for a, b in f] for f in l['foot']]
             w['landmarks'].append(rec)
             top = y + l['h']
+            own = LM.get(i)                                 # the module has exact walls and doors
+            if own:
+                rec['doors'] = [dict(d, y=R2(d['y'] + y), rotY=R3(norm_a(d['rotY']))) for d in own['doors']]
             solid = lambda lx, lz, hw, hd: self.col('b', *l2w(l['x'], l['z'], l['rotY'], lx, lz), hw, hd, l['rotY'], y - 1, top, 'stone', 'landmark', i)
-            if l.get('market'):
+            if own:
+                for q in own['solids']:
+                    self.col('b', q['x'], q['z'], q['hw'], q['hd'], q['rotY'], q['y0'] + y, q['y1'] + y, q['surf'], 'landmark', i)
+                    c.mark('solid', c.obb(q['x'], q['z'], q['hw'], q['hd'], q['rotY']))
+                for q in own.get('supports', ()):                                          # stairs and terraces in front of the doors
+                    w['supports'].append(dict(q, ref=q['tag'], **{k: R2(q[k] + y) for k in ('y', 'y1') if k in q}))
+                    c.mark('door', c.obb(q['x'], q['z'], q['hw'] + .5, q['hd'] + .7, q['rotY']))
+            elif l.get('market'):
                 c.L['bld'][c.obb(l['x'], l['z'], l['w'] / 2, l['d'] / 2, l['rotY'])[0]] &= ~c.obb(l['x'], l['z'], l['w'] / 2, l['d'] / 2, l['rotY'])[1]
                 w['plazas'].append(dict(id='sq_' + l['id'], name=l['name'], surface='slab', shape='poly', poly=[[R2(a), R2(b)] for a, b in rect_poly(l['x'], l['z'], l['w'] / 2, l['d'] / 2, l['rotY'])]))
                 for row in range(-1, 2):
@@ -630,6 +784,158 @@ class World:
                 solid(0, 0, l['w'] / 2, l['d'] / 2)
             c.mark('door', c.circ(*l2w(l['x'], l['z'], l['rotY'], 0, l['d'] / 2 + 1.6), 1.9))
             self.poi('poi_' + l['id'], 'landmark', l['name'], *fr, 4.0, 10, ref=i)
+
+    def make_freedom(self):
+        """trees, benches, lawns and small solids of the round square, from LANDMARK's layout()"""
+        w, L, y = self.w, LM['layout'], 6.0
+        for q in LM['lm_svobody'].get('supports', ()):
+            w['supports'].append(dict(q, ref=q['tag'], **{k: R2(q[k] + y) for k in ('y', 'y1') if k in q}))
+        for q in LM['lm_svobody']['solids']:
+            self.col('b', q['x'], q['z'], q['hw'], q['hd'], q['rotY'], q['y0'] + y, q['y1'] + y, q['surf'], 'landmark', 'lm_svobody')
+            self.c.mark('solid', self.c.obb(q['x'], q['z'], q['hw'], q['hd'], q['rotY']))
+        for t in L['trees']:
+            r = R3(town.TRUNK[t['species']] * t['scale'])
+            w['trees'].append(dict(id=t['id'], x=t['x'], z=t['z'], species=t['species'], scale=t['scale'], rotY=0, r=r))
+            self.col('c', t['x'], t['z'], r, 0, 0, y - .3, y + 5, 'wood', 'tree', t['id'])
+        for f in L['forbid']:
+            w['forbid'].append(f)
+        for b in L['benches']:
+            r, sl = b['rotY'], []
+            for lx in (-.6, 0, .6):
+                (sx, sz), (ax, az) = l2w(b['x'], b['z'], r, lx, .02), l2w(b['x'], b['z'], r, lx, .78)
+                sl.append(dict(x=R3(sx), y=y + .45, z=R3(sz), rotY=R3(norm_a(r)), pose='sit', ax=R3(ax), az=R3(az)))
+            w['interact'].append(dict(id=b['id'], kind='bench', label='Сесть', x=sl[1]['ax'], y=y, z=sl[1]['az'], rotY=R3(norm_a(r + PI)), ref='lm_svobody', slots=sl, tags=['sit', 'rest', 'talk']))
+
+    def make_stairs(self):
+        """outdoor steps: one flat support per tread, 0.15 m each. The edges lie where the highest ground across the path
+        reaches n * 0.15, so the soil stays below every tread although the slope also falls sideways"""
+        STEP, FINE, T = .15, .02, .02
+        for i, p in self.c.paths.items():
+            if i not in TREADS:
+                continue
+            ln, hw = p['line'], p['w'] / 2
+            up = self.c.h(*ln.at(ln.len)) > self.c.h(*ln.at(0))
+            at = lambda s: ln.at(s if up else ln.len - s)
+            tan = lambda s: tuple(v if up else -v for v in ln.tan(s if up else ln.len - s))
+
+            def top(s, f=max):
+                (x, z), (tx, tz) = at(s), tan(s)
+                return f(self.c.h(x - tz * k * hw / 4, z + tx * k * hw / 4) for k in range(-4, 5))
+            base, edges, n = top(0), [0.0], 0
+            for k in range(int(ln.len / FINE) + 1):
+                while top(k * FINE) >= base + (n + 1) * STEP - 1e-6:
+                    n += 1
+                    edges.append(k * FINE)
+            hi, e = top(ln.len), edges[-1]                            # landing, level with the ground above, to where the soil is as high on both sides
+            while e < ln.len and top(e, min) < hi - .01:
+                e += FINE
+            land = [e] if e - edges[-1] > .1 else []
+            for n, (a, b) in enumerate(zip(edges, edges[1:] + land)):
+                lev = hi + T if n == len(edges) - 1 else base + (n + 1) * STEP + T
+                if not n:
+                    a = max(a, b - (edges[2] - edges[1]))            # flat ground before the first step
+                (ux, uz), (vx, vz) = tan(max(a, .01)), tan(min(b + (b - a) / 2, ln.len))
+                b += .01 + hw * abs(ux * vz - uz * vx)               # under the next tread, closes the gap in bends
+                (x, z), (tx, tz) = at((a + b) / 2), tan((a + b) / 2)
+                self.w['supports'].append(dict(id=f"sup_{p['id']}_{n + 1}", kind='flat', tag='steps_' + p['id'], x=R3(x), z=R3(z), y=R2(lev), hw=R2(hw), hd=R3((b - a) / 2), rotY=R3(math.atan2(tx, tz)),
+                                               rise=R2(lev - base - n * STEP - T if n else STEP + T)))
+            self.log.append(f"steps {p['id']}: {len(edges) - 1 + len(land)}")
+
+    def make_rails(self):
+        """railings of a bridge end 2.4 m before a street door"""
+        doors = [(x, z) for b in self.w['buildings'] for _, x, z in outside_doors(b, self.old)]
+        cols = {}
+        for q in self.w['colliders']:
+            if q['tag'] == 'rail':
+                cols.setdefault(q['ref'], []).append(q)
+        for b in self.w['bridges']:
+            for r in b.get('rails') or ():
+                if 'ax' not in r:
+                    continue
+                p, q, n = (r['ax'], r['az']), (r['bx'], r['bz']), 0
+                mid, L = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2), math.dist(p, q)
+                rot = math.atan2(q[0] - p[0], q[1] - p[1])
+                near = [d for d in doors if gap_to((*mid, .06, L / 2, rot), *d) < 2.4]
+                if not near:
+                    continue
+                ux, uz = (q[0] - p[0]) / L, (q[1] - p[1]) / L
+                own = min(cols[b['id']], key=lambda k: math.hypot(k['x'] - mid[0], k['z'] - mid[1]))
+                while n < L * .7 and any(gap_to(((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, .06, math.dist(p, q) / 2, rot), *d) < 2.4 for d in near):
+                    d = near[0]
+                    if math.dist(d, p) < math.dist(d, q):
+                        p = (p[0] + ux * .5, p[1] + uz * .5)
+                    else:
+                        q = (q[0] - ux * .5, q[1] - uz * .5)
+                    n += .5
+                r.update(ax=R2(p[0]), az=R2(p[1]), bx=R2(q[0]), bz=R2(q[1]))
+                own.update(x=R2((p[0] + q[0]) / 2), z=R2((p[1] + q[1]) / 2), hd=R3(math.dist(p, q) / 2))
+                self.log.append(f"railing of {b['id']} shortened by {n} m of {L:.1f}")
+
+    def make_path_ends(self):
+        """a path that stops up to 12 m short of a street, square or other path is led 0.8 m into it"""
+        w, c = self.w, self.c
+        old = {r['id'] for r in c.old['roads']}
+        S = []
+        for r in w['roads']:
+            q = np.array(r['points'])
+            S.append((r['id'], 'line', q[:-1], q[1:], r['width'] / 2 + (r.get('sidewalk') or 0)))
+        for q in w['plazas']:
+            if q['shape'] == 'circle':
+                S.append((q['id'], 'disc', np.array([[q['x'], q['z']]]), None, q['r']))
+            else:
+                a = np.array(q['poly'])
+                S.append((q['id'], 'poly', a, np.roll(a, -1, 0), 0))
+
+        def depth(s, x, z):
+            """signed distance to the edge of a surface (negative = inside) and the nearest point of its axis or edge"""
+            _, t, a, b, hw = s
+            if t == 'disc':
+                return math.hypot(x - a[0, 0], z - a[0, 1]) - hw, a[0]
+            d = b - a
+            u = np.clip(((np.array([x, z]) - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0, 1)
+            n = a + d * u[:, None]
+            r = np.hypot(n[:, 0] - x, n[:, 1] - z)
+            k = int(r.argmin())
+            return (r[k] - hw if t == 'line' else -r[k] if town.in_poly(x, z, a.tolist()) else r[k]), n[k]
+        cx, cz = (np.array([q[k] for q in w['colliders']]) for k in 'xz')
+
+        def blocked(x, z, R, yard):
+            if c.hit(c.circ(x, z, R), ('water', 'rail') if yard else ('water', 'rail', 'lot')):
+                return True
+            for k in np.nonzero(np.hypot(cx - x, cz - z) < 30)[0]:
+                q = w['colliders'][k]
+                if q['surf'] != 'foliage' and q['y1'] - q['y0'] > .2 and (math.hypot(q['x'] - x, q['z'] - z) < q['r'] + R if q['t'] == 'c' else gap_to((q['x'], q['z'], q['hw'], q['hd'], q.get('rotY', 0)), x, z) < R):
+                    return True
+            return self.in_house(x, z, R)
+        self.short, done = [], 0
+        for r in w['roads']:
+            if r['kind'] != 'path' or r['id'] in old:
+                continue
+            for end in (0, -1):
+                pts = r['points']
+                (x, z), (px, pz) = pts[end], pts[1 if end == 0 else -2]
+                gap, _, s = min(((*depth(s, x, z), s) for s in S if s[0] != r['id']), key=lambda q: q[0])
+                if not .2 < gap <= 12:
+                    continue
+                near = depth(s, x, z)[1]
+                L, N = math.hypot(x - px, z - pz) or 1, math.hypot(near[0] - x, near[1] - z) or 1
+                want = min(.8, s[4]) if s[1] != 'poly' else .8
+                best = None
+                for dx, dz in (((x - px) / L, (z - pz) / L), ((near[0] - x) / N, (near[1] - z) / N)):       # straight on, else the shortest way
+                    t = next((k * .1 for k in range(1, 160) if depth(s, x + dx * k * .1, z + dz * k * .1)[0] <= -want + .05), None)
+                    if t is None or t > gap * 1.5 + 2.5:
+                        continue
+                    if not any(blocked(x + dx * k, z + dz * k, r['width'] / 2 - .1, r['id'].startswith('yard_')) for k in np.arange(.5, t, .5)):
+                        best = (x + dx * t, z + dz * t)
+                        break
+                if not best:
+                    self.short.append((r['id'], round(x), round(z), s[0], round(float(gap), 1)))
+                    continue
+                e = [R2(best[0]), R2(best[1])]
+                c.mark('path', c.obb((x + e[0]) / 2, (z + e[1]) / 2, r['width'] / 2, math.dist((x, z), e) / 2, math.atan2(e[0] - x, e[1] - z)))
+                r['points'] = [e] + pts if end == 0 else pts + [e]
+                done += 1
+        self.log.append(f'path ends led on: {done}, blocked: {self.short}')
 
     # ------------------------------------------------------------ house numbers: odd left, even right as in the city (Sumska: odd = west)
     def make_numbers(self):
@@ -684,7 +990,7 @@ class World:
 
     # ------------------------------------------------------------ tram, trolleybus, metro, cable car
     def route(self, via, last):
-        ls = [Line([(411, -186), (430, -172), (470, -112), (510, -88), (544, -58)]) if i == 'svob' else self.c.st[i]['line'] for i in via]
+        ls = [Line(SVOB) if i == 'svob' else self.c.st[i]['line'] for i in via]
         cut = []
         for a, b in zip(ls, ls[1:]):
             best = min(((b.near(*a.at(t))[0], t) for t in np.arange(0, a.len + .01, 3)), key=lambda q: q[0])
@@ -733,7 +1039,7 @@ class World:
                             face = math.atan2(st['line'].at(q)[0] - x, st['line'].at(q)[1] - z)
                             old = dict(id=self.nid('stop'), name=name, x=R2(x), z=R2(z), rotY=R3(face), street=sid, kinds=[])
                             bx, bz = l2w(x, z, face, 0, -.55)
-                            pid = self.prop('bus_stop', bx, bz, face, dict(kind=kind + '_stop', text=name), m=0, no=('solid', 'bld', 'water', 'road', 'deck'), label='Ждать транспорт', tags=('transit',))
+                            pid = self.prop('tram_stop' if kind == 'tram' else 'bus_stop', bx, bz, face, dict(text=name) if kind == 'tram' else dict(kind=kind + '_stop', text=name), m=0, no=('solid', 'bld', 'water', 'road', 'deck'), label='Ждать транспорт', tags=('transit',))
                             if pid:
                                 old['x'], old['z'] = (R2(v) for v in l2w(bx, bz, face, 1.25, .45))
                             else:
@@ -749,6 +1055,20 @@ class World:
                     nxt = cum[k] + 125
             w['transit'].append(dict(id=t['id'], kind=kind, name=t['name'], to=t['to'], color=t['color'], wait=40, path=[[R2(p[0]), R2(p[1])] for p in thin([q[0] for q in pts], .15)], stops=[dict(id=q['id'], name=q['name'], x=q['x'], y=R2(self.h(q['x'], q['z'])), z=q['z']) for q, _ in stops],
                                      legs=[[i, i + 1, round((stops[i + 1][1] - stops[i][1]) / 8 + 6)] for i in range(len(stops) - 1)]))
+        num = {}
+        for t in w['transit']:
+            for s in t['stops']:
+                num.setdefault(s['id'], []).append(t['name'].split()[-1])
+        P = {p['id']: p for p in w['props']}
+        for q in self.stops:
+            if q['prop']:
+                P[q['prop']]['params']['lines'] = ', '.join(sorted(num.get(q['id'], ())))
+        ln = Line(SVOB)                                  # poles for the wires on the square
+        for t in np.arange(8, ln.len - 6, 24):
+            x, z = ln.off(t, 1)
+            sd = 1 if math.hypot(x - 428, z + 138) > math.hypot(ln.at(t)[0] - 428, ln.at(t)[1] + 138) else -1
+            x, z = ln.off(t, sd * (4.6 if t < 75 else 3.2))
+            self.prop('wire_pole', x, z, math.atan2(ln.at(t)[0] - x, ln.at(t)[1] - z), m=0, no=('solid', 'bld', 'water', 'door'))
         for q in self.stops:
             self.poi('poi_' + q['id'], 'busstop', 'Остановка «' + q['name'] + '»', q['x'], q['z'], 2.5, 6)
         ms = []
@@ -773,6 +1093,8 @@ class World:
         c, w, rng = self.c, self.w, self.rng
         no = ('solid', 'bld', 'water', 'road', 'door', 'deck')
         for k, y in enumerate(c.yards):
+            if y.get('skip'):
+                continue
             i, x, z, r = f'yard_{k + 1}', y['x'], y['z'], y['rotY']
             P = lambda kind, lx, lz, rr=0.0, **kw: self.prop(kind, *l2w(x, z, r, lx, lz), r + rr, **dict(dict(no=no, m=.05), **kw))
             surf = dict(sport='dirt', play='dirt', garage='asphalt', parking='asphalt', shop='slab', garden='gravel', drying='dirt')[y['kind']]
@@ -803,7 +1125,7 @@ class World:
                     if rng.random() < .5:
                         P(rng.choice(('car_sedan', 'car_hatch', 'car_hatch', 'van')), lx, lz, rng.choice((0, PI)), params=dict(color=rng.choice(('#b8503b', '#4f7389', '#e6e2d6', '#3f4a52', '#c9a24b', '#6b8a63'))))
             elif K == 'shop':
-                P('kiosk', 0, -1.6, params=dict(text='Киоск'))
+                P('kiosk_city', 0, -1.6, params=dict(text='Киоск'))
                 P('bench', 3.2, 1.2, -PI / 2)
                 P('bin', -2.6, -.2)
             elif K == 'garden':
@@ -819,7 +1141,7 @@ class World:
             c.mark('yard', c.obb(x, z, y['w'] / 2 + .3, y['d'] / 2 + .3, r))
 
     def bed(self, x, z, w, d, rot, palette=None):
-        if self.c.hit(self.c.obb(x, z, w / 2 + .15, d / 2 + .15, rot), ('solid', 'bld', 'water', 'road', 'door', 'deck')):
+        if self.square(x, z) or self.on_stairs(x, z) or self.c.hit(self.c.obb(x, z, w / 2 + .15, d / 2 + .15, rot), ('solid', 'bld', 'water', 'road', 'door', 'deck')):
             return
         i = self.nid('bed')
         self.w['beds'].append(dict(id=i, shape='rect', x=R2(x), z=R2(z), w=w, d=d, rotY=R3(norm_a(rot)), palette=palette or self.rng.choice(('spring', 'warm', 'cool', 'rose', 'mixed')), border='stone'))
@@ -830,22 +1152,36 @@ class World:
     def make_street_furniture(self):
         c = self.c
         no = ('solid', 'bld', 'water', 'road', 'door', 'deck', 'rail', 'kids', 'quarter')
+        free = ('solid', 'bld', 'road', 'water', 'door', 'deck', 'rail', 'quarter')
+        for s, t, k in self.signals:                       # on the right side of the drivers, before the zebra
+            if 1 < t < s['line'].len - 1:
+                a, (tx, tz) = s['line'].at(t), s['line'].tan(t)
+                dx, dz = -k * tx, -k * tz
+                o = s['w'] / 2 + .5
+                self.prop('traffic_light', a[0] - dz * o, a[1] + dx * o, math.atan2(-dx, -dz), m=0, no=free)
+        wires = {i for t in plan.TRAMS + plan.TROLLEY for i in t['via']}
         for s in c.st.values():
             ln = s['line']
             step, sd, t, k = (30 if s['cls'] == 'drive' else 26), 1, 7.0, 0
             while t < ln.len - 5:
                 x, z = ln.off(t, sd * (s['w'] / 2 + .42))
                 fc = math.atan2(ln.at(t)[0] - x, ln.at(t)[1] - z)
-                if self.prop('lamp_street', x, z, fc, m=0, no=no):
+                rich = self.city_style(x, z)
+                lamp = 'lamp_street' if s['id'] in wires or s['cls'] == 'drive' else 'lamp_mast' if s['cls'] == 'avenue' else 'lamp_city' if rich else 'lamp_street'
+                if self.prop(lamp, x, z, fc, m=0, no=no):
                     k += 1
                     if k % 3 == 0 and s['cls'] != 'drive':
-                        self.prop('bin', *ln.off(t + 1.1, sd * (s['w'] / 2 + .45)), fc, m=0, no=no)
+                        self.prop('bin_city' if rich else 'bin', *ln.off(t + 1.1, sd * (s['w'] / 2 + .45)), fc, m=0, no=no)
                     if k % 11 == 5 and s['cls'] != 'drive':
                         self.prop('hydrant', *ln.off(t - 1.6, sd * (s['w'] / 2 + .4)), fc, m=0, no=no)
+                    if k % 7 == 3 and s['cls'] in ('avenue', 'street') and s['sw'] >= 2.6 and rich:
+                        self.prop('citylight', *ln.off(t + 6, sd * (s['w'] / 2 + .75)), math.atan2(*ln.tan(t + 6)), m=0, no=no)
+                    if k % 8 == 4 and s['cls'] == 'avenue' and not rich:
+                        self.prop('billboard', *ln.off(t + 9, sd * (s['w'] / 2 + s['sw'] + 1.6)), math.atan2(*ln.tan(t + 9)), m=.2, no=no + ('lot', 'path'))
                 if s['sw'] >= 2.6 and k % 2:
                     q = t + 13
                     if q < ln.len - 5:
-                        self.prop('bench', *ln.off(q, sd * (s['w'] / 2 + s['sw'] - .45)), math.atan2(ln.at(q)[0] - ln.off(q, sd * 3)[0], ln.at(q)[1] - ln.off(q, sd * 3)[1]), m=0, no=no)
+                        self.prop('bench_city' if rich else 'bench', *ln.off(q, sd * (s['w'] / 2 + s['sw'] - .45)), math.atan2(ln.at(q)[0] - ln.off(q, sd * 3)[0], ln.at(q)[1] - ln.off(q, sd * 3)[1]), m=0, no=no)
                 sd, t = -sd, t + step
             for e in (6.5, ln.len - 6.5):
                 if ln.len > 26:
@@ -853,6 +1189,26 @@ class World:
                         x, z = ln.off(e, d * (s['w'] / 2 + s['sw'] - .25))
                         if self.prop('street_sign', x, z, math.atan2(*ln.tan(e)) + PI / 2, dict(text=s['name']), m=0, no=no):
                             break
+        for q in c.sq:                                     # bollards where a square meets the carriageway
+            if q['id'] in ('svobody', 'svobody_r'):
+                continue
+            p, n = q['poly'], 0
+            for a, b in zip(p, p[1:] + p[:1]):
+                L = math.dist(a, b)
+                for k in range(1, int(L / 2.4)):
+                    x, z = a[0] + (b[0] - a[0]) * k * 2.4 / L, a[1] + (b[1] - a[1]) * k * 2.4 / L
+                    if n < 24 and any(c.at('road', x + dx, z + dz) for dx, dz in ((1.4, 0), (-1.4, 0), (0, 1.4), (0, -1.4))) and self.prop('bollard', x, z, 0, m=0, no=free):
+                        n += 1
+        done = {}
+        for b in c.buildings:                              # enamel street names on the house walls, near the ends of the street and between
+            if b.get('street') and 'rec' in b and b['rec'].get('kind') == 'flats':
+                done.setdefault(b['street'], []).append((c.st[b['street']]['line'].near(b['x'], b['z'])[1], b['rec']))
+        for sid, l in sorted(done.items()):
+            l.sort(key=lambda q: q[0])
+            for k in sorted({0, len(l) - 1} | set(range(6, len(l) - 3, 7))):
+                r = l[k][1]
+                x, z = l2w(r['x'], r['z'], r['rotY'], (r['w'] / 2 - .72) * (-1 if k else 1), r['d'] / 2 + .02)
+                self.w['props'].append(dict(id=self.nid('street_plate'), kind='street_plate', x=R2(x), z=R2(z), y=R2(r['y'] + 2.72), rotY=r['rotY'], params=dict(text=c.st[sid]['name']), b=r['id']))
         for q in self.w['crossings']:
             if q['id'].startswith('cross_k') and self.rng.random() < .5:
                 s = c.st[q['street']]
@@ -868,7 +1224,7 @@ class World:
             wild = p.get('surf') == 'dirt'
             t, sd, k = 6.0, 1, 0
             while t < ln.len - 4:
-                off = p['w'] / 2 + .75
+                off = p['w'] / 2 + (1.1 if p['id'] in TREADS else .75)
                 x, z = ln.off(t, sd * off)
                 fc = math.atan2(ln.at(t)[0] - x, ln.at(t)[1] - z)
                 if k % 2 == 0:
@@ -880,7 +1236,6 @@ class World:
         items = [  # kind, x, z, turn, params
             ('fountain_main', 452, -30, 0), ('gazebo', 420, 30, 0), ('bandstand', 404, -22, 1.2), ('statue', 480, 32, 0), ('kiosk', 490, 5, 0), ('kiosk', 470, -24, 0), ('chess_table_out', 430, -20, 0), ('chess_table_out', 434, -24, 0), ('notice_board_out', 500, 30, 1.3), ('viewpoint_scope', 356, 30, -1.6), ('viewpoint_scope', 358, -20, -1.6),
             ('fountain_small', 516, 228, 0), ('fountain_small', 536, 90, 0), ('statue', 543, 96, -1.3), ('fountain_small', 468, 335, 0), ('notice_board_out', 455, 300, 1.4), ('flower_cart', 470, 262, 0), ('kiosk', 476, 322, -1.5), ('clock_post', 467, 345, 0), ('post_box', 452, 262, 0),
-            ('fountain_main', 428, -138, 0), ('notice_board_out', 500, -84, 0), ('kiosk', 480, -108, 0), ('flower_cart', 520, -76, 0), ('statue', 470, -98, 0), ('post_box', 536, -66, 0),
             ('fountain_small', 12, 353, 0), ('kiosk', 14, 334, 0), ('kiosk', 14, 374, 0), ('clock_post', 8, 340, 0), ('notice_board_out', 8, 366, 1.57), ('statue', 19, 353, 1.57), ('flower_cart', 6, 328, 0),
             ('fountain_main', 300, 384, 0), ('kiosk', 320, 372, 0), ('flower_cart', 318, 396, 0), ('notice_board_out', 296, 402, 0), ('statue', 312, 366, 0),
             ('fountain_main', 676, -400, 0), ('kiosk', 660, -388, 0), ('kiosk', 690, -410, 0), ('carousel', 688, -448, 0), ('swing_set', 700, -478, 0), ('climber', 676, -470, 0), ('sandbox', 668, -480, 0), ('gazebo', 640, -462, 0), ('statue', 710, -384, 0), ('notice_board_out', 716, -396, 0), ('flower_cart', 700, -390, 0), ('bandstand', 650, -372, 0), ('picnic_table', 628, -480, 0), ('chess_table_out', 662, -350, 0), ('chess_table_out', 666, -345, 0),
@@ -890,7 +1245,10 @@ class World:
             ('gazebo', 580, 550, 0), ('picnic_table', 556, 552, 0), ('statue', 392, 468, 0), ('gazebo', 404, 474, 0), ('campfire', -150, -260, 0), ('log', -148, -257, 0), ('campfire', 660, -574, 0), ('log', 663, -574, 0), ('campfire', -120, -520, 0),
             ('kiosk', 1070, 100, 0), ('kiosk', 1110, 98, 0), ('notice_board_out', 1090, 99, 0), ('fountain_small', 1100, 101, 0), ('kiosk', 862, 454, .7), ('statue', 872, 446, .7), ('notice_board_out', 850, 466, .7), ('fountain_small', 634, 98, 0),
             ('well', -40, 190, 0), ('statue', 1030, -160, 0), ('notice_board_out', 1040, -120, 0), ('statue', 20, -528, 0), ('notice_board_out', 60, -528, 0), ('notice_board_out', -190, 440, 0), ('notice_board_out', 850, -340, 0), ('notice_board_out', 1110, -350, 0), ('notice_board_out', 150, 540, 0)]
+        items += [('notice_board_out', 524, 99, 0), ('bench_city', 529, 81, 0), ('bench_city', 541, 82, 0)]     # Victory Square
         for kind, x, z, r in items:
+            if kind == 'kiosk' and self.city_style(x, z):
+                kind = 'kiosk_city'
             self.near(kind, x, z, r, 16, no=no if kind not in ('fountain_main', 'statue') else no[:6] + ('rail', 'kids', 'quarter'))
         # building site in the industrial district: work for builders
         for k, (kind, dx, dz) in enumerate((('house_frame', 0, 0), ('scaffold', 0, 6), ('crane', 9, 0), ('brick_pile', -7, 3), ('plank_pile', -7, -2), ('sand_pile', 7, 6), ('cement_mixer', 5, -6), ('notice_board_out', -9, 7))):
@@ -911,6 +1269,8 @@ class World:
         c.rng = random.Random(9)
         self.n_tree = 0
         for t in veg.trees(c):
+            if self.square(t['x'], t['z']) or self.on_stairs(t['x'], t['z']) or self.at_landmark(t['x'], t['z'], 1.2):
+                continue
             i = self.nid('tree')
             r = town.TRUNK[t['species']] * t['scale']
             y = self.h(t['x'], t['z'])
@@ -923,8 +1283,12 @@ class World:
         for j, i in zip(js * 7, is_ * 7):
             if rng.random() < .3:
                 x, z = X0 + (i + .5) * RES, Z0 + (j + .5) * RES
+                if self.square(x, z) or self.on_stairs(x, z) or self.at_landmark(x, z, 1.4):
+                    continue
                 k, sc = rng.choice(('round', 'flowering', 'juniper')), rng.uniform(.8, 1.15)
                 r = town.BUSH_R[k] * sc
+                if self.in_house(x, z, r + .1):
+                    continue
                 b, y = self.nid('bush'), self.h(x, z)
                 w['bushes'].append(dict(id=b, kind=k, x=R2(x), z=R2(z), scale=R2(sc), r=R3(r)))
                 self.col('c', x, z, r * .8, 0, 0, y - .2, y + 1.3 * sc, 'foliage', 'bush', b)
@@ -1056,6 +1420,19 @@ class World:
         w['relief'] = dict(x0=X0, z0=Z0, step=HS, nx=H.shape[1], nz=H.shape[0], h=[int(round(v * 100)) for v in H.ravel()])
 
 
+def far(w, arch):
+    """rows [x, z, rotY, w, d, height above ground, ground, wall colour, roof colour, id] of everything that is seen from afar"""
+    n = lambda s, d: int((s or d).lstrip('#'), 16)
+    out = []
+    for b in w['buildings']:
+        a = arch.get(b.get('arch')) or {}
+        s, fl = b.get('style') or a.get('style') or {}, b.get('floors_count') or b.get('floors') or a.get('floors_count') or 1
+        out.append([R2(b['x']), R2(b['z']), R2(b['rotY']), b.get('w') or a['w'], b.get('d') or a['d'], round(.2 + 3 * fl + (2.6 if s.get('roof') not in ('flat', None) else .5), 1), R2(b.get('y', 0)), n(s.get('wallColor'), '#d8cdb8'), n(s.get('roofColor'), '#6d5a4c'), b['id']])
+    for l in w['landmarks']:
+        out.append([R2(l['x']), R2(l['z']), R2(l['rotY']), l['w'], l['d'], l.get('h', 9), R2(l['y']), n(None, '#cfc6b4'), n(None, '#77756f'), l['id']])
+    return out
+
+
 def outside_doors(b, arch):
     """world points one step in front of every street door"""
     if b.get('arch') == 'block':
@@ -1101,6 +1478,9 @@ def save(w, tpl, arch, folder, size=64):
             f.write(b)
         os.replace(p + '.tmp', p)
         out[name] = (len(b), len(gzip.compress(b, 6)))
+    index['far'] = far(w, arch)
+    look = {b['id']: {k: b[k] for k in ('x', 'y', 'z', 'rotY', 'w', 'type', 'style')} for b in w['buildings'] if b.get('arch') == 'block'}
+    index['blocks'] = [dict(b, **look[b['id']]) for b in index['blocks']]              # enough to draw every block before its chunk is loaded
     index['chunks'] = sorted(parts)
     index['arch'] = sorted(arch)
     names = {'c_' + a.replace(':', '_') + '.json': p for a, p in parts.items()}
@@ -1131,7 +1511,7 @@ def main():
     t = time.time()
     g = generate(a[a.index('--cache') + 1] if '--cache' in a else None)
     tpl = sections.templates()
-    arch = {b['id']: b for b in g.c.old['buildings']}
+    arch = g.old
     size = save(g.w, tpl, arch, a[a.index('--out') + 1] if '--out' in a else os.path.join(ROOT, 'shared', 'world'))
     ch = sorted(((v[1], k) for k, v in size.items() if k.startswith('c_')), reverse=True)
     print('\n'.join(g.log))

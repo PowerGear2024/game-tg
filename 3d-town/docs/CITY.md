@@ -13,24 +13,24 @@ All facts are from encyclopedia articles (links below), the plan is an own drawi
 | id | name | type | flats | free plots | houses |
 |---|---|---|---|---|---|
 | old | Старый квартал | old | 0 | 6 | 42 |
-| centre | Сумская и Нагорный район | center | 587 | 0 | 0 |
-| const | Площадь Конституции и крепость | center | 186 | 0 | 0 |
-| freedom | Площадь Свободы | stalin | 911 | 0 | 0 |
-| nauky_s | Шатиловка | stalin | 588 | 0 | 0 |
-| shat | Шатиловка | khru | 99 | 0 | 0 |
-| kloch | Клочковская | khru | 260 | 0 | 0 |
-| podil | Подол и Журавлёвка | center2 | 513 | 0 | 0 |
-| zalop | Залопань | center2 | 766 | 0 | 0 |
-| stationd | Вокзал | stalin | 39 | 0 | 0 |
-| levadad | Левада и цирк | khru | 457 | 0 | 0 |
-| pavlpole | Павлово Поле | khru | 300 | 0 | 0 |
-| oleks | Алексеевка | panel | 825 | 0 | 0 |
-| saltivka | Салтовка | panel | 1286 | 0 | 0 |
+| centre | Сумская и Нагорный район | center | 583 | 0 | 0 |
+| const | Площадь Конституции и крепость | center | 193 | 0 | 0 |
+| freedom | Площадь Свободы | stalin | 925 | 0 | 0 |
+| nauky_s | Шатиловка | stalin | 557 | 0 | 0 |
+| shat | Шатиловка | khru | 98 | 0 | 0 |
+| kloch | Клочковская | khru | 215 | 0 | 0 |
+| podil | Подол и Журавлёвка | center2 | 490 | 0 | 0 |
+| zalop | Залопань | center2 | 772 | 0 | 0 |
+| stationd | Вокзал | stalin | 37 | 0 | 0 |
+| levadad | Левада и цирк | khru | 488 | 0 | 0 |
+| pavlpole | Павлово Поле | khru | 318 | 0 | 0 |
+| oleks | Алексеевка | panel | 842 | 0 | 0 |
+| saltivka | Салтовка | panel | 1372 | 0 | 0 |
 | saltivka2 | Салтовка | panel | 144 | 0 | 0 |
-| newhomesd | Новые Дома | khru | 616 | 0 | 0 |
+| newhomesd | Новые Дома | khru | 628 | 0 | 0 |
 | industry | Индустриальный район | industry | 0 | 0 | 0 |
-| konny | Конный рынок | khru | 199 | 0 | 0 |
-| bazhanov | Подол | center2 | 54 | 0 | 0 |
+| konny | Конный рынок | khru | 189 | 0 | 0 |
+| bazhanov | Подол | center2 | 51 | 0 | 0 |
 | ivanivka | Ивановка | private | 0 | 63 | 10 |
 | shyshkivka | Шишковка | private | 0 | 43 | 7 |
 | zhuravl | Журавлёвка | private | 0 | 15 | 3 |
@@ -40,12 +40,14 @@ All facts are from encyclopedia articles (links below), the plan is an own drawi
 | panasivka | Панасовка | private | 0 | 9 | 2 |
 | honcharivka | Гончаровка | private | 0 | 31 | 5 |
 | khgora | Холодная Гора | private | 0 | 35 | 6 |
-| **all** | | | **7830** | **260** | **85** |
+| **all** | | | **7902** | **260** | **85** |
 
 Districts of `property.districts` (docs/ECONOMY.md): blocks are `center` or `estate`, plots `private`. Starter flats (`starter` 0.5) are only one-room flats in `estate`.
 
 ## 3. Files (`shared/world/`)
-- `index.json`: everything that is a line or needed everywhere: `version 4, seed, bounds, edge, quarter, spawn, relief, water, roads, plazas, bridges, piers, embankments, railways, zones, districts, pois, transit, bus, blocks, plots, forbid` (polygons), `area` 64, `chunks` [ids], `arch` [ids]. Load it first.
+- `index.json`: everything that is a line or needed everywhere: `version 7, seed, bounds, edge, quarter, spawn, relief, water, roads, plazas, bridges, piers, embankments, railways, zones, districts, pois, transit, bus, blocks, plots, forbid` (polygons), `area` 64, `chunks` [ids], `arch` [ids], `far`. Load it first.
+  `far` (version 5): one row per building and landmark `[x, z, rotY, w, d, height above ground, ground y, wall colour int, roof colour int, id]`, for silhouettes and the map before a chunk is there.
+  `blocks` (version 5): besides the fields of docs/ECONOMY.md and `skip` also `x, y, z, rotY, w, type, style` of the compact building, so the far view of all blocks can be made at once.
 - `c_<ix>_<iz>.json`: `{id, rect, buildings, landmarks, colliders, supports, forbid, hills, fences, gates, trees, bushes, beds, rocks, props, interact, crossings, rail_crossings, parkings, lots, yards}`; a thing is in the chunk of its centre, things tagged `b` go with their building (cut by `backend/world/areas.py`). It can be given to `app.addChunk(part)`, `Physics.add_area(part)`, `props.addChunk(key, part)` as it is, after buildings are expanded. Budget 60 KB gzip.
 - `templates.json`: parts of flats, premises, staircases. `arch/<id>.json`: the 60 finished houses of the old quarter as full records.
 
@@ -57,16 +59,27 @@ Districts of `property.districts` (docs/ECONOMY.md): blocks are `center` or `est
 - Reference: `tools/worldgen/city/sections.py expand(b, templates, arch, full=99)` gives an ordinary record of docs/BUILDINGS.md; `units(b)` the numbers. Expand lazily (a 9-storey house has 5-10 thousand objects): outer walls for the picture, interiors only of the storey where somebody is.
 
 ### Other records
+- Premises `use` = kinds of economy.json `business`: grocery, cafe, clothes, salon, bakery, flowers, furniture, workshop, cinema (the last two only in type A). Spots: `ticket_desk, popcorn_machine, projector, poster, cinema_seat, screen`, `car_lift, workbench, tool_cabinet, tire_stack`, `bakery_oven, bread_rack, flower_shelf ...` + `_1~N`.
 - `relief {x0, z0, step:4, nx, nz, h:[cm]}` rows along x, one per z; ground = bilinear + old `hills`. Level under every building + 1 m. All heights in the data are absolute; props and trees without `y` stand on the ground.
 - `roads`: as before + `cls` avenue|street|lane|drive, `stairs:true`. `crossings` zebra, `length` = carriageway. `bridges` + optional `y`, `road`. Rivers: `water.bodies` whole, `forbid` in short pieces.
 - `lots {id, houseId, x, z, rotY, w, d, y, poly, state:'built'|'plot', plot?, number, address, district}`: front (+z) = street side with the gate. A plot has a level place of 15 x 14 m, 3.6 m behind the front fence. `plots {id:'plot_001', building:'house_201', address, district, lot}`.
-- `landmarks {id:'lm_<id>', name, x, z, rotY, y, w, d, h, foot?, front:[x,z], state:'shell'|'open'}`: site and envelope. Until LANDMARK supplies the building a solid collider with tag `landmark` and ref = id stands there; whoever builds the interior replaces it. Position, turn and size are frozen from version 4 on.
+- `landmarks {id:'lm_<id>', name, x, z, rotY, y, w, d, h, foot?, front:[x,z], state:'shell'|'open'}`: site and envelope. Until LANDMARK supplies the building a solid collider with tag `landmark` and ref = id stands there; whoever builds the interior replaces it. Freedom Square (derzhprom, karazin, pivn, hotel, oda, palace_h, version 5): exact colliders of the module and `doors [{id,x,y,z,rotY,w,h,kind}]`; the round square and its neck hold only LANDMARK's `layout()` (trees, benches, lawns: ids `lm_svobody/...`). The copy of that data is `tools/worldgen/city/landmark_data.json`; when the module changes, it has to be exported again. Position, turn and size are frozen since version 4.
 - `transit [{id, kind:'tram'|'trolley'|'metro'|'cable', wait, path, stops:[{id,name,x,y,z}], legs:[[i,j,seconds]]}]`; `path` = middle of the carriageway.
 - `pois`: old ids unchanged; new `poi_<landmark id>`, `poi_sq_<square>`, `poi_g_<green>`, `poi_stop_k<n>`, `poi_m_<metro>`, `poi_yard_<n>`; `jobs` where players can work in the open.
 - `places.json` next to the generator (optional): the user's own list `[{id, name, lat, lon | x, z, w, d, h, on?: street id}]` is placed like landmarks.
 
+### Version 6
+- Real steps on «Каскадная лестница» (`pa_kaskad`): `supports {id:'sup_kaskad_<n>', kind:'flat', tag:'steps_kaskad', x, z, y, hw, hd, rotY, rise}`, n from the bottom, 39 treads of 0.15 m (the first stands 0.17 above the soil) and a landing, `rise` 0.05, level with the ground above. Local z runs up the path. Edges come from the highest soil across the 6 m, so no soil shows through; neighbours overlap a little under the higher tread. Trees, bushes and street things keep 3.8 m from the centreline. The other paths with `stairs` (`pa_burs_st, pa_gorka_st, pa_yar_2, pa_rym_st`) are still slopes; they get treads as soon as their name is added to `TREADS` in world.py.
+- Ends of paths that stopped 0.2-12 m short are led 0.8 m into the street, square or path (0.8 m or half its width). Railings of bridges end 2.4 m before a street door. Bushes keep clear of the true house walls.
+
+### Version 7
+- 127 houses stand up to 0.56 m from their version 6 place, so that no walls run into each other any more; ids, addresses, heights, plots and `relief` under them are the same. `blocks`, `far` and the chunks agree.
+- LANDMARK's export (`node dev/export-landmarks.mjs`, never edit `landmark_data.json` by hand): exact walls and doors of 14 landmarks and the round square, and their stairs and terraces in `supports` (ids `lm_<id>/s<n>`, tag `lm_<id>`, kind flat or ramp, absolute y).
+- `pub_tramdepot` (kind `depot`, jobs `transport_driver`) beside the tram line on Проспект Героев Харькова; full record in `arch/pub_tramdepot.json`. It is the only public building without a twin in the old quarter.
+- Templates: furniture shops show a dining table instead of a food shelf; storerooms have no open toilet.
+
 ### Who has to support what
-TERRAIN relief, parapets, railways, steps, plazas with `pattern`. PROPS new kinds `metro_entrance, garage_row, garage_pair, sale_sign, city_sign, goal`; `bus_stop` with params.kind `tram_stop|trolley_stop`; `road_sign` params.kind `crossing|stop`. BUILD compact buildings, families center, center2, stalin, khru, panel; LANDMARK `landmarks`. NATURE 20 000 trees by chunk. NAV relief, `y`, lazy interiors, transit legs. SCALE streaming by chunk, impostors from `blocks` + `landmarks`.
+TERRAIN relief, parapets, railways, steps, plazas with `pattern`. PROPS city kinds (sizes in shared/catalog.json): `tram_stop` (interact kind `tramstop`), `bus_stop` with params.kind `trolley_stop`, both params.lines; `lamp_city`, `lamp_mast` (streets with wires keep `lamp_street`, PROPS hangs the wires there), `wire_pole`, `traffic_light`, `street_plate` (field `b` = the house), `citylight, billboard, bollard, bench_city, bin_city, kiosk_city, metro_entrance, garage_row, garage_pair, sale_sign, city_sign, goal`; `road_sign` params.kind `crossing|stop`. BUILD compact buildings, families center, center2, stalin, khru, panel; LANDMARK `landmarks`. NATURE 20 000 trees by chunk. NAV relief, `y`, lazy interiors, transit legs. SCALE streaming by chunk, impostors from `blocks` + `landmarks`.
 
 ## 4. Transport
 - `t6` Трамвай 6 Вокзал — Салтовка: Вокзал - Улица Коцарская - Дмитриевская улица - Благовещенский собор - Университетская улица - Дом со шпилем - Улица Кооперативная - Улица Фесенковская - Плехановская улица - Салтовское шоссе - Юбилейный проезд - Улица Академика Павлова - Улица Академика Павлова — Улица Академика Павлова - Улица Валентиновская - Улица Веснина
@@ -190,8 +203,8 @@ Not verified against a source (placed by general knowledge, ask before relying o
 ## 7. Fact sheets for LANDMARK
 V = facts from the linked article, V/M = partly general knowledge, M = general knowledge only (check before calling it a likeness). Heights are the game envelope; real sizes in the text.
 
-- **Госпром** `lm_derzhprom` (V): x 355.93, z -162.12, y 5.92, rotY 1.248 (front to E), footprint 118 x 30 m, height 39 m, foot = sectors, see record. Constructivist giant, 1926-28, monolithic reinforced concrete, plain light grey cement skin, granite plinth. 13 storeys, 63 m (108 m with the TV mast of 1955). Three stepped blocks on a curve around the round square, joined by glazed bridges at upper storeys (longest 26 m). About 4500 windows in long horizontal and vertical bands, flat roofs, no ornament. Main facade looks east over the square. Silhouette: towers of 6 / 9 / 13 storeys stepping up towards the two gaps under the bridges; two streets run through the gaps.
-- **Университет им. Каразина** `lm_karazin` (V/M): x 382.44, z -79.69, y 5.92, rotY 2.478 (front to NE), footprint 56 x 26 m, height 34 m, foot = sectors, see record. University main building (former House of Projects), constructivist core of 1930-33 rebuilt after 1950 in Stalinist style: stepped symmetrical tower with a central high part, light ceramic-tile facade, tall vertical window strips, small spire-like top. South-west side of the round part. Storeys and tile colour: M.
+- **Госпром** `lm_derzhprom` (V): x 355.93, z -162.12, y 5.97, rotY 1.248 (front to E), footprint 118 x 30 m, height 39 m, foot = sectors, see record. Constructivist giant, 1926-28, monolithic reinforced concrete, plain light grey cement skin, granite plinth. 13 storeys, 63 m (108 m with the TV mast of 1955). Three stepped blocks on a curve around the round square, joined by glazed bridges at upper storeys (longest 26 m). About 4500 windows in long horizontal and vertical bands, flat roofs, no ornament. Main facade looks east over the square. Silhouette: towers of 6 / 9 / 13 storeys stepping up towards the two gaps under the bridges; two streets run through the gaps.
+- **Университет им. Каразина** `lm_karazin` (V/M): x 382.44, z -79.69, y 5.76, rotY 2.478 (front to NE), footprint 56 x 26 m, height 34 m, foot = sectors, see record. University main building (former House of Projects), constructivist core of 1930-33 rebuilt after 1950 in Stalinist style: stepped symmetrical tower with a central high part, light ceramic-tile facade, tall vertical window strips, small spire-like top. South-west side of the round part. Storeys and tile colour: M.
 - **Северный корпус университета** `lm_pivn` (V/M): x 443.97, z -207.18, y 6.0, rotY -0.227 (front to S), footprint 40 x 20 m, height 27 m, foot = sectors, see record. Northern building of the university (former Military academy): mirror partner of the main building on the north side of the round part, 1930s constructivist mass with later Stalinist cladding, lower than Karazin. Details: M.
 - **Гостиница «Харьков»** `lm_hotel` (V): x 504.98, z -140.38, y 6.0, rotY -0.477 (front to SW), footprint 48 x 20 m, height 24 m. Hotel «Харьков» (former «International»), 1932-36, architect Yanovytsky: long constructivist slab with later classical dressing, about 9-11 storeys with stepped ends, light ochre plaster, rows of balconies, high ground floor. North side of the square.
 - **Канцелярия губернатора (облгосадминистрация)** `lm_oda` (V/M): x 569.1, z -84.44, y 6.0, rotY -1.812 (front to W), footprint 40 x 17 m, height 24 m. Regional administration, 1951-54, Stalinist: solid symmetrical block of 6 high storeys, rusticated ground floor, giant pilasters or columns in the middle part, heavy cornice, light beige stone and plaster. East side of the neck of the square, on Sumska 64. In the game: GOVERNOR'S OFFICE, flag on the roof, balcony over the entrance.

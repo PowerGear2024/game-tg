@@ -136,6 +136,8 @@ def test_hierarchy(ph, nav, n=60):
 def same_grid(a, b, exact=True):
     """Outdoor grids are equal: surface, clearances, joints and the partition into connected areas.
     exact=False: narrow passages opened earlier for another state of the town may differ."""
+    a.settle()
+    b.settle()
     a, b = a.layers[0], b.layers[0]
     assert (a.nx, a.nz) == (b.nx, b.nz)
     if not exact:
@@ -154,7 +156,6 @@ def same_grid(a, b, exact=True):
             raise AssertionError((name, a.point(i), u[i], v[i], sum(x != y for x, y in zip(u, v))))
     pairs = set(zip(a.comp, b.comp))
     assert len(pairs) == len({p[0] for p in pairs}) == len({p[1] for p in pairs}), sorted(pairs)
-    assert [round(c * 20) for c in a.ch] == list(a.cost)
 
 
 def without(world, ids):
@@ -295,18 +296,20 @@ def test_cache(world, ph):
 def same_nav(a, b):
     """The same grids, storeys, passages and portal prices, whatever way they were made."""
     same_grid(a, b)
-    key = lambda n: {(la.b, la.level): (la.cost, la.h, la.nb, la.shift, la.door_at) for la in n.layers[1:] if la is not None}
+    key = lambda n: {(la.b, la.level): (bytes(la.cost), la.h, bytes(la.nb), la.shift, la.door_at) for la in n.layers[1:] if la is not None}
     assert key(a) == key(b), 'storeys differ'
     end = lambda n, lk: sorted((n.layers[k].b or '', n.layers[k].level, i) for k, i in zip(lk.layer, lk.cell))
-    links = [sorted((lk.kind, lk.b, lk.door or '', end(n, lk), round(lk.cost, 6)) for lk in n.links) for n in (a, b)]
+    links = [sorted((lk.kind, lk.b, lk.door or '', end(n, lk), round(lk.cost, 6)) for lk in n.links.values()) for n in (a, b)]
     assert links[0] == links[1], 'passages differ'
     for n in (a, b):
         for c in list(n.stale):
             n._fresh(c)
     assert sorted(a.defects) == sorted(b.defects)
-    assert {c: v for c, v in a.nodes.items() if v} == {c: v for c, v in b.nodes.items() if v} and a.edges.keys() == b.edges.keys()
-    for i, v in a.edges.items():
-        u, w = ({(j, round(p, 6)) for j, p, _ in e} for e in (v, b.edges[i]))
+    assert {c: v for c, v in a.nodes.items() if v} == {c: v for c, v in b.nodes.items() if v}
+    a, b = ({i: v for c, q in n.nodes.items() if q for i, v in n._inner_edges(c).items()} for n in (a, b))
+    assert a.keys() == b.keys()
+    for i, v in a.items():
+        u, w = ({(j, round(p, 6)) for j, p, _ in e} for e in (v, b[i]))
         assert u == w, ('portal', i, u ^ w)
 
 

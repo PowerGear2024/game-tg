@@ -6,16 +6,18 @@
  *   l.addChunk(key, part) → Promise         part = world chunk {landmarks} or the list itself;  l.removeChunk(key)
  *   l.setClock(clock) · l.setHoliday(bool|null) · l.setQuality(q) · l.update(dt, camPos) · l.dispose()
  *   l.colliders(id) → Collider[]            world coordinates, shared/world.json format
+ *   l.supports(id) → Support[]              stairs and terraces
  *   l.doors(id) → [{id, x, y, z, rotY, w, h, kind}]   threshold in the world, rotY looks out of the building
  */
 import * as THREE from 'three';
 import { G } from '../lib/shared.js';
 import { run } from '../terrain/slice.js';
 import { Kit } from './kit.js';
-import { makeMaterial, setLight, HOLI, MAXL } from './material.js';
+import { makeMaterial, setLight, freeTextures, HOLI, MAXL } from './material.js';
 
 const MOD = {
   derzhprom: () => import('./derzhprom.js'), karazin: () => import('./karazin.js'), pivn: () => import('./pivn.js'), hotel: () => import('./hotel.js'), palace_h: () => import('./palace_h.js'), oda: () => import('./oda.js'), svobody: () => import('./square.js'),
+  shevchenko: () => import('./shevchenko.js'), mirror: () => import('./mirror.js'), opera: () => import('./opera.js'), shev_theatre: () => import('./shev_theatre.js'), blagovest: () => import('./blagovest.js'), uspen: () => import('./uspen.js'), pokrov: () => import('./pokrov.js'), station: () => import('./station.js'),
 };
 export const known = (id) => id.replace(/^lm_/, '') in MOD;
 // distance from the camera to the edge of the building at which details appear, small details appear, shadows start
@@ -38,8 +40,8 @@ export class Landmarks {
   removeChunk(key) { for (const id of this.chunks.get(key) || []) this._remove(id); this.chunks.delete(key); }
   _remove(id) { const it = this.items.get(id); if (!it) return; this.items.delete(id); if (it.slot !== undefined) this.free.push(it.slot); if (it.mesh) { this.group.remove(it.mesh); it.mesh.geometry.dispose(); } it.extra?.dispose?.(); it.lights?.forEach((l) => l.remove()); }
   async _build(rec, alive) {
-    const mod = await MOD[rec.id.replace(/^lm_/, '')](); if (!alive()) return; const it = this.items.get(rec.id), slot = it.slot = this.free.pop() ?? 0, self = this, stat = {}; it.mod = mod;
-    const geo = await run((function* () { const P = { shell: new Kit(slot), core: new Kit(slot), fine: new Kit(slot), rec, ctx: self.ctx }; yield* mod.build(P); return yield* Kit.geometry([P.shell, P.core, P.fine]); })(), { budget: 3, alive, stat });
+    const mod = await MOD[rec.id.replace(/^lm_/, '')](); if (!alive()) return; const it = this.items.get(rec.id), slot = it.slot = this.free.pop() ?? 0, self = this, stat = {}, q = this.quality === 'low' ? 0.55 : 1; it.mod = mod;
+    const geo = await run((function* () { const P = { shell: new Kit(slot, q), core: new Kit(slot, q), fine: new Kit(slot, q), rec, ctx: self.ctx }; yield* mod.build(P); return yield* Kit.geometry([P.shell, P.core, P.fine]); })(), { budget: 2, alive, stat });
     if (!geo) return; if (!alive()) { geo.dispose(); return; } const m = it.mesh = new THREE.Mesh(geo, this.material); m.name = rec.id; m.position.set(rec.x, rec.y || 0, rec.z); m.rotation.y = rec.rotY || 0; m.castShadow = m.receiveShadow = true; m.updateMatrixWorld(); m.matrixAutoUpdate = false;
     it.sphere = geo.boundingSphere.clone().applyMatrix4(m.matrixWorld); it.box = geo.boundingBox; it.inv = m.matrixWorld.clone().invert(); it.stat = { tris: geo.userData.ends.map((n) => n / 3), ...stat }; this.stat[rec.id] = it.stat; this.group.add(m);
     if (mod.extra) it.extra = mod.extra({ rec, ctx: this.ctx, parent: m, quality: this.quality }); if (mod.lamps && this.ctx.env?.registerLight) it.lights = mod.lamps.map((l) => this.ctx.env.registerLight({ ...l, pos: new THREE.Vector3(...l.pos).applyMatrix4(m.matrixWorld), isOn: () => G.lamps.value > 0.4 }));
@@ -63,5 +65,7 @@ export class Landmarks {
   /** Needs the module of the landmark to be loaded (after load/addChunk). */
   colliders(id) { const it = this.items.get(id), r = it?.rec; if (!it?.mod?.solids) return []; return it.mod.solids(r).map(([x, z, hw, hd, t, y0, y1], i) => { const [X, Z] = this._world(r, x, z), y = r.y || 0; return { id: `${id}/c${i}`, t: 'b', x: +X.toFixed(2), z: +Z.toFixed(2), hw: +hw.toFixed(2), hd: +hd.toFixed(2), rotY: +(t + (r.rotY || 0)).toFixed(4), y0: +(y0 + y).toFixed(2), y1: +(y1 + y).toFixed(2), tag: 'landmark', surf: 'stone', mass: 0, ref: id }; }); }
   doors(id) { const it = this.items.get(id), r = it?.rec; if (!it?.mod?.doors) return []; return it.mod.doors.map((d) => { const [X, Z] = this._world(r, d.x, d.z); return { ...d, id: `${id}/${d.id}`, x: +X.toFixed(2), y: +(d.y + (r.y || 0)).toFixed(2), z: +Z.toFixed(2), rotY: +(d.rotY + (r.rotY || 0)).toFixed(4) }; }); }
-  dispose() { for (const id of [...this.items.keys()]) this._remove(id); this.chunks.clear(); this.material.dispose(); this.group.parent?.remove(this.group); }
+  /** Stairs and terraces to walk on: world `supports` records. */
+  supports(id) { const it = this.items.get(id), r = it?.rec; if (!it?.mod?.supports) return []; return it.mod.supports(r).map((s, i) => { const [X, Z] = this._world(r, s.x, s.z), y = r.y || 0; return { id: `${id}/s${i}`, x: +X.toFixed(2), z: +Z.toFixed(2), hw: s.hw, hd: s.hd, rotY: +(r.rotY || 0).toFixed(4), kind: s.kind, y: +(s.y + y).toFixed(2), ...(s.y1 !== undefined ? { y1: +(s.y1 + y).toFixed(2) } : {}), tag: id }; }); }
+  dispose() { for (const id of [...this.items.keys()]) this._remove(id); this.chunks.clear(); this.material.dispose(); freeTextures(); this.group.parent?.remove(this.group); }
 }

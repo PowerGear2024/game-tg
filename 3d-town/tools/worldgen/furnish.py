@@ -20,10 +20,10 @@ R_WALK, R_REACH, R_POINT = 0.36, 0.30, 0.275
 BLOCK_Y = 0.294 + 0.02     # anything lower is stepped over by the physics
 
 FLAT = {'rug', 'picture', 'mirror', 'curtains', 'clock_wall', 'towel_rail', 'kitchen_wall', 'hood', 'pendant', 'chandelier', 'ceiling_lamp', 'blackboard',
-        'notice_board', 'tv', 'table_lamp', 'computer', 'plant_small', 'coffee_machine', 'globe', 'aquarium_top'}
+        'notice_board', 'route_board', 'tv', 'table_lamp', 'computer', 'plant_small', 'coffee_machine', 'globe', 'aquarium_top'}
 NO_COLLIDE = FLAT | {'pet_bowl', 'toys', 'pet_bed', 'jail_bars_open'}
 SURF = {'fabric': ('sofa', 'sofa_corner', 'armchair', 'bed_double', 'bed_single', 'bunk_bed', 'hospital_bed', 'exam_table', 'laundry_basket', 'feed_sack', 'hay_bale'),
-        'metal': ('fridge', 'stove', 'oven_tall', 'washing_machine', 'treadmill', 'weights', 'locker', 'jail_bars', 'car_lift', 'tool_cabinet', 'shop_fridge', 'vending',
+        'metal': ('fridge', 'stove', 'oven_tall', 'washing_machine', 'treadmill', 'weights', 'locker', 'jail_bars', 'car_lift', 'tram_cab', 'tool_cabinet', 'shop_fridge', 'vending',
                   'bakery_oven', 'anvil', 'iv_stand', 'towel_rail', 'bird_cage', 'tire_stack'),
         'stone': ('fireplace', 'toilet', 'bath_sink', 'bathtub', 'sink_utility', 'statue_small'), 'glass': ('shower', 'aquarium', 'display_case'),
         'foliage': ('plant_big', 'flower_bucket', 'flower_shelf', 'planter_table')}

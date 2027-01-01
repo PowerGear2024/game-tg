@@ -16,12 +16,14 @@ Emits: good_bought(who,id,n,price) renovated(who,unit,work,tier) party(who,event
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Optional
 
-from .ledger import TABLE, Result, Store, fail, is_int, norm, ok
+from .ledger import SHARED, TABLE, Result, Store, fail, is_int, norm, ok
 
 T = TABLE["goods"]
+NAMES = {k: v["name"] for k, v in json.loads((SHARED / "furnish.json").read_text(encoding="utf8"))["kinds"].items()}      # BUILDER names the furniture
 PLAIN = ("garden", "vehicles", "pets", "named", "events")
 SELLABLE = ("furniture", "garden", "vehicles")
 WEEK = 7 * 86400
@@ -83,7 +85,7 @@ class Goods:
     def title(self, gid: str) -> str:
         g, i, t = self.parse(gid) or ("", "", "")
         if g == "furniture":
-            return f"{i} · {T['tiers'][t]['name']}"
+            return f"{NAMES.get(i, i)} · {T['tiers'][t]['name']}"
         return next(p["name"] for p in self.sets[i]["pieces"] if p["id"] == t) if g == "fashion" else T[g][i]["name"]
 
     def fashion_now(self) -> list[str]:
@@ -313,7 +315,7 @@ class Goods:
     def list_msg(self) -> dict:
         plain = {g: [{"id": f"{g}:{i}", "name": v["name"], "price": self.price(f"{g}:{i}"), "max": v.get("max"), "prop": v.get("prop")} for i, v in T[g].items()] for g in PLAIN}
         now = self.fashion_now()
-        return {"type": "goods", "live": sorted(self.live), "tiers": [{"id": k, **v} for k, v in T["tiers"].items()], "furniture": [{"id": k, "price": self._taxed(v)} for k, v in T["furniture"].items()], **plain,
+        return {"type": "goods", "live": sorted(self.live), "tiers": [{"id": k, **v} for k, v in T["tiers"].items()], "furniture": [{"id": k, "name": NAMES.get(k, k), "price": self._taxed(v)} for k, v in T["furniture"].items()], **plain,
                 "renovation": [{"id": k, "name": v["name"], "perM2": v["price"], "only": v.get("only")} for k, v in T["renovation"].items()],
                 "fashion": [{**self.sets[i], "until": (int(self.eco.now() // WEEK) + 1 + n) * WEEK} for n, i in enumerate(now)], "projects": self.projects()}
 

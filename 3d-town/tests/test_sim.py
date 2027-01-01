@@ -82,6 +82,7 @@ class Watch:
     def __init__(self, sim: Sim) -> None:
         self.sim = sim
         self.last: dict[str, tuple] = {}
+        self.way: dict[str, tuple] = {}
         self.wall: Counter = Counter()
         self.wall_ex: dict[str, Any] = {}
         self.jump: list = []
@@ -121,7 +122,7 @@ class Watch:
                 if d > 6.5 * dt * max(3, o.lod) + 0.35 + (1.4 if o.seated or q[3] else 0):
                     self.jump.append((e, round(d, 2), o.act_name, sim.clock.hour))
                 if (self.k + i) % 8 == 0 and not o.seated and not q[3]:
-                    if not ph.can_stand(o.x, o.z, o.y, o.r * 0.75) and not ph.doors_near(o.x, o.y, o.z, 1.0):
+                    if not ph.can_stand(o.x, o.z, o.y, o.r * 0.75) and not ph.doors_near(o.x, o.y, o.z, 1.2):       # a leaf of 0.9 m that swings open touches a body this far away
                         self.wall[e] += 1
                         self.wall_ex[e] = (round(o.x, 2), round(o.y, 2), round(o.z, 2), o.act_name, o.anim, o.moving, getattr(o, "convo", None) is not None, sim.clock.stamp() if hasattr(sim.clock, "stamp") else round(sim.clock.abs_hours, 2), o.near_player)
                 if d > 1e-3 or q[4] is not None or o.near_player:
@@ -129,7 +130,11 @@ class Watch:
                     if b != q[4] and (b is None or q[4] is None):
                         bid = b or q[4]
                         ds = [x for x in sim.doors.doors.values() if x["building"] == bid and x["kind"] in ("entry", "back")]
-                        off = lambda x: seg_dist(x["x"], x["z"], q[0], q[2], o.x, o.z)
+                        way = [(q[0], q[2])]                          # a long step far from players goes round corners: the way it really went
+                        if self.way.get(e, (None,))[0] is o.path:
+                            way += [(v[0], v[2]) for v in o.path[self.way[e][1]:o.pi]]
+                        way.append((o.x, o.z))
+                        off = lambda x: min(seg_dist(x["x"], x["z"], *u, *v) for u, v in zip(way, way[1:]))
                         dr = min(ds, key=off)
                         if off(dr) > 2.0:
                             self.door.append((e, bid, "not at a door", round(o.x, 1), round(o.z, 1), o.act_name))
@@ -141,6 +146,7 @@ class Watch:
                     q = None
             if q is not None or e not in self.last:
                 self.last[e] = (*p, bool(o.seated), sim.where(*p)[0] if q is None else q[4])
+            self.way[e] = (o.path, o.pi)
             moving = o.moving and getattr(o, "convo", None) is None and getattr(o, "dialog_pid", None) is None
             old = self.sig.get(e + "|m")
             if moving and old and math.hypot(p[0] - old[0], p[2] - old[1]) < 0.4:
@@ -492,12 +498,15 @@ def goods_test(sim: Sim, make: Any) -> None:
         s2.tick(0.25)
     check(sorted(x.name for x in s2.pets.values() if x.bought) == sorted(x.name for x in mine), "a restart keeps them and makes no copies", [x.name for x in s2.pets.values() if x.bought])
     for kind in ("dinner", "garden_party"):
-        while not 10 <= sim.clock.hour < 17:
+        while not 10 <= sim.clock.hour < 17 or PARTIES[kind]["poi"] and sim.weather.raining:      # a feast in the open waits for the end of the rain
             live(10)
         n, r = PARTIES[kind], goods.buy(5, "events:" + kind)
         live(70)
-        e = next((e for e in sim.events.active.values() if e["kind"] == "party"), None)
-        if not check(r and e, f"{kind}: the feast begins", r.get("error") or ""):
+        e, wet, t1 = next((e for e in sim.events.active.values() if e["kind"] == "party"), None), sim.weather.raining, sim.clock.abs_hours + 48
+        while e is None and PARTIES[kind]["poi"] and (wet or any(q.get("wet") for q in sim.parties.plans)) and sim.clock.abs_hours < t1:      # rain at the very hour: it waits, but not for ever
+            live(5)
+            e = next((e for e in sim.events.active.values() if e["kind"] == "party"), None)
+        if not check(r and e, f"{kind}: the feast begins", r.get("error") or (sim.weather.kind, round(sim.clock.hour, 1), sim.parties.plans)):
             continue
         p.x, p.y, p.z = sim.nav.nearest_free(e["x"], e["y"], e["z"], 3.0)
         most, inside, rel = 0, 0, sum(sim.relations.value("n:" + i, "p:5") for i in e["invited"])
@@ -540,6 +549,24 @@ def feast_test(sim: Sim) -> None:
     check(not alien, "only wishes on New Year night", alien.most_common(5) or "")
     check(not hush and any(c in said for c in COUNT), "the last seconds are counted together", dict(hush) or "")
     check(most <= 3 and sum(said.values()) < t[0], "few talk at once by the tree", f"most {most} talks, on average {busy / (t[0] * 4):.1f}")
+    # the night ends in the middle of a talk about wishes: the talk goes on about something else
+    if not sim.social.feast:
+        sim.holiday.dev(left=600)
+        for _ in range(40):
+            sim.tick(0.25)
+    crowd = [n for n in sim.npcs.values() if sim.social.at_feast(n)]
+    pair = next(((a, b) for a in crowd for b in crowd if a.eid < b.eid and sim.social.available(a) and sim.social.available(b)), None)
+    talk = pair and next((x for x in sim.social.talks if x.topic[0] == "wish"), None) or pair and sim.social.start(*pair)
+    if check(talk, "a talk about wishes by the tree", len(crowd)):
+        talk.phase, talk.topic, talk.speaker, talk.left, talk.t = "talk", ("wish", ""), talk.m[0], 4, 1.0
+        sim.holiday.dev(left=-10 * 86400)
+        err, t0 = "", talk.left
+        try:
+            for _ in range(80):
+                sim.tick(0.25)
+        except Exception as e:
+            err = repr(e)
+        check(not err and sim.social.feast is None and talk.left < t0, "the feast ends in the middle of a talk about wishes", err or f"{talk.left} lines left, topic {talk.topic}")
 
 
 def town_tests(sim: Sim, make: Any) -> None:

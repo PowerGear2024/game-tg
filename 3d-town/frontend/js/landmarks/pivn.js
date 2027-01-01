@@ -11,5 +11,7 @@ export function* build(P) {
   }
 }
 export function solids() { const out = [[0, R0 - 69, 5.5, 7, 0, -1, 25]], put = (a, r, w, d) => { const [x, z] = pol(a, r); out.push([x, z, w / 2, d / 2, -a * rad, -1, 22]); }; for (const s of [-1, 1]) { put(s * 9.2, 69.6, 13.2, 11.4); put(s * 16.2, 69, 7, 17); } for (const x of [-3.2, -1.07, 1.07, 3.2]) out.push([x, R0 - 60.3, 0.4, 0.4, 0, -1, 5]); return out; }
+/** R0 - 62 = the wall with the doors */
+export const supports = () => [{ kind: 'flat', x: 0, z: R0 - 60.8, hw: 4.5, hd: 1.2, y: 0.4 }, { kind: 'ramp', x: 0, z: R0 - 59.36, hw: 4.5, hd: 0.34, y: 0.4, y1: 0 }];
 export const doors = [{ id: 'main', x: 0, y: 0.4, z: R0 - 62, rotY: 0, w: 1.5, h: 2.7, kind: 'double' }];
 export const light = { office: 1, share: 0.7, flood: [0.92, 0.96, 1.0], power: 0.6 };

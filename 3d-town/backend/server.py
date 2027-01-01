@@ -38,6 +38,7 @@ from sim.actions import Actions, Bucket
 from sim.sim import SYSTEMS, Sim
 from world.nav import Nav
 from world.physics import Physics
+from worldfiles import WorldFiles
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("3d-town")
@@ -47,6 +48,10 @@ FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 SHARED_DIR = os.path.join(BASE_DIR, "shared")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 DEV_DIR = os.path.join(BASE_DIR, "dev")
+WORLD_DIR = os.path.join(SHARED_DIR, "world")
+TOWN_WORLD = os.environ.get("TOWN_WORLD", "quarter").strip().lower()      # quarter = shared/world.json, city = shared/world/ (CONTRACT §24)
+if TOWN_WORLD not in ("quarter", "city"):
+    raise SystemExit(f"TOWN_WORLD={TOWN_WORLD!r}: only city or quarter")
 
 TICK = 0.1
 TICK_BUDGET = 0.020
@@ -222,6 +227,7 @@ def content_policy(html: str) -> str:
 
 class TownServer:
     def __init__(self) -> None:
+        self.world_name = "quarter"                 # the city: next step
         self.world: Dict[str, Any] = load_shared("world.json")
         self.residents = load_shared("residents.json")
         self.shared_economy = load_optional("economy.json")
@@ -236,6 +242,7 @@ class TownServer:
         if DEV_MODE:
             self._dev_mayor = make_dev_identity("mayor")["telegram_id"]
         self.static = StaticFiles()
+        self.world_files = WorldFiles(WORLD_DIR, frozen=TOWN_WORLD == "city")
         self.creation = Creation(self)
         self.sessions: Dict[int, Session] = {}        # active session per player, by town number
         self.creating: Dict[int, Session] = {}        # by Telegram id: no character yet
@@ -647,6 +654,7 @@ class TownServer:
         self.saved = {}
         self.sim.bus.drain()
         await asyncio.to_thread(self.static._load, os.path.realpath(os.path.join(SHARED_DIR, "world.json")))
+        await asyncio.to_thread(self.world_files.load)
         self._saved = {pid: self.actions.fingerprint(pid) for pid in self.sim.players}
         self._decided = self.actions.decisions()
         eco = self.sim.economy
@@ -679,7 +687,7 @@ class TownServer:
 
     # -- REST ---------------------------------------------------------------
     async def handle_health(self, request: web.Request) -> web.Response:
-        out = {"status": "ok", "playersOnline": len(self.sessions), "devMode": DEV_MODE}
+        out = {"status": "ok", "playersOnline": len(self.sessions), "devMode": DEV_MODE, "world": self.world_name, "worldHash": self.world_files.rev}
         if DEV_MODE:
             t = sorted(self.recent) or [0.0]
             out.update(pid=os.getpid(), weather=self.actions.weather_msg(), clock=self.actions.clock_msg(), parts=self.last_parts,
@@ -987,6 +995,7 @@ def create_app() -> web.Application:
     r.add_get("/api/dm/{no}", town.handle_dm_history)
     r.add_get("/api/weather", town.handle_weather_get)
     # `no-cache` = revalidate by ETag: modules have no hashed names, a stale one would break the client after an update
+    r.add_get("/world/{path:.+}", town.world_files.handle)
     files("/js/", os.path.join(FRONTEND_DIR, "js"))
     files("/shared/", SHARED_DIR)
     files("/assets/", ASSETS_DIR, "public, max-age=3600")
