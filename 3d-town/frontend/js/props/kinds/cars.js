@@ -44,8 +44,8 @@ function car(k, p, c) {
 }
 const COLORS = ['#c8463a', '#3f86a8', '#e8b64a', '#6f9a72', '#e9e2d2', '#5c6f9a'];
 const V = { variants: 6, colors: COLORS, bake: true, vehicle: true };
-def('car_sedan', (k, p) => car(k, p, { w: 1.68, d: 3.86, belt: 0.86, roof: 1.4, hoodY: 0.86, tailY: 0.86, cab: [-1.12, 0.78], top: [-0.74, 0.3], mid: [-0.2], doors: [0.62], handles: [0.05, -0.75], seats: [0.04, -0.5], axles: [1.18, -1.2], white: true }), V);
-def('car_hatch', (k, p) => car(k, p, { w: 1.6, d: 3.36, belt: 0.88, roof: 1.45, hoodY: 0.86, tailY: 0.92, cab: [-1.5, 0.72], top: [-1.12, 0.26], mid: [-0.42], doors: [0.52], handles: [-0.25], seats: [0.02, -0.72], axles: [1.0, -1.04], noStrip: true }), V);
+def('car_sedan', (k, p) => car(k, p, { w: 1.68, d: 3.86, belt: 0.86, roof: 1.58, hoodY: 0.86, tailY: 0.86, cab: [-1.12, 0.78], top: [-0.74, 0.3], mid: [-0.2], doors: [0.62], handles: [0.05, -0.75], seats: [0.04, -0.5], axles: [1.18, -1.2], white: true }), V);
+def('car_hatch', (k, p) => car(k, p, { w: 1.6, d: 3.36, belt: 0.88, roof: 1.58, hoodY: 0.86, tailY: 0.92, cab: [-1.5, 0.72], top: [-1.12, 0.26], mid: [-0.42], doors: [0.52], handles: [-0.25], seats: [0.02, -0.72], axles: [1.0, -1.04], noStrip: true }), V);
 def('car_pickup', (k, p) => {
   car(k, p, { w: 1.74, d: 4.36, belt: 0.98, roof: 1.6, hoodY: 0.96, tailY: 0.72, cab: [-0.42, 0.95], top: [-0.36, 0.5], mid: [], doors: [0.76, -0.36], handles: [-0.2], seats: [0.14], axles: [1.36, -1.3] });
   for (const s of [-1, 1]) { k.box(0.07, 0.36, 1.68, BODY, { at: [s * 0.82, 0.66, -1.3], b: 0.025, keep: true }).box(0.1, 0.05, 1.7, TRIM, { at: [s * 0.82, 1.01, -1.3] }); } k.box(1.6, 0.36, 0.07, BODY, { at: [0, 0.66, -2.1], b: 0.025, keep: true }).box(1.58, 0.36, 0.05, BODY, { at: [0, 0.66, -0.48] }); planks(k, 1.58, 1.58, 7, 0.03, T.oak, { at: [0, 0.74, -2.08], rot: [PI / 2, 0, 0], dir: 'v' });

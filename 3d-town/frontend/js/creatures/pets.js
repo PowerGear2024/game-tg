@@ -132,7 +132,7 @@ export class Pets {
   update(dt, focus) {
     this.time += dt; this.want = null; this.wantP = 1e9; this.fine = 0;
     for (const p of this.list) p.update(dt, Math.hypot(p.pos.x - focus.x, (p.pos.y - focus.y) * 0.5, p.pos.z - focus.z));
-    this.work(3);
+    if (this.job || this.want || this.list.length > (this.all || 0)) { const P = this.ctx.perf, ms = !P ? 3 : this.want || P.calm() ? P.slice('creatures', 3) : 0; if (ms > 0) { const t = performance.now(); this.work(ms); P?.done('creatures', performance.now() - t); if (!this.job) this.all = this.list.every((p) => this.hasGeometry(p.spec, 1) && this.hasGeometry(p.spec, 0)) ? this.list.length : 0; } }
     let n = 0;
     if (this.leashes.size) for (const [id, get] of this.leashes) {
       const p = this.map.get(id); if (!p || !p.mesh || !p.mesh.visible || n >= 8) continue;

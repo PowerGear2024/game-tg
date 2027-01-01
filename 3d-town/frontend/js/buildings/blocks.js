@@ -111,7 +111,7 @@ export class Blocks {
       const k = (l) => (h.lod <= l ? 1.12 : 1), c = (COST[h.b.style.family] || COST.center), n = h.b.floors * h.b.entrances * (h.b.type === 'B' ? 1 : 0.8), c0 = c[q.D === 2 ? 0 : 1] * n, c1 = c[2] * n; h.want = h.d < q.near * k(0) && (c0 < most * k(0) || h.a < 8) ? 0 : h.d < q.mid * k(1) && c1 < left * k(1) ? 1 : 2; if (h.want === 0) { most -= c0; left -= c0; } else if (h.want === 1) left -= c1; else if (h.d < q.mid) left = Math.min(left, c1); // nothing behind a house that did not fit
       if (h.q_blk && h.job !== h.want) this.cancel(h); if (h.want === 2) { if (h.slot) { this.release(h); this.far.recs[this.far.at.get(h.id)].hidden = false; } } else if (h.want !== h.lod && !h.q_blk) { h.job = h.want; const self = this; this.B.job(h, 'blk', (function* () { yield* self.detail(h, h.job); h.q_blk = false; })()); }
     }
-    if (this.tiles?.redo && this.parts?.templates && !this.q_bake) { this.q_bake = true; const self = this, h = { b: { id: 'tiles' }, d: 30 }; this.B.job(h, 'bake', (function* () { yield* self.bakeJob(); self.q_bake = false; })()); }
+    if (this.tiles?.redo && this.parts?.templates && !this.q_bake) { this.q_bake = true; const self = this, h = { b: { id: 'tiles' }, d: 70 }; this.B.job(h, 'bake', (function* () { yield* self.bakeJob(); self.q_bake = false; })()); }
   }
 
   // ---- opened section ------------------------------------------------------------------------------------------------

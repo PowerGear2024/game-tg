@@ -16,3 +16,6 @@ mayor_id.txt
 3d-town/frontend/dist/
 3d-town/frontend/node_modules/
 .claude/scheduled_tasks.lock
+
+# joined scripts, made by python tools/bundle.py
+3d-town/frontend/build/

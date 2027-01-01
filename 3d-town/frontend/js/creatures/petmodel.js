@@ -184,7 +184,7 @@ export function* quadrupedGen(A, lod) {
   const o = { c: '#fff', d: '#fff', m: -1 }, P = [0, 0, 0], N = [0, 0, 0], tags = [];
   const lipY = tip[1] - mr * 0.52;
   for (let i = 0; i < mesh.pos.length; i += 3) {
-    if (i % 90 === 0) yield;
+    if (i % 45 === 0) yield;
     P[0] = mesh.pos[i]; P[1] = mesh.pos[i + 1]; P[2] = mesh.pos[i + 2]; N[0] = mesh.nor[i]; N[1] = mesh.nor[i + 1]; N[2] = mesh.nor[i + 2];
     const tag = tagAt(S, P); tags.push(tag); o.m = -1; o.c = '#ffffff'; o.d = '#000000'; s.paint(P, tag, A, o); if (Number.isNaN(o.m)) o.m = -1;
     if (tag === 'muzzle' && P[1] < lipY && N[1] < -0.45 && !cat) { o.c = o.d = '#3a2420'; }        // lips
@@ -192,7 +192,7 @@ export function* quadrupedGen(A, lod) {
     M.v(P, N, o.c, o.d, 0, 0, FLAG.fur, o.m, weightsAt(S, P[0], P[1], P[2], 0.011));
   }
   for (const i of mesh.idx) M.idx.push(i);
-  // lower jaw with tongue
+  yield; // lower jaw with tongue
   const jw = J[B.jaw], jt = cat ? [0, tip[1] - mr * 0.72, tip[2] - mr * 0.6] : [0, tip[1] - mr * 0.78, tip[2] - mr * 0.95];
   o.m = -1; s.paint([0, jt[1], jt[2]], 'muzzle', A, o); const jc = o.m > 0 ? o.d : o.c;
   const jl = Math.max(0.02, jt[2] - jw[2]);
@@ -215,7 +215,7 @@ export function* quadrupedGen(A, lod) {
     const q = [sx * hr * s.eyeX, H[1] + hr * (s.eyeY + 0.25), H[2] + hr * 0.7]; o.m = -1; s.paint(q, 'head', A, o);
     eye(M, [c[0] - dir.x * er * 0.18, c[1] - dir.y * er * 0.18, c[2] - dir.z * er * 0.18], dir, er, s.iris, o.m > 0 ? o.d : o.c, fine ? 18 : 10);
   }
-  // ears
+  yield; // ears
   const E = J[B.earL], L = hr * s.earL, prof = {
     cat: (v) => 0.46 * (1 - Math.pow(v, 1.5)) + 0.012, erect: (v) => 0.43 * Math.pow(1 - v, 0.62) * (0.86 + 0.5 * v) + 0.01,
     floppy: (v) => 0.34 * s.earW * (0.55 + 0.75 * Math.sin(Math.min(1, v * 1.02) * 2.6)) * (v > 0.85 ? Math.sqrt(Math.max(0.02, (1.0 - v) / 0.15)) : 1), fluff: (v) => 0.36 * s.earW * (0.6 + 0.7 * Math.sin(v * 2.5)) * (v > 0.8 ? Math.sqrt(Math.max(0.03, (1 - v) / 0.2)) : 1),
@@ -242,7 +242,7 @@ export function* quadrupedGen(A, lod) {
     const R = rng(s.tuft + s.kind + s.tail), n = mesh.pos.length / 3, wt = { chest: 1, neck: 0.8, cheek: 1.4, tail: 2.2, body: 0.5, hip: 0.6, head: 0.6, leg: 0.35, muzzle: 0 };
     let left = s.tuft, guard = 6000;
     while (left > 0 && guard--) {
-      if (guard % 50 === 0) yield;
+      if (guard % 15 === 0) yield;
       const i = R.int(0, n - 1), t = tags[i], p = [mesh.pos[i * 3], mesh.pos[i * 3 + 1], mesh.pos[i * 3 + 2]], nn = [mesh.nor[i * 3], mesh.nor[i * 3 + 1], mesh.nor[i * 3 + 2]];
       if (!R.chance((wt[t] || 0) / 2.2)) continue;
       if ((t === 'leg' && (p[1] < 0.08 || nn[2] > 0)) || ((t === 'head' || t === 'cheek') && (p[2] > H[2] + hr * 0.45 || (t === 'head' && nn[1] < 0.2 && s.kind === 'cat')))) continue;

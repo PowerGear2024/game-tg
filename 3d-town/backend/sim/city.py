@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any, Callable, Optional
 
-from .ledger import TABLE, Result, Store, fail, is_int, is_player, norm, ok
+from .ledger import TABLE, Result, Store, fail, is_int, is_player, money_text, norm, ok
 
 TAXES = TABLE["taxes"]
 AP = TABLE["approval"]
@@ -154,7 +154,7 @@ class City:
             return fail("Слишком много заявок ждут ответа. Дождитесь решения или отмените одну")
         was = self.eco.locked(w)
         if not self.eco.transfer(w, "reserve", amount, "резерв по заявке"):
-            return fail(f"Нужно {amount} монет")
+            return fail(f"Нужно {money_text(amount)}")
         if was and payload.get("seller"):                # paid with earned coins (checked by the caller): start coins stay start coins
             self.eco.priv.put("locked", w, was)
         n, now = int(self.s.get("set", "nextId", 1)), self.eco.now()
@@ -168,7 +168,7 @@ class City:
             return r if r.get("approved") else fail(r.get("error") or "Сделка не состоялась")
         self.eco.emit("application_new", id=n, kind=kind, amount=amount)
         self._after(lambda: self._tell_governor(app))
-        return ok(pending=True, application=n, text=f"Заявка №{n} отправлена губернатору. {amount} монет отложены до ответа")
+        return ok(pending=True, application=n, text=f"Заявка №{n} отправлена губернатору. {money_text(amount)} отложены до ответа")
 
     def _after(self, fn: Callable[[], None]) -> None:
         if self.eco.batch is not None:
@@ -182,7 +182,7 @@ class City:
                 self.send_apps(k)
         if self.notify is not None:
             try:
-                self.notify(f"Новая заявка №{app['id']}: {app['title']}, {app['amount']} монет. Покупатель: {app['name']}")
+                self.notify(f"Новая заявка №{app['id']}: {app['title']}, {money_text(app['amount'])}. Покупатель: {app['name']}")
             except Exception:
                 pass                                     # a message is not worth the purchase
 
@@ -205,7 +205,7 @@ class City:
         status = "approved" if yes else "rejected"
         self.s.edit("apps", n, status=status, comment=comment, by=by, decided=round(self.eco.now()))
         self.eco.emit("application_done", id=int(n), status=status, who=app["who"])
-        self.eco.toast(app["who"], f"Заявка №{n} одобрена: {app['title']}" if yes else f"Заявка №{n} отклонена, {app['amount']} монет вернулись. {comment}".strip(),
+        self.eco.toast(app["who"], f"Заявка №{n} одобрена: {app['title']}" if yes else f"Заявка №{n} отклонена, {money_text(app['amount'])} вернулись. {comment}".strip(),
                        "success" if yes else "warn")
         return ok(**{**{k: v for k, v in r.items() if k != "ok"}, "approved": yes, "application": int(n), **({} if yes else {"error": comment})})
 
@@ -218,7 +218,7 @@ class City:
         if app["who"] == norm(by) and not self.is_governor(by):
             return fail("Свою заявку решает губернатор")
         r = self.eco.run(None, "decision", app["who"], lambda: self._decide(n, yes, norm(by), comment))
-        self._log(by, "approve" if yes else "reject", f"№{n} {app['title']}, {app['amount']} монет: {comment or 'без комментария'}")
+        self._log(by, "approve" if yes else "reject", f"№{n} {app['title']}, {money_text(app['amount'])}: {comment or 'без комментария'}")
         return r
 
     def cancel(self, who: Any, n: Any) -> Result:
@@ -269,13 +269,13 @@ class City:
             return fail("Укажите сумму и причину")
         given = self.granted[1] if self.granted[0] == day else 0
         if given + amount > limit:
-            return fail(f"Из бюджета можно выдать не больше {limit} монет в день")
+            return fail(f"Из бюджета можно выдать не больше {money_text(limit, 'g')} в день")
         if self.eco.balance("treasury") < amount:
             return fail("В бюджете нет такой суммы")
         if not self.eco.transfer("treasury", w, amount, "пособия из бюджета"):
             return fail("Не удалось")
         self.granted = [day, given + amount]
-        return ok(text=f"Выдано {amount} монет: {self.eco.name_of(w)}")
+        return ok(text=f"Выдано {money_text(amount)}: {self.eco.name_of(w)}")
 
     def _set(self, by: Any, cmd: str, d: dict) -> Result:
         P = TABLE["property"]["governorDistrictFactor"]
@@ -286,7 +286,7 @@ class City:
             if not is_int(d.get("value"), AP["thresholdMin"], AP["thresholdMax"]):
                 return fail("Порог: целое число монет, 0 — подтверждать каждую покупку")
             self.s.put("set", "threshold", d["value"])
-            return ok(text=f"Подтверждение нужно для покупок дороже {d['value']} монет" if d["value"] else "Подтверждается каждая покупка, кроме еды и лекарств")
+            return ok(text=f"Подтверждение нужно для покупок дороже {money_text(d['value'], 'g')}" if d["value"] else "Подтверждается каждая покупка, кроме еды и лекарств")
         if cmd == "timeout":
             h = d.get("hours", self.s.get("set", "timeout"))
             if d.get("action") not in AP["onTimeoutOptions"] or not is_int(h, 1, 168):

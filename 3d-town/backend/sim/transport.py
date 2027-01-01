@@ -19,9 +19,10 @@ import math
 import time
 from typing import Any, Iterable, Optional
 
-from .ledger import Result, Store, fail, norm, ok, player_body, price_of
+from .ledger import Result, Store, fail, money_text, norm, ok, player_body, price_of
 from .metro import Metro
 from .taxi import Taxis
+from .giveway import Guard, meet
 from .tramfolk import Passengers
 from .tramline import HALF, HEADWAY, JOINTS, TERMINUS, VMAX, Call, Line, Zone, lines_of, signal, zones_of
 
@@ -92,6 +93,7 @@ class Car:
         self.still, self.mark = 0.0, 0.0                   # s without getting on, and the place
         self.over: dict[int, float] = {}                   # trams that have to let this one pass, until when
         self.force, self.tries = 0.0, 0                    # until then nothing but people stops it, the second time in a row nothing but a tram
+        self.room, self.care = 99.0, 99.0                  # m it may drive in this tick; m/s while somebody runs beside the rails
         self.riders: dict[str, Ride] = {}
         self.seats: dict[int, str] = {}
         self.driver: Optional["Shift"] = None
@@ -230,6 +232,8 @@ class Transport:
             c.place()
         self.zones = zones_of(self.lines)
         self.ways = {(ln.id, d): [(z, z.at[ln.id, d]) for z in self.zones if (ln.id, d) in z.at] for ln in self.lines for d in (0, 1)}
+        self.guard = Guard(sim)                            # people in the way of all vehicles (giveway.py)
+        self.asked: dict[Any, float] = {}                  # players whose own figure is walking off the lane
         self.led: dict[str, float] = {}                    # who was led off the rails, and when
         self.stats = {"locks": 0, "forced": 0, "slots": 0, "moved": 0}
         self.rails = self._cells()
@@ -302,10 +306,12 @@ class Transport:
             near = self._beside(c, slow) if slow else ()
             if c.driver is not None:
                 self._look(c, near)
+                self._spare(c, dt)
                 self._hand(c, dt)
             elif c.seen or near or c.rate != 1.0 or c.phase - c.tau > 0.05:
-                if (self._n + c.no) % 2 == 0 or c.free < 15:
+                if (self._n + c.no) % 2 == 0 or c.free < 40:
                     self._look(c, near)
+                self._spare(c, dt)
                 self._bot(c, dt)
             else:
                 c.tau += dt
@@ -324,6 +330,7 @@ class Transport:
                 c.put_parts()
                 parts += c.parts
         self._parts = parts
+        self.guard.tick(now, self._correct)
         self.sim.guard.run("metro", self.metro.tick)
         for r in list(self.rides.values()):
             self._carry(r)
@@ -378,7 +385,9 @@ class Transport:
                                 continue
                             if abs(dx * uz - dz * ux) < WIDTH + 0.15 + r and abs(getattr(b, "y", 0.0) - c.y) < 2.5:
                                 d = (j * 2.0 - f) * step + (dx * ux + dz * uz) * step - r
-                                if -1.0 < d < free:
+                                if hasattr(b, "eid"):
+                                    d -= 0.6               # two metres from a person
+                                if -1.6 < d < free:
                                     free, hit = d, b
                 if free < 99:
                     break
@@ -403,16 +412,73 @@ class Transport:
                             if d < free:
                                 free, hit, c.by = d, None, o
                             break
+        c.care = 99.0
+        if c.seen and c.force <= self.now:
+            free, hit = self._coming(c, strip, i, f, step, look, free, hit)
         c.free, c.hit = free, hit
         if hit is None or v > 0.6 or c.since > self.now:
             c.since = self.now
         if hit is not None:
             if free < max(9.0, v * 4.0) and hasattr(hit, "aside"):
                 hit.aside()                                # a resident sees the tram and steps off by himself
-            if free < (7.5 if v < 1.0 else 5.0):
+            if free < (7.5 if v < 1.0 else 4.0 + v * 2.2 if hasattr(hit, "pid") else 5.0):
                 self._warn(c, hit, free)
         if c.gate < 90.0 and c.gate + 0.4 < c.free:
             c.free = c.gate + 0.4
+
+    def _coming(self, c: Car, strip: list, i: int, f: float, step: int, look: float, free: float, hit: Any) -> tuple[float, Any]:
+        """People who are on their way to the rails: where will they be when the car is there?"""
+        v, far = c.v, look + 20.0
+        here = c.driver is None and c.call[1]
+        for m in self.guard.look():
+            if abs(m.x - c.x) > far or abs(m.z - c.z) > far or abs(m.y - c.y) > 2.5 or here and not m.player:
+                continue
+            best, at = 100.0, None
+            for k in range(-2, int(look // 2) + 5):
+                j = i + k * step
+                if 0 <= j < len(strip):
+                    _, x, z, _, _ = strip[j]
+                    q = (m.x - x) ** 2 + (m.z - z) ** 2
+                    if q < best:
+                        best, at = q, j
+            if at is None:
+                continue
+            _, x, z, ux, uz = strip[at]
+            dx, dz = m.x - x, m.z - z
+            lat, along = dx * uz - dz * ux, ((at * 2.0 - f) + dx * ux + dz * uz) * step
+            d = meet(lat, along, m.vx * uz - m.vz * ux, (m.vx * ux + m.vz * uz) * step, v, WIDTH + 0.15 + m.r, 2 * HALF)
+            if d is not None and d - m.r - 0.6 < free and d < look + 4.0:
+                free, hit = max(-0.5, d - m.r - 0.6), m.b
+            if m.player and m.v > 3.5 and abs(lat) < 3.2 and -1.0 < along < 24.0:
+                c.care = 7.0                               # a runner beside the rails: one step and he is on them
+        return free, hit
+
+    def _spare(self, c: Car, dt: float) -> None:
+        """Who is right in front of the car or beside its turning hull is led aside; until he is out the car does not touch him."""
+        c.room = 99.0
+        if not c.seen or c.v < 0.2:
+            return
+        strip, step, f = self.strips[c.line.id, c.dir], 1 if c.dir == 0 else -1, c.front()
+        lead = 0.55 + c.v * 0.35
+        i, more = int(round(f / 2.0)), int(lead // 2) + 1
+        lo, hi = (i - 8, i + more) if step > 0 else (i - more, i + 8)
+        grid, cells = self.sim._hash, []
+        for row in strip[max(0, lo):hi + 1]:               # nearly always nobody is there: nothing else is worked out then
+            for q in row[0]:
+                if q in grid:
+                    cells.append(q)
+        if not cells:
+            return
+        for b in self.guard.people(cells):
+            if abs(b.y - c.y) > 2.0:
+                continue
+            lx, lz = c.local(b.x, b.z)
+            a = lz * step
+            if not -HALF - 0.3 < a < HALF + lead or abs(lx) >= WIDTH + 0.3:
+                continue
+            fr = c.frames[0 if lz < JOINTS[1] else 1 if lz <= JOINTS[2] else 2]
+            if not self.guard.lead(b, fr[3], -fr[2], lx, WIDTH, dt) and a > HALF - 0.3:
+                c.room = min(c.room, max(0.0, a - HALF - getattr(b, "r", 0.25) - 0.02))
 
     def _warn(self, c: Car, b: Any, free: float) -> None:
         """Somebody stands on the rails: the bell, and after a while he is led aside."""
@@ -427,9 +493,8 @@ class Transport:
         again = self.led.get(getattr(b, "eid", None), -99.0) > self.now - 90.0          # led aside a moment ago and back on the rails
         if self.now - c.since > (1.5 if again else 4.0 if c.phase - c.tau > 15.0 else 8.0):
             for o in self._ahead(c, 14.0):                 # all of them at once, not one after the other
-                self._shove(c, o)
-        elif free < 0.25 and c.v > 1.0:
-            self._shove(c, b)
+                if not hasattr(o, "pid") or not self.ask(o, self._beside_rails(c, o)):
+                    self._shove(c, o)
 
     def _ahead(self, c: Car, reach: float) -> list:
         """Everybody on the rails in front of the car."""
@@ -447,8 +512,33 @@ class Transport:
                                 out.append(b)
         return out
 
+    def ask(self, b: Any, p: Optional[tuple]) -> bool:
+        """A player stands in the lane: his own client walks him to p, so that nothing jumps. False = it has not answered, do it here."""
+        t = self.now - self.asked.get(b.pid, -99.0)
+        if p is None or 2.5 < t < 8.0:
+            return False
+        if t >= 8.0:
+            self.asked[b.pid] = self.now
+            self.bus.push(("player", b.pid), {"type": "transport", "cmd": "aside", "pos": [round(q, 2) for q in p]})
+        return True
+
     def _shove(self, c: Car, b: Any) -> None:
-        """Nobody is run over: who is in the way at the last moment finds himself beside the rails."""
+        """Who does not go by himself finds himself beside the rails."""
+        if not hasattr(b, "eid"):                          # a bus or a taxi
+            if hasattr(getattr(b, "car", None), "let_go"):
+                b.car.let_go(c)
+            return
+        self.led[b.eid] = self.now
+        p = self._beside_rails(c, b)
+        if p is not None:
+            b.x, b.y, b.z = p
+            if hasattr(b, "pid"):
+                self._correct(b)
+            elif hasattr(b, "stop"):
+                b.stop()
+
+    def _beside_rails(self, c: Car, b: Any) -> Optional[tuple]:
+        """The closest place clear of the rails."""
         s, _ = c.line.track.nearest(b.x, b.z)
         x, _, z = c.line.point(c.dir, s)
         a, e = c.line.point(c.dir, s - 1), c.line.point(c.dir, s + 1)
@@ -456,21 +546,15 @@ class Transport:
         nx, nz = -(e[2] - a[2]) / l, (e[0] - a[0]) / l
         side = 1 if (b.x - x) * nx + (b.z - z) * nz >= 0 else -1
         ph = self.sim.physics
-        if not hasattr(b, "eid"):                          # a bus or a taxi
-            if hasattr(getattr(b, "car", None), "let_go"):
-                b.car.let_go(c)
-            return
-        self.led[b.eid] = self.now
-        for sd, m, along in ((q, PUSH + w, a) for a in (0.0, 1.2, -1.2, 2.4, -2.4) for w in (0.0, 0.6, 1.2, 2.0, 3.5, 5.0) for q in (side, -side)):
+        y = ph.ground(b.x, b.z, b.y + 0.3)                 # of the street: in the middle of a step off a kerb his feet are higher, and no place would be good enough
+        y = b.y if y is None else y
+        # a place clear of every rail first: who lands on the other track only stops the next car; right beside this one if there is no better
+        for sd, m, along, any_ in ((q, PUSH + w, a, n) for n in (False, True) for a in (0.0, 1.2, -1.2, 2.4, -2.4) for w in ((0.0,) if n else (0.0, 0.6, 1.2, 2.0, 3.5, 5.0)) for q in (side, -side)):
             X, Z = x + nx * m * sd + nz * along, z + nz * m * sd - nx * along
-            g = ph.ground(X, Z, b.y + 0.3) if ph.can_stand(X, Z, b.y + 0.3) and not (m > PUSH and self.on_rails(X, Z)) else None
+            g = ph.ground(X, Z, y + 0.3) if ph.can_stand(X, Z, y + 0.3) and (any_ or not self.on_rails(X, Z)) else None
             if g is not None:
-                b.x, b.y, b.z = X, g, Z
-                if hasattr(b, "pid"):
-                    self._correct(b)
-                elif hasattr(b, "stop"):
-                    b.stop()
-                return
+                return X, g, Z
+        return None
 
     def _correct(self, b: Any) -> None:
         b.location = self.sim.physics.locate(b.x, b.y, b.z)
@@ -587,7 +671,7 @@ class Transport:
         if late > 0.05:
             want = 1.0 + min(CATCH_UP, late / 25.0) if not here else 1.0 if t >= call.dep - 3.0 or t < call.arr + 1.0 else HURRY if call.dep - call.arr < 10.0 and self._wanted(c) else HURRY * 2.0
         if here:
-            if t >= call.dep - 0.35 and c.free < (7.0 if max(c.still, self.now - c.since) < 10.0 else 3.0):
+            if t >= call.dep - 0.35 and c.free < (7.0 if max(c.still, self.now - c.since) < 13.0 else 3.0):
                 want = 0.0
             elif t >= call.dep - SHUT_IN - 0.15 and t < call.dep - SHUT_IN and c.wait < (1.0 if late > 30.0 else 4.0) and self._runner(c, call):
                 want = 0.0                                 # the driver sees somebody running to the door
@@ -597,7 +681,7 @@ class Transport:
             if vt < 0.05 and late > 0.6:
                 self._skip(c)
             free = min(c.free, red + 1.4)
-            can = math.sqrt(2 * SOFT * max(0.0, free - 1.4)) if free < 90 else 99.0
+            can = min(c.care, math.sqrt(2 * SOFT * max(0.0, free - 1.4)) if free < 90 else 99.0)
             if vt > 0.3:
                 want = min(want, can / vt)
             elif c.free < 2.0 or red < 17.0:
@@ -612,6 +696,9 @@ class Transport:
         step = c.rate * dt
         if c.tau + step > c.phase:                         # never ahead of the timetable
             step = max(0.0, c.phase - c.tau)
+        if vt * step > c.room:                             # the last resort: not into a body
+            step = c.room / vt
+            c.rate = min(c.rate, step / dt)
         c.wait = c.wait + dt if c.rate < 0.05 else 0.0
         c.v = vt * c.rate
         c.tau += step
@@ -753,7 +840,7 @@ class Transport:
 
         def go() -> Result:
             if n and not eco.transfer(w, "treasury", n, "билет на трамвай"):
-                return fail(f"Билет стоит {n} монет, у вас не хватает")
+                return fail(f"Билет стоит {money_text(n, 'a')}, у вас не хватает")
             self.store.put("tickets", w, {"until": time.time() + TICKET})
             return ok(price=n, gift=not n)
         return eco.run(f"tram:{w}:{int(time.time() * 1000)}", "service", w, go)
@@ -917,9 +1004,9 @@ class Transport:
         if w in careers.runs or w in eco.shifts:
             return "Сначала закончите другую смену"
         if careers.today(w) >= careers.wages["maxGameMinutesPerDay"]:
-            return "На сегодня хватит: вы отработали полный день"
+            return "На сегодня хватит: вы отработали полный день. Следующая смена завтра"
         if careers.tired(w) <= 0.62:
-            return "Вам нужно поесть, попить и отдохнуть, а потом вести трамвай"
+            return careers.sim.vitals.weary(w[2:], "садитесь за пульт")
         if r.seat is not None:
             c.seats.pop(r.seat, None)
             r.seat = None
@@ -1042,6 +1129,7 @@ class Transport:
         else:
             d.hard_on = False
             v = min(v, max(cap, 0.0))
+        v = min(v, c.room / dt)
         c.v = v
         was, c.s = c.s, max(HALF, min(ln.track.len - HALF, c.s + up * v * dt))
         for s, rot in ln.lights[c.dir]:

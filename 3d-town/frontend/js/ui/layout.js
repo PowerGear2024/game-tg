@@ -98,7 +98,8 @@ export class Layout {
     // 9. where I am, when the first row had no room
     if (pl && !pair) this.placeAt = () => { const L = this._lane(pl.w, small ? 190 : 110, pl.h, 'place', S && S.y === B.t ? S.y + S.h : B.t); if (L && L.y < B.t + hh * (small ? 0.42 : 0.3)) { H.placePill.style.maxWidth = `${L.w}px`; shrink(pl.w, L.w); put(H.placePill, { ...L, w: Math.min(pl.w, L.w), x: L.x + (L.w - Math.min(pl.w, L.w)) / 2 }, 'place'); } else H.placePill.classList.add('off'); };
     else this.placeAt = null;
-    { const a = W > Hh ? 46 : 50, y = Hh * 0.42; P.push({ x: W / 2 - a, y, w: a * 2, h: Hh * (W > Hh ? 0.3 : 0.26), key: 'hero' }); } // the player's own figure: nothing may lie on it
+    const own = ui.h.hero?.(); if (own) P.push({ ...own, key: 'hero' }); // in the metro he stands higher on the screen
+    else { const a = W > Hh ? 46 : 50, y = Hh * 0.42; P.push({ x: W / 2 - a, y, w: a * 2, h: Hh * (W > Hh ? 0.3 : 0.26), key: 'hero' }); } // the player's own figure: nothing may lie on it
     this.placeAt?.();
     this._docks(); this._pop();
     hud.classList.add('laid');

@@ -137,10 +137,10 @@ function soil(g, b, lod) {
   else { const n = 4; for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) put((i / n * 2 - 1) * (hw - W), (j / n * 2 - 1) * (hd - W)); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = i0 + j * (n + 1) + i; g.tri(q, q + n + 1, q + 1); g.tri(q + 1, q + n + 1, q + n + 2); } }
   g.s.ao = 1;
 }
-const clumpGeo = new Map(), cg = (t, c, l) => { const k = t + c + l; if (!clumpGeo.has(k)) clumpGeo.set(k, clump(t, c, l)); return clumpGeo.get(k); };
+const clumpGeo = new Map(); export const cg = (t, c, l) => { const k = t + c + l; if (!clumpGeo.has(k)) clumpGeo.set(k, clump(t, c, l)); return clumpGeo.get(k); };
 /** [near border only, mid with flowers, far with flowers] */
-export function bed(b, plan) {
-  return [0, 1, 2].map((lod) => {
+export function bed(b, plan, lods = [0, 1, 2]) {
+  return lods.map((lod) => {
     const g = new Geo(); border(g, b, lod); soil(g, b, lod); g.mark('leaf').mark('wood'); g.marks.wood = 0; const base = g.idx.length; // flowers after this mark, skipped in winter
     if (lod) plan.forEach((p, i) => { if (lod === 2 && i % 2 && plan.length > 6) return; g.add(cg(p.t, p.c, lod), p.x, p.y, p.z, p.rot, p.s * (lod === 2 ? 1.3 : 1), p.s); });
     const out = g.build(); out.userData.leaf = base; return out;

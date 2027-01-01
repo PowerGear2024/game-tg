@@ -22,6 +22,7 @@ from friends import Friends
 from database import OUTFIT_KEYS, clean_text, sanitize_look
 from i18n import t_sys, tr_toast
 from .homes import VIEW_HOURS
+from .ledger import money_text
 from .objects import OPENING_HOURS, PREMISE_HOURS
 from world.physics import JUMP_COST, JUMP_G, JUMP_REST, JUMP_V
 
@@ -75,6 +76,9 @@ SIMPLE = {
 GATHER = [(r"wood|дров", "wood", 2, "saw"), (r"mushroom|гриб", "mushroom", 2, "pickup"), (r"herb|трав", "herbs", 2, "pickup"),
           (r"coop|яйц", "egg", 2, "pickup"), (r"apple|яблок", "apple", 3, "pickup"), (r"", "berries", 3, "pickup")]
 GATHER_REGROW_H = 12.0
+BARE = {"hat": "none", "scarf": "none", "bag": "none", "glasses": "none", "apron": "none", "gloves": False}
+SWIM = {**BARE, "top": "swim", "topColor": "#2f6f9e", "topColor2": "#f4efe4", "pattern": "stripes", "bottom": "shorts", "bottomColor": "#2f6f9e", "shoes": "none"}      # nobody washes in his coat
+OUTER = {"coat": "sweater", "jacket": "sweater", "mayor_coat": "mayor_suit"}                       # what stays on when the coat is hung up
 GROW_H = 20.0                  # own garden bed: seeds -> vegetables, watered at least once
 FISH_SEC = (6.0, 13.0)
 
@@ -187,6 +191,9 @@ class Actions:
         self.careers = getattr(self.sim, "careers", None)
         if self.careers is not None:
             self.careers.host = self
+        self.fun = getattr(self.economy, "leisure", None)          # cinema and hairdresser (leisure.py)
+        if self.fun is not None:
+            self.fun.host = self
         self.handlers: Dict[str, Callable[[Any, Ctl, Any, dict], None]] = {
             "move": self.on_move, "use": self.on_use, "stand": self.on_stand, "door": self.on_door, "knock": self.on_knock,
             "light": self.on_light, "talk": self.on_talk, "say": self.on_say, "buy": self.on_buy, "sell": self.on_sell,
@@ -250,9 +257,10 @@ class Actions:
         return any(abs(b.y - y) < 1.6 and (b.x - x) ** 2 + (b.z - z) ** 2 <= r * r for b in self.sim.bodies_near(x, z))
 
     def bodies_near(self, b: Any, r: float) -> List[Tuple[float, float, float, float]]:
-        """Lag: the client walks around the full radius, the server insists only on the core. Pets give way themselves."""
-        return [(o.x, o.y, o.z, 0.12 if hasattr(o, "anim") else o.r * 0.7) for o in self.sim.bodies_near(b.x, b.z)
-                if o is not b and getattr(o, "species", None) is None and abs(o.y - b.y) < 1.2 and (o.x - b.x) ** 2 + (o.z - b.z) ** 2 <= r * r]
+        """Lag: the client walks around the full radius, the server insists only on the core. Pets give way themselves. Hulls of trams and cars are left to the
+        client: here they are some metres away from where the player sees them, and he would be thrown back (giveway.py clears the lane)."""
+        return [(o.x, o.y, o.z, 0.12) for o in self.sim.bodies_near(b.x, b.z)
+                if o is not b and hasattr(o, "anim") and getattr(o, "species", None) is None and abs(o.y - b.y) < 1.2 and (o.x - b.x) ** 2 + (o.z - b.z) ** 2 <= r * r]
 
     def _set_pos(self, b: Any, x: float, y: float, z: float, rot: Optional[float] = None) -> None:
         b.x, b.y, b.z = float(x), float(y), float(z)
@@ -917,7 +925,8 @@ class Actions:
             self.stand_up(s.pid, ctl, b)          # walking away always frees the seat (v2: stuck on the bench)
             return
         speed = self.max_speed(s.pid) * SPEED_SLACK
-        ctl.budget = min(speed * BUDGET_MAX, ctl.budget + (now - ctl.budget_t) * speed)
+        ctl.budget = min(speed * BUDGET_MAX, ctl.budget + (now - ctl.budget_t) * speed + getattr(b, "pushed", 0.0))
+        b.pushed = 0.0                           # a tram has led him aside (giveway.py)
         ctl.budget_t = now
         anim = d.get("a")
         anim = anim if anim in MOVE_ANIMS else "idle"
@@ -1063,10 +1072,14 @@ class Actions:
         ok, why = self.homes.may_use(s.who, it)
         if not ok:
             return self.toast(s.pid, why, "warn")
+        if self.fun is not None and it["kind"] == "work" and s.who not in getattr(self.careers, "runs", ()) and self.fun.use(s.pid, it):       # the poster with the timetable
+            return self._emit_used(s.who, it, "read")
         if self.careers is not None and self.careers.use(s.pid, iid):
             return
         if slot is None or self.slots.holder(iid, slot) not in (None, s.who):
             free = self.slots.free(iid)
+            if not free and classify(it) == "shop":             # the one who works there stands at the till, he does not shut it
+                free = list(range(len(it["slots"])))
             if not free:
                 return self.toast(s.pid, "Здесь уже занято")
             slot = min(free, key=lambda i: self._dist(b, it["slots"][i]["ax"], it["slots"][i]["az"]))
@@ -1089,6 +1102,9 @@ class Actions:
             self._toggle(s.who, it)
 
     def use_seat(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        why = self.fun.may_sit(s.pid, it) if self.fun is not None else ""
+        if why:
+            return self.toast(s.pid, why, "warn")
         if not self.take_slot(s, ctl, b, it, slot):
             return
         b.anim = self.rest_anim(b)
@@ -1117,6 +1133,8 @@ class Actions:
 
         def done() -> None:
             self._emit_used(s.who, it, what)
+            if what == "toilet":
+                self._dress(b)
             if what == "feed":
                 self.objects.set(it.get("ref") or it["id"], filled=round(self.sim.clock.abs_hours, 2))
             elif what == "laundry":
@@ -1127,7 +1145,9 @@ class Actions:
                 self._mail(s, it)
             if seated and b.slot:
                 self.stand_up(s.pid, ctl, b)
-        self.start(s.pid, ctl, b, what, sit if pose == "sit" else stand, sec, done, prop, loop=long, label=it.get("label") or "")
+        self.start(s.pid, ctl, b, what, sit if pose == "sit" else stand, sec, done, prop, loop=long, label=it.get("label") or "", on_cancel=(lambda: self._dress(b)) if what == "toilet" else None)
+        if what == "toilet":                       # after start(): that ends the action before, which may put clothes back on
+            self._undress(b, what)
 
     def _memorial_text(self) -> str:
         stones = self.vitals.memorial
@@ -1136,6 +1156,7 @@ class Actions:
     def _mail(self, s: Any, it: dict) -> None:
         unread = sum(c["unread"] for c in self.db.get_dm_conversations(s.pid))
         self.toast(s.pid, f"Непрочитанных писем: {unread}" if unread else "Новых писем нет")
+        s.send({"type": "fun", "view": "mail"})                    # the letters to other players (ui/chat.js)
 
     def _toggle(self, who: str, it: dict, key: str = "on") -> bool:
         oid = it.get("ref") or it["id"]
@@ -1147,6 +1168,8 @@ class Actions:
         return on
 
     def use_toggle(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if self.fun is not None and self.fun.use(s.pid, it):       # the screen of a cinema is nobody's television
+            return
         if it["slots"][slot]["pose"] == "sit":
             if not self.take_slot(s, ctl, b, it, slot):
                 return
@@ -1185,6 +1208,7 @@ class Actions:
 
         def stop() -> None:
             if what == "shower":
+                self._dress(b)
                 self.objects.set(it.get("ref") or it["id"], on=False)
 
         def done() -> None:
@@ -1195,6 +1219,8 @@ class Actions:
             if b.slot:
                 self.stand_up(s.pid, ctl, b)
         self.start(s.pid, ctl, b, what, anim, sec, done, "cup" if anim == "drink" else None, label=it.get("label") or "", on_cancel=stop)
+        if what == "shower":
+            self._undress(b, "shower")
 
     def use_wardrobe(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if not self.mine(s.who, it):
@@ -1375,7 +1401,7 @@ class Actions:
 
     def use_fish(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if self.economy.count(s.who, "rod") < 1:
-            return self.toast(s.pid, "Нужна удочка. Её продают в магазине и у фермера")
+            return self.toast(s.pid, "Нужна удочка. Её продаёт лавка фермера")
         rng = self.sim.rng
         if not self.take_slot(s, ctl, b, it, slot):
             return
@@ -1424,10 +1450,10 @@ class Actions:
         def done() -> None:
             if self.economy.transfer(s.who, "treasury", price, "автомат"):
                 self.economy.give(s.who, "lemonade", 1, "автомат")
-                self.toast(s.pid, f"Лимонад · {price} монет", "good")
+                self.toast(s.pid, f"Лимонад · {money_text(price)}", "good")
                 self._emit_used(s.who, it, "buy")
         if self.economy.balance(s.who) < price:
-            return self.toast(s.pid, f"Лимонад стоит {price} монет", "warn")
+            return self.toast(s.pid, f"Лимонад стоит {money_text(price, 'a')}", "warn")
         self.start(s.pid, ctl, b, "vending", "examine", 1.5, done, label="Автомат")
 
     def use_campfire(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
@@ -1452,6 +1478,8 @@ class Actions:
 
     # -- shops and work
     def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if self.fun is not None and self.fun.use(s.pid, it):       # tickets and haircuts; the goods of such a shop are one tap further
+            return self._emit_used(s.who, it, "shop")
         shop = it["shop"] if it.get("shop") in self.economy.shops else it["b"] if it["b"] in self.economy.shops else {"stall": "market", "kiosk": "pub_shop"}.get(it["kind"])
         job = self.economy.station(it["id"])
         own = self.economy.business.counter(it)
@@ -1462,6 +1490,11 @@ class Actions:
         if branch:
             s.send(self.economy.branch_view(branch))
             return self._emit_used(s.who, it, "shop")
+        if shop is None and it["b"].startswith("pub_post"):
+            self._mail(s, it)
+            return self._emit_used(s.who, it, "mail")
+        if shop is None and it["b"].startswith("pub_inn"):
+            return self.toast(s.pid, "Гостиница пока не принимает гостей, и кухня закрыта. Поесть можно в кафе или бесплатно в столовой")
         if shop is None:
             return self.use_work(s, ctl, b, it, slot) if job else self.use_simple(s, ctl, b, it, slot, "examine")
         if not self.economy.is_open(shop) and shop == "market":
@@ -1495,7 +1528,7 @@ class Actions:
             self.take_slot(s, ctl, b, it, slot)
         else:
             b.rot = it["rotY"]
-        self.toast(s.pid, f"Смена началась: {r['title'].lower()}, {r['wage']} монет в час. Отойдите, чтобы закончить", "good")
+        self.toast(s.pid, f"Смена началась: {r['title'].lower()}, {money_text(r['wage'])} в час. Отойдите, чтобы закончить", "good")
         self._emit_used(s.who, it, "work")
         prop = {"water": "wateringcan", "sweep": "broom", "hammer": "hammer", "repair": "wrench", "carry": "box", "examine": "clipboard"}.get(r["anim"])
         self.start(s.pid, ctl, b, "work", r["anim"], 1.0, None, prop, loop=True, label=r["title"], on_cancel=lambda: self.economy.stop_work(s.pid))
@@ -1536,7 +1569,7 @@ class Actions:
         if not r:
             return self.toast(s.pid, r["error"], "warn")
         name = self.items[item]["name"]
-        self.toast(s.pid, f"{'Куплено' if fn == self.economy.buy else 'Продано'}: {name}{f' × {qty}' if qty > 1 else ''} · {r['price']} монет", "good")
+        self.toast(s.pid, f"{'Куплено' if fn == self.economy.buy else 'Продано'}: {name}{f' × {qty}' if qty > 1 else ''} · {money_text(r['price'])}", "good")
         at = self.economy.branch(b.location[0], b.location[2]) if b.location else None
         s.send(self.economy.branch_view(at) if at and at[0] == shop else self.economy.shop_view(shop))
 
@@ -1597,6 +1630,17 @@ class Actions:
             b.outfit = o
             if not silent:
                 self.bus.push("all", {"type": "outfit", "id": f"p:{b.pid}", "outfit": o})
+
+    def _undress(self, b: Any, what: str) -> None:
+        """For the time of an action: the bathing costume in shower and bath, no coat and hat on the toilet. `_dress` puts everything back."""
+        o = dict(b.outfit or {})
+        o = {**o, **SWIM} if what == "shower" else {**o, **BARE, "glasses": o.get("glasses", "none"), "top": OUTER.get(o.get("top"), o.get("top"))}
+        if o != b.outfit:
+            b.outfit = o
+            self.bus.push("all", {"type": "outfit", "id": f"p:{b.pid}", "outfit": o})
+
+    def _dress(self, b: Any) -> None:
+        self._wear(b, b.outfitKey)
 
     def on_outfit(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         o = d.get("outfit")
@@ -1696,7 +1740,7 @@ class Actions:
         if n is None:
             return self.toast(s.pid, "Подойдите ближе", "warn")
         if n.anim == "sleep":
-            return self.toast(s.pid, f"{n.name} спит. Приходите утром")
+            return self.toast(s.pid, f"{n.name} спит. " + ("Приходите утром" if self.sim.clock.hour >= 20 or self.sim.clock.hour < 7 else "Приходите позже"))
         self._dialog(s, b, n, None)
 
     def on_say(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
@@ -1862,15 +1906,27 @@ class Actions:
         if isinstance(d.get("nickname"), str) and tidy(d["nickname"]) != b.name:
             self.on_rename(s, ctl, b, {"name": d["nickname"]})
         look = d.get("look") if isinstance(d.get("look"), dict) else d.get("avatar")
-        user = self.db.update_look(s.pid, self.guard_look(s.pid, look)) if isinstance(look, dict) else None
-        if not user:
+        if not isinstance(look, dict):
             return
-        s.user = user
+        if self.fun is not None and not self.is_mayor(s.pid):      # hair and beard are the hairdresser's work (leisure.py), else nobody would ever pay him
+            look = sanitize_look(look, b.look, s.pid)
+            look["hair"], look["face"]["beard"] = dict(b.look["hair"]), b.look["face"]["beard"]
+        self.new_look(s.pid, look)
+
+    def new_look(self, pid: int, look: dict) -> bool:
+        """Saves it and shows it to everybody."""
+        s, b = self.server.sessions.get(pid), self.body(pid)
+        user = self.db.update_look(pid, self.guard_look(pid, look))
+        if not user or b is None:
+            return False
+        if s is not None:
+            s.user = user
         self._user_to_body(b, user)
-        self.homes.assign(s.pid, user["nickname"])
+        self.homes.assign(pid, user["nickname"])
         b.outfit = None
         self._wear(b, b.outfitKey, silent=True)
-        self.server.broadcast({"type": "player_updated", "player": self.public(s.pid)})
+        self.server.broadcast({"type": "player_updated", "player": self.public(pid)})
+        return True
 
     def _family_changed(self, fam: Optional[dict], text: str = "", skip: Optional[int] = None) -> None:
         for m in (fam or {}).get("members", ()):

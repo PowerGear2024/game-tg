@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { rng, terrainHeight } from '../lib/shared.js';
 import { VARIANTS, makePlant, isTree, palOf } from './trees.js';
-import { clump, CLUMPS, bed, bedPlan, hedge, rock, fern, mushrooms } from './plants.js';
+import { clump, cg, CLUMPS, bed, bedPlan, hedge, rock, fern, mushrooms } from './plants.js';
 import { foliageMaterial, foliageDepth, foliageFirst, updateSeason, U } from './material.js';
 import { PlantBatch, PlantDepth } from './batch.js';
 import { Mask, GroundCover, FOREST } from './ground.js';
@@ -32,14 +32,24 @@ export function* woody(W, objs, reg, q) {
     yield;
   }
 }
+const taken = (W, b) => { const R = b.shape === 'circle' ? b.r : Math.min(b.w, b.d) / 2, near = (o) => Math.hypot(o.x - b.x, o.z - b.z) < R * 0.7; return (W.bushes || []).some(near) ? 0.95 : (W.trees || []).some(near) ? 0.45 : 0; };
+const MADE = new Map(); // flowers, winter greens, ferns: the same shapes in every piece of the city
+export const shape = (k, make) => { if (!MADE.has(k)) MADE.set(k, make()); return MADE.get(k); };
+/** The shapes the beds of a piece need, one at a time: have(key, geometries) gets them before beds() asks. */
+export function* bedShapes(W, have) {
+  for (const b of W.beds || []) {
+    const plan = bedPlan(b), l = []; for (const p of plan) { const k = 'clump' + p.t + p.c; if (!MADE.has(k)) { shape(k, () => [clump(p.t, p.c, 0).build()]); yield; for (const lod of [1, 2]) { cg(p.t, p.c, lod); yield; } } have(k, MADE.get(k)); }
+    for (const lod of [0, 1, 2]) { l.push(...bed(b, plan, [lod])); yield; } have('bed' + b.id, l); have('mound' + b.id, mound(b)); yield;
+    for (const p of winterPlan(b, plan, taken(W, b))) { const k = 'w' + p.kind + p.v, had = MADE.has(k); have(k, shape(k, () => decor(p.kind, p.v))); if (!had) yield; }
+  }
+}
 export function* beds(W, objs, reg, q) {
   for (const b of W.beds || []) {
     const plan = bedPlan(b), y = q(b.x, b.z), rot = b.rotY || 0, c = Math.cos(rot), s = Math.sin(rot), l = reg('bed' + b.id, () => bed(b, plan)), r = rng('bt' + b.id), t = tint(r, 0.06);
     objs.push({ x: b.x, y, z: b.z, rot, sx: 1, sy: 1, sz: 1, tint: t, lods: l, dist: DIST.bed, shadow: null, pal: SHOW.flora });
     for (const p of plan) { const g = reg('clump' + p.t + p.c, () => [clump(p.t, p.c, 0).build()]); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: rot + p.rot, sx: p.s, sy: p.s, sz: p.s, tint: t, lods: g, dist: DIST.clump, shadow: null, pal: SHOW.flora, cx: b.x, cz: b.z }); }
     objs.push({ x: b.x, y, z: b.z, rot, sx: 1, sy: 1, sz: 1, tint: [1, 0, 0], lods: reg('mound' + b.id, () => mound(b)), dist: DIST.mound, shadow: null, pal: SHOW.winter });
-    const R = b.shape === 'circle' ? b.r : Math.min(b.w, b.d) / 2, near = (o) => Math.hypot(o.x - b.x, o.z - b.z) < R * 0.7, taken = (W.bushes || []).some(near) ? 0.95 : (W.trees || []).some(near) ? 0.45 : 0;
-    for (const p of winterPlan(b, plan, taken)) { const fir = p.kind === 'fir', g = reg('w' + p.kind + p.v, () => decor(p.kind, p.v)); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: p.rot, sx: p.s, sy: p.s, sz: p.s, tint: tint(r, 0.08), lods: g, dist: fir ? DIST.fir : DIST.decor, shadow: fir ? [g[2], g[2]] : null, pal: SHOW.winter }); }
+    for (const p of winterPlan(b, plan, taken(W, b))) { const fir = p.kind === 'fir', g = reg('w' + p.kind + p.v, () => decor(p.kind, p.v)); objs.push({ x: b.x + p.x * c + p.z * s, y: y + p.y, z: b.z - p.x * s + p.z * c, rot: p.rot, sx: p.s, sy: p.s, sz: p.s, tint: tint(r, 0.08), lods: g, dist: fir ? DIST.fir : DIST.decor, shadow: fir ? [g[2], g[2]] : null, pal: SHOW.winter }); }
     yield;
   }
 }
@@ -56,7 +66,7 @@ export class Nature {
     this.ctx = ctx; this.group = new THREE.Group(); this.group.name = 'nature'; this.quality = ctx.quality || 'high';
     updateSeason(); this.material = foliageMaterial(this.quality); this.material.alphaToCoverage = this.quality !== 'low';
     if (ctx.world.relief) { // the big city comes in pieces: addChunkSteps(key, part) / removeChunk(key)
-      this.mask = this.city = new CityPlants(this); this._own(this.city.batch); this.info = {}; this.cover = new GroundCover(ctx.world, this.mask, this.quality); this.cover.pieces = new Map(); this.group.add(this.cover.group); this.setQuality(this.quality); return;
+      this.mask = this.city = new CityPlants(this); this._own(this.city.batch); this.info = {}; this.cover = new GroundCover(ctx.world, this.mask, this.quality); this.cover.pieces = new Map(); this.cover.perf = ctx.perf; this.group.add(this.cover.group); this.setQuality(this.quality); return;
     }
     const t0 = performance.now(); this.mask = new Mask(ctx.world, ctx.catalog); const t1 = performance.now(); this._build(ctx.world); const t2 = performance.now();
     this.cover = new GroundCover(ctx.world, this.mask, this.quality); this.group.add(this.cover.group); this.setQuality(this.quality); Object.assign(this.info, { tMask: t1 - t0 | 0, tGeo: t2 - t1 | 0 });

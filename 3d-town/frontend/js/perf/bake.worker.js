@@ -14,6 +14,8 @@ import { buildTextures as buildFurnitureTextures } from '../furniture/textures.j
 import { layers } from '../characters/material.js';
 import { waveTexture } from '../terrain/waves.js';
 import { detail } from '../props/detail.js';
+import { treeData } from '../holiday/tree.js';
+import { chunkJob } from '../terrain/citychunk.js';
 
 const PAINTERS = {
   'nature/atlas.js:foliageAtlas': foliageAtlas,
@@ -23,6 +25,8 @@ const PAINTERS = {
   'characters/material.js:layers': layers,
   'terrain/waves.js:waveTexture': waveTexture,
   'props/detail.js:detail': detail,
+  'holiday/tree.js:treeData': treeData,
+  'terrain/citychunk.js:chunkJob': chunkJob,
 };
 
 const move = [];
@@ -72,6 +76,7 @@ const pack = (o) => {
 self.onmessage = ({ data: m }) => {
   if (!m || !m.id) return;
   try {
+    if (!m.key) { self.postMessage({ id: m.id, out: true }); return; }
     const fn = PAINTERS[m.key];
     if (!fn) throw new Error(`unknown painter: ${m.key}`);
     let r = fn(...(m.args || []));

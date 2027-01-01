@@ -222,9 +222,10 @@ class Living:
         if level >= r["warn"] and not (level == min(T["warnDays"]) and r["h"] - r["told"] >= T["repeatHours"]):
             return
         self.s.t["live"][w] = {**r, "warn": min(level, r["warn"]), "told": r["h"]}
-        jobs = self.eco.work.offers(w, 3)
+        done = self.eco.worked_today.get(w, 0) >= TABLE["wages"]["maxGameMinutesPerDay"]
+        jobs = [] if done else self.eco.work.offers(w, 3)
         left = "Денег почти не осталось" if d < 0.5 else "Денег осталось на день" if d <= 1.5 else f"Денег осталось дня на {round(d)}"
-        near = f". Рядом нужна помощь: {jobs[0]['title'].lower()}, {jobs[0]['placeName']}" if jobs else ""
+        near = f". Рядом нужна помощь: {jobs[0]['title'].lower()}, {jobs[0]['placeName']}" if jobs else ". Сегодня вы отработали полный день, новая смена завтра" if done else ""
         text = left + near + (". Возьмут сразу, даже если вы устали и голодны" if jobs and jobs[0]["easy"] else "")
         self.eco.toast(w, text, "warn")
         self.eco.tell(w, {"type": "living", "what": "warn", "days": round(d, 1), "text": text, "jobs": jobs})
@@ -288,7 +289,7 @@ class Living:
         if r["meals"] >= T["freeMeals"]:
             return fail("Три обеда подряд мы вас угостили. Выйдите на любую смену, и столовая снова будет рада вам")
         if v.ensure(w[2:])["dead"] or v.ensure(w[2:])["hunger"] > 80:
-            return fail("Вы пока не голодны")
+            return fail("Вы пока не голодны. Приходите, когда сытость станет меньше 80")
         self.s.edit("live", w, **{**r, "meals": r["meals"] + 1, "mealDay": day})
         v.apply(w[2:], T["mealGives"])
         self.bus.emit("free_meal", who=w)

@@ -17,7 +17,7 @@ import secrets
 import time
 from typing import Any, Optional
 
-from .ledger import Result, Store, fail, norm, ok, player_body, price_of
+from .ledger import Result, Store, fail, money_text, norm, ok, player_body, price_of
 from .roadnet import RoadNet, Route, signal
 
 COLOR = "#f2c230"
@@ -214,7 +214,8 @@ class Taxi:
                                 free, hit = d, b
             if free < 90:
                 break
-        self.free, self.hit = free, hit
+        d, b = self.t.tr.guard.ahead(self.x, self.z, self.y, self.rot, FRONT, self.v, 0.84 + 0.2, reach + 4.0)
+        self.free, self.hit = (d, b) if d < free else (free, hit)
 
     def _red(self) -> float:
         """Metres to a red light."""
@@ -276,6 +277,8 @@ class Taxi:
             self._slide(self._kerb_ahead(), dt)
         elif self.free > 12 or self.side > 0:
             self._slide(0.0, dt)
+        if self.v > 0.2:
+            self.v = min(self.v, self.t.tr.guard.before(self.x, self.y, self.z, self.rot, FRONT, 0.86, self.v, dt) / dt)
         self.s = min(r.len, self.s + self.v * dt)
         self.place()
         if self.left < (0.35 if d is None else 2.6) and self.v < 0.5 or self.left < 5 and self.free < 1.6 and self.v < 0.3:      # there, or as near as people let it
@@ -310,6 +313,10 @@ class Taxi:
                 self.sim.honk(self)
                 if hasattr(b, "pid"):
                     self.sim.economy.toast(b.pid, "Вы стоите на дороге. Пропустите такси", "warn")
+        tram = getattr(b, "of", None)
+        if tram is not None and self.blocked > 8 and tram.v < 0.05 and not tram.open_side():
+            self.past = (tram, now + 12.0)                 # it waits for another tram, and that one for this car: drive out of the ring
+            return
         o = getattr(b, "car", None)
         if o is not None and self.blocked > 6 and (o.no > self.no or o.blocked < 1):
             if o.v < 0.1:
@@ -317,7 +324,7 @@ class Taxi:
             return
         if b is not None and o is None and not getattr(b, "tram", False) and self.blocked > 12 and (hasattr(b, "pid") or hasattr(b, "stop")):
             self.t.aside(self, b)
-            self.blocked = 0.0
+            self.blocked = 9.0 if hasattr(b, "pid") else 0.0     # his own figure walks; three seconds later it is done here
 
 
 class Taxis:
@@ -479,7 +486,7 @@ class Taxis:
 
         def go() -> Result:
             if not eco.transfer(w, "treasury", q["price"], "поездка на такси"):
-                return fail(f"Поездка стоит {q['price']} монет, у вас не хватает")
+                return fail(f"Поездка стоит {money_text(q['price'], 'a')}, у вас не хватает")
             self.store.put("orders", q["id"], {"who": w, "price": q["price"]})
             return ok(price=q["price"])
         r = eco.run(f"taxi:{q['id']}", "service", w, go)
@@ -705,15 +712,21 @@ class Taxis:
         return ""
 
     def aside(self, c: Taxi, b: Any) -> None:
-        """Who does not leave the street finds himself beside it."""
+        """Who does not leave the street finds himself beside it: clear of the whole way in front, not only of the car's own line (in a bend he stayed in the lane for ever)."""
         ph, ux, uz = self.sim.physics, math.sin(c.rot), math.cos(c.rot)
         lx = (b.x - c.x) * uz - (b.z - c.z) * ux
         lz = (b.x - c.x) * ux + (b.z - c.z) * uz
-        for sd in ((1, -1) if lx >= 0 else (-1, 1)):
-            for m in (1.5, 2.1, 2.9):
+        way = [c.at(min(c.s + k, c.route.len)) for k in range(int(lz) + 9)] if c.route is not None else []
+        near = (1, -1) if lx >= 0 else (-1, 1)
+        for strict in (True, False):                       # no such place: at least out of the car's own line
+            for m, sd in [(m, sd) for sd in near for m in (1.5, 2.1, 2.9)] + [(m, sd) for m in (3.7, 4.6) for sd in near]:
                 x, z = c.x + ux * lz + uz * m * sd, c.z + uz * lz - ux * m * sd
                 g = ph.ground(x, z, b.y + 0.3)
+                if strict and any(math.hypot(px - x, pz - z) < 1.45 for px, pz in way):
+                    continue
                 if g is not None and ph.can_stand(x, z, b.y + 0.3) and not self.tr.on_rails(x, z):
+                    if hasattr(b, "pid") and self.tr.ask(b, (x, g, z)):
+                        return
                     b.x, b.y, b.z = x, g, z
                     if hasattr(b, "pid"):
                         self.tr._correct(b)
@@ -736,9 +749,9 @@ class Taxis:
         if w in careers.runs or w in eco.shifts:
             return "Сначала закончите другую смену"
         if careers.today(w) >= careers.wages["maxGameMinutesPerDay"]:
-            return "На сегодня хватит: вы отработали полный день"
+            return "На сегодня хватит: вы отработали полный день. Следующая смена завтра"
         if careers.tired(w) <= 0.62:
-            return "Вам нужно поесть, попить и отдохнуть, а потом садиться за руль"
+            return careers.sim.vitals.weary(w[2:], "садитесь за руль")
         c.driver = Wheel(w, pid, time.monotonic(), careers.rank(w, self.job))
         self._seat(w, b, c, -1)
         eco.bus.emit("work_started", who=w, building="pub_garage", station=self.job)

@@ -31,12 +31,15 @@ export class Library {
   key(kind, p) { return kind + '|' + JSON.stringify(p); }
   has(kind, p, lod) { return this.map.has(this.key(kind, p) + lod); }
   /** p must not contain colour of painted kinds (that is an instance colour). */
-  get(kind, p, lod, opt = {}) {
+  get(kind, p, lod, opt = {}) { const key = this.key(kind, p) + lod, e = this.map.get(key); if (e) return e; const it = this.steps(kind, p, lod, opt); let s = it.next(); while (!s.done) s = it.next(); return s.value; }
+  /** The same in parts: painting and shaping, packing, handing over to the video card. */
+  *steps(kind, p, lod, opt = {}) {
     const key = this.key(kind, p) + lod; let e = this.map.get(key); if (e) return e;
     const t0 = performance.now(), D = KINDS[kind], k = new Kit({ lod, seed: `${kind}${p.v || 0}`, signs: this.atlas, winter: p.w, bare: D.bare }); k.bake = !!opt.bake; if (lod < 3) this.atlas.log = [];
     try { D.fn(k, { ...p }); } catch (err) { console.error(`props: ${kind} lod${lod}`, err); }
-    const signs = this.atlas.log; this.atlas.log = null; const b = k.build(), count = (g) => (g ? g.index.count / 3 : 0);
+    const signs = this.atlas.log; this.atlas.log = null; yield; const b = yield* k.buildSteps(), count = (g) => (g ? g.index.count / 3 : 0);
     if (lod === 3) { e = { raw: b, movers: b.movers }; this.map.set(key, e); this.ms += performance.now() - t0; return e; } // chunk source only, never registered
+    yield; if (this.map.has(key)) { for (const s of signs) this.atlas.release(s); return this.map.get(key); } // somebody could not wait for us
     e = { tris: count(b.solid) + count(b.clear), box: b.solid ? b.solid.boundingBox.clone() : new THREE.Box3() };
     const reg = (batch, g) => (g ? batch.geom(g) : batch.EMPTY);
     e.solid = reg(this.stat, b.solid); e.clear = b.clear ? reg(this.clear, b.clear) : -1; e.signs = signs; e.lights = b.lights; e.emitters = b.emitters;

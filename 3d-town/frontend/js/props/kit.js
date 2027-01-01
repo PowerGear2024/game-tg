@@ -389,8 +389,10 @@ export class Kit {
     this.leaf(P.clone().addScaledVector(d, len * 0.9).toArray(), d.toArray(), len * 0.2, 0.035, plain(G[1], { r: 0.8 }), { n: out, double: true, keep: true, droop: 0 });
   }
   /** Result as geometries. */
-  build() {
+  build() { const it = this.buildSteps(); let s = it.next(); while (!s.done) s = it.next(); return s.value; }
+  *buildSteps() {
     const pack = (b) => (b.i.length ? b.geometry() : null);
-    return { solid: pack(this.solid), clear: pack(this.clear), movers: this.movers.map((m) => ({ ...m, solid: pack(m.solid), clear: pack(m.clear) })), lights: this.lights, emitters: this.emitters };
+    const solid = pack(this.solid); yield; const clear = pack(this.clear), movers = []; for (const m of this.movers) { movers.push({ ...m, solid: pack(m.solid), clear: pack(m.clear) }); if (movers.length % 4 === 0) yield; }
+    return { solid, clear, movers, lights: this.lights, emitters: this.emitters };
   }
 }

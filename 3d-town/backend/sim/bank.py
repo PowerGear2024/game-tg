@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from .ledger import DAY, TABLE, Result, Store, fail, is_int, norm, ok
+from .ledger import DAY, TABLE, Result, Store, fail, is_int, money_text, norm, ok
 
 T = TABLE["bank"]
 
@@ -34,7 +34,7 @@ class Bank:
         w = norm(who)
         t = T["terms"].get(term) if isinstance(term, str) else None
         if t is None or not is_int(amount, T["min"], T["maxPerDeposit"]):
-            return fail(f"Вклад: от {T['min']} до {T['maxPerDeposit']} монет")
+            return fail(f"Вклад: от {T['min']} до {money_text(T['maxPerDeposit'], 'g')}")
         if len(self.of(w)) >= T["maxDeposits"]:
             return fail(f"Можно держать не больше {T['maxDeposits']} вкладов")
 
@@ -51,7 +51,7 @@ class Bank:
             n = int((self.s.get("day", "id") or {"n": 0})["n"]) + 1
             self.s.put("day", "id", {"n": n})
             self.s.put("deposits", n, {"id": n, "who": w, "term": term, "amount": amount, "gain": gain, "t": round(now), "until": round(now + t["days"] * DAY)})
-            return ok(id=n, gain=gain, text=f"Вклад открыт. Через {t['days']} дней вернётся {amount + gain} монет")
+            return ok(id=n, gain=gain, text=f"Вклад открыт. Через {t['days']} дней вернётся {money_text(amount + gain)}")
         return self.eco.run(op, "bank", w, go)
 
     def close(self, who: Any, n: Any) -> Result:
@@ -65,7 +65,7 @@ class Bank:
             self.eco.transfer(f"bank:{w}", w, r["amount"], "вклад возвращён")
             self.eco.transfer("bank", w if ripe else "treasury", r["gain"], "проценты по вкладам")
             self.s.drop("deposits", n)
-            return ok(amount=r["amount"], gain=r["gain"] if ripe else 0, text=f"Вклад закрыт: {r['amount'] + (r['gain'] if ripe else 0)} монет")
+            return ok(amount=r["amount"], gain=r["gain"] if ripe else 0, text=f"Вклад закрыт: {money_text(r['amount'] + (r['gain'] if ripe else 0))}")
         return self.eco.run(f"bank_close:{n}", "bank", w, go)
 
     def tick(self, dh: float) -> None:

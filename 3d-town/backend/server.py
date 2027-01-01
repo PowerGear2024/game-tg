@@ -31,6 +31,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import auth
 import backup
+import clientfiles
 from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
 from database import TIDY, TownDatabase
@@ -183,6 +184,7 @@ class StaticFiles:
 
     def __init__(self) -> None:
         self.cache: Dict[str, Tuple[str, bytes, Optional[bytes]]] = {}
+        self.small: Dict[str, Tuple[str, bytes]] = {}     # files with a ready .zst beside them (tools/bundle.py)
 
     def _load(self, path: str) -> Tuple[str, bytes, Optional[bytes]]:
         st = os.stat(path)
@@ -200,6 +202,16 @@ class StaticFiles:
             self.cache[path] = hit
         return hit
 
+    def _zst(self, path: str, etag: str) -> Optional[bytes]:
+        hit = self.small.get(path)
+        if not hit or hit[0] != etag:
+            try:
+                with open(path + ".zst", "rb") as f:
+                    hit = self.small[path] = (etag, f.read())
+            except OSError:
+                return None
+        return hit[1]
+
     async def serve(self, request: web.Request, root: str, rel: str, cache: str = "no-cache") -> web.StreamResponse:
         root = os.path.realpath(root)
         if "\0" in rel or len(rel) > 300 or os.path.splitext(rel)[1].lower() not in self.ALLOWED:
@@ -214,7 +226,12 @@ class StaticFiles:
         if etag in request.headers.get("If-None-Match", ""):
             return web.Response(status=304, headers=headers)
         body = raw
-        if packed is not None and "gzip" in request.headers.get("Accept-Encoding", ""):
+        accepts = request.headers.get("Accept-Encoding", "")
+        small = await asyncio.to_thread(self._zst, path, etag) if "zstd" in accepts and root == os.path.realpath(clientfiles.BUILD_DIR) else None
+        if small:
+            headers["Content-Encoding"] = "zstd"
+            body = small
+        elif packed is not None and "gzip" in accepts:
             headers["Content-Encoding"] = "gzip"
             body = packed
         ctype = self.TYPES.get(ext) or mimetypes.guess_type(path)[0] or "application/octet-stream"
@@ -224,12 +241,13 @@ class StaticFiles:
 
 
 def content_policy(html: str) -> str:
-    """Scripts only from here and Telegram; the inline ones of the page itself are allowed by hash."""
+    """Scripts only from here and Telegram (three.js lies in frontend/vendor; the CDN is for the preview pages of dev/); the inline ones of the page itself are allowed by hash."""
     hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(m.replace("\r\n", "\n").encode()).digest()).decode()
                       for m in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S))
-    return ("default-src 'self'; script-src 'self' https://telegram.org 'wasm-unsafe-eval' " + hashes +
+    cdn = " https://cdn.jsdelivr.net" if DEV_MODE else ""
+    return ("default-src 'self'; script-src 'self' https://telegram.org" + cdn + " 'wasm-unsafe-eval' " + hashes +
             "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://t.me https://*.t.me https://*.telegram.org https://*.telesco.pe; font-src 'self' data:; "
-            "media-src 'self' blob: data:; connect-src 'self' ws: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
+            "media-src 'self' blob: data:; connect-src 'self' ws: wss: blob: data:" + cdn + "; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; "
             "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
 
 
@@ -1152,8 +1170,25 @@ def create_app() -> web.Application:
         app.router.add_get(route, handler)
 
     r = app.router
-    single("/", "index.html")
-    single("/index.html", "index.html")
+    # Vite production build (frontend/dist) takes priority when present; otherwise optional Python clientfiles.Bundle fallback.
+    use_vite = serve_fe == FRONTEND_DIST_DIR
+    use_bundle = (not use_vite) and os.environ.get("BUNDLE", "0" if DEV_MODE else "1").strip() != "0"
+    joined = clientfiles.Bundle()
+
+    async def page(request: web.Request) -> web.StreamResponse:
+        if use_vite:
+            return await town.static.serve(request, FRONTEND_DIST_DIR, "index.html")
+        name = await asyncio.to_thread(joined.page) if use_bundle else None
+        return await town.static.serve(request, clientfiles.BUILD_DIR if name else FRONTEND_DIR, name or "index.html")
+
+    async def built(request: web.Request) -> web.StreamResponse:
+        name = request.match_info["path"]
+        if not use_bundle or not name.endswith(".js"):
+            raise web.HTTPNotFound(text="Not found")
+        return await town.static.serve(request, clientfiles.BUILD_DIR, name, "public, max-age=31536000, immutable")     # the name holds the hash of the content
+    r.add_get("/", page)
+    r.add_get("/index.html", page)
+    r.add_get("/build/{path:.+}", built)
     single("/style.css", "style.css", FRONTEND_DIR)
     r.add_get("/ws", town.handle_ws)
     r.add_get("/api/health", town.handle_health)
@@ -1172,6 +1207,7 @@ def create_app() -> web.Application:
     if os.path.isdir(os.path.join(FRONTEND_DIST_DIR, "bundle")):
         files("/bundle/", os.path.join(FRONTEND_DIST_DIR, "bundle"), "public, max-age=31536000, immutable")
     files("/js/", os.path.join(FRONTEND_DIR, "js"))
+    files("/vendor/", os.path.join(FRONTEND_DIR, "vendor"), "public, max-age=31536000, immutable")     # the version is in the name of the folder
     files("/shared/", SHARED_DIR)
     files("/assets/", ASSETS_DIR, "public, max-age=3600")
     if DEV_MODE:
@@ -1179,7 +1215,20 @@ def create_app() -> web.Application:
     return app
 
 
+def full_speed() -> None:
+    """Windows runs a program without a window in its economy mode, five times slower here: one tick then took 60 ms instead of 12. Only this process opts out."""
+    if os.name != "nt":
+        return
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    state = (ctypes.c_ulong * 3)(1, 1, 0)                      # PROCESS_POWER_THROTTLING_STATE: version 1, execution speed, off
+    if not k.SetProcessInformation(ctypes.c_void_p(k.GetCurrentProcess()), 4, ctypes.byref(state), ctypes.sizeof(state)):
+        logger.warning("Economy mode stays on, the server may be slow")
+
+
 if __name__ == "__main__":
+    full_speed()
     host = os.environ.get("HOST", "").strip() or "127.0.0.1"      # nginx on the same machine is the way in; another address only on purpose
     auth.check_environment(host)
     port = int(os.environ.get("PORT", "8080"))

@@ -230,7 +230,7 @@ export class Geo {
     const o = new Geo(), n = this.n0, cells = new Map(), verts = new Map(), cl = new Int32Array(n), vt = new Int32Array(n), P = this.p, C = this.c, N = this.n, M = this.m;
     const sum = [], cp = [], cn = [];
     for (let i = 0; i < n; i++) {
-      if (hid && hid[i]) { cl[i] = -1; continue; }
+      if (i % 700 === 699) yield; if (hid && hid[i]) { cl[i] = -1; continue; }
       const a = i * 3, s = size(i), q = Math.round(s * 1000), k = ((Math.round(P[a] / s) + 256) * 512 + Math.round(P[a + 1] / s) + 128) * 512 + Math.round(P[a + 2] / s) + 256 + q * 134217728 * 2;
       let c = cells.get(k); if (c === undefined) { cells.set(k, (c = cn.length)); cn.push(0); cp.push(0, 0, 0); } cn[c]++; cp[c * 3] += P[a]; cp[c * 3 + 1] += P[a + 1]; cp[c * 3 + 2] += P[a + 2]; cl[i] = c;
       const oc = (N[a] > 0 ? 1 : 0) + (N[a + 1] > 0.3 ? 2 : N[a + 1] < -0.3 ? 4 : 0) + (N[a + 2] > 0 ? 8 : 0), bk = Math.min(3, C[a] * 4 | 0) + 4 * Math.min(3, C[a + 1] * 4 | 0) + 16 * Math.min(3, C[a + 2] * 4 | 0), kk = ((c * 16 + oc) * 64 + bk) * 16 + M[i * 4 + 2];
@@ -241,8 +241,8 @@ export class Geo {
     const rep = new Int32Array(cn.length).fill(-1); for (let i = 0; i < n; i++) if (cl[i] >= 0 && rep[cl[i]] < 0) rep[cl[i]] = i;
     sum.forEach(([k, c, i], v) => { const l = Math.hypot(o.n[v * 3], o.n[v * 3 + 1], o.n[v * 3 + 2]) || 1; for (let j = 0; j < 3; j++) { o.p.push(cp[c * 3 + j] / cn[c]); o.n[v * 3 + j] /= l; o.c[v * 3 + j] /= k; } o.m[v * 4 + 3] /= k; const r = rep[c]; for (let j = 0; j < 4; j++) { o.si.push(this.si[r * 4 + j]); o.sw.push(this.sw[r * 4 + j]); } });
     // of triangles on the same three cells the outer one stays
-    const T = new Map(), I = this.i, K = cn.length; for (let t = 0; t < I.length; t += 3) {
-      const a = I[t], b = I[t + 1], c = I[t + 2], x = cl[a], y = cl[b], z = cl[c]; if (x === y || y === z || x === z || x < 0 || y < 0 || z < 0) continue;
+    const T = new Map(), I = this.i, K = cn.length; yield; for (let t = 0; t < I.length; t += 3) {
+      if (t % 4500 === 4497) yield; const a = I[t], b = I[t + 1], c = I[t + 2], x = cl[a], y = cl[b], z = cl[c]; if (x === y || y === z || x === z || x < 0 || y < 0 || z < 0) continue;
       const lo = Math.min(x, y, z), hi = Math.max(x, y, z), key = (lo * K + (x + y + z - lo - hi)) * K + hi, w = (P[a * 3] + P[b * 3] + P[c * 3]) * (N[a * 3] + N[b * 3] + N[c * 3]) + (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) * (N[a * 3 + 2] + N[b * 3 + 2] + N[c * 3 + 2]) + 0.2 * (P[a * 3 + 1] - 1) * N[a * 3 + 1], q = T.get(key);
       if (!q) T.set(key, [w, vt[a], vt[b], vt[c]]); else if (w > q[0]) { q[0] = w; q[1] = vt[a]; q[2] = vt[b]; q[3] = vt[c]; }
     }

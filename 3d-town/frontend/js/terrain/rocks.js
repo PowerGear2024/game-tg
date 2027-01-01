@@ -18,15 +18,23 @@ export class Bag {
     const q = [a, b, c, d].map((p, i) => this.v(p[0], p[1], p[2], nx, ny, nz, col.r * k, col.g * k, col.b * k, uv ? uv[i][0] : 1, uv ? uv[i][1] : 0));
     this.i.push(q[0], q[1], q[2], q[0], q[2], q[3]);
   }
-  *build() {
+  *build() { return bagGeometry(yield* this.data()); }
+  /** Finished arrays, without an object of three: they can come from another thread. */
+  *data() {
     if (!this.i.length) return null;
     const N0 = 24000, fill = function* (T, a, f) { const o = new T(a.length); for (let s = 0; s < a.length; s += N0) { for (let i = s, e = Math.min(a.length, s + N0); i < e; i++) o[i] = f(a[i]); yield; } return o; }, id = (v) => v;
-    const g = new THREE.BufferGeometry(), C = yield* fill(Uint8Array, this.c, (v) => clamp(v * 170, 0, 255));
+    const C = yield* fill(Uint8Array, this.c, (v) => clamp(v * 170, 0, 255));
     const N = yield* fill(Int8Array, this.n, (v) => clamp(v * 127, -127, 127));
-    g.setAttribute('position', new THREE.BufferAttribute(yield* fill(Float32Array, this.p, id), 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(C, 3, true)); g.setAttribute('uv', new THREE.BufferAttribute(yield* fill(Float32Array, this.u, id), 2));
-    g.setIndex(new THREE.BufferAttribute(yield* fill(this.count > 65535 ? Uint32Array : Uint16Array, this.i, id), 1)); g.computeBoundingSphere();
-    this.p = this.n = this.c = this.u = this.i = null; return g;
+    const d = { C, N, P: yield* fill(Float32Array, this.p, id), U: yield* fill(Float32Array, this.u, id), I: yield* fill(this.count > 65535 ? Uint32Array : Uint16Array, this.i, id) };
+    d.ball = ball(d.P); this.p = this.n = this.c = this.u = this.i = null; return d;
   }
+}
+/** Bounding sphere of a list of points, as three calculates it. */
+export function ball(P) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.computeBoundingSphere(); const s = g.boundingSphere; return [s.center.x, s.center.y, s.center.z, s.radius]; }
+export const setBall = (g, b) => { g.boundingSphere = new THREE.Sphere(new THREE.Vector3(b[0], b[1], b[2]), b[3]); return g; };
+export function bagGeometry(d) {
+  if (!d) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(d.N, 3, true)); g.setAttribute('color', new THREE.BufferAttribute(d.C, 3, true)); g.setAttribute('uv', new THREE.BufferAttribute(d.U, 2));
+  g.setIndex(new THREE.BufferAttribute(d.I, 1)); return setBall(g, d.ball);
 }
 /** Vertex colours are stored ×2/3 so tints may go up to 1.5; materials undo it. */
 export const COLOR_SCALE = 1.5;

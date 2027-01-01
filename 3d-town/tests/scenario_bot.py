@@ -12,6 +12,7 @@ walk=True makes escorted residents really walk (slow)."""
 import json
 import logging
 import math
+import os
 import re
 import sys
 import time
@@ -32,9 +33,13 @@ def real_sim(hour=10.0, seed=5, players=2):
     from sim.sim import PlayerBody, Sim
     from world.nav import Nav
     from world.physics import Physics
-    w = json.loads((ROOT / "shared/world.json").read_text(encoding="utf8"))
-    ph = Physics(w)
-    sim = Sim(w, ph, Nav(w, ph), json.loads((ROOT / "shared/residents.json").read_text(encoding="utf8")), None, seed)
+    if os.environ.get("TOWN_WORLD") == "city":
+        from cityworld import load
+        solid, w = load(str(ROOT / "shared/world"))
+    else:
+        solid = w = json.loads((ROOT / "shared/world.json").read_text(encoding="utf8"))
+    ph = Physics(solid)
+    sim = Sim(w, ph, Nav(solid, ph), json.loads((ROOT / "shared/residents.json").read_text(encoding="utf8")), None, seed)
     date(sim, (7, 1))
     morning(sim, hour)
     sp = w["spawn"]

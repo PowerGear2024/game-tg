@@ -12,6 +12,7 @@ import { woodMaterial } from './bridges.js';
 import { CityData, TILE_M } from './citydata.js';
 import { Far, riverStrips } from './cityfar.js';
 import { buildChunk, chunkGrid } from './citychunk.js';
+import { thread } from '../perf/bake.js';
 
 /** near: detailed ground up to this distance (m) from the camera; detail: raised walks, kerbs, paint, rails; small: stones, wooden bridges, lilies; layers: chunks held at once. */
 const RANGE_Q = { high: { near: 224, detail: 135, small: 85, layers: 64 }, medium: { near: 176, detail: 100, small: 70, layers: 46 }, low: { near: 112, detail: 60, small: 36, layers: 26 } };
@@ -23,7 +24,7 @@ export class City {
   constructor(ctx, uni, parts) { this.ctx = ctx; this.uni = { ...uni }; this.parts = parts; this.group = new THREE.Group(); this.live = new Map(); this.sets = []; this.lampSpots = []; this.stat = { chunks: 0, work: 0, longest: 0, slices: 0, worst: 0 }; this.lodT = 0; this.q = RANGE_Q[ctx.quality]; }
 
   *steps() {
-    const { ctx } = this, { world, quality: q, renderer } = ctx, quarter = world.quarter || [], old = (p) => quarter.length && inPoly(quarter, p[0], p[1]);
+    this.line = thread('terrain/citychunk.js'); const { ctx } = this, { world, quality: q, renderer } = ctx, quarter = world.quarter || [], old = (p) => quarter.length && inPoly(quarter, p[0], p[1]);
     this.disc = plazaDiscs({ plazas: (world.plazas || []).filter((p) => (p.shape === 'circle' ? old([p.x, p.z]) : p.poly && p.x !== undefined && old([p.x, p.z]))) })[0] || null;
     const surf = this.surfaces = new Surfaces(renderer, q, this.disc?.r || 12); const paint = surf.steps(); let hold = null, painted = false;
     const some = () => { if (painted || (hold && !hold())) return; const s = paint.next(); painted = s.done; hold = typeof s.value === 'function' ? s.value : null; };
@@ -87,13 +88,15 @@ export class City {
   }
   _start(n) {
     const [ix, iz] = n.p.at, layer = this.maps.free.pop(), near = this._near(ix, iz), W = this.city.chunkWorld(ix, iz, near); W.steps = (this.parts.get(n.key)?.data?.supports || []).filter((s) => String(s.tag).startsWith('steps_'));
-    this.job = { key: n.key, ix, iz, layer, hills: near.hills, work: 0, gen: buildChunk(ix, iz, W, this.maps, layer, this.ctx.quality, this.pool, this.disc, this.city.discs) };
+    this.job = { key: n.key, ix, iz, layer, hills: near.hills, work: 0, gen: buildChunk(ix, iz, W, this.maps, layer, this.ctx.quality, this.pool, this.disc, this.city.discs, this.line.ready ? (a) => this.line.call('chunkJob', a) : null) };
   }
   _abort() { const j = this.job; if (!j) return; j.gen.return?.(); this.maps.free.push(j.layer); this.job = null; }
+  /** Waiting for the second thread or the video card? */
+  _held() { const j = this.job; if (!j?.hold) return false; if (!j.hold()) return true; j.hold = null; return false; }
   /** One slice of work; false when there is nothing to do. */
   _work(budget) {
     if (!this.job) { const n = this._next(); if (!n) return false; this._start(n); }
-    const j = this.job; if (j.hold) { if (!j.hold()) return true; j.hold = null; }
+    const j = this.job; if (this._held()) return true;
     const t0 = performance.now(); let s, t = t0, worst = 0;
     try { do { s = j.gen.next(); const n = performance.now(); if (n - t > worst) worst = n - t; t = n; } while (!s.done && !s.value && t - t0 < budget); } catch (e) { console.error('terrain chunk', j.key, e); this.parts.get(j.key).at = null; this._abort(); return true; }
     const d = t - t0, S = this.stat; j.work += d; S.work += d; S.slices++; S.longest = Math.max(S.longest, d); S.worst = Math.max(S.worst, worst); (S.log ||= []).push(d); if (S.log.length > 4000) S.log.splice(0, 2000);
@@ -117,24 +120,24 @@ export class City {
     if (!this.up) return; const c = this.ctx; c.camera ? _c.setFromMatrixPosition(c.camera.matrixWorld) : _c.set(0, 0, 0); if (c.focus) _c.lerp(c.focus, 0.35);
     this.glowMat.emissiveIntensity = 0.12 + 3.2 * G.lamps.value; this.water.update(this.uni.uSeason.value); this._swap();
     if ((this.lodT -= dt) <= 0) { this.lodT = 0.25; for (const [key, o] of this.live) { if (this._dist(o.ix, o.iz) > this.q.near + 48) this.drop(key); else this._lod(o); } if (this.water.plants) { const h = this.hole; this.water.plants.visible = Math.hypot(Math.max(Math.abs(_c.x - h.x) - h.z, 0), Math.max(Math.abs(_c.z - h.y) - h.w, 0)) < this.q.small; } this._rush(); if (this.oldBox && this._toOld(c.focus || _c) < AHEAD) run(this._oldWater(), { alive: () => !this.gone }).catch((e) => console.error('terrain water', e)); }
-    this._pump(dt);
+    this._pump();
   }
-  /** Up to a fifth of the frame time, cut into short slices with room for the browser in between. */
-  async _pump(dt) {
-    if (this.rushing || this.pumping || this.ctx.hold) return; this.pumping = true; let left = Math.min(40, dt * 200);
-    try { do { const t = performance.now(); if (!this._work(BUDGET)) break; left -= performance.now() - t; if (left < 1) break; await turn(); } while (this.up && !this.rushing); } finally { this.pumping = false; }
+  /** One slice a frame out of the common budget; the ground right ahead does not wait for the others. */
+  _pump() {
+    if (this.rushing || this.ctx.hold || this._held()) return; const n = this.job ? this._dist(this.job.ix, this.job.iz) : this._next()?.d; if (n === undefined) return;
+    const P = this.ctx.perf, ms = P ? P.slice('terrain', 4, n < 20) : BUDGET; if (ms <= 0) return; const t = performance.now(); this._work(ms); P?.done('terrain', performance.now() - t);
   }
-  /** While the ground close to the camera is still coarse (start, fast travel) the build goes on between frames as well. */
+  /** Behind the splash or the veil (start, a jump across the city) the build goes on between frames as well. */
   async _rush() {
     if (this.rushing) return; const urgent = () => { if (this.gone) return false; if (this.job) return this._dist(this.job.ix, this.job.iz) < 80; const n = this._next(); return n && n.d < 80; };
-    if (!urgent()) return; this.rushing = true; try { while (urgent() && !this.ctx.hold) { this._work(BUDGET); await turn(); } } finally { this.rushing = false; }
+    const P = this.ctx.perf; if ((P?.app?.ready && !P.veil) || !urgent()) return; this.rushing = true; try { while (urgent() && !this.ctx.hold && !(P?.app?.ready && !P.veil)) { this._work(BUDGET); if (this._held()) await new Promise((r) => setTimeout(r, 4)); else await turn(); } } finally { this.rushing = false; }
   }
 
   heightAt(x, z) { const k = `${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`, c = this.live.get(k); return c ? c.F.height(x, z) : this.city.reliefAt(x, z) + terrainHeight({ hills: this.parts.get(k)?.data?.hills }, x, z); }
   waterAt(x, z) { return this.city.waterAt(x, z); }
   shoreDistance(x, z) { const c = this.live.get(`${Math.floor(x / TILE_M)}:${Math.floor(z / TILE_M)}`); return c ? c.F.at(c.F.shore, x, z) : this.waterAt(x, z) === null ? 7 : -2; }
   dispose() {
-    this.gone = true; this.up = false; this._undo?.(); this._abort(); for (const k of [...this.live.keys()]) this.drop(k);
+    this.gone = true; this.up = false; this.line?.end(); this._undo?.(); this._abort(); for (const k of [...this.live.keys()]) this.drop(k);
     this.water?.dispose(); this.rivers?.geometry.dispose(); this.riverMat?.dispose(); this.far?.dispose(); this.maps?.dispose(); this.probe?.dispose(); this.sets.forEach((s) => s?.forEach((m) => m.dispose())); this.rockMat?.dispose(); this.woodMat?.dispose(); this.glowMat?.dispose(); this.surfaces?.dispose(); this.group.removeFromParent();
   }
 }

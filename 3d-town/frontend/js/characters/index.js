@@ -104,7 +104,7 @@ export class Characters {
     });
     this.order.forEach((a, i) => {
       const o = a.object, A = a.anim, def = ANIMS[a.s.anim] || {}; const dx = a.pos.x - a.prev.x, dz = a.pos.z - a.prev.z, dy = a.pos.y - a.prev.y, dist = Math.hypot(dx, dz), jump = dist > 2.5; a.prev.copy(a.pos);
-      const v = jump || def.lie || def.seat ? 0 : dist / dt, acc = (v - A.v) / Math.max(dt, 1e-3); if (!jump) { A.v += (v - A.v) * (1 - Math.exp(-12 * dt)); if (A.v < 0.02) A.v = 0; } else A.first = true; if (dist > 1e-4) a.dirDot = (dx * Math.sin(a.rot) + dz * Math.cos(a.rot)) / dist; A.back = dist > 1e-4 && (dx * Math.sin(a.rot) + dz * Math.cos(a.rot)) / dist < -0.5;
+      const v = jump || def.lie || def.seat || a.drop !== undefined ? 0 : dist / dt, acc = (v - A.v) / Math.max(dt, 1e-3); if (!jump) { A.v += (v - A.v) * (1 - Math.exp(-12 * dt)); if (A.v < 0.02) A.v = 0; } else A.first = true; if (dist > 1e-4) a.dirDot = (dx * Math.sin(a.rot) + dz * Math.cos(a.rot)) / dist; A.back = dist > 1e-4 && (dx * Math.sin(a.rot) + dz * Math.cos(a.rot)) / dist < -0.5;
       let dr = (a.rot - (a.prevRot ?? a.rot)) % (Math.PI * 2); if (dr > Math.PI) dr -= Math.PI * 2; if (dr < -Math.PI) dr += Math.PI * 2; a.prevRot = a.rot; A.turn += (dr / dt - A.turn) * (1 - Math.exp(-10 * dt)); A.lean += (Math.max(-0.12, Math.min(0.14, acc * 0.012)) - A.lean) * (1 - Math.exp(-7 * dt)); A.bank += (Math.max(-0.16, Math.min(0.16, A.turn * Math.min(1, A.v / 4) * 0.05)) - A.bank) * (1 - Math.exp(-7 * dt)); A.vy = dy / dt;
       o.position.copy(a.pos); o.rotation.set(a.pitch || 0, a.rot, a.roll || 0, 'YXZ');
       const d = cam.position.distanceTo(a.pos), vis = _f.intersectsSphere(_s.set(_v.copy(a.pos).setY(a.pos.y + 0.8), 1.4)), me = a === this.local, k = a.lod === 0 ? 1.12 : 1, in1 = a.lod >= 0 && a.lod < 2 ? 1.08 : 1, in2 = a.lod >= 0 && a.lod < 3 ? 1.08 : 1; if (!me && vis && d < this.d[0] * 1.12) rank.push(d);
@@ -112,7 +112,7 @@ export class Characters {
       if (L === 0) st.near++; else if (L === 1) st.mid++; else st.far++; a.shadow(d < this.d[3] || (me && d < 40)); o.visible = d < this.d[4] && !a.s.hide;
       a.acc += dt; const every = !vis ? 12 : a.lod === 0 ? 1 : a.lod === 1 ? (d > this.d[1] * 0.65 ? 2 : 1) : a.lod === 2 ? 3 : 5;
       if ((F + i) % every === 0 || A.first) {
-        if (phy && !A.moving && (def.seat || a.s.anim !== a.sa || Math.abs(a.pos.y - (a.fy ?? 1e9)) > 0.04 || F % 60 === i % 60)) { a.sa = a.s.anim; a.fy = a.pos.y; let g = null; try { g = phy.ground(a.pos.x, a.pos.z, a.pos.y - 0.3); } catch {} a.floor = g === null || g === undefined ? a.pos.y - 0.45 : g; } if (a.drop !== undefined) a.s.seat = a.drop; else { const h = a.pos.y - (a.floor ?? a.pos.y); a.s.seat = h > 0.12 && h < 0.95 ? h : 0; }
+        if (phy && !A.moving && (def.seat || a.s.anim !== a.sa || Math.abs(a.pos.y - (a.fy ?? 1e9)) > 0.04 || F % 60 === i % 60)) { a.sa = a.s.anim; a.fy = a.pos.y; let g = null; try { g = phy.ground(a.pos.x, a.pos.z, a.pos.y - 0.3); } catch {} a.floor = g === null || g === undefined ? a.pos.y - 0.45 : g; } a.s.ride = a.drop !== undefined; if (a.s.ride) a.s.seat = a.drop; else { const h = a.pos.y - (a.floor ?? a.pos.y); a.s.seat = h > 0.12 && h < 0.95 ? h : 0; }
         if (phy && (me || (L === 0 && A.air > 0.01) || Math.abs(A.vy) > 1.2) && !def.seat && !def.lie) { let g = null; try { g = phy.ground(a.pos.x, a.pos.z, a.pos.y); } catch {} const h = g === null ? 0 : a.pos.y - g; if (h > 0.12) a.fell = Math.min(a.fell || 0, A.vy); else if (a.fell) { A.land = Math.min(1, -a.fell * 0.3); A.landT = 0; a.fell = 0; } A.air += ((h > 0.14 ? Math.min(1, (h - 0.1) * 4) : 0) - A.air) * (1 - Math.exp(-16 * a.acc)); }
         const near = phy && L === 0 && vis && !def.lie && !def.seat && !A.seated; a.s.terrain = near ? (a.ter ||= terrain(a, phy)) : null; a.s.gy = a.pos.y; a.s.snow = near && G.snow.value > 0.45 && !a.indoor ? 1 : 0; if (near) this._near(a, phy, F + i, a.acc); else a.s.touch = null; a.s.meet = null; if (L < 2 && !A.moving && (a.s.anim === 'hug' || a.s.anim === 'wave')) this._meet(a);
         a.s.lookLocal = this._lookLocal(a); if (a.mesh) a.tick(a.acc); a.acc = 0; st.updated++;
@@ -160,11 +160,11 @@ export class Characters {
   }
   /** geometry is built a few milliseconds per frame, nearest first */
   _build(want) {
-    let j = this.job; if (!j && !want.length) return; want.sort((x, y) => x.k - y.k); const t0 = performance.now(), budget = Math.max(0.6, (want.length && want[0].k < -400 ? 5.5 : 3.5) - (t0 - this.t0) - (this.spent || 0)); this.spent = 0;
+    let j = this.job; if (!j && !want.length) return; want.sort((x, y) => x.k - y.k); const P = this.ctx.perf, own = want.length > 0 && want[0].k < -400, t0 = performance.now(), budget = P ? P.slice('characters', own ? 5.5 : 3.5, want.length > 0 && want[0].k < -1400) : own ? 5.5 : 3.5; this.spent = 0; if (budget <= 0) return;
     do {
-      if (!j) { const w = want.shift(); if (!w) return; const s = slot(w.L); if (w.a.body.geo[s]) continue; j = this.job = { e: w.a.body, L: s, id: w.a.id, it: bodySteps(w.a.body, s) }; }
+      if (!j) { const w = want.shift(); if (!w) break; const s = slot(w.L); if (w.a.body.geo[s]) continue; j = this.job = { e: w.a.body, L: s, id: w.a.id, it: bodySteps(w.a.body, s) }; }
       let done = true; try { done = j.it.next().done; } catch (e) { console.error('character build', j.id, e); j.e.geo[j.L] = j.e.geo.find((g) => g) || new THREE.BufferGeometry(); } if (done) j = this.job = null;
-    } while (performance.now() - t0 < budget);
+    } while (performance.now() - t0 < budget); P?.done('characters', performance.now() - t0);
   }
   buildPreview(look, outfit) { return buildPreview(look, outfit); }
   dispose() { for (const a of this.order) a.dispose(); this.list.clear(); this.order.length = 0; this.blob.geometry.dispose(); this.blob.material.dispose(); this.group.removeFromParent(); }

@@ -3,6 +3,8 @@
  *   want(file, fn, args)  start painting, e.g. want('buildings/textures.js', 'buildTextures', [256, 4])
  *   take(file, fn, args)  the finished result, once, or null → the caller paints it himself
  *   settled(part)         promise: the orders whose file starts with `part` are finished or given up
+ *   thread(file)          a thread of its own that stays during the game: t.ready, await t.call(fn, args) → plain data or null (then the caller works it out himself), t.end()
+ *   once(file, fn, args)  one order for a thread of its own, which ends afterwards: promise of plain data or null
  * Results are plain data and textures. The painter must not need the page; the same arguments give the same picture.
  */
 import * as THREE from 'three';
@@ -10,27 +12,18 @@ import * as THREE from 'three';
 const jobs = new Map(), wait = new Map();
 let worker, n = 0;
 const key = (file, fn, args) => `${file}|${fn}|${JSON.stringify(args)}`;
-
+function spawn() {
+  return new Worker(new URL('./bake.worker.js', import.meta.url), { type: 'module' });
+}
 function start() {
   if (worker !== undefined) return worker;
   worker = null;
   try {
     if (typeof OffscreenCanvas === 'undefined' || (navigator.hardwareConcurrency || 2) < 3) return null;
-    worker = new Worker(new URL('./bake.worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = ({ data: m }) => {
-      const f = wait.get(m.id);
-      wait.delete(m.id);
-      if (m.error) console.info('[bake]', m.error);
-      f?.(m.error ? null : open(m.out));
-    };
-    worker.onerror = (e) => {
-      console.info('[bake] второй поток не работает:', e.message);
-      stop();
-    };
-  } catch (e) {
-    console.info('[bake]', e.message);
-    worker = null;
-  }
+    worker = spawn();
+    worker.onmessage = ({ data: m }) => { const f = wait.get(m.id); wait.delete(m.id); if (m.error) console.info('[bake]', m.error); f?.(m.error ? null : open(m.out)); };
+    worker.onerror = (e) => { console.info('[bake] второй поток не работает:', e.message); stop(); };
+  } catch (e) { console.info('[bake]', e.message); worker = null; }
   return worker;
 }
 
@@ -97,10 +90,20 @@ export async function settled(part = '') {
 }
 
 /** Nothing more to paint: the thread ends and its memory is free. */
-export function rest() {
-  if (wait.size === 0 && worker) {
-    worker.terminate();
-    worker = undefined;
-    jobs.clear();
-  }
+export function rest() { if (wait.size === 0 && worker) { worker.terminate(); worker = undefined; jobs.clear(); } }
+/** Only data goes in and out (numbers, lists, typed arrays); the modules are loaded first, until then `ready` is false. */
+export function thread(file, limit = 6000) {
+  const pending = new Map(); let w = null, k = 0, bad = 0;
+  const T = { ready: false, end() { w?.terminate(); w = null; T.ready = false; for (const f of pending.values()) f(null); pending.clear(); },
+    call(fn, args = []) {
+      if (!w) return Promise.resolve(null); const id = ++k;
+      return new Promise((ok) => { const t = setTimeout(() => done(null), limit), done = (r) => { clearTimeout(t); if (!pending.delete(id)) return; if (r) bad = 0; else if (++bad > 2) T.end(); ok(r); }; pending.set(id, done); try { w.postMessage({ id, key: fn ? `${file}:${fn}` : '', args }); } catch (e) { console.info('[bake]', e.message); done(null); } });
+    } };
+  try {
+    if ((navigator.hardwareConcurrency || 2) < 3) return T; w = spawn();
+    w.onmessage = ({ data: m }) => { if (m.error) console.info('[bake]', m.error); pending.get(m.id)?.(m.error ? null : m.out); }; w.onerror = (e) => { console.info('[bake]', file, e.message); T.end(); };
+    limit *= 5; T.call('').then((r) => { T.ready = Boolean(r && w); }); limit /= 5;
+  } catch (e) { console.info('[bake]', e.message); w = null; }
+  return T;
 }
+export async function once(file, fn, args = [], limit = 25000) { const T = thread(file, limit); try { return await T.call(fn, args); } finally { T.end(); } }

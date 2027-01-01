@@ -102,7 +102,7 @@ class Nearby:
         if do == "meal":
             L = self.sim.living.canteens(who_of(pid), 3)
             q = self._stick(pid, "meal", b, L)
-            return {**self._at(q, f"Столовая: {q['name']}"), "door": True} if q else None
+            return {**self._at(q, f"Столовая: {q['name']}"), "door": True, "meal": True} if q else None
         if do == "talk":
             return self._talk(pid, b, set(skip))
         return None
@@ -112,15 +112,17 @@ class Nearby:
         return {"x": round(q["x"], 1), "y": 0.0, "z": round(q["z"], 1), "label": label, "near": True}
 
     def _shop(self, pid: str, b: Any, L: List[Dict[str, Any]], key: str) -> Optional[Dict[str, Any]]:
-        q = self._stick(pid, key, b, [x for x in L if self._open(x["id"])])
+        eco = self.sim.economy                      # дверь лавки открыта дольше, чем касса: вечером купить уже нельзя
+        q = self._stick(pid, key, b, [x for x in L if self._open(x["id"]) and eco.is_open(x["shop"])])
         if q is not None:
             return {**self._at(q, q["name"]), "door": True}
         near = sorted(L, key=lambda x: math.hypot(x["x"] - b.x, x["z"] - b.z))[:3]
         if not near:
             return None
         h = self.sim.clock.hour
-        q = min(near, key=lambda x: (self.sim.doors.hours(x["id"])[0] - h) % 24)
-        return {"wait": f"{q['name']} откроется в {int(self.sim.doors.hours(q['id'])[0])}:00"}
+        opens = lambda x: max(self.sim.doors.hours(x["id"])[0], eco.shops[x["shop"]]["open"][0])
+        q = min(near, key=lambda x: (opens(x) - h) % 24)
+        return {"wait": f"{q['name']} откроется в {int(opens(q))}:00"}
 
     def _talk(self, pid: str, b: Any, seen: set) -> Optional[Dict[str, Any]]:
         """Кто-то рядом на улице или за прилавком, с кем ещё не говорили; иначе ближайший магазин, где сейчас есть продавец."""

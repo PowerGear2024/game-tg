@@ -153,6 +153,7 @@ class Access(unittest.TestCase):
         self.at(12.0)
         srv = NS(sim=sim, db=TownDatabase(os.path.join(tempfile.mkdtemp(), "t.db")), world={"buildings": self.town}, residents={}, sessions={}, send_to=lambda pid, m: sent.append(m), broadcast=lambda *a, **k: None)
         act, s, me = Actions(srv), NS(pid=1, who="p:1", send=sent.append, dev=False), sim.players[1]
+        eco.tell = lambda who, m: sent.append(m)
         eco.open_shops["market"] = 1e9                           # a market day, for the stalls in the street
         done, bad, desks = Counter(), defaultdict(list), 0
         for it in list(act.slots.items.values()):
@@ -160,9 +161,6 @@ class Access(unittest.TestCase):
                 continue
             uid = f"{it['b']}/{it['id'].rpartition('~')[2]}"
             use = it["kind"] if not it["b"] else sim.doors.premises.get(uid) or it["b"].rstrip("0123456789").rstrip("_")
-            if use in ("salon", "pub_inn", "pub_post"):          # desks: the client calls the button «Осмотреть»
-                desks += 1
-                continue
             q = (it["slots"] or [{"ax": it["x"], "ay": it["y"], "az": it["z"]}])[0]
             act.ctl.clear()
             act.slots.release("p:1")
@@ -170,6 +168,20 @@ class Access(unittest.TestCase):
             act._set_pos(me, q["ax"], q["ay"], q["az"])
             sent.clear()
             act.handlers["use"](s, act_ctl(act, 1), me, {"type": "use", "id": it["id"]})
+            if use in ("pub_inn", "pub_post"):                   # no goods: letters at the post, an honest word in the hotel
+                desks += 1
+                if not any(m.get("view") == "mail" if use == "pub_post" else "не принимает гостей" in m.get("text", "") for m in sent):
+                    bad[f"{use}: silent"].append(it["id"])
+                continue
+            if use in ("salon", "cinema"):                       # a service first (test_leisure.py); a cinema sells sweets besides
+                m = next((m for m in sent if m["type"] == "fun"), None)
+                if not m or m["view"] != use or not m["open"]:
+                    bad[f"{use}: no window of its own"].append(it["id"])
+                    continue
+                if use == "salon":
+                    desks += 1
+                    continue
+                act.handlers["fun"](s, act_ctl(act, 1), me, {"type": "fun", "cmd": "goods", "id": it["id"]})
             m = next((m for m in sent if m["type"] == "shop"), None)
             if not m or not m["open"] or not m["items"]:
                 bad[f"{use}: {classify(it)}: {next((x.get('text') for x in sent if x['type'] == 'toast'), [x['type'] for x in sent])}"].append(it["id"])
@@ -191,6 +203,7 @@ class Access(unittest.TestCase):
         self.maxDiff = None
         self.assertEqual({}, {k: (len(v), v[:3]) for k, v in bad.items()})
         self.assertEqual(994, sum(done.values()) + desks)
+        del eco.tell
 
     @staticmethod
     def raw() -> list:

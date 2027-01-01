@@ -616,3 +616,5 @@ div.sum > .muted + .btn.wide { margin-top: 10px; }
 .star-price .ic { width: 18px; height: 18px; color: #e09612; }
 .star-price b { font-family: var(--display); font-weight: 900; line-height: 1; }
 .star-card__cta { min-width: 112px; }
+/* cinema (ui/leisure.js) */
+.win--cinema .pick2:disabled { opacity: 1; cursor: default; } .win--cinema .pick2 small { display: block; } .win--cinema .pick2 small b { color: var(--ink); } .fun__foot .btn:last-child { flex: 1.6; }

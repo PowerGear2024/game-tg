@@ -20,7 +20,7 @@ export class Kit {
     let nv = 0, ni = 0; for (const p of this.parts) { nv += p.geo.attributes.position.count; ni += p.geo.index.count; }
     const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), C = new Float32Array(nv * 3), M = new Uint8Array(nv * 4), L = new Uint8Array(nv * 4), X = new Uint32Array(ni), v = V(0, 0, 0), nm = new THREE.Matrix3(); let o = 0, q = 0;
     let step = 0; for (const p of this.parts) {
-      if ((step += p.geo.attributes.position.count) > 1500) { step = 0; yield; }
+      if ((step += p.geo.attributes.position.count) > 400) { step = 0; yield; }
       const a = p.geo.attributes, n = a.position.count; nm.getNormalMatrix(p.M); const flip = p.M.determinant() < 0; p.geo.computeBoundingBox(); const y0 = p.geo.boundingBox.min.y, dy = Math.max(1e-4, p.geo.boundingBox.max.y - y0);
       for (let i = 0; i < n; i++) {
         const k = p.grad + (1 - p.grad) * ((a.position.getY(i) - y0) / dy); v.fromBufferAttribute(a.position, i).applyMatrix4(p.M).toArray(P, (o + i) * 3); v.fromBufferAttribute(a.normal, i).applyMatrix3(nm).normalize().toArray(N, (o + i) * 3);

@@ -28,17 +28,18 @@ export class Batch extends THREE.BatchedMesh {
     this.gs = []; this.frustumCulled = false; this.matrixAutoUpdate = false; this.name = material.name + '-batch'; this.order = []; this._geometryInitialized = true; this.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
     this._resize(verts, index);
   }
-  /** (Re)allocate the GL buffers, copying old contents on the GPU. New attribute objects make three rebuild its VAOs. */
+  /** (Re)allocate the GL buffers, copying old contents on the GPU. New attribute objects make three rebuild its VAOs. They come in a new geometry: three registers the attributes
+   *  of one geometry once per frame number, and a shadow pass uses up the number of the next frame; buffers grown in between stayed unknown, and everything was drawn from an empty VAO for ever. */
   _resize(capV, capI) {
-    const gl = this.gl, g = this.geometry;
+    const gl = this.gl, was = this.geometry, g = new THREE.BufferGeometry();
     const make = (name, old, cap, oldCap, bytes, type, size, el, norm) => {
       const buf = gl.createBuffer(); if (name === 'index') { const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null); gl.bindVertexArray(vao); } // the first bind fixes the buffer's role in WebGL
       gl.bindBuffer(gl.COPY_WRITE_BUFFER, buf); gl.bufferData(gl.COPY_WRITE_BUFFER, cap * bytes, gl.STATIC_DRAW);
       if (old) { gl.bindBuffer(gl.COPY_READ_BUFFER, old.buffer); gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, oldCap * bytes); gl.bindBuffer(gl.COPY_READ_BUFFER, null); gl.deleteBuffer(old.buffer); }
       gl.bindBuffer(gl.COPY_WRITE_BUFFER, null); const a = new THREE.GLBufferAttribute(buf, type, size, el, cap); a.normalized = norm; a.array = EMPTY; return a;
     };
-    for (const [name, size, bytes, t, el, norm] of LAYOUT) g.setAttribute(name, make(name, g.attributes[name], capV, this.capV, bytes, gl[t], size, el, norm));
-    g.setIndex(make('index', g.index, capI, this.capI, 4, gl.UNSIGNED_INT, 1, 4, false)); this.capV = capV; this.capI = capI;
+    for (const [name, size, bytes, t, el, norm] of LAYOUT) g.setAttribute(name, make(name, was.attributes[name], capV, this.capV, bytes, gl[t], size, el, norm));
+    g.setIndex(make('index', was.index, capI, this.capI, 4, gl.UNSIGNED_INT, 1, 4, false)); this.capV = capV; this.capI = capI; this.geometry = g; was.dispose();
   }
   /** Pack a Kit geometry and upload it at vertex vs / index is. */
   _write(g, vs, is) {

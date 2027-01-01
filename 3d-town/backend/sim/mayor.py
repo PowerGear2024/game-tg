@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from .builder import Builder
+from .ledger import money_text
 
 log = logging.getLogger("mayor")
 
@@ -483,7 +484,7 @@ class Mayor:
             return "Не хватает материалов: " + ", ".join(f"{eco.items[i]['name'].lower()} × {n}" for i, n in lack.items())
         money = cost["money"] + extra
         if eco.balance(who) < money or not eco.transfer(who, "city_permits", money, "заявка в мэрию"):
-            return f"Нужно {money} монет"
+            return f"Нужно {money_text(money)}"
         for i, n in have.items():
             if n:
                 eco.take(who, i, n, "заявка в мэрию")
@@ -1129,7 +1130,7 @@ class Mayor:
         pay = 0 if w["own"] else int(round(w["h"] * HELP_WAGE))
         self.sim.economy.reward(pid, money=pay, xp=int(w["h"] * 4), why="работа на стройке")
         self.bus.emit("worked", who=f"p:{pid}", building="poi_site", station="site/" + w["b"], minutes=round(w["h"] * 60, 1), pay=pay, final=True)
-        done = f"Отработано {round(w['h'] * 60)} мин" + (f", заработано {pay} монет" if pay else "")
+        done = f"Отработано {round(w['h'] * 60)} мин" + (f", заработано {money_text(pay)}" if pay else "")
         self._toast(pid, f"{text}. {done}" if text else done, "good")
 
     def _material(self, pid: Any, d: Dict[str, Any]) -> None:

@@ -62,6 +62,7 @@ const OWN_WHY = [
   [/shower|bath/, 'Мыться можно только в своём доме'],
   [/wardrobe|dresser|vanity/, 'Переодеваться можно только в своём доме'],
   [/fridge|chest/, 'Чужое брать нельзя'],
+  [/stove/, 'Готовить можно на своей кухне или у костра'],
 ];
 
 export class Interactions {
@@ -318,21 +319,16 @@ export class Interactions {
     const [, icon, label, sound] = style(o.act), st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
     r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = 'Задание'; return r; }
-    const premUse = o.building ? premiseOf(o.id, this.buildings.get(o.building))?.use : null;
-    if (premUse === 'salon' && (label === 'Купить' || o.kind === 'reception_desk' || /записат|book/i.test(r.label || ''))) {
-      r.allowed = false; r.icon = 'eye'; r.label = _il('Оглянути', 'Осмотреть', 'Inspect');
-      r.hint = _il('Скоро відкриється', 'Скоро откроется', 'Opening soon');
-      r.why = _il('Перукарня скоро відкриється', 'Парикмахерская скоро откроется', 'Hair salon is opening soon');
-      return r;
-    }
-    else if (premUse === 'cinema' && (o.kind === 'ticket_desk' || o.kind === 'reception_desk' || o.tags?.includes('cinema') || /билет|квит|ticket/i.test(r.label || ''))) {
-      r.icon = 'bag'; r.label = _il('Буфет', 'Буфет', 'Snack bar');
-      r.hint = _il('Вода й солодощі · сеанси скоро', 'Вода и сладости · сеансы скоро', 'Drinks & snacks · screenings soon');
-    }
-    else if (label === 'Купить' && o.building && /^pub_(inn|post)/.test(o.building)) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
+    if (o.kind === 'well') r.label = 'Попить воды'; else if (o.kind === 'busstop' && !/tram/.test(o.id)) r.label = 'Посидеть на остановке'; else if (o.kind === 'stall' && r.label === 'Торговый прилавок') r.label = 'Посмотреть прилавок'; // what the button really does
+    if (o.kind === 'pick' && this.season?.() === 'winter') { r.allowed = false; r.icon = 'lock'; r.hint = 'Зимой здесь пусто'; r.why = 'Зимой здесь ничего не растёт. Приходите весной'; return r; }
+    if (label === 'Купить' && /^pub_inn/.test(o.building || '')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here
+    else if (label === 'Купить' && /^pub_post/.test(o.building || '')) { r.icon = 'mail'; r.label = 'Письма'; r.hint = 'Написать другому игроку'; }
+    else if (r.label === 'Заказать ремонт') r.label = 'Купить инструменты'; // that is what a workshop sells
+    const trade = o.building && premiseOf(o.id, this.buildings.get(o.building))?.use; if (label === 'Купить' && trade === 'salon') r.icon = 'it-scissors'; else if (label === 'Купить' && trade === 'cinema') r.icon = 'it-ticket'; // ui/leisure.js
+    if (o.kind === 'tv' && o.tags.includes('cinema')) { r.icon = 'it-ticket'; r.label = 'Афиша'; r.hint = 'Что и когда показывают'; return r; }
     if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || o.label || 'Участок'; r.hint = own?.hint || o.hint || 'Участок под дом'; return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = 'Доска объявлений'; r.hint = 'Прочитать'; return r; }
-    if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления мэру'; r.hint = 'Стройка, снос, покраска'; return r; }
+    if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = 'Заявления в мэрию'; r.hint = 'Стройка, снос, покраска'; return r; }
     const place = o.building ? this.placeOf(o.building, o.id) : null;
     if (place && o.indoor && this.isFree(place)) {
       const flat = place !== o.building;
@@ -346,14 +342,15 @@ export class Interactions {
       r.label = st.on ? `Выключить ${thing}` : `Включить ${thing}`;
     }
     if (st.broken) { r.icon = 'hammer'; r.sound = 'hammer'; r.label = `Починить: ${(o.label || 'поломка').toLowerCase()}`; r.hint = 'Сломано'; }
-    if ((o.own || bed) && !this.mine(place)) {
+    if ((o.own || bed || /^(fridge|stove)$/.test(o.kind) && o.indoor && !this.working?.()) && !this.mine(place)) {
       const names = place ? this.ownerNames(place) : [], why = (OWN_WHY.find((w) => w[0].test(o.act)) || [0, 'Этим пользуются только хозяева'])[1];
       r.allowed = false; r.icon = 'lock'; r.hint = 'Только для хозяев';
       r.why = bed && names.length ? `Здесь спят: ${names.join(', ')}. ${why}` : why;
     }
     if (o.slots.length) {
       const i = this._nearSlot(o, p.x, p.z);
-      if (i < 0) { r.allowed = false; r.why = 'Здесь уже занято'; r.hint = 'Занято'; }
+      if (i < 0 && label === 'Купить') r.payload.slot = 0; // who works at a till does not shut it
+      else if (i < 0) { r.allowed = false; r.why = 'Здесь уже занято'; r.hint = 'Занято'; }
       else if (o.slots.length > 1) r.payload.slot = i;
     }
     return r;

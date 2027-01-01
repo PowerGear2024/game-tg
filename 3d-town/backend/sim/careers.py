@@ -831,9 +831,9 @@ class Careers:
         if not self._here(w, place):
             return f"Подойдите к месту работы: {self.place_name(place)}"
         if self.today(w) >= self.wages["maxGameMinutesPerDay"]:
-            return "На сегодня хватит: вы отработали полный день"
+            return "На сегодня хватит: вы отработали полный день. Следующая смена завтра"
         if self.tired(w) <= 0.62 and job not in EASY:
-            return "Вам нужно поесть, попить и отдохнуть, а потом работать"
+            return self.sim.vitals.weary(w[2:], "выходите на смену")
         now = self.now()
         run = self.runs[w] = {"w": w, "job": job, "place": place, "rank": self.rank(w, job), "op": f"shift:{w}:{int(self.wall() * 1000)}", "t0": now, "limit": self.wages["shiftRealMinutes"][1] * 60.0, "par": 0.0,
                               "task": None, "used": [], "clients": [], "log": [], "streak": 0, "top": 0, "near": False, "mini": None, "busy": None, "wear": False, "demand": self.demand(job), "seen": now, "last": None, "carry": None, "kind": []}

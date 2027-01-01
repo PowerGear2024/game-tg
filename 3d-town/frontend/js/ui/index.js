@@ -29,8 +29,9 @@ import { Living, LIVING_SCREENS } from './living.js';
 import { Biz, BIZ_SCREENS } from './biz.js';
 import { Fines, FINES_SCREENS } from './fines.js';
 import { Stars, STARS_SCREENS } from './stars.js';
+import { Leisure, LEISURE_SCREENS } from './leisure.js';
 
-Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS, BIZ_SCREENS, FINES_SCREENS, STARS_SCREENS); for (const n of ['goods', 'estate', 'biz', 'stars']) WIDE.add(n);
+Object.assign(SCREENS, PROPERTY_SCREENS, PEOPLE_SCREENS, GOODS_SCREENS, LIVING_SCREENS, BIZ_SCREENS, FINES_SCREENS, STARS_SCREENS, LEISURE_SCREENS); for (const n of ['goods', 'estate', 'biz', 'stars']) WIDE.add(n);
 
 export class UI {
   constructor(handlers = {}) {
@@ -38,11 +39,11 @@ export class UI {
     this.el = document.getElementById('ui') || document.body.appendChild(h('div', { id: 'ui' }));
     this.fine = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches; document.body.classList.toggle('fine', this.fine);
     this.self = {}; this.selfId = null; this.look = normalizeLook({}); this.money = null; this.items = {}; this.online = null; this.season = null; this.q = { active: [], available: [], done: 0 }; this.camp = null; this.list = []; this.homeId = null; this.events = new Map(); this.muted = false;
-    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this); this.biz_ = new Biz(this); this.fines = new Fines(this); this.stars = new Stars(this);
+    this.prop = new Property(this); this.people = new People(this); this.shopG = new Goods(this); this.life = new Living(this); this.biz_ = new Biz(this); this.fines = new Fines(this); this.stars = new Stars(this); this.leis = new Leisure(this);
     this.win = new Windows(this); this.hud = new Hud(this); this.chatUI = new Chat(this); this.mapUI = new TownMap(this); this.bigMap = new CityMap(this); this.lay = new Layout(this); this.first = new Creation(this);
     loadItems().then(() => this.win.refresh()); loadResidents().then(() => this.win.refresh('journal'));
     this.plate = document.getElementById('boot-splash')?.cloneNode(true); // for «Выйти»: the same picture without loading
-    this._timer = setInterval(() => { if (document.hidden) return; this._follow(); { const s = this.h.transport?.()?.panel?.stop; if (s && s !== this._board) { this._board = s; s.style.transform = 'none'; s.style.bottom = 'auto'; this.lay.dock(s, { want: 290, min: 170, prio: 4 }); } } if (this.goal && !this.goal.who) { const v = this.view(); if (v && (this.h.arrived ? this.h.arrived(this.goal) : Math.hypot(v.x - this.goal.x, v.z - this.goal.z) < 3)) { this.goal = null; this._track(); } } this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
+    this._timer = setInterval(() => { if (document.hidden) return; this._follow(); { const s = this.h.transport?.()?.panel?.stop; if (s && s !== this._board) { this._board = s; s.style.transform = 'none'; s.style.bottom = 'auto'; this.lay.dock(s, { want: 290, min: 170, prio: 4 }); } if (s && !s.hidden) { const f = this.h.hero?.(), k = f ? [f.x, f.y, f.h].map((q) => Math.round(q / 20)).join() : ''; if (k !== this._heroAt) { this._heroAt = k; this.lay.request(); } } } if (this.goal && !this.goal.who) { const v = this.view(); if (v && (this.h.arrived ? this.h.arrived(this.goal) : Math.hypot(v.x - this.goal.x, v.z - this.goal.z) < 3)) { this.goal = null; this._track(); } } this.hud.compass(); if (!this.el.dataset.open) this.mapUI.drawMini(); }, 220);
     addEventListener('resize', () => { this.mapUI.mw = 0; });
     document.addEventListener('pointerdown', () => {}, { passive: true }); // iOS :active
   }
@@ -73,7 +74,7 @@ export class UI {
   estateCard(m) { this.prop.card(m); }
   /** What the sign of an empty plot says to this player; null = free */
   plotOf(bid, signs) {
-    const P = this.prop; if (!P.mine) { if (!this._askedPlots) { this._askedPlots = true; P._mine(); } return null; }
+    const P = this.prop; if (!P.mine) { if (!this._askedPlots) { this._askedPlots = true; P._mine(); } return { label: 'Участок под дом', hint: 'Посмотреть' }; } // whose it is comes in a moment
     const own = P.mine.find((x) => x.building === bid); if (own) { const p = P.plan(own); return { label: t('plot.yours'), hint: !p || p.choose ? t('plot.chooseHouse') : p.text }; }
     const S = Object.values(signs || {}), s = S.find((x) => x.building === bid); if (!S.length || s?.status === 'free') return null;
     return s ? { label: s.status === 'held' ? t('plot.buying') : t('plot.selling'), hint: s.status === 'held' ? t('plot.hallReply') : t('plot.seePrice') } : { label: t('plot.busy'), hint: t('plot.hasOwner') };
@@ -92,6 +93,7 @@ export class UI {
   living(m) { this.life.living(m); }
   biz(m) { this.biz_.msg(m); }
   bizShop(m) { this.biz_.shop(m); }
+  fun(m) { this.leis.message(m); }
   svc(m) { if (m.patrol) this.fines.patrol(m.patrol); } // the levels of the city services have no screen yet
   svcFines(m) { this.fines.msg(m); }
   crew(m) { if (m.what === 'offers') this.life.offers(m); else if (this.self.mayor) this._office('crew', m); }
@@ -166,23 +168,27 @@ export class UI {
   campaign(c) {
     const prev = this.camp; this.camp = c; if (c.nextDayIn != null && this.abs) c.nextAt = c.nextDayIn - this.hoursTo(0); this.hud.setDay(c.day, c.total);
     if (prev && prev.day === c.day) for (const t_ of c.tasks || []) if (t_.done && !prev.tasks?.find((x) => x.id === t_.id)?.done) { this.hud.setTrack({ text: t_.text, sub: t('ui.done'), done: true }); clearTimeout(this._tt); this._tt = setTimeout(() => { this._tt = 0; this._track(); }, 2600); }
-    this._track(); this.win.refresh('journal'); if (this.win.name === 'day') this.win.refresh('day');
+    this._track(); this.need_?.draw(); this.win.refresh('journal'); if (this.win.name === 'day') this.win.refresh('day');
     let seen = null; try { seen = localStorage.getItem('town.day'); } catch { /* private mode */ }
     const mark = c.finished ? 'end' : String(c.day);
     if (c.title && mark !== seen) { try { localStorage.setItem('town.day', mark); } catch { /* private mode */ } this.win.whenFree(() => showDay(this, prev && (prev.day < c.day || (c.finished && !prev.finished)) ? prev : null)); }
   }
-  pin(id) { this.pinned = id; this._track(); }
-  _track() {
-    if (this._tt) return; if (this.goal) return this.hud.setTrack({ text: this.goal.label, sub: t('hud.goingHere'), target: { x: this.goal.x, z: this.goal.z, who: this.goal.who, door: this.goal.door } }); const step = (q) => (q.steps || []).find((s) => s.active && !s.done) || (q.steps || []).find((s) => !s.done), Q = this.q.active, c = this.camp, pq = Q.find((q) => q.id === this.pinned);
+  pin(id) { this.pinned = id; this._track(); this.h.onTask?.(); }
+  _track() { if (!this._tt) this.hud.setTrack(this.goal ? { text: this.goal.label, sub: t('hud.goingHere'), target: this.goal } : this.taskLine()); }
+  /** What the line of the current task says; its target also gets the light column (app.js), so that both lead to one place. null = nothing to do. */
+  taskLine() {
+    const step = (q) => (q.steps || []).find((s) => s.active && !s.done) || (q.steps || []).find((s) => !s.done), Q = this.q.active, c = this.camp, pq = Q.find((q) => q.id === this.pinned);
     const T = (c?.tasks || []).filter((t_) => !t_.done), main = T.find((t_) => t_.main) || null, tk = pq ? null : main || T.find((x) => x.target) || T[0];
-    if (!pq && c?.canSleep && c.asleep) this.hud.setTrack({ text: t('hud.sleeping'), sub: '' });
-    else if (!pq && c?.canSleep && c.care) this.hud.setTrack({ text: c.care.text, sub: c.care.open ? t('hud.openBag') : t('hud.thenSleep'), open: c.care.open, target: c.care.target });
-    else if (!pq && c?.canSleep) { const b = this.houseOf(this.homeId), n = T.length; this.hud.setTrack({ text: t('hud.canSleep'), sub: n ? t('hud.moreTasks', { n }) : t('hud.morningNewDay'), target: c.bed || (b ? { x: b.x, z: b.z, label: t('hud.myHome') } : null) }); }
-    else if (tk) { const p = Array.isArray(tk.progress) ? t('hud.ofProgress', { a: tk.progress[0], b: tk.progress[1] }) : ''; this.hud.setTrack({ text: tk.now || tk.text, open: tk.open, target: tk.target, note: p, sub: [p, tk.step].filter(Boolean).join(', ') || t('hud.day', { n: c.day }) }); }
-    else if (!pq && c?.nextAt != null && !Q.length) this.hud.setTrack({ text: t('hud.newDayStory'), sub: '', until: c.nextAt });
-    else if (pq || Q.length) { const q = pq || Q[0], s = step(q); this.hud.setTrack({ text: s?.text || q.title, target: s?.target, sub: q.title, until: s?.until }); }
-    else this.hud.setTrack(this.q.available.length ? { text: t('hud.needHelp'), sub: t('hud.offersCount', { n: this.q.available.length }) } : null);
+    if (!pq && c?.canSleep && c.asleep) return { text: t('hud.sleeping'), sub: '' };
+    if (!pq && c?.canSleep && c.care) return { text: c.care.text, sub: c.care.open ? t('hud.openBag') : t('hud.thenSleep'), open: c.care.open, target: c.care.target };
+    if (!pq && c?.canSleep) { const n = T.length, left = this.hoursTo(c.nextAt); return { text: t('hud.canSleep'), sub: n ? t('hud.moreTasks', { n }) : left > 9 ? `${t('hud.newDayStory')}: ${this.left(c.nextAt)}` : t('hud.morningNewDay'), target: c.bed || this.homeWay() }; }
+    if (tk) { const p = Array.isArray(tk.progress) ? t('hud.ofProgress', { a: tk.progress[0], b: tk.progress[1] }) : ''; return { text: tk.now || tk.text, open: tk.open, target: tk.target, note: p, sub: [p, tk.step].filter(Boolean).join(', ') || t('hud.day', { n: c.day }) }; }
+    if (!pq && c?.nextAt != null && !Q.length) return { text: t('hud.newDayStory'), sub: '', until: c.nextAt };
+    if (pq || Q.length) { const q = pq || Q[0], s = step(q); return { text: s?.text || q.title, target: s?.target, sub: q.title, until: s?.until }; }
+    return this.q.available.length ? { text: t('hud.needHelp'), sub: t('hud.offersCount', { n: this.q.available.length }) } : null;
   }
+  /** The way home: the own stairs, or the front door of a house; the middle of a house is no place to walk to. */
+  homeWay() { const b = this.houseOf(this.homeId); return this.h.homeWay?.() || (b ? { x: b.x, z: b.z, label: t('hud.myHome'), door: true } : null); }
   /** Every open goal with coordinates, for the map */
   targets() { const o = []; for (const t of this.camp?.tasks || []) if (!t.done && t.target) o.push({ ...t.target, text: t.text }); for (const q of this.q.active) for (const s of q.steps || []) if (!s.done && s.target) o.push({ ...s.target, text: s.text }); return o; }
   event(e) { if (e?.id) showEvent(this, e); }
@@ -197,7 +203,7 @@ export class UI {
   // ── home, family, visitors ──
   houses(list, homeId) { this.list = list || []; if (homeId !== undefined && homeId !== this.homeId) { this.homeId = homeId; this.mapUI.setHome(); } this._track(); this.win.refresh('houses'); }
   homeOwners(m) { const b = this.list.find((x) => x.id === m.buildingId); if (b) b.owners = m.names || []; this.win.refresh('houses'); if (this.win.name === 'house' && this.houseData?.id === m.buildingId) { this.houseData.owners = (m.names || []).map((name) => ({ name })); this.win.refresh('house'); } }
-  goHome() { const b = this.houseOf(this.homeId); if (this.camp?.canSleep && this.camp.bed) return this.locate(this.camp.bed); if (b) this.locate({ x: b.x, z: b.z, label: t('hud.myHome') }); }
+  goHome() { const dst = (this.camp?.canSleep && this.camp.bed) || this.homeWay(); if (dst) this.locate(dst); }
   houseOf(id) { return id ? this.list.find((b) => b.id === id) || this.building(id) : null; }
   building(id) { return this.mapUI.P?.byId.get(id) || null; }
   family(f) { this.self.family = f || null; this.win.refresh('family'); this.win.refresh('me'); }
@@ -228,7 +234,7 @@ export class UI {
   // ── windows ──
   open(name, arg) { if (name === 'map') return this.bigMap.open(arg); if (name === 'day') return this.camp && showDay(this); const s = SCREENS[name]; if (s) this.win.open(name, (w, a) => s(this, w, a), arg, { wide: WIDE.has(name) }); }
   /** Every button that leads somewhere: the light column in the town and, in the line of the current task, name, arrow and distance */
-  locate(t_) { const b = t_ && t_.x == null && this.houseOf(t_.id); if (b) t_ = { ...t_, x: b.x, z: b.z, label: t_.label || b.address }; if (t_?.x == null) return this.toast(t('load.placeNotFound'), 'warn'); this.win.close(); this.way(t_); }
+  locate(t_) { const own = t_ && (t_.house || t_.id) === this.homeId && this.homeId && this.homeWay(); if (own) t_ = own; const b = t_ && t_.x == null && this.houseOf(t_.id); if (b) t_ = { ...t_, x: b.x, z: b.z, label: t_.label || b.address }; if (t_?.x == null) return this.toast(t('load.placeNotFound'), 'warn'); this.win.close(); this.way(t_); }
   way(t) { this.h.onLocate?.(t); this.goal = t; clearTimeout(this._tt); this._tt = 0; this._track(); }
   /** Help in need (away.js): the way also stands in the line of the current task, until the player is there or taps it away */
   guide(t) { this.locate(t); }

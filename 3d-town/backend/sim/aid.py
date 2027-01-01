@@ -1,6 +1,6 @@
 """Скорая помощь: где ближайшие вода, еда, тепло и постель и в какой клинике игрок придёт в себя (CONTRACT §8). Владелец LIFE.
 
-  Aid(sim).nearest(pid, need) -> {label, x, y, z, dist} | {label, item} (еда уже в сумке) | None
+  Aid(sim).nearest(pid, need) -> {label, x, y, z, dist, door?, tap?, lift?} | {label, item} (еда уже в сумке) | None
   Aid(sim).clinic(body)       -> {name, building, pos, rot} ближайшей клиники в CLINIC_NEAR метрах | None
 """
 from __future__ import annotations
@@ -34,6 +34,14 @@ class Aid:
         s = self.sim
         return bid is None or (not hasattr(s, "usable") or s.usable(bid)) and (not hasattr(s, "is_open") or s.is_open(bid))
 
+    def _sells(self, bid: str) -> bool:
+        """The till closes before the door does."""
+        eco = getattr(self.sim, "economy", None)
+        if not hasattr(eco, "branch"):
+            return True
+        shop = bid if bid in eco.shops else (eco.branch(bid, None) or (None,))[0]
+        return shop is None or eco.is_open(shop)
+
     @staticmethod
     def _gives_water(it: Dict[str, Any]) -> bool:
         from .actions import classify
@@ -43,7 +51,7 @@ class Aid:
         """Колодцы на улице и краны в общественных зданиях."""
         if self._water is None:
             w = getattr(self.sim, "world", None) or {}
-            self._water = [(i["x"], i.get("y", 0.0), i["z"], i.get("label") or "Колодец", None) for i in w.get("interact", ()) if self._gives_water(i)]
+            self._water = [(i["x"], i.get("y", 0.0), i["z"], "Колодец" if i.get("kind") == "well" else "Питьевой фонтанчик", None) for i in w.get("interact", ()) if self._gives_water(i)]
             for b in self.pubs().values():
                 if any(self._gives_water(i) for i in b.get("interact", ())):
                     self._water.append((*self._entry(b), f"Кран: {b.get('name') or 'здание рядом'}", b["id"]))
@@ -68,6 +76,32 @@ class Aid:
         b = homes.buildings.get(h["building"])
         return [(*self._entry(b), label, None)] if b else []
 
+    def _mine(self, pid: Any, need: str) -> List[Dict[str, Any]]:
+        """Своя кровать или кран, как их видит задание: из подъезда на свой этаж, с улицы к двери своего подъезда."""
+        camp, (kind, do, label) = getattr(self.sim, "campaign", None), {"energy": ("bed", "sleep_own", "Ваша кровать"), "thirst": ("sink", "drink", "Кран у вас дома"), "warmth": ("sink", "drink", "Ваш дом")}[need]
+        q = camp._own(str(pid).removeprefix("p:"), do) if camp is not None and self._body(pid) is not None else None
+        if q:
+            return [{k: q[k] for k in ("x", "y", "z", "door", "lift") if k in q} | {"label": label}]
+        return [dict(zip(("x", "y", "z", "label"), s)) for s in self._home(pid, kind, label)]
+
+    def _fridge(self, pid: Any) -> List[Dict[str, Any]]:
+        """Еда, что лежит дома: ночью она выручает, когда всё закрыто."""
+        homes, camp = getattr(self.sim, "homes", None), getattr(self.sim, "campaign", None)
+        h, known = homes.home_of(pid) if homes is not None else None, self.sim.vitals.items
+        if not h or camp is None or not any(n > 0 and (known.get(i) or {}).get("kind") == "food" for i, n in (h.get("chest") or {}).get("items", {}).items()):
+            return []
+        q = camp._own(str(pid).removeprefix("p:"), "eat")
+        return [{k: q[k] for k in ("x", "y", "z", "door", "lift") if k in q} | {"label": "Ваш холодильник"}] if q else []
+
+    def _shops(self, pid: Any, need: str) -> List[Dict[str, Any]]:
+        """Открытые сейчас лавки, где продают еду или воду: в большом городе они на первых этажах, а не только в отдельных зданиях."""
+        from .vitals import balance
+        near = getattr(getattr(self.sim, "campaign", None), "near", None)
+        if near is None or not near.on or balance(self.sim, pid) < MEAL_COINS:
+            return []
+        c = {"cat": ["food"]} if need == "hunger" else {"item": "water"}
+        return [{"x": q["x"], "y": 0.0, "z": q["z"], "label": q["name"], "door": True} for q in near.shops() if near._has(q, c) and near._open(q["id"]) and self.sim.economy.is_open(q["shop"]) and self._open(q["id"].split("/")[0] if q["id"].startswith("pub_") else None)]
+
     def _body(self, pid: Any) -> Any:
         from .vitals import player_of
         return player_of(self.sim, pid)
@@ -82,19 +116,22 @@ class Aid:
             bag = self._bag(b, "drink" if need == "thirst" else "food")
             if bag:
                 return bag
+        more: List[Dict[str, Any]] = []
         if need == "thirst":
-            spots = self.water() + self._home(pid, "sink", "Кран у вас дома")
+            spots, more = self.water(), self._mine(pid, need) + self._shops(pid, need)
         elif need == "hunger":
-            spots = self._food(pid)
+            more = self._shops(pid, need) + self._fridge(pid)
+            spots = [] if more else self._food(pid)
         elif need == "energy":
-            spots = self._home(pid, "bed", "Ваша кровать")
+            more = self._mine(pid, need)
         elif need == "warmth":
-            spots = self._warm() + self._home(pid, "sink", "Ваш дом")
-        spots = [s for s in spots if self._open(s[4])]
-        if not spots:
+            spots, more = self._warm(), self._mine(pid, need)
+        L = more + [{"x": x, "y": y, "z": z, "label": label, **({"door": True, "tap": need == "thirst"} if at else {}), **({"door": True, "meal": True} if label.startswith("Бесплатный обед") else {})} for x, y, z, label, at in spots if self._open(at)]
+        if not L:
             return None
-        x, y, z, label, _ = min(spots, key=lambda s: math.hypot(s[0] - b.x, s[2] - b.z))
-        return {"label": label, "x": round(x, 1), "y": round(y, 1), "z": round(z, 1), "dist": round(math.hypot(x - b.x, z - b.z))}
+        d = lambda q: math.hypot(q["x"] - b.x, q["z"] - b.z)
+        q = min(L, key=d)
+        return {**q, **{k: round(q[k], 1) for k in "xyz"}, "dist": round(d(q))}
 
     def _bag(self, body: Any, kind: str) -> Optional[Dict[str, Any]]:
         things, known = getattr(body, "items", None) or {}, self.sim.vitals.items
@@ -107,7 +144,7 @@ class Aid:
     def _food(self, pid: Any) -> List[Spot]:
         from .vitals import balance, who_of
         if balance(self.sim, pid) >= MEAL_COINS:
-            out = [(*self._entry(b), b.get("name") or "Еда", b["id"]) for b in self.pubs().values() if b.get("kind") in FOOD_PLACES and self._open(b["id"])]
+            out = [(*self._entry(b), b.get("name") or "Еда", b["id"]) for b in self.pubs().values() if b.get("kind") in FOOD_PLACES and self._open(b["id"]) and self._sells(b["id"])]
             if out:
                 return out
         living = getattr(getattr(self.sim, "economy", None), "living", None)
@@ -116,7 +153,7 @@ class Aid:
         who, row = who_of(pid), living.row(who_of(pid))
         from .living import T
         if row["meals"] < T["freeMeals"] and row["mealDay"] != int(float(self.sim.clock.abs_hours) // 24):
-            return [(q["x"], 0.0, q["z"], f"Бесплатный обед: {q['name']}", q["id"]) for q in living.canteens(who) if q.get("x") is not None]
+            return [(q["x"], 0.0, q["z"], f"Бесплатный обед: {q['name']}", None) for q in living.canteens(who) if q.get("x") is not None]
         j = self.job(pid)
         return [(j["x"], 0.0, j["z"], f"Работа и обед после смены: {j['placeName']}", None)] if j else []
 

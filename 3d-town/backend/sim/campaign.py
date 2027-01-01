@@ -36,7 +36,7 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .ledger import quest_reward
+from .ledger import money_text, quest_reward
 from .nearby import VERBS as NEAR_VERBS, Nearby
 from .vitals import (abs_hours, add_money, balance, listen, load_items, pget, pid_str, player_of, pset, push, shared_json, toast, who_of)
 from i18n import normalize_lang, t_sys
@@ -101,6 +101,7 @@ class Campaign:
         self._acc = 0.0
         self._turn = 0
         self._ways: Dict[str, Any] = {}                          # куда вели домашние дела при прошлой проверке
+        self._spots: Dict[Tuple[str, ...], List[Dict[str, Any]]] = {}        # клумбы, поленницы, удочки: где это дело делают
         self.last_weather = -1e9
         self._places = self._index_places()
         self.near = Nearby(sim)
@@ -982,7 +983,7 @@ class Campaign:
         if h and any(n > 0 and (known.get(i) or {}).get("kind") == "food" for i, n in (h.get("chest") or {}).get("items", {}).items()):
             return self._own(pid, "eat")
         q = vit.aid.nearest(pid, "hunger") if getattr(vit, "aid", None) is not None else None
-        return {k: q[k] for k in ("x", "y", "z", "label")} if q and q.get("x") is not None else None
+        return {k: v for k, v in q.items() if k != "dist"} if q and q.get("x") is not None else None
 
     def _own(self, pid: str, do: str, lang: str = "ru") -> Optional[Dict[str, Any]]:
         """Дома — сама вещь на своём этаже, снаружи — дверь своего подъезда."""
@@ -1046,6 +1047,10 @@ class Campaign:
             if c["do"] == "visit_home" or c["do"] == "knock":
                 npc_id = next((n for n in _ids(c.get("npc", [])) if homes and homes.npc_home.get(n) not in seen), None)
                 place = homes.npc_home.get(npc_id) if npc_id else None
+                b = player_of(self.sim, pid)
+                if "npc" not in c and homes and b is not None:          # годится любой дом: ведём к ближайшему
+                    place = min((h for h in homes.npc_home.values() if h in self._places and h not in seen),
+                                key=lambda h: math.hypot(self._places[h][0] - b.x, self._places[h][1] - b.z), default=None)
             elif "npc" in c:
                 npc_id = next((n for n in _ids(c["npc"]) if n not in seen and n != "*"), None)
                 npc = homes._npc(npc_id) if homes and npc_id else None
@@ -1053,6 +1058,9 @@ class Campaign:
                 h = homes.home_of(pid) if homes else None
                 place = h["building"] if h else None
             else:
+                thing = self._thing(pid, c, seen) if not any(k in c for k in ("poi", "shop")) else None
+                if thing:
+                    return thing
                 place = next((x for x in _ids(c.get("poi") or c.get("building") or c.get("shop") or task.get("at") or []) if x in self._places and x not in seen), None)
                 if place is None and c["do"] == "buy" and c.get("item"):
                     eco = getattr(self.sim, "economy", None)
@@ -1063,6 +1071,42 @@ class Campaign:
             if place in self._places:
                 return self.place_target(place)
         return None
+
+    def _thing(self, pid: str, c: Dict[str, Any], seen: List[Any]) -> Optional[Dict[str, Any]]:
+        """Дело без адреса: сам питомец, ближайшая сухая клумба, место сбора, поломка, праздник или житель с просьбой."""
+        from .actions import classify
+        sim, b, do = self.sim, player_of(self.sim, pid), c["do"]
+        q, ev, slots, L = getattr(sim, "quests", None), getattr(sim, "events", None), getattr(sim, "slots", None), []
+        if b is None:
+            return None
+        at = lambda e, label: {"x": pget(e, "x", 0.0), "y": pget(e, "y", 0.0), "z": pget(e, "z", 0.0), "label": label}
+        if do == "use" and c.get("kind") == "pet" and q is not None:
+            e = q.ent(c["id"]) if c.get("id") else None
+            L = [at(e, pget(e, "name", ""))] if e is not None else []
+        elif do == "repair" and ev is not None:
+            L = [at(x, x["label"]) for x in getattr(ev, "broken", {}).values() if x["kind"] in ("lamp", "fence")]
+        elif do == "attend_event" and ev is not None:
+            L = [at(e, e["title"]) for e in ev.active.values() if e["kind"] == c.get("event", e["kind"])]
+        elif do == "quest_done" and q is not None and not any(who_of(pid) in x["players"] for x in q.active.values()):
+            L = [at(e, pget(e, "name", "")) for o in q.visible(pid) if o["need_rep"] <= int(pget(b, "rep", 0) or 0) and not q._asleep(o["giver"])
+                 for e in (q.ent("n:" + o["giver"]),) if e is not None]
+        elif do in ("water", "gather", "use") and slots is not None:
+            want = {"water": "garden", "gather": "fish" if c.get("item") == "fish_raw" else "gather"}.get(do)
+            key = (do, str(c.get("kind")), str(c.get("item")), str(c.get("building")))
+            if key not in self._spots:                          # вещи города стоят на месте, искать их каждый раз незачем
+                self._spots[key] = [i for i in slots.items.values() if (classify(i) == want if want else i["kind"] == c.get("kind")) and "work" not in (i.get("tags") or ())
+                                    and (i.get("b") == c["building"] if c.get("building") else not i.get("b"))
+                                    and (do != "gather" or "item" not in c or want == "fish" or self._gathers(i) in _ids(c["item"]))]
+            obj, now, frost = sim.objects, abs_hours(sim), getattr(sim.clock, "season", "") == "winter"
+            L = [at(i, i["label"]) for i in self._spots[key] if i["id"] not in seen and now - obj.get(i["id"]).get("watered", -99) >= 4 and obj.get(i["id"]).get("until", -1) <= now
+                 and not (frost and want == "gather" and self._gathers(i) not in ("wood", "egg"))]
+        best = min(L, key=lambda p: math.hypot(p["x"] - b.x, p["z"] - b.z) + 6 * abs(p["y"] - b.y), default=None)
+        return best and {**best, **{k: round(best[k], 1) for k in "xyz"}}
+
+    @staticmethod
+    def _gathers(i: Dict[str, Any]) -> str:
+        from .actions import GATHER
+        return next((g[1] for g in GATHER if re.search(g[0], f"{i['kind']} {i['id']} {i.get('ref') or ''}")), "")
 
     def _hint(self, text: str, lang: str = "ru") -> str:
         """{home:maria} → адрес дома Марии."""
@@ -1108,6 +1152,12 @@ class Campaign:
             now_do = s_ov.get(str(step_idx)) or self._tr(ov, now_do)
         if now_do and self._asleep(p) and any(c["do"] == "sleep_own" for c in parts):
             now_do = t_sys("sleeping_morning", lang)
+        if ("сумк" in now_do or "торб" in now_do or "bag" in now_do.lower()) and not (target and "bag" in target):        # сумка уже пуста: не посылаем в неё, говорим, куда идти
+            at = (target or {}).get("label", "")
+            at = at[:1].lower() + at[1:] if at.startswith(("Ваш", "Кран", "Холодильник")) else at
+            eat_v = "Поїжте" if lang == "uk" else "Eat" if lang == "en" else "Поешьте"
+            drink_v = "Попийте" if lang == "uk" else "Drink" if lang == "en" else "Попейте"
+            now_do = (eat_v if ("хлеб" in now_do or "хліб" in now_do or "bread" in now_do.lower()) else drink_v) + (f": {at}" if at else "")
         if now_do:
             out["now"] = now_do                 # что делать прямо сейчас, одной короткой фразой
         if target and "wait" in target:
@@ -1154,6 +1204,8 @@ class Campaign:
             msg["asleep"], msg["care"] = self._asleep(p), self._care(p, L)
         if st["slept"] and not st["finished"]:
             msg["nextDayIn"] = round(self._hours_left(st), 1)      # игровых часов до нового дня
+        elif msg["canSleep"]:
+            msg["nextDayIn"] = round(self._hours_left(st), 1)      # выспаться можно раньше: строка задания не обещает утро
         if st["finished"]:
             msg["finale"] = self.finale_for(p, lang=L) if ov else st["finale"]
         living = getattr(self.sim, "living", None)
@@ -1235,7 +1287,7 @@ class Campaign:
             if to and to.get("item"):
                 return {"text": text, "open": "bag"}
             if to and to["dist"] <= CARE_FAR:
-                return {"text": text, "target": {k: to[k] for k in ("x", "y", "z", "label")}}
+                return {"text": text, "target": {k: v for k, v in to.items() if k != "dist"}}
         return None
 
     def _way(self, pid: str, st: Dict[str, Any]) -> List[Any]:
@@ -1243,7 +1295,8 @@ class Campaign:
         day = [t for t in self._day_tasks(st) if t["id"] not in st["done"]]
         if not self.near.on:
             return [self._target(pid, t) for t in self._open(st) if self._homely(t)]
-        L = [self._target(pid, t) for i, t in enumerate(day) if i == 0 or self._homely(t)]
+        L = [self._target(pid, t) for i, t in enumerate(day)
+             if i == 0 or self._homely(t) or any(c["do"] in ("water", "gather", "repair", "attend_event", "quest_done") or c.get("kind") == "pet" for c in self._parts(t))]
         if st["main"] and not st["slept"]:
             L.append(self.near.by_tram(pid, self._own(pid, "sleep_own")))
             c = self._care(pid)

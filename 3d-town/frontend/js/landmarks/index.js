@@ -38,7 +38,7 @@ const LITBY = { // share of lit windows by hour
 async function sliced(gen, perf, alive, stat, mine = null) {
   stat.ms = stat.longest = stat.slices = 0; for (;;) {
     const near = mine ? mine() : 1; /* 0 = a nearer one is built first, 2 = the player stands before the empty place */ const ms = !near ? 0 : Math.min(1.6, perf?.app?.ready ? perf.slice('landmarks', 2.5, near === 2) : 2.5); if (ms <= 0) { await new Promise((r) => setTimeout(r, 6)); if (!alive()) return undefined; continue; }
-    const t0 = performance.now(); let st; do st = gen.next(); while (!st.done && performance.now() - t0 < ms); const d = performance.now() - t0; stat.ms += d; stat.slices++; if (d > stat.longest) stat.longest = d; if (st.done) return st.value;
+    const t0 = performance.now(); let st; do st = gen.next(); while (!st.done && performance.now() - t0 < ms); const d = performance.now() - t0; if (perf?.app?.ready) perf.done('landmarks', d); stat.ms += d; stat.slices++; if (d > stat.longest) stat.longest = d; if (st.done) return st.value;
     if (perf?.app?.ready) await new Promise((r) => setTimeout(r, 4)); else await turn(); if (!alive()) { gen.return?.(); return undefined; }
   }
 }
@@ -72,7 +72,7 @@ export class Landmarks {
   }
   setClock(c) { if (!c) return; const h = c.hour ?? c.h; if (h !== undefined && Math.abs(h - this.hour) > 0.05) { this.hour = h; for (const it of this.items.values()) this._light(it); for (const it of this.far?.items || []) this._light(it); } }
   /** Once, after the first step: the tall ones of the whole city on the horizon (far.js). */
-  async setFar(rows) { if (this.far || !rows?.length) return; const { FarMarks } = await import('./far.js'); this.far = new FarMarks(this, rows, MOD); await this.far.build((gen) => sliced(gen, this.ctx.perf, () => Boolean(this.far), {}, () => (this.wait.size ? 0 : 1))); }
+  async setFar(rows) { if (this.far || !rows?.length) return; const { FarMarks } = await import('./far.js'); this.far = new FarMarks(this, rows, MOD); this.far.build((gen) => sliced(gen, this.ctx.perf, () => Boolean(this.far), {}, () => (this.wait.size ? 0 : 1))).catch((e) => console.error('[landmarks] far', e)); /* nobody waits for the horizon */ }
   setSeason() {} setWeather() {}
   /** true / false = switched by the server, null = follows the season */
   setHoliday(on) { this.holiday = on; }

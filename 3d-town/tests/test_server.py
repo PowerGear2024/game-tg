@@ -540,12 +540,13 @@ async def social(a: Client, b: Client) -> None:
     await a.send("emote", emote="wave")
     check(await b.wait("player_emote", lambda m: m["id"] == a.id, since=n), "emote seen")
     look = json.loads(json.dumps(a.welcome["self"]["look"]))
-    look["hair"]["color"], look["skin"], look["outfits"]["spring"]["top"] = "#ff0000", "<script>", "bomb"
+    hair = dict(look["hair"])
+    look["hair"]["color"], look["face"]["eyes"], look["skin"], look["outfits"]["spring"]["top"] = "#ff0000", "#ff0000", "<script>", "bomb"
     n = len(b.msgs)
     await a.send("update_avatar", avatar=look)
     m = await b.wait("player_updated", since=n)
     lk = m and m["player"]["look"]
-    check(lk and lk["hair"]["color"] == "#ff0000" and lk["skin"][0] == "#" and lk["outfits"]["spring"]["top"] != "bomb",
+    check(lk and lk["face"]["eyes"] == "#ff0000" and lk["hair"] == hair and lk["skin"][0] == "#" and lk["outfits"]["spring"]["top"] != "bomb",
           "avatar update sanitised", lk)
     m = await a.ask("family_create", "family_update", name="Тестовы")
     check(m and m["family"]["name"] == "Тестовы", "family created", m)

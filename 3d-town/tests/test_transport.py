@@ -562,6 +562,29 @@ class Trams(unittest.TestCase):
                 self.assertEqual((b.x, b.z), (0.0, 11.0))
             self.assertEqual((X.rides, X.orders), ({}, {}))
 
+    def test_52b_led_out_of_the_way(self) -> None:
+        """Whoever a taxi leads aside is out of its whole way, also in a bend, and never in a wall."""
+        X = self.T.taxis
+        q = self.call()
+        self.cab(ANN, "order", id=q["id"])
+        c, keep = X.orders[f"p:{ANN}"].car, None
+        left = total = 0
+        at = c.route.len * 0.02
+        while at < c.route.len - 8:
+            c.s = at
+            c.place()
+            b = type("Stander", (), {"r": 0.25, "stop": lambda self: None})()
+            b.x, b.z = c.at(c.s + 3.4)
+            b.y = c.y
+            X.aside(c, b)
+            total += 1
+            left += min(math.dist((b.x, b.z), c.at(c.s + k / 2)) for k in range(24)) < 1.3
+            self.assertTrue(self.sim.physics.can_stand(b.x, b.z, b.y + 0.3))
+            at += 2.0
+        print(f"led aside at {total} places, still in the way at {left}")
+        self.cab(ANN, "cancel")
+        self.assertLessEqual(left, total // 100)
+
     def test_53_red_light(self) -> None:
         X = self.T.taxis
         e, (k, rot) = next((e, L[0]) for e, L in X.net._lights.items() if L[0][0] > 45 and X.net.edges[e].a in X.net.used)
@@ -643,8 +666,10 @@ class Trams(unittest.TestCase):
         was: dict = {}
         for c in cars:
             c.tau = c.phase - 11.0                         # everybody is eleven seconds late
-        for _ in range(4000):
+        for i in range(4000):
             self.step(0.1)
+            if i < 20:
+                continue                                   # set down at full speed, perhaps a metre before a red light: no brake helps there
             for c in cars:
                 for d in (0, 1):
                     up = 1 if d == 0 else -1
@@ -797,6 +822,40 @@ class Trams(unittest.TestCase):
                 self.say(b.b.pid, "off")
                 done += w not in X.rides
         return done
+
+    def test_64a_led_aside_in_mid_step(self) -> None:
+        """Who is just stepping off a kerb on the rails is led aside like everybody else."""
+        b, c = self.sim.players[BOB], self.T.cars[0]
+        x, _, z = c.line.point(0, c.line.track.nearest(33.04, 411.1)[0])
+        b.x, b.z = x, z
+        b.y = self.sim.physics.ground(x, z, 1.0) + 0.36
+        self.T._shove(c, b)
+        self.assertGreater(math.hypot(b.x - x, b.z - z), 1.5)
+        x, y, z = self.T.lines[0].point(1, 639.6 - 8.0)          # two tracks side by side: not from one on the other
+        b.x, b.y, b.z = x, y, z
+        self.T._shove(c, b)
+        self.assertFalse(self.T.on_rails(b.x, b.z))
+
+    def test_64b_ring_with_a_taxi(self) -> None:
+        """A tram that waits for another tram stands at the side of a taxi: the taxi does not wait for it for ever."""
+        c = next(c for c in self.T.taxis.cars.values())
+        tram, old = self.T.cars[0], (c.hit, c.blocked, c.past)
+        keep = tram.v
+        try:
+            tram.v, tram.open_side = 0.0, lambda: 0
+            c.hit, c.past = tram.parts[0], (None, 0.0)
+            c.blocked = 5.0
+            c._clear()
+            self.assertIsNone(c.past[0])
+            c.blocked = 9.0
+            c._clear()
+            self.assertIs(c.past[0], tram)
+            c.past, tram.open_side = (None, 0.0), lambda: 1  # at a stop he waits like everybody
+            c._clear()
+            self.assertIsNone(c.past[0])
+        finally:
+            (c.hit, c.blocked, c.past), tram.v = old, keep
+            del tram.open_side
 
     def test_65_crowd_on_the_rails(self) -> None:
         """The whole town with 20 players who cross the rails and stand on them. TRAM_MINUTES=36 python tests/test_transport.py Trams.test_65_crowd_on_the_rails"""

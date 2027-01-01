@@ -4,8 +4,25 @@
 > Усі нові правки, виправлення багів, результати тестів і архітектурні рішення дописуються **зверху** (хронологічно, найсвіжіше — першим).
 
 - **Гілка:** `lunesko/soft-launch`
-- **Базовий коміт (`upstream/main`):** `0810528` (`Ходьба по нажатию обходит дома, свой участок, имя при входе, переносы слов`)
+- **Синхронізовано з `upstream/main`:** `001cfe5` (*Посадка в такси, душ и туалет, пропадавшие заборы, плавный бег, логика заданий*)
 - **Проєкт:** `3d-town/` («Мій Харків», Telegram Mini App + Web)
+
+---
+
+## 2027-01-01 — Злиття `upstream/main` (`001cfe5`) у гілку `lunesko/soft-launch`
+
+- **Що влито з `upstream/main` (`9cdb931` + `001cfe5`):**
+  - **Кінотеатр та 46 перукарень** (`backend/sim/leisure.py`, `shared/cinema.json`, `frontend/js/leisure/`, `frontend/js/ui/leisure.js`) — прибрано наші тимчасові заглушки «Скоро відкриється» у `interact.js` та фільтр `HIDDEN_KINDS` у `citymap.js`, тепер кіно, афіша, пошта та перукарні повністю активні й видимі на 2D-мапі.
+  - **Анти-наїзд транспорту та посадка** (`backend/sim/giveway.py`, `frontend/js/transport/guard.js`) — трамваї, тролейбуси, таксі й автобуси завчасно гальмують перед гравцями; виправлено посадку на сидіння.
+  - **Плавний біг та оптимізація** (`perf/`, `terrain/citychunk.js`, `holiday/tree.js`, фікс зникнення парканів/ліхтарів на `low`).
+  - **Побут і квести** — безкоштовні обіди в їдальнях, душ/ванна/туалет, виправлення таймерів і логіки завдань (`campaign.py`, `quests.py`, `vitals.py`).
+- **Як вирішено 18 конфліктів (збережено всі наші доробки):**
+  - **Бекенд (`server.py`, `actions.py`, `campaign.py`):** залишено пріоритет Vite-білду (`FRONTEND_DIST_DIR`), жорсткий prod CSP (без jsdelivr при `DEV_MODE=0`), `DEV_MODE=0` захист `/api/stars/dev-complete` та українську локалізацію `t_sys(...)` (включно з локалізованим fallback порожньої сумки).
+  - **Збірка та воркери (`index.html`, `perf/bake.js`, `perf/bake.worker.js`, `perf/index.js`, `perf/quality.js`):** збережено Vite Module Worker (без runtime `importmap`/Blob URLs) і додано статичну реєстрацію `holiday/tree.js:treeData` та `terrain/citychunk.js:chunkJob` у `PAINTERS` + API `thread()`/`once()` для плавного бігу; об'єднано iOS WKWebView memory guards (`trimT`, `cap`) із мобільним `low`/`PHONE = 0.75` та `raw`/`rest`.
+  - **Ядро та UI (`app.js`, `interact.js`, `ui/{away,citymap,data,hud,index,screens,wardrobe}.js`, `style.css`):** об'єднано `Stars` (`stars_ok`) + `Leisure` (`fun`), `tram_walk` + `meal`, `taskLine()` + `i18n` (`uk`/`ru`/`en`), збережено реальну мережу транспорту Харкова (`kharkiv-transit.js`) і живий 3D-тролейбус №2 (`tb2`).
+- **Перевірки:**
+  - `0` маркерів конфліктів у `3d-town/`.
+  - `npm run build` (`3d-town/frontend`, Vite 6.4.6): **exit 0** (274 модулі).
 
 ---
 

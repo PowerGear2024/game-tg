@@ -18,7 +18,7 @@ import random
 import time
 from typing import Any, Iterator, Optional
 
-from .ledger import Result, fail, norm, ok, player_body, price_of
+from .ledger import Result, fail, money_text, norm, ok, player_body, price_of
 from .tramline import Call
 
 SERVICE = "metro_ride"
@@ -699,7 +699,7 @@ class Metro:
 
         def go() -> Result:
             if not eco.transfer(w, "treasury", n, "проезд в метро"):
-                return fail(f"Проезд стоит {n} монет, у вас не хватает")
+                return fail(f"Проезд стоит {money_text(n, 'a')}, у вас не хватает")
             return ok(price=n)
         return eco.run(f"metro:{w}:{int(time.time() * 1000)}", "service", w, go)
 

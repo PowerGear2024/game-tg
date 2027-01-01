@@ -13,6 +13,7 @@ const fold = (a, y, s) => 0.6 * Math.sin(y * 34 + Math.sin(a * 2 + s) * 1.6 + s)
 
 /** Garment tables. len = hem (torso f), sl = sleeve length 0..1, off = ease in metres. */
 const TOPS = {
+  swim: { len: -0.05, sl: 0.1, off: 0.006, flare: 0, neck: 'scoop', layer: 'fabric' }, // shower and bath
   tshirt: { len: -0.05, sl: 0.42, off: 0.012, flare: 0.012, neck: 'crew', layer: 'fabric' },
   shirt: { len: -0.05, sl: 0.97, off: 0.013, flare: 0.012, neck: 'collar', layer: 'fabric', buttons: 1, cuff: 1 },
   sweater: { len: -0.02, sl: 0.98, off: 0.021, flare: 0.002, neck: 'roll', layer: 'knit', rib: 1, kind: KIND.knit },

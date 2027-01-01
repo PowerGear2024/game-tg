@@ -125,6 +125,8 @@ def person(npc: str) -> str:
 
 # -- the world as quests see it --------------------------------------------------
 class Places:
+    QUARTER = 200.0                # m from the central square: the Old Quarter, where the residents live and ask for help
+
     def __init__(self, sim: Any) -> None:
         self.sim = sim
         self.world = getattr(sim, "world", None) or {}
@@ -140,6 +142,12 @@ class Places:
         self.lazy = self.waiting = False
         self._things: dict[str, Optional[dict]] = {}
         self.fences = {f["id"]: f for f in self.world.get("fences", ()) if f.get("kind") in ("picket", "wood")}
+
+    def local(self, p: dict) -> bool:
+        """In the Old Quarter? The big city has the same lamps, boards and cars two kilometres away, nobody is sent there."""
+        c = self.pois.get("poi_plaza")
+        x, z = (p["x"], p["z"]) if "x" in p else ((p["ax"] + p["bx"]) / 2, (p["az"] + p["bz"]) / 2)
+        return c is None or math.hypot(x - c["x"], z - c["z"]) <= self.QUARTER
 
     def ground(self, x: float, z: float, y: float = 0.3) -> float:
         ph = getattr(self.sim, "physics", None)
@@ -383,7 +391,7 @@ class Caster:
 
     def prop(self, *kinds: str, n: int = 1, near: Any = None, label: str = "", far: float = 1e9) -> list[dict]:
         """Standing points next to n props of these kinds, nearest to `near` (poi id, building, resident or point) or random."""
-        l = [p for k in kinds for p in self.pl.props.get(k, ())]
+        l = [p for k in kinds for p in self.pl.props.get(k, ()) if self.pl.local(p)]
         c = self.pl.pois.get(near) or self.pl.buildings.get(near) or self.door(near) if isinstance(near, str) else near
         if c:
             l = sorted((p for p in l if math.hypot(p["x"] - c["x"], p["z"] - c["z"]) <= far), key=lambda p: math.hypot(p["x"] - c["x"], p["z"] - c["z"]))
@@ -816,7 +824,7 @@ def _(c):
 def _(c):
     g = c.who(age=(60, 200), giver=True)
     h = c.home(g)
-    well = c.pl.props.get("well")
+    well = [p for p in c.pl.props.get("well", ()) if c.pl.local(p)]
     if not g or not h:
         return None
     y = c.pl.yard(person(g), 2)
@@ -2651,6 +2659,8 @@ class Quests:
         elif k == "obtain":
             shop = self.sim.economy.shop_for(s["item"], True, s["n"]) or self.sim.economy.shop_for(s["item"])
             t = self.places.door(shop) if shop and shop != "market" else None
+        elif k == "cook" and getattr(self.sim, "campaign", None) is not None and not self._lacks(s, w):
+            t = self.sim.campaign._own(w[2:], "cook")
         if not t:
             return None
         out = {"x": round(t["x"], 1), "y": round(t.get("y", 0), 1), "z": round(t["z"], 1), "label": t.get("label") or ""}
@@ -2670,6 +2680,11 @@ class Quests:
                 d["active"] = True
                 if s.get("limit"):
                     d["until"] = round(s.get("t0", now_h(self.sim)) + s["limit"], 3)
+                shut = self._shut(s)
+                if s["k"] == "cook":
+                    shut = f"нужно: {lack}" if (lack := self._lacks(s, w)) else "у плиты на своей кухне"
+                if shut:
+                    d["text"] += f" ({shut})"
                 t = self._target(q, s, w)
                 if t:
                     d["target"] = t
@@ -2724,12 +2739,37 @@ class Quests:
         if self._t_tgt >= 5.0:                         # residents walk, their compass marks follow
             self._t_tgt = 0.0
             for w in {w for q in self.active.values() for w in q["players"]}:
-                sig = [(t["x"] // 5, t["z"] // 5) for q in self.active.values() if w in q["players"] for i in self.current(q)
-                       if (t := self._target(q, q["steps"][i], w))]
+                sig = [(t and (t["x"] // 5, t["z"] // 5), self._shut(q["steps"][i])) for q in self.active.values() if w in q["players"] for i in self.current(q)
+                       for t in (self._target(q, q["steps"][i], w),)]
                 if sig != self._sig.get(w):
                     self._sig[w] = sig
                     self._dirty.add(w)
         self.flush()
+
+    def _lacks(self, s: dict, w: str) -> str:
+        """What the cook still has to get, in words."""
+        eco, need = self.sim.economy, self.sim.economy.recipes[s["item"]]["ingredients"]
+        lack = {i: n - eco.count(w, i) for i, n in need.items() if eco.count(w, i) < n}
+        return ", ".join(eco.items[i]["name"].lower() + (f" ×{n}" if n > 1 else "") for i, n in lack.items()) + \
+            ("; рыбу ловят удочкой у причала, удочку продают на ферме" if "fish_raw" in lack else "") if lack else ""
+
+    def _shut(self, s: dict) -> Optional[str]:
+        """Why the step cannot be done at this hour: the resident sleeps, the shops or the building are closed. None = it can."""
+        k, doors, eco = s["k"], getattr(self.sim, "doors", None), self.sim.economy
+        opens = lambda b: f"откроется в {int((eco.shops.get(b, {}).get('open') or doors.hours(b))[0])}:00"       # the till may open later than the door
+        if k in ("talk", "give", "choice", "quiz", "team") and self._asleep(s["npc"]):
+            return "сейчас спит, приходите утром"
+        if k in ("escort", "lead") and any(e.startswith("n:") and self._asleep(e) for e in s["ents"]):
+            return "сейчас спит, приходите утром"
+        if k == "obtain" and not eco.shop_for(s["item"], True):
+            b = eco.shop_for(s["item"])
+            return "всё раскупили, скоро привезут" if b is None else f"{self.places.bname(b)}: {opens(b)}" if b != "market" and doors is not None else None
+        if k in ("points", "goto") and doors is not None:
+            p = next((p for p in s["points"] if not p.get("ok")), None) if k == "points" else s["at"]
+            b = self.places.inside(p) if p else None
+            if b and doors.is_public(b) and not doors.is_open_hours(b):
+                return opens(b)
+        return None
 
     def _slow(self) -> None:
         h = now_h(self.sim)
@@ -2741,7 +2781,16 @@ class Quests:
         for q in list(self.offers.values()):
             if h > q["expires"]:
                 self._close(q, "expired")
+        here = set(online(self.sim))
         for q in list(self.active.values()):
+            if not here.intersection(q["players"]):            # nobody of them is in the city: the clock of the task stands
+                q["expires"] += dh
+                for s in q["steps"]:
+                    if s.get("limit") and s.get("t0") is not None:
+                        s["t0"] += dh
+                continue
+            if h > q["expires"] and any(self._shut(q["steps"][i]) for i in self.current(q)):
+                q["expires"] = h + 3                           # night is not the player's fault: three hours after the door opens
             if h > q["expires"]:
                 for w in q["players"]:
                     self.rel_change(w, q["giver"], -3, "не помог вовремя")
@@ -2761,13 +2810,14 @@ class Quests:
 
     # -- persistence ---------------------------------------------------------------------------
     def to_state(self) -> dict:
-        return json.loads(json.dumps({"seq": self.seq, "offers": self.offers, "active": self.active, "stats": self.stats, "cool": self.cool}))
+        return json.loads(json.dumps({"seq": self.seq, "h": self._last_h, "offers": self.offers, "active": self.active, "stats": self.stats, "cool": self.cool}))
 
     def load_state(self, st: Optional[dict]) -> None:
         if not st:
             return
         st = json.loads(json.dumps(st))
         self.seq, self.stats, self.cool = st.get("seq", 0), st.get("stats", {}), st.get("cool", {})
+        self._last_h = st.get("h")                     # the hours while the server slept do not count for the tasks either
         self.offers, self.own = {}, {}
         for q in st.get("offers", {}).values():
             if q["tpl"] in TEMPLATES and (q.get("for") or TEMPLATES[q["tpl"]]["shared"]):

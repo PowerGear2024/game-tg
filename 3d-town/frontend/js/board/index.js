@@ -29,7 +29,9 @@ const lines = (g, text, width) => {
   return out;
 };
 const fit = (g, text, weight, max, min, width, height, lead) => {
-  for (let s = max; ; s -= 2) { g.font = `${weight} ${s}px ${FONT}`; const L = lines(g, text, width); if (L.length * s * lead <= height || s <= min) return { s, L: L.slice(0, Math.max(1, Math.floor(height / (s * lead)))) }; }
+  // measured once at the largest size and scaled: every new font size costs the phone 20-50 ms
+  g.font = `${weight} ${max}px ${FONT}`; const wide = new Map(); let k = 1; const M = { measureText: (t) => { let w = wide.get(t); if (w === undefined) wide.set(t, (w = g.measureText(t).width)); return { width: w * k }; } };
+  for (let s = max; ; s -= 2) { k = s / max; const L = lines(M, text, width); if (L.length * s * lead <= height || s <= min) { g.font = `${weight} ${s}px ${FONT}`; return { s, L: L.slice(0, Math.max(1, Math.floor(height / (s * lead)))) }; } }
 };
 
 export class Board {

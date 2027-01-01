@@ -467,7 +467,14 @@ class Homes:
         h = self.assign(pid)
         b = self.buildings.get(h["building"]) or {}
         return {"type": "home", "buildingId": h["building"], "unit": self.unit_of(str(h["bed"])), "bed": h["bed"], "x": b.get("x", 0.0), "z": b.get("z", 0.0),
-                "address": self.address_of(pid), "owners": self.labels(), "chest": h["chest"]}
+                "address": self.address_of(pid), "owners": self.labels(), "chest": h["chest"], "door": self._way_home(h)}
+
+    def _way_home(self, h: Dict[str, Any]) -> Optional[Dict[str, float]]:
+        """Дверь своего подъезда или дома: сюда ведут «Домой» и «Мой дом» на карте, а не в середину дома."""
+        eco, est = getattr(self.sim, "economy", None), getattr(self.sim, "estate", None)
+        u = est.units.get(self.unit_of(str(h["bed"]))) if est is not None else None
+        q = eco.entrance(h["building"], f"door_entry~e{u['entrance']}f0" if u and u.get("entrance") else "") if eco is not None and hasattr(eco, "entrance") else {}
+        return {"x": q["x"], "z": q["z"]} if q.get("x") is not None else None
 
     # ---- состояние и уют
     @property
