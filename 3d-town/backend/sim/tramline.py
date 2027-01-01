@@ -146,6 +146,7 @@ class Call:
 class Line:
     def __init__(self, data: dict) -> None:
         self.id, self.name = data["id"], data["name"]
+        self.kind = data.get("kind") or "tram"
         self.number = self.name.rsplit(" ", 1)[-1]
         self.color = data.get("color") or "#c8402f"
         self.track = t = Track(data["path"])
@@ -355,8 +356,8 @@ def signal(rot: float, t: float) -> str:
 
 
 def lines_of(world: dict, ground: Any = None) -> list[Line]:
-    """All tram lines; `ground(x, z)` gives the height of the street."""
-    out = [Line(t) for t in world.get("transit") or () if t.get("kind") == "tram" and len(t.get("path") or ()) > 2]
+    """All surface transit lines (trams + trolleybuses); `ground(x, z)` gives the height of the street."""
+    out = [Line(t) for t in world.get("transit") or () if t.get("kind") in ("tram", "trolley") and len(t.get("path") or ()) > 2]
     lamps = [(float(q["x"]), float(q["z"]), float(q.get("rotY", 0.0))) for q in world.get("props") or () if q.get("kind") == "traffic_light"]
     for k, ln in enumerate(out):
         t = ln.track

@@ -85,7 +85,9 @@ export class Transport {
       this.fare = m.fare; this.ticketAt(m.ticket);
       if (!this.cars.length) {
         const paths = new Map((app.world.transit || []).map((t) => [t.id, t.path])); this.lines = m.lines.map((d) => new Line(d, paths.get(d.id))); this.cars = m.cars.map(([no, i]) => new Car(no, this.lines[i])); this.cars.forEach((c) => { c.li = this.lines.indexOf(c.line); });
-        this.view = new Trams(app.ctx, m, this.lines); app.scene.add(this.view.group); this.panel = new Panel(this); this.sound = new Sound(this);
+        this.view = new Trams(app.ctx, m, this.lines, 'tram'); app.scene.add(this.view.group);
+        if (this.lines.some((ln) => ln.kind === 'trolley')) { this.trolleyView = new Trams(app.ctx, m, this.lines, 'trolley'); app.scene.add(this.trolleyView.group); }
+        this.panel = new Panel(this); this.sound = new Sound(this);
       }
       if (m.metro && !this.metro) this.metro = new Metro(this, m.metro, Car); if (this.metro && m.metro) this.metro.fare = m.metro.fare;
       this.leave(); m.c.forEach((r) => this.cars[r[0]].set(r, m.t));
@@ -184,7 +186,7 @@ export class Transport {
     return false;
   }
   /** After the camera has its place. */
-  draw(dt) { if (!this.view) return; this.metro?.draw(dt); this.view.group.visible = !this.metro?.deep; this.view.draw(this.cars); this.taxi.draw(); this.sound.update(dt); this.panel.update(dt); }
+  draw(dt) { if (!this.view) return; this.metro?.draw(dt); const vis = !this.metro?.deep; this.view.group.visible = vis; if (this.trolleyView) { this.trolleyView.group.visible = vis; this.view.draw(this.cars.filter((c) => c.line.kind !== 'trolley')); this.trolleyView.draw(this.cars.filter((c) => c.line.kind === 'trolley')); } else this.view.draw(this.cars); this.taxi.draw(); this.sound.update(dt); this.panel.update(dt); }
   /** Other people aboard are drawn inside of the car, wherever the last snapshot has seen them. */
   carry(e, b, dt) {
     const q = this.by.get(e.id); if (!q) return; const k = 1 - Math.exp(-9 * dt); q.x += (q.tx - q.x) * k; q.z += (q.tz - q.z) * k; q.r = dampAngle(q.r, q.tr, 10, dt); const o = q.car.world(q.x, q.z, this._b); b.x = o.x; b.y = q.car.cab ? this.taxi.low(q.car, e.id) : o.y; b.z = o.z; b.rot = wrap(o.rot + q.r); this._glue(e.id, q.car, q.x, q.z);
@@ -200,7 +202,8 @@ export class Transport {
 
   // ---- words
   stopName(c) { const L = c.line; if (c.metro) return L.stops[c.call[2]].name; if (c.hand) return L.stops.reduce((a, s) => { const d = (s.s - c.s) * (c.dir ? -1 : 1); return d > -2 && d < a[0] ? [d, s.name] : a; }, [1e9, ''])[1]; return L.stops[L.callAt(c.show)[0][2]].name; }
-  place() { const r = this.ride; if (!r || r.car.metro) return this.metro?.place() ?? null; if (r.car.cab) return this.taxi.place(r); const c = r.car; return `Трамвай ${c.line.n} · ${c.side ? 'остановка' : 'следующая'}: ${this.stopName(c)}`; }
+  _veh(c) { return c.line?.kind === 'trolley' ? 'Троллейбус' : 'Трамвай'; }
+  place() { const r = this.ride; if (!r || r.car.metro) return this.metro?.place() ?? null; if (r.car.cab) return this.taxi.place(r); const c = r.car; return `${this._veh(c)} ${c.line.n} · ${c.side ? 'остановка' : 'следующая'}: ${this.stopName(c)}`; }
   /** What the button offers; undefined = nothing of ours. */
   prompt(me) {
     const p = (id, icon, label, hint, d, at = me) => ({ id, icon, label, hint, allowed: true, send: 'transport', payload: d, target: { type: 'tram', x: at.x, z: at.z } });
@@ -208,7 +211,7 @@ export class Transport {
     if (r) {
       const c = r.car; if (r.driver) return null;
       const near = DOORS.reduce((b, d, i) => (Math.abs(d - r.z) < Math.abs(DOORS[b] - r.z) ? i : b), 0), dist = Math.abs(DOORS[near] - r.z);
-      if (!c.metro && c.side && r.seat === null && Math.abs(r.z) > 4.95 && !c.hand && Math.sign(r.z) === this.head(c)) return p('drive', 'briefcase', 'Вести трамвай', 'Смена водителя', { cmd: 'drive' });
+      if (!c.metro && c.side && r.seat === null && Math.abs(r.z) > 4.95 && !c.hand && Math.sign(r.z) === this.head(c)) return p('drive', 'briefcase', c.line?.kind === 'trolley' ? 'Вести троллейбус' : 'Вести трамвай', 'Смена водителя', { cmd: 'drive' });
       if (c.side && (dist < 1.1 || r.seat !== null)) return p(`off${near}`, 'door', 'Выйти', this.stopName(c), { cmd: 'off', door: near }, this.aside(c, near, 1.4));
       if (r.seat !== null) return p('stand', 'stand', 'Встать', '', { cmd: 'stand' });
       let s = -1, bd = 0.95; SEATS.forEach((q, i) => { const d = Math.hypot(q[0] - r.x, q[1] - r.z); if (d < bd && !c.taken.has(i)) { bd = d; s = i; } }); if (s >= 0) return p(`seat${s}`, 'hand', 'Сесть', '', { cmd: 'sit', seat: s });
@@ -221,18 +224,19 @@ export class Transport {
       const q = c.local(me.x, me.z, this._b);
       if (Math.abs(q.z) > 6.2) continue;
       const i = DOORS.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(DOORS[b] - q.z) ? k : b), 0);
+      const vName = this._veh(c), vAcc = c.line?.kind === 'trolley' ? 'троллейбус' : 'трамвай';
       if (c.side) {
         const out = -c.side * q.x;
         if (out >= W - 0.35 && out <= W + 3.0) {
           const L = c.line.stops, to = c.hand ? L[c.dir ? 0 : L.length - 1].name : c.line.goal(c.show);
-          return p(`tram${c.no}:${i}`, 'door', `Войти в трамвай ${c.line.n}`, `До «${to}», ${this.ticket > performance.now() ? 'билет действует' : this.fare ? coins(this.fare) : 'первая поездка бесплатно'}`, { cmd: 'board', car: c.no, door: i }, c);
+          return p(`tram${c.no}:${i}`, 'door', `Войти в ${vAcc} ${c.line.n}`, `До «${to}», ${this.ticket > performance.now() ? 'билет действует' : this.fare ? coins(this.fare) : 'первая поездка бесплатно'}`, { cmd: 'board', car: c.no, door: i }, c);
         }
         if (!fallback && -out >= W - 0.35 && -out <= W + 2.2) {
           const pos = this.aside(c, i, 0.6);
-          fallback = { id: `tram_side${c.no}`, icon: 'door', label: 'Обойти к дверям', hint: `Трамвай ${c.line.n} · вход с другой стороны`, allowed: true, local: 'tram_walk', target: { type: 'tram', x: pos.x, z: pos.z, car: c.no, door: i } };
+          fallback = { id: `tram_side${c.no}`, icon: 'door', label: 'Обойти к дверям', hint: `${vName} ${c.line.n} · вход с другой стороны`, allowed: true, local: 'tram_walk', target: { type: 'tram', x: pos.x, z: pos.z, car: c.no, door: i } };
         }
       } else if (!fallback && c.v < 1.2 && Math.abs(q.x) <= W + 2.2) {
-        fallback = { id: `tram_shut${c.no}`, icon: 'door', label: `Трамвай ${c.line.n}`, hint: 'Двери закрыты', allowed: false, why: 'Двери откроются на остановке', target: { type: 'tram', x: c.x, z: c.z } };
+        fallback = { id: `tram_shut${c.no}`, icon: 'door', label: `${vName} ${c.line.n}`, hint: 'Двери закрыты', allowed: false, why: 'Двери откроются на остановке', target: { type: 'tram', x: c.x, z: c.z } };
       }
     }
     return fallback;

@@ -47,7 +47,7 @@ const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 /** One line: track in steps of about 1 m, timetable table `run`, heights. `d` = entry of the server's `net` message. */
 export class Line {
   constructor(d, path) {
-    Object.assign(this, { id: d.id, n: d.n, name: d.name, color: d.color, period: d.period, turn: d.turn, a0: d.a0, b1: d.b1, stops: d.stops, calls: d.calls });
+    Object.assign(this, { id: d.id, kind: d.kind || 'tram', n: d.n, name: d.name, color: d.color, period: d.period, turn: d.turn, a0: d.a0, b1: d.b1, stops: d.stops, calls: d.calls });
     const p = rail(path), s = sums(p); this.len = s[s.length - 1]; const n = (this.N = Math.max(2, Math.ceil(this.len))); this.step = this.len / n;
     this.x = new Float64Array(n + 1); this.z = new Float64Array(n + 1); this.nx = new Float64Array(n + 1); this.nz = new Float64Array(n + 1); this.y = new Float32Array(n + 1);
     for (let i = 0; i <= n; i++) { const q = walk(p, s, i * this.step); this.x[i] = q[0]; this.z[i] = q[1]; }

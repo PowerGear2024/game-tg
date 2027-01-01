@@ -9,10 +9,10 @@ import { G, weatherize } from '../lib/shared.js';
 export const PART = { body: 0, roof: 1, left: 2, right: 3, front: 4, door: 5, head: 6, tail: 7, inner: 8, pane: 9, cabin: 10, leaf: 11 };
 export const FLOOR = 0.36;
 const P = PART, DARK = '#2b2f35', GREY = '#8f959b';
-/** Two dresses of one body: the tram of the streets, and the train of the metro with a flat face, wheels below the platform and no collector. */
-const DRESS = { tram: ['#b8342a', '#f0e4cb', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false], metro: ['#2a6a9c', '#dfe6ea', '#e9e4d6', '#7b6a5c', '#8c4a34', '#c3c8cc', true] };
-let [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO] = DRESS.tram;
-export function dress(name, make) { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO] = DRESS[name]; try { return make(); } finally { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO] = DRESS.tram; } }
+/** Three dresses of one body: street tram, Kharkiv emerald-green trolleybus (twin poles), and metro train (flat face, no collector). */
+const DRESS = { tram: ['#b8342a', '#f0e4cb', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false, false], trolley: ['#257a44', '#f2ebd8', '#e6e1d4', '#6d7276', '#2f5f9e', '#f2b21c', false, true], metro: ['#2a6a9c', '#dfe6ea', '#e9e4d6', '#7b6a5c', '#8c4a34', '#c3c8cc', true, false] };
+let [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO, TROLLEY] = DRESS.tram;
+export function dress(name, make) { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO, TROLLEY] = DRESS[name] || DRESS.tram; try { return make(); } finally { [RED, CREAM, INNER, LINO, SEAT, YELLOW, METRO, TROLLEY] = DRESS.tram; } }
 const SIDE = [[0.24, 1.15], [0.42, 1.2], [1.05, 1.2], [2.15, 1.175], [2.44, 1.1]], ROOF = [[2.44, 1.1], [2.6, 0.93], [2.7, 0.62], [2.75, 0]];
 const _c = new THREE.Color();
 
@@ -166,8 +166,12 @@ export function middle() {
     if (s > 0) for (const b of [B, F]) { if (b === F) { b.box(-1.06, 1.06, 0.26, 2.52, e * 2.1 - 0.4, e * 2.1 + 0.4, '#43474d', 0, 0, 'fkb'); continue; } roof(b, e * 2.1 - 0.42, e * 2.1 + 0.42, false, '#3d4147', 0.95); b.disc([0, FLOOR + 0.003, e * 2.1], [0.0001, 1, 0], 0.72, '#555a5f', P.inner, 20); b.box(-1.06, 1.06, 0.24, FLOOR, e * 2.1 - 0.38, e * 2.1 + 0.38, '#3a3d42', P.inner); }
   }
   if (METRO) { for (const s of [-1, 1]) B.box(s * 0.8 - 0.25, s * 0.8 + 0.25, -0.35, 0.13, -1.5, 1.5, '#262a2f', 0); return { near: B.geometry(), glass: W.geometry(), far: F.geometry() }; }
-  // current collector up to the wire
-  for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.45, 0.45, 2.74, 2.9, -1.1, 0.2, '#b6b1a4', r, 0, 'b'); for (const x of [-0.2, 0.2]) { b.rod([x, 2.9, -0.9], [x * 0.5, 4.25, 0.75], 0.03, '#a9332a', r, n); b.rod([x * 0.5, 4.25, 0.75], [x * 1.2, 5.68, -0.35], 0.022, '#a9332a', r, n); } b.rod([-0.62, 5.7, -0.35], [0.62, 5.7, -0.35], 0.03, '#2b2f35', r, n); }
+  // current collector up to the wire: twin trolley poles or tram pantograph
+  if (TROLLEY) {
+    for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.42, 0.42, 2.74, 2.92, -0.7, 0.5, '#b6b1a4', r, 0, 'b'); for (const x of [-0.28, 0.28]) { b.rod([x, 2.92, 0.2], [x, 5.68, -2.35], 0.026, '#2b2f35', r, n); b.box(x - 0.05, x + 0.05, 5.62, 5.74, -2.45, -2.25, '#d08a1f', r); } }
+  } else {
+    for (const [b, n] of [[B, 5], [F, 3]]) { const r = b === F ? 0 : P.roof; b.box(-0.45, 0.45, 2.74, 2.9, -1.1, 0.2, '#b6b1a4', r, 0, 'b'); for (const x of [-0.2, 0.2]) { b.rod([x, 2.9, -0.9], [x * 0.5, 4.25, 0.75], 0.03, '#a9332a', r, n); b.rod([x * 0.5, 4.25, 0.75], [x * 1.2, 5.68, -0.35], 0.022, '#a9332a', r, n); } b.rod([-0.62, 5.7, -0.35], [0.62, 5.7, -0.35], 0.03, '#2b2f35', r, n); }
+  }
   return { near: B.geometry(), glass: W.geometry(), far: F.geometry() };
 }
 

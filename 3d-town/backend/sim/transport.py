@@ -1207,7 +1207,7 @@ class Transport:
     def net(self) -> dict:
         if self._net is None:
             self._net = {"v": 1, "floor": FLOOR, "headway": HEADWAY, "lines": [{
-                "id": ln.id, "n": ln.number, "name": ln.name, "color": ln.color, "period": ln.period, "turn": round(ln.turn, 2), "a0": round(ln.a0, 3), "b1": round(ln.b1, 3),
+                "id": ln.id, "kind": ln.kind, "n": ln.number, "name": ln.name, "color": ln.color, "period": ln.period, "turn": round(ln.turn, 2), "a0": round(ln.a0, 3), "b1": round(ln.b1, 3),
                 "stops": [{"id": q["id"], "name": q["name"], "s": round(q["s"], 2), "x": q["x"], "z": q["z"]} for q in ln.stops],
                 "calls": [[round(c.arr, 2), round(c.dep, 2), c.stop, c.dir, c.side] for c in ln.calls],
                 "y": [round(v * 100) for v in ln.track.y[::2]],
