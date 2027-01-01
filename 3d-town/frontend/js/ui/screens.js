@@ -30,11 +30,11 @@ export function rewardRow(r, pay) {
 }
 export function payNote(pay, r) {
   const { M, a, b } = split(r, pay); if (a === M) return null; const cut = a + b < M;
-  const text = a && b ? `Всего ${coinsWord(a + b)}: ${fmt(a)} дадут сразу, ${fmt(b)} после любой смены.` : b ? `${coinsWord(b)} дадут после любой смены.` : a ? `Сейчас дадут ${coinsWord(a)}.` : 'Монеты за это дадут, если сначала выйти на смену.';
-  return h('p.later', icon('work'), h('span', cut && a + b ? `${text} Если сначала выйти на смену, дадут все ${fmt(M)}.` : text));
+  const text = a + b === 0 ? 'Монеты за это дадут, если сначала отработать час.' : cut ? `Отработайте сначала час, и дадут ${fmt(M)} ${plural(M, 'монету', 'монеты', 'монет')} вместо ${fmt(a + b)}.` : a ? `${coinsWord(a)} дадут сразу, ещё ${fmt(b)} после часа работы.` : `${coinsWord(b)} дадут после часа работы.`;
+  return h('p.later', icon('work'), h('span', text));
 }
 /** Once at the top: what already waits for him. */
-export const heldNote = (pay) => (pay?.held > 0 ? h('div.own.sleep', icon('coin'), h('span.grow', `После смены вас ${pay.held % 10 === 1 && pay.held % 100 !== 11 ? 'ждёт' : 'ждут'} ${coinsWord(pay.held)}.`)) : null);
+export const heldNote = (pay) => (pay?.held > 0 ? h('div.own.sleep', icon('coin'), h('span.grow', `После часа работы вас ${pay.held % 10 === 1 && pay.held % 100 !== 11 ? 'ждёт' : 'ждут'} ${coinsWord(pay.held)}.`)) : null);
 export function relationEl(r, stage) {
   const v = readRelation(r, stage), i = h('i', { cls: v.value < 0 ? 'neg' : '' }); i.style.transform = `scaleX(${v.value / 100})`;
   return h('div.rel', h('span', v.label), h('span', v.value > 0 ? `+${v.value}` : v.value), h('div.rel__bar', { role: 'img', 'aria-label': `Отношения: ${v.value}` }, i));
@@ -47,7 +47,7 @@ export function taskList(ui, c, opt) {
 export function taskEl(ui, t, { locate: withPath = true } = {}) {
   const p = Array.isArray(t.progress) ? t.progress : null;
   return h('div.task', { cls: `${t.done ? 'done' : ''} ${t.main ? 'main' : ''}` }, h('span.task__box', t.done ? icon('check') : null),
-    h('span.grow', h('span.task__t', t.text), p && !t.done ? h('b', ` ${p[0]}/${p[1]}`) : null, t.until != null && !t.done && ui.left(t.until) ? h('small.task__left', icon('clock'), ui.left(t.until)) : null, t.hint && !t.done ? h('small', t.hint) : null),
+    h('span.grow', h('span.task__t', t.text), p && !t.done ? h('b', ` ${p[0]}/${p[1]}${t.unit ? `\u00a0${t.unit}` : ""}`) : null, t.until != null && !t.done && ui.left(t.until) ? h('small.task__left', icon('clock'), ui.left(t.until)) : null, t.hint && !t.done ? h('small', t.hint) : null),
     withPath && t.target && !t.done ? h('button.link', { click: () => ui.locate(t.target) }, icon('pin'), 'Путь') : null);
 }
 

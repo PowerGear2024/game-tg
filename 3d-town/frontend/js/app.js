@@ -390,7 +390,7 @@ export class TownApp {
     this.inter = new Interactions({
       world, physics: this.physics, residents: this.residents, home: () => this.home, keys: () => this.keys, guests: () => this.guests, hour: () => { const c = this.clock; return c ? (c.hour + (performance.now() - (c.at || performance.now())) / 1000 / (c.hourSeconds || 120)) % 24 : null; }, hours: () => this.hours,
       doorState: (id) => this.doorSt.get(id) || CLOSED, object: (id) => this.objects.get(id), entities: () => this.ents, selfId: () => this.selfId,
-      season: () => this._clockView(this.clock)?.season, working: () => typeof this.ui.duty === 'string',
+      season: () => this._clockView(this.clock)?.season, working: () => typeof this.uiReal?.duty === 'string',
     });
     for (const b of world.buildings || []) if (b.initial && b.initial !== 'built') this._buildingState({ id: b.id, state: b.initial, progress: 0 });
     this._roads = [];
@@ -1208,6 +1208,7 @@ export class TownApp {
   /** A way the player chose is over: at the counter of a shop, inside a house, or close enough. */
   _arrived(w) {
     const me = this.me, c = this._counter(w); if (w.meal) return false; /* the button «Пообедать» is the end of this way */ if (c) return Math.hypot(c.x - me.x, c.z - me.z) < 1.6;
+    if (!w.door && !w.who && this.transport?.metro?.stations?.some((s) => Math.hypot(s.x - w.x, s.z - w.z) < 6)) return Math.hypot(w.x - me.x, w.z - me.z) < 1.2; // up to the steps, where the button to go down is
     return Math.hypot(w.x - me.x, w.z - me.z) < (w.door ? (me.building ? 9 : 0) : me.building ? 1.5 : 3) && Math.abs((w.y || me.y) - me.y) < 3;
   }
   /** «Домой»: to the own stairs or front door, and from inside of the house up to the own bed. */
@@ -1226,7 +1227,8 @@ export class TownApp {
   }
   /** The step in the task line gets a light column. */
   _retarget() {
-    this.goals.quest = this.ui.taskLine?.()?.target || null; this._lead(); // the same step that the task line names (ui/index.js)
+    // At work the place of the step has a light of its own (things), the next errand waits.
+    this.goals.quest = this.uiReal?.jobsUI?.busy() ? null : this.ui.taskLine()?.target || null; this._lead(); // the same step that the task line names (ui/index.js)
   }
 
   _me() { return this.me; }
@@ -1553,7 +1555,7 @@ export class TownApp {
     this._leashes();
     let r = null;
     if (this.rig.mode === 'follow' && !this.dead && !me.seat && !this.creating && !this.arrival) { r = this.transport?.prompt(me); if (r === undefined) r = this.inter.describe(this.inter.find(me), me); }
-    const J = this.goals.quest?.job && typeof this.ui.duty !== 'string' && this.rig.mode === 'follow' && !this.dead && !me.seat && Math.hypot(this.goals.quest.x - me.x, this.goals.quest.z - me.z) < 6 ? this.goals.quest : null; // the place of the first shift: the way in is the big button
+    const J = this.goals.quest?.job && typeof this.uiReal?.duty !== 'string' && this.rig.mode === 'follow' && !this.dead && !me.seat && Math.hypot(this.goals.quest.x - me.x, this.goals.quest.z - me.z) < 6 ? this.goals.quest : null; // the place of the first shift: the way in is the big button
     if (J) r = { id: `job:${J.job}`, label: 'Выйти на смену', hint: J.title || '', icon: 'work', allowed: true, local: 'job', target: { type: 'job', id: J.job, x: J.x, y: me.y, z: J.z } };
     const M = !J && this.rig.mode === 'follow' && !this.dead && !me.seat && [this.goals.way, this.goals.quest].find((g) => g?.meal && Math.hypot(g.x - me.x, g.z - me.z) < 5); // at the door of a canteen: free of charge at any hour
     if (M) r = { id: 'meal', label: 'Пообедать', hint: 'Бесплатно', icon: 'pot', allowed: true, local: 'meal', target: { type: 'meal', id: 'meal', x: M.x, y: me.y, z: M.z } };

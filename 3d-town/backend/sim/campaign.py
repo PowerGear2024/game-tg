@@ -1016,10 +1016,14 @@ class Campaign:
         out = {"id": t["id"], "text": now["text"], "done": done, "main": main, "hint": self._hint(now.get("hint", "")), "reward": reward}
         if need > 1:
             out["progress"] = [need if done else self.progress(p, t)[0], need]
+            if all(c["do"] == "work" for c in parts):
+                out["unit"] = "мин"             # «13 из 30 мин»: считаются минуты работы
+            elif all(c["do"] in ("earn", "saved") for c in parts):
+                out["unit"] = "монет"
         target = None if done else self._target(p, t)
         now_do = next((c["t"] for i, c in enumerate(parts) if "t" in c and not st["prog"].get(f"{now['id']}#{i}!")), "") if not done else ""
         if now_do and self._asleep(p) and any(c["do"] == "sleep_own" for c in parts):
-            now_do = "Вы спите, скоро утро"
+            now_do, target = "Вы спите, это около минуты", None      # SLEEP_MIN_HOURS в любой час; стрелка к своей же кровати не нужна
         if "сумк" in now_do and not (target and "bag" in target):        # сумка уже пуста: не посылаем в неё, говорим, куда идти
             at = (target or {}).get("label", "")
             at = at[:1].lower() + at[1:] if at.startswith(("Ваш", "Кран", "Холодильник")) else at

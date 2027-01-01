@@ -81,7 +81,7 @@ class Living:
         rest = coins * (qty - own) // qty
         if rest and not self.fresh(w):
             if rest > self.side_left(w):
-                return fail(f"Без работы скупка берёт понемногу: сегодня ещё на {money_text(self.side_left(w), 'a')}. После рабочей смены примут всё")
+                return fail(f"Без работы скупка берёт понемногу: сегодня ещё на {money_text(self.side_left(w), 'a')}. Отработайте час, и примут всё")
             self._use(w, rest)
         return ok()
 
@@ -124,8 +124,8 @@ class Living:
         if wait:
             self.s.edit("live", w, held=r["held"] + wait)
         if pay < n:
-            self.eco.toast(w, (f"{money_text(wait)} ждут вас: их выдадут после первой рабочей смены" if wait else
-                               f"Вас уже ждут {money_text(int(r['held']))}: их выдадут после первой смены"), "info")
+            self.eco.toast(w, (f"{money_text(wait)} ждут вас: их выдадут, когда отработаете час" if wait else
+                               f"Вас уже ждут {money_text(int(r['held']))}: их выдадут, когда отработаете час"), "info")
         return pay, wait
 
     def _book(self, a: str, b: str, n: int, why: str) -> None:
@@ -287,14 +287,14 @@ class Living:
         if r["mealDay"] == day:
             return fail("Сегодня вы уже обедали, приходите завтра")
         if r["meals"] >= T["freeMeals"]:
-            return fail("Три обеда подряд мы вас угостили. Выйдите на любую смену, и столовая снова будет рада вам")
+            return fail("Три обеда подряд мы вас угостили. Отработайте час, и столовая снова будет рада вам")
         if v.ensure(w[2:])["dead"] or v.ensure(w[2:])["hunger"] > 80:
             return fail("Вы пока не голодны. Приходите, когда сытость станет меньше 80")
         self.s.edit("live", w, **{**r, "meals": r["meals"] + 1, "mealDay": day})
         v.apply(w[2:], T["mealGives"])
         self.bus.emit("free_meal", who=w)
         n = T["freeMeals"] - r["meals"] - 1
-        return ok(text="Горячая каша и чай. На здоровье!" + (f" Можно прийти ещё {n} раз" + ("а" if n == 2 else "") if n else " Дальше накормят после рабочей смены"))
+        return ok(text="Горячая каша и чай. На здоровье!" + (f" Можно прийти ещё {n} раз" + ("а" if n == 2 else "") if n else " Дальше накормят после часа работы"))
 
     def lunch(self, who: Any) -> bool:
         """The lunch of the staff after a paid shift, once a day."""

@@ -169,10 +169,10 @@ export class UI {
   taskLine() {
     const step = (q) => (q.steps || []).find((s) => s.active && !s.done) || (q.steps || []).find((s) => !s.done), Q = this.q.active, c = this.camp, pq = Q.find((q) => q.id === this.pinned);
     const T = (c?.tasks || []).filter((t) => !t.done), main = T.find((t) => t.main) || null, t = pq ? null : main || T.find((x) => x.target) || T[0];
-    if (!pq && c?.canSleep && c.asleep) return { text: 'Вы спите, скоро утро', sub: '' };
-    if (!pq && c?.canSleep && c.care) return { text: c.care.text, sub: c.care.open ? 'Откройте сумку' : 'Потом можно спать', open: c.care.open, target: c.care.target };
+    if (!pq && c?.canSleep && c.asleep) return { text: 'Вы спите, это около минуты', sub: '' };
+    if (!pq && c?.canSleep && c.care) return { care: true, text: c.care.text, sub: c.care.open ? 'Откройте сумку' : 'Потом можно спать', open: c.care.open, target: c.care.target };
     if (!pq && c?.canSleep) { const n = T.length, left = this.hoursTo(c.nextAt); return { text: 'Можно ложиться спать', sub: n ? `Можно успеть ещё: ${n}` : left > 9 ? `Новый день истории: ${this.left(c.nextAt)}` : 'После сна начнётся новый день', target: c.bed || this.homeWay() }; }
-    if (t) { const p = Array.isArray(t.progress) ? `${t.progress[0]} из ${t.progress[1]}` : ''; return { text: t.now || t.text, open: t.open, target: t.target, note: p, sub: [p, t.step].filter(Boolean).join(', ') || `День ${c.day}` }; }
+    if (t) { const p = Array.isArray(t.progress) ? `${t.progress[0]} из ${t.progress[1]}${t.unit ? ` ${t.unit}` : ''}` : ''; return { text: t.now || t.text, open: t.open, target: t.target, note: p, sub: [p, t.step].filter(Boolean).join(', ') || `День ${c.day}` }; }
     if (!pq && c?.nextAt != null && !Q.length) return { text: 'Новый день истории', sub: '', until: c.nextAt };
     if (pq || Q.length) { const q = pq || Q[0], s = step(q); return { text: s?.text || q.title, target: s?.target, sub: q.title, until: s?.until }; }
     return this.q.available.length ? { text: 'Жителям нужна помощь', sub: `Просьб: ${this.q.available.length}` } : null;
