@@ -56,6 +56,8 @@ const KINDS = [
 const style = (kind) => KINDS.find((k) => k[0].test(kind)) || [null, 'hand', null, 'open'];
 const isLight = (k) => /^(light|lamp|switch|light_switch)$/.test(k);
 
+/** shelves with goods: who is not on a shift buys from them (the same list: GOODS in backend/sim/actions.py) */
+const GOODS = { 'Раскладывать товар': 'Купить', 'Пополнить холодильник': 'Купить из холодильника', 'Раскладывать хлеб': 'Купить хлеб', 'Расставлять букеты': 'Купить цветы', 'Менять воду': 'Купить цветы' };
 const OWN_WHY = [
   [/bed|sleep|bunk/, 'Спать можно только в своём доме'],
   [/shower|bath/, 'Мыться можно только в своём доме'],
@@ -318,6 +320,7 @@ export class Interactions {
     const [, icon, label, sound] = style(o.act), st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
     r.icon = icon; r.label = (bed ? label : o.label || label) || 'Использовать'; r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = 'Задание'; return r; }
+    if (GOODS[o.label] && o.building && !this.working?.()) { r.icon = 'bag'; r.label = GOODS[o.label]; r.sound = 'open'; return r; }
     if (o.kind === 'well') r.label = 'Попить воды'; else if (o.kind === 'busstop' && !/tram/.test(o.id)) r.label = 'Посидеть на остановке'; else if (o.kind === 'stall' && r.label === 'Торговый прилавок') r.label = 'Посмотреть прилавок'; // what the button really does
     if (o.kind === 'pick' && this.season?.() === 'winter') { r.allowed = false; r.icon = 'lock'; r.hint = 'Зимой здесь пусто'; r.why = 'Зимой здесь ничего не растёт. Приходите весной'; return r; }
     if (label === 'Купить' && /^pub_inn/.test(o.building || '')) { r.icon = 'eye'; r.label = 'Осмотреть'; } // a desk, nothing is sold here

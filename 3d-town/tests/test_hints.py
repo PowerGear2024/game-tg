@@ -16,7 +16,7 @@ from types import SimpleNamespace as NS
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_newbie as T                                         # noqa: E402
 from database import TownDatabase                               # noqa: E402
-from sim.actions import Actions, Ctl                            # noqa: E402
+from sim.actions import GOODS, Actions, Ctl                            # noqa: E402
 from sim.objects import hours_of                                # noqa: E402
 from sim.sim import PlayerBody                                  # noqa: E402
 
@@ -88,6 +88,24 @@ class Hints(unittest.TestCase):
                         seen += bool(t.get("open"))
         self.assertGreater(seen, 0)
 
+    def test_washing_inside_the_cabin(self) -> None:
+        """Under the water and on the toilet, not in front of them: in every kind of flat and in every house."""
+        n = 0
+        flats = json.load(open(os.path.join(T.ROOT, "shared", "world", "templates.json"), encoding="utf8"))
+        houses = json.load(open(os.path.join(T.ROOT, "shared", "world.json"), encoding="utf8"))["buildings"]
+        for w in [*flats.values(), *houses]:
+            things = {f["id"]: f for f in w.get("furniture", ())}
+            for it in w.get("interact", ()):
+                f = things.get(it.get("ref"))
+                if it["kind"] not in ("shower", "toilet") or f is None:
+                    continue
+                q = it["slots"][0]
+                self.assertLess(((q["x"] - f["x"]) ** 2 + (q["z"] - f["z"]) ** 2) ** 0.5, 0.25, (it["id"], q))
+                self.assertEqual(q["pose"], "stand" if f["kind"] == "shower" else "sit", it["id"])
+                n += 1
+        self.assertGreater(n, 9)
+        print(f"{n} showers, baths and toilets")
+
     def test_3_buttons_and_answers(self) -> None:
         """Every kind of thing in the city: a button that can be pressed is not answered with a refusal for everybody."""
         s, sent = self.sim, []
@@ -118,6 +136,27 @@ class Hints(unittest.TestCase):
                 act.handlers["use"](se, act.ctl.setdefault(1, Ctl()), p, {"type": "use", "id": it["id"]})
                 cases.append({"season": season, "id": it["id"], "kind": it["kind"], "label": it.get("label"), "tags": list(it.get("tags") or ()), "b": it["b"], "ref": it.get("ref"), "pose": q.get("pose"), "own": own, "use": shop})
                 said.append(next((m["text"] for m in sent if m["type"] == "toast" and m.get("kind") in ("warn", "error")), ""))
+        # the shelves, fridges and bread racks of every shop sell to whoever is not on a shift
+        shelves, seen = [i for i in act.slots.items.values() if i.get("label") in GOODS and act.sells(i)], set()
+        for it in shelves:
+            key = (it["label"], use.get(f"{it['b']}/{it['id'].rpartition('~')[2]}") or it["b"])
+            if key in seen:
+                continue
+            seen.add(key)
+            q = it["slots"][0]
+            act.ctl.clear(), act.slots.release("p:1"), s.careers.runs.clear(), sent.clear()
+            p.slot = None
+            act._set_pos(p, q["ax"], q["ay"], q["az"])
+            ctl = act.ctl.setdefault(1, Ctl())
+            act.handlers["use"](se, ctl, p, {"type": "use", "id": it["id"]})
+            m = next((m for m in sent if m["type"] == "shop"), None)
+            self.assertTrue(m and m["items"], (key, sent))
+            good = min((i for i in m["items"] if i["stock"] > 0), key=lambda i: i["price"])
+            sent.clear()
+            act.handlers["buy"](se, ctl, p, {"type": "buy", "shop": m["id"], "item": good["id"], "qty": 1})
+            self.assertTrue(any("Куплено" in x.get("text", "") for x in sent), (key, sent[:3]))
+        self.assertGreaterEqual({k[0] for k in seen}, {"Раскладывать товар", "Пополнить холодильник", "Раскладывать хлеб", "Расставлять букеты"})
+        print(f"{len(shelves)} shelves with goods, {len(seen)} kinds: everything can be bought")
         s.economy.tell = tell
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "q.json"), "w", encoding="utf8") as f:

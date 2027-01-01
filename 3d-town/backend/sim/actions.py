@@ -83,6 +83,10 @@ GROW_H = 20.0                  # own garden bed: seeds -> vegetables, watered at
 FISH_SEC = (6.0, 13.0)
 
 
+# shelves with goods in the hall of a shop: a customer buys from them, whoever is on a shift there fills them (the same list: GOODS in frontend/js/interact.js)
+GOODS = frozenset(("Раскладывать товар", "Пополнить холодильник", "Раскладывать хлеб", "Расставлять букеты", "Менять воду"))
+
+
 def classify(it: Optional[dict]) -> str:
     if not it:
         return "examine"
@@ -1074,6 +1078,9 @@ class Actions:
             return self.toast(s.pid, why, "warn")
         if self.fun is not None and it["kind"] == "work" and s.who not in getattr(self.careers, "runs", ()) and self.fun.use(s.pid, it):       # the poster with the timetable
             return self._emit_used(s.who, it, "read")
+        if it.get("label") in GOODS and s.who not in getattr(self.careers, "runs", ()) and self.sells(it):
+            b.rot = math.atan2(it["x"] - b.x, it["z"] - b.z) if not b.slot else b.rot
+            return self.use_shop(s, ctl, b, it, 0)
         if self.careers is not None and self.careers.use(s.pid, iid):
             return
         if slot is None or self.slots.holder(iid, slot) not in (None, s.who):
@@ -1477,6 +1484,10 @@ class Actions:
         self.start(s.pid, ctl, b, "pet", "pet", 2.5, done, label=f"Гладим: {pet.name}")
 
     # -- shops and work
+    def sells(self, it: dict) -> bool:
+        """This thing stands in a shop, of the city or of a player."""
+        return it["b"] in self.economy.shops or self.economy.business.counter(it) is not None or self.economy.branch(it["b"], it["id"]) is not None
+
     def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if self.fun is not None and self.fun.use(s.pid, it):       # tickets and haircuts; the goods of such a shop are one tap further
             return self._emit_used(s.who, it, "shop")
