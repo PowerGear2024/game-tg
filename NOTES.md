@@ -9,6 +9,14 @@
 
 ---
 
+## 2027-01-02 — Фікс `tools/worldgen/real/build.py:767` + тест-прогін для `@fenix3d/osm-city`
+
+- **Фікс `3d-town/tools/worldgen/real/build.py` (рядок 767)**: у `counters()` при `i == 0` і `0 not in edges` змінна `first` дорівнювала `-1`, тож `s + first * 4` давало від’ємний індекс (`-4..-1`), проходило перевірку `< len(o['use'])` і падало з `IndexError`. Додано перевірку `0 <= idx < len(o['use'])`.
+- **Прогін `build.py`** на тестовому зрізі центру Харкова (Майдан Свободи / Держпром / ХНУ ім. Каразіна / Сумська / Дзеркальний струмінь, фікстура OSM через те, що системний годинник `2027-01-02` викликає `SSL: CERTIFICATE_VERIFY_FAILED` на Overpass): **6.0 с**, `29` будинків (`17` частин `building:part`), `258` дерев, `8` вулиць/алей, `1` площа, `far 5 KB`, `3177` чанків.
+- **Прототип у `FENIX 3D`**: винесено полігональний рендер (`roofs.ts`, `mesher.ts`, `material.ts`, `worker.ts`, `provider.ts`, `OsmCityRuntime`) у `@fenix3d/osm-city` і зібрано прогулянкове демо `examples/kharkiv-osm` із 82 експортованими чанками центру (114 KB).
+
+---
+
 ## 2027-01-02 — Хвости `upstream/main` (`clock.py`/`vitals.py`), 4 сезони та вибір району старту
 
 - **Добір залишків `upstream/main`**:

@@ -764,7 +764,8 @@ class Real:
                     for s in range(4):
                         if s * 3 + 2 >= n or s * 3 + 2 >= door:
                             break
-                        kind = o['use'][s + first * 4] if s + first * 4 < len(o['use']) else None      # every shop of the map once
+                        idx = s + first * 4
+                        kind = o['use'][idx] if 0 <= idx < len(o['use']) else None      # every shop of the map once
                         if kind not in SELLS:
                             continue
                         c, ux, uz = (s * 3 + 1.5) * step, (b[0] - a[0]) / W, (b[1] - a[1]) / W
