@@ -13,6 +13,7 @@ const FREE = { min: 4, max: 75, pMin: 24 * DEG, pMax: 85 * DEG };
 const UP = { rest: 11 * DEG, give: 0.12, gain: 1.15, top: { follow: 50 * DEG, observe: 50 * DEG, free: 30 * DEG }, eye: { follow: 0.45, observe: 0.45, free: 1.7 }, near: 1.9 };
 const INDOOR_MAX_DIST = 10.5;
 const INDOOR_PITCH = 42 * DEG;
+const VIEW = { pitch: 19 * DEG, dist: 7.4, climb: 1.5, near: 2.2 }; // the usual view along the street; climb = price of rising over what stands behind the person (coming closer is cheaper, or the town turns into a view from above); near = closer than this while standing: look for a better side
 const LIFTS = [0, 6, 12, 18, 25, 32, 40, 50, 60].map((d) => d * DEG);
 // Chase: the view trails behind the walker. Angles are between "behind the walker" and the present view.
 const CHASE = { hold: 2.5, warm: 0.22, rate: 2, rateIn: 1.25, start: 11 * DEG, startIn: 20 * DEG, stop: 2 * DEG };
@@ -74,8 +75,8 @@ export class CameraRig {
 
     this.focus = new THREE.Vector3(); this._look = new THREE.Vector3();
     this.yaw = this.tYaw = 0.6;
-    this.pitch = this.tPitch = 27 * DEG;    // t* = what the user asked for
-    this.dist = this.tDist = 6.8;
+    this.pitch = this.tPitch = VIEW.pitch;    // t* = what the user asked for
+    this.dist = this.tDist = VIEW.dist;
     this.freeDist = 26; this.free = new THREE.Vector3(); this.freeTarget = new THREE.Vector3();
     this.observeDist = 9;
     this.vYaw = 0; this.vPitch = 0; this.vx = 0; this.vz = 0;
@@ -230,7 +231,7 @@ export class CameraRig {
   sane() { const p = this.camera.position, f = this.focus; return Number.isFinite(p.x + p.y + p.z + f.x + f.y + f.z + this.yaw + this.tYaw + this.pitch + this.tPitch + this.dist + this.tDist + this.freeDist + this.lift + this.squeeze + this.indoor01 + this.settle + this.chaseTurn + this._om + this._hx + this._hz + this.pull + this.up + this.freeTarget.x + this.freeTarget.z + this.vYaw + this.vPitch); }
   /** Forget every damped value. */
   reset(x, y, z, yaw) {
-    this.yaw = this.tYaw = Number.isFinite(yaw) ? yaw : 0; this.tPitch = 27 * DEG; this.tDist = 6.8; this.freeDist = 26; this.observeDist = 9;
+    this.yaw = this.tYaw = Number.isFinite(yaw) ? yaw : 0; this.tPitch = VIEW.pitch; this.tDist = VIEW.dist; this.freeDist = 26; this.observeDist = 9;
     this.lift = this.tLift = 0; this.squeeze = this.tSqueeze = 1; this.indoor01 = 0; this.vYaw = this.vPitch = this.vx = this.vz = 0; this._hx = this._hz = 0; this._swing = 0;
     this.mode = 'follow'; this.freeTarget.set(x, y, z); this.camera.position.set(x, y + 4, z); this.camera.quaternion.identity(); this.snap(x, y, z);
   }
@@ -390,20 +391,20 @@ export class CameraRig {
       if (this.up > 0) this._room();
       for (const v of this.volumes) if (Math.hypot(v.b.x - this.focus.x, v.b.z - this.focus.z) < v.r + this.dist + 1) this._near.push(v);
       const skip = this.place?.buildingId || (this.mode === 'free' ? this._freeB : null), { x, y, z } = this.focus;
-      let best = -1, bl = 0, bs = 1, by = 0, hl = 0, hs = 1;
+      const climb = this.mode === 'follow' && !this.place && !this.below ? VIEW.climb : 0.5, top = climb > 0.5 ? Math.max(50 * DEG, this.pitch) : 82 * DEG; let best = -9, bl = 0, bs = 1, by = 0, hl = 0, hs = 1;
       if ((this._near.length || this.trees.length || this.view) && this.up < 0.05) for (const yo of (this._idle > 1.5 && this.mode !== 'free' && (!(this.chase && this.mode === 'follow') || this._covered > 1) ? SWINGS : SWINGS0)) {
         for (const l of LIFTS) {
-          const pp = Math.min(this.pitch + l, 82 * DEG), c = this._clear(x, y, z, this.tYaw + yo, pp, this.dist + 0.8, skip) - 0.8;
-          const s = clamp(c / this.dist, 0, 1), score = s - l * 0.5 - (yo ? 0.12 + Math.abs(yo) * 0.2 : 0) - 0.8 * (1 - clamp(c / 2.6, 0, 1)); // nose to nose with the person is worse than a view from above
+          const pp = Math.min(this.pitch + l, top), c = this._clear(x, y, z, this.tYaw + yo, pp, this.dist + 0.8, skip) - 0.8;
+          const s = clamp(c / this.dist, 0, 1), score = s - l * climb - (yo ? 0.12 + Math.abs(yo) * 0.2 : 0) - 0.8 * (1 - clamp(c / 2.6, 0, 1)); // nose to nose with the person is worse than a view from above
           if (score > best + 1e-4) { best = score; bl = pp - this.pitch; bs = s; by = yo; }
-          if (pp >= 82 * DEG) break;
+          if (pp >= top) break;
         }
         if (!yo) { hl = bl; hs = bs; if (best > 0.93) break; }
       }
       this._swing = by; if (Math.abs(by) > 12 * DEG) { bl = hl; bs = hs; } // until it has come round, the best view from here
       // Chasing leaves the view alone while standing, unless a wall or porch hides the player for good.
       const still = this.mode === 'follow' && this._walkT === 0;
-      if (by) this._covered = still ? 2 : 0; else this._covered = still && (bl > 30 * DEG || bs < 0.5) ? this._covered + 0.08 : 0;
+      if (by) this._covered = still ? 2 : 0; else this._covered = still && (bl > 30 * DEG || bs * this.dist < VIEW.near) ? this._covered + 0.08 : 0;
       const relax = bl < this.tLift - 0.01 || bs > this.tSqueeze + 0.02;
       this._clearFor = relax ? this._clearFor + 0.08 : 0;
       if (!relax || this._clearFor > 0.45) { this.tLift = bl; this.tSqueeze = Math.max(bs, Math.min(1, 3.6 / this.dist)); }

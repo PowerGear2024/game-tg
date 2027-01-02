@@ -29,6 +29,7 @@ sudo bash install.sh
 | `MAYOR_TG_ID` | Telegram ID владельца, он станет губернатором |
 | `TELEGRAM_BOT_USERNAME` | имя бота без `@` |
 | `TELEGRAM_APP_SHORT_NAME` | короткое имя Mini App |
+| `TELEGRAM_WEBAPP_URL` | необязательно: `https://домен` Mini App для кнопки `/start`. Если пусто, берётся `PUBLIC_URL`, иначе Host и `X-Forwarded-Proto` запроса |
 | `DEV_MODE` | оставить `0` |
 
 **3. Первый запуск и автообновление:**
