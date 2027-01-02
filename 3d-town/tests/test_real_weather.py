@@ -113,6 +113,42 @@ class RealWeatherTests(unittest.TestCase):
         self.assertEqual(w.kind, "storm")
         self.assertTrue(w.payload()["real"])
 
+    def test_season_mismatch_and_force_snow(self) -> None:
+        clock = Clock()
+        clock.set_season("summer")
+        w = Weather(clock)
+        w.set("sunny")
+        snap_winter = {
+            "kind": "snow",
+            "season": "winter",
+            "temp": -5.0,
+            "wind": 0.3,
+            "wet": 0.0,
+            "snow": 0.7,
+            "intensity": 0.8,
+        }
+        self.assertFalse(w.apply_live(snap_winter))
+        self.assertFalse(w.real)
+        self.assertEqual(w.kind, "sunny")
+        self.assertNotIn("real", w.payload())
+
+        clock.set_season("winter")
+        snap_rain = {
+            "kind": "rain",
+            "season": "winter",
+            "temp": 2.0,
+            "wind": 0.2,
+            "wet": 0.9,
+            "snow": 0.0,
+            "intensity": 0.7,
+        }
+        w.force_snow(0.6)
+        self.assertTrue(w.apply_live(snap_rain))
+        self.assertEqual(w.kind, "snow")
+        self.assertEqual(w.wet, 0.0)
+        self.assertGreaterEqual(w.snow, 0.6)
+        self.assertLessEqual(w.temp, -3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

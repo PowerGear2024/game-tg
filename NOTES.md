@@ -4,8 +4,30 @@
 > Усі нові правки, виправлення багів, результати тестів і архітектурні рішення дописуються **зверху** (хронологічно, найсвіжіше — першим).
 
 - **Гілка:** `lunesko/soft-launch`
-- **Синхронізовано з `upstream/main`:** `c2e3c9d` (*Перенос усіх оновлень із `c4fa859..c2e3c9d`: центр 1:1 по OpenStreetMap, мобільні фікси, резиденція/кабінет губернатора, фізика таксі, деплой-скрипти та `/start`-кнопка*)
+- **Синхронізовано з `upstream/main`:** `c2e3c9d` (*повний бекпорт включно з хвостами `clock.py` + `vitals.py`*)
 - **Проєкт:** `3d-town/` («Мій Харків», Telegram Mini App + Web)
+
+---
+
+## 2027-01-02 — Хвости `upstream/main` (`clock.py`/`vitals.py`), 4 сезони та вибір району старту
+
+- **Добір залишків `upstream/main`**:
+  - `backend/sim/clock.py` + `backend/server.py`: додано `Weather.real` (відключає живу погоду при розбіжності сезону гри й сезону за вікном), `_cold()` та пріоритет `force_snow` поверх live-погоди; у `_run_live_weather` передається `season` із `city_now(...)`.
+  - `backend/sim/vitals.py`: повернуто `FOR_BAG` і `_had` (`_in_bag`) для миттєвого оновлення підказки про голод/спрагу після покупки або з’їденої їжі.
+- **Повноцінні 4 сезони**:
+  - `backend/sim/sim.py`: `_follow_holiday()` перевіряє `if on and not self._festive:`, щоб ручний `dev season` під час свята не скидався назад у зиму на наступному тіку.
+  - `backend/sim/actions.py`: `dev season` одразу синхронізує сніг і температуру (зима — `force_snow(0.75)`; весна/літо/осінь — скидання снігу й сезонна температура); `dev real` повертає святкову зиму, якщо активний `_festive`.
+  - `frontend/js/app.js` + `frontend/js/ui/screens.js`: налаштування **`Пора року`** (`Авто / Весна / Літо / Осінь / Зима`, збереження в `localStorage['town.season']`). У режимі `Авто` цивільний час береться з `realHour`, а сезон іде за циклом міста (без примусової прив’язки до `realSeason`).
+- **Старт нового гравця та вибір району**:
+  - `frontend/js/ui/create.js`: індикатор кроків (`Крок 1 з 3`, `Крок 3 з 3`), кнопка **`Далі`** у гардеробі перед вибором району, інтерактивна SVG-мінікарта районів Харкова по координатах `(x, z)` із пульсуючим піном і кнопка **`Випадковий район`**.
+  - `frontend/js/tg.js` + `frontend/js/app.js` + `frontend/js/ui/screens.js`: у локальному `DEV_MODE` (поза Telegram) додано кнопку **`Створити нового`** в Налаштуваннях для швидкого проходу стартового сценарію (ім’я → гардероб → район).
+  - `frontend/js/i18n/{uk,ru,en}.js`: додано 10 нових ключів (`settings.season*`, `settings.newPlayer*`, `create.step*`, `create.whereRandom`, `create.whereMapAria`) з повним паритетом.
+- **Тести та збірка**:
+  - `tests/test_real_weather.py`: додано `test_season_mismatch_and_force_snow`.
+  - `npm run typecheck`: **PASS** (`exit 0`, 0 помилок).
+  - `npm run build` (`vite build`): **PASS** (`296` модулів, `12.61s`).
+  - JS-тести (6 `.mjs`): **6/6 OK**.
+  - `pytest` (`test_real_weather`, `test_i18n_city`, `test_district`, `test_sprint3_tg`): **17 passed**.
 
 ---
 

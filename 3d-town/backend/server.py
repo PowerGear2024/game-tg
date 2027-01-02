@@ -42,7 +42,7 @@ from cityworld import load as load_city, walked
 from i18n import get_city_config, normalize_lang, t_sys
 from interest import Interest, View
 from sim.actions import Actions, Bucket
-from sim.realweather import LiveWeatherService
+from sim.realweather import LiveWeatherService, city_now
 from sim.sim import SYSTEMS, Sim
 from stars import StarsService
 from world.nav import Nav
@@ -778,7 +778,7 @@ class TownServer:
 
     async def _run_live_weather(self) -> None:
         def _on_weather(snap: Dict[str, Any]) -> None:
-            if self.sim.weather.apply_live(snap):
+            if self.sim.weather.apply_live({**snap, "season": city_now(self.city["timeZone"])["realSeason"]}):
                 self.broadcast(self.actions.weather_msg())
             self.broadcast(self.actions.clock_msg())
         await self.live_weather.run(_on_weather)

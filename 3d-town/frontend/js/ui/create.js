@@ -63,6 +63,21 @@ function ensureStyles() {
 @keyframes cr-chip { from { opacity: 0; transform: translateY(4px) scale(.94); } to { opacity: 1; transform: none; } }
 .create .nick__sug button:hover { background: linear-gradient(180deg, #fffdf6, #fae9c3); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #b3813d, 0 2px 0 #946628; }
 .create .nick__sug button:active { transform: translateY(1.5px); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #b3813d, 0 0 0 #946628; }
+.create__step { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; letter-spacing: .04em; color: var(--ink-2); background: rgba(116, 72, 42, .12); box-shadow: inset 0 0 0 1px rgba(116, 72, 42, .2); white-space: nowrap; }
+.where__tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.where__rand { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 800; color: var(--ink); background: linear-gradient(180deg, #fffaf0, #f5e2ba); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #c79e5e, 0 2px 0 #a98142; cursor: pointer; }
+.where__rand:active { transform: translateY(1px); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #b3813d; }
+.where__rand .ic { width: 16px; height: 16px; }
+.where__map { margin-bottom: 10px; border-radius: 14px; overflow: hidden; background: linear-gradient(180deg, #efe4c8 0%, #e4d4b0 100%); box-shadow: inset 0 0 0 1.5px rgba(124, 78, 38, .34), inset 0 2px 6px rgba(58, 33, 18, .12); }
+.where__map svg { display: block; width: 100%; height: auto; aspect-ratio: 320 / 150; touch-action: manipulation; }
+.where__pin { cursor: pointer; }
+.where__pin circle.dot { fill: #fff8e6; stroke: #8a5a2c; stroke-width: 2; transition: r .15s, fill .15s; }
+.where__pin.on circle.dot { fill: #f5b93a; stroke: #5a3412; stroke-width: 2.5; }
+.where__pin circle.halo { fill: rgba(245, 185, 58, .32); opacity: 0; transform-box: fill-box; transform-origin: center; }
+.where__pin.on circle.halo { opacity: 1; animation: wm-pulse 1.5s ease-out infinite; }
+.where__pin text { font: 800 9.5px/1 system-ui, sans-serif; fill: #3f2814; paint-order: stroke; stroke: #f6ecd2; stroke-width: 2.6px; stroke-linejoin: round; pointer-events: none; }
+.where__pin.on text { fill: #251508; stroke: #ffe9aa; stroke-width: 3px; }
+@keyframes wm-pulse { 0% { transform: scale(.85); opacity: .75; } 100% { transform: scale(1.7); opacity: 0; } }
 .where { display: grid; gap: 8px; } .where__i { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 9px 13px; border-radius: 14px; text-align: left; color: var(--ink); background: rgba(255, 250, 238, .75); box-shadow: 0 0 0 1.5px rgba(124, 78, 38, .3); } .where__i.on { background: #ffe7a6; box-shadow: 0 0 0 2.5px #b3762a; }
 .where__i .ic { width: 22px; height: 22px; flex: none; color: #8a5a2c; } .where__i b { display: block; font-size: 16.5px; } .where__i span span, .where__i .grow > span { display: block; font-size: 13.5px; line-height: 1.3; color: var(--ink-2); } .where__i small { font-size: 12.5px; font-weight: 700; color: #5d7a2b; }
 .create .create__foot { padding: 11px 15px 13px; box-shadow: inset 0 1px 0 rgba(255, 224, 168, .22); }
@@ -133,7 +148,7 @@ export class Creation {
     const pane = faceEl(this.ui, normalizeLook(this.look || {}), { pane: true, emo: 'happy' });
     const form = h('form.create__card', { on: { submit: (e) => { e.preventDefault(); this.next(); } } }, h('div.win__eave'),
       h('div.create__in', h('div.create__body.scroll',
-        h('div.create__bar', h('div.create__orn', { 'aria-hidden': 'true' }), langBar),
+        h('div.create__bar', h('span.create__step', t('create.stepNick')), h('div.create__orn', { 'aria-hidden': 'true' }), langBar),
         h('div.create__hi', pane, h('div.grow', h('h2', t('create.welcome', { city: cityName(this.ui.city) })), h('p', t('create.plateAsk')))),
         h('div.plate', this.input, h('i'), h('i')), this.say, this.sug), h('div.create__foot', this.go)));
     this._screen(h('section.create', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('create.aria') }, form)); this.plate = form;
@@ -160,7 +175,7 @@ export class Creation {
   // ── the wardrobe ──
   studio() {
     const ui = this.ui; if (ui.studio?.first) return; this._screen(null, 'studio');
-    ui.studio = new Wardrobe(ui, this.look || ui.look, undefined, { name: this.name,
+    ui.studio = new Wardrobe(ui, this.look || ui.look, undefined, { name: this.name, label: this.quarters?.length > 1 ? t('ui.next') : null,
       start: (look) => { if (this.quarters?.length > 1) this.district(look); else ui.send('create', { cmd: 'finish', look }); }, back: (look) => { ui.send('create', { cmd: 'look', look }); ui.send('create', { cmd: 'back' }); },
       draft: (look) => ui.send('create', { cmd: 'look', look }) });
     ui.syncOpen();
@@ -169,14 +184,54 @@ export class Creation {
   // ── the district of the first flat ──
   district(look) {
     ensureStyles(); this.look = look; this.ui.send('create', { cmd: 'look', look }); // the numbers of free flats come back with the answer
+    if (!this.quarters?.length) { this.ui.send('create', { cmd: 'finish', look }); return; }
     const go = btn(t('create.whereGo'), () => { go.disabled = true; setTimeout(() => { go.disabled = false; }, 4000); this.ui.send('create', { cmd: 'finish', look, quarter: this.pick }); }, { ic: 'home' });
-    this.pick = this.quarters[0].id; this.where = h('div.where', { role: 'radiogroup', 'aria-label': t('create.whereAria') });
-    const el = h('section.create', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('create.whereAria') }, h('div.create__card', h('div.win__eave'), h('div.create__in', h('div.create__body.scroll', h('div.create__hi', faceEl(this.ui, normalizeLook(look || {}), { pane: true, emo: 'happy' }), h('div.grow', h('h2', t('create.where')), h('p', t('create.whereSub')))), this.where),
-      h('div.create__foot', h('div.row', btn(t('create.whereBack'), () => { this.where = null; this._screen(null); this.ui.studio = null; this.studio(); }, { kind: 'quiet' }), go)))));
-    const where = this.where; this._screen(el, 'where'); this.ui.studio = null; this.where = where; this._places();
+    this.pick = this.quarters.some((q) => q.id === this.pick) ? this.pick : this.quarters[0].id;
+    const randBtn = h('button.where__rand', { type: 'button', click: () => { if (!this.quarters?.length) return; const pool = this.quarters.length > 1 ? this.quarters.filter((q) => q.id !== this.pick) : this.quarters; this.pick = pool[Math.floor(Math.random() * pool.length)].id; this._places(); } }, icon('dice'), h('span', t('create.whereRandom')));
+    this.whereMap = h('div.where__map', { 'aria-label': t('create.whereMapAria') });
+    this.where = h('div.where', { role: 'radiogroup', 'aria-label': t('create.whereAria') });
+    const el = h('section.create', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('create.whereAria') }, h('div.create__card', h('div.win__eave'), h('div.create__in', h('div.create__body.scroll',
+      h('div.where__tools', h('span.create__step', t('create.stepDistrict')), randBtn),
+      h('div.create__hi', faceEl(this.ui, normalizeLook(look || {}), { pane: true, emo: 'happy' }), h('div.grow', h('h2', t('create.where')), h('p', t('create.whereSub')))),
+      this.whereMap, this.where),
+      h('div.create__foot', h('div.row', btn(t('create.whereBack'), () => { this.where = null; this.whereMap = null; this._screen(null); this.ui.studio = null; this.studio(); }, { kind: 'quiet' }), go)))));
+    const where = this.where, whereMap = this.whereMap; this._screen(el, 'where'); this.ui.studio = null; this.where = where; this.whereMap = whereMap; this._places();
+  }
+  _drawWhereMap(say) {
+    if (!this.whereMap || !this.quarters?.length || typeof document === 'undefined') return;
+    const ns = 'http://www.w3.org/2000/svg', mk = (tag, attrs = {}) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
+    const W = 320, H = 150, padX = 34, padY = 24;
+    const pts = this.quarters.filter((q) => Number.isFinite(q.x) && Number.isFinite(q.z));
+    if (!pts.length) { this.whereMap.hidden = true; return; }
+    this.whereMap.hidden = false;
+    const xs = pts.map((q) => q.x), zs = pts.map((q) => q.z);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    const spanX = Math.max(1, maxX - minX), spanZ = Math.max(1, maxZ - minZ);
+    const sx = (x) => padX + ((x - minX) / spanX) * (W - padX * 2);
+    const sz = (z) => padY + ((z - minZ) / spanZ) * (H - padY * 2);
+    const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': t('create.whereMapAria') });
+    for (let i = 1; i < 4; i++) svg.append(mk('line', { x1: 0, y1: (H * i) / 4, x2: W, y2: (H * i) / 4, stroke: 'rgba(124,78,38,.12)', 'stroke-width': 1 }));
+    for (let i = 1; i < 5; i++) svg.append(mk('line', { x1: (W * i) / 5, y1: 0, x2: (W * i) / 5, y2: H, stroke: 'rgba(124,78,38,.12)', 'stroke-width': 1 }));
+    const ordered = [...pts].sort((a, b) => (a.id === this.pick ? 1 : b.id === this.pick ? -1 : 0));
+    for (const q of ordered) {
+      const cx = sx(q.x), cy = sz(q.z), on = q.id === this.pick;
+      const g = mk('g', { class: `where__pin${on ? ' on' : ''}`, role: 'button', tabindex: '0', 'aria-label': say(`create.q.${q.id}`, q.id) });
+      g.append(mk('circle', { class: 'halo', cx, cy, r: 10 }));
+      g.append(mk('circle', { class: 'dot', cx, cy, r: on ? 6.5 : 5 }));
+      const label = mk('text', { x: cx, y: cy > 26 ? cy - 10 : cy + 16, 'text-anchor': cx < 54 ? 'start' : cx > W - 54 ? 'end' : 'middle' });
+      label.textContent = say(`create.q.${q.id}`, q.id);
+      g.append(label);
+      const select = () => { this.pick = q.id; this._places(); };
+      g.addEventListener('click', select);
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
+      svg.append(g);
+    }
+    clear(this.whereMap, svg);
   }
   _places() {
     const say = (k, d) => { const s = t(k); return s === k ? d : s; };
+    if (this.quarters?.length && !this.quarters.some((q) => q.id === this.pick)) this.pick = this.quarters[0].id;
+    this._drawWhereMap(say);
     clear(this.where, this.quarters.map((q) => h('button.where__i', { type: 'button', role: 'radio', 'aria-checked': String(q.id === this.pick), cls: q.id === this.pick ? 'on' : '', click: () => { this.pick = q.id; this._places(); } }, icon(q.id === this.pick ? 'check' : 'home'), h('span.grow', h('b', say(`create.q.${q.id}`, q.id)), h('span', say(`create.qs.${q.id}`, '')), h('small', t('create.flats', { n: q.free }))))));
   }
 

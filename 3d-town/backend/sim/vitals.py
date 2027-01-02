@@ -73,6 +73,7 @@ REGEN_MIN = 40.0
 REGEN_SLEEP = 2.0
 
 WARN, CRIT = 30.0, 12.0
+FOR_BAG = {"thirst": "drink", "hunger": "food"}      # что из сумки помогает
 NEED_LEVELS = ((0.0, 4), (10.0, 3), (20.0, 2))      # ступени предупреждения `need`; 30 — обычная подсказка
 NEED_REPEAT = 60.0         # секунд между повторами, пока нужда на нуле
 STATUS_ON = 30.0
@@ -299,6 +300,7 @@ class Vitals:
         self.items = load_items()
         self.state: Dict[str, Dict[str, Any]] = {}
         self.memorial: List[Dict[str, Any]] = []     # камни прежних лет; новых нет: теперь больница успевает
+        self._had: Dict[tuple, bool] = {}       # (игрок, нужда) -> в последнем совете была еда из сумки
         self.aid = Aid(sim)
         self.time_scale = 1.0                        # во сколько раз сервер ускоряет время (только для отладки)
         self.jumping = False                         # идёт догон или скачок часов (ставит Sim.advance)
@@ -820,6 +822,8 @@ class Vitals:
                 st["rung"] = st.get("rung", 0.0) + sec
                 if st["rung"] >= NEED_REPEAT and k == self._worst(st):
                     self._alarm(pid, st, k, 4)
+            elif level > 1 and level == prev and k in FOR_BAG and self._in_bag(pid, k) != self._had.get((pid, k), False):
+                self._alarm(pid, st, k, level)      # купил хлеб или доел последний: совет меняется сразу
             if level > prev or (level < prev and st[k] > edge + 4):
                 st["warned"][k] = level          # запас в 4 единицы, чтобы подсказка не мигала
                 if k in NEED_TEXT and level < prev and prev > 1:
@@ -851,7 +855,13 @@ class Vitals:
         hour = float(pget(getattr(self.sim, "clock", None), "hour_seconds", 120.0) or 120.0)
         return max(1, math.ceil(max(st["health"] / loss * hour, LAST_MINUTES - st["zero"]) / 60))
 
+    def _in_bag(self, pid: str, k: str) -> bool:
+        b = player_of(self.sim, pid)
+        return b is not None and bool(self.aid._bag(b, FOR_BAG[k]))
+
     def _alarm(self, pid: str, st: Dict[str, Any], k: str, level: int) -> None:
+        if k in FOR_BAG:
+            self._had[pid, k] = self._in_bag(pid, k)
         st["rung"] = 0.0
         msg = {"type": "need", "key": k, "level": level, "value": round(st[k]), "text": NEED_TEXT[k][level - 2], "hint": self.aid.nearest(pid, k)}
         if level == 4:

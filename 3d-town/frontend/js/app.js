@@ -277,7 +277,7 @@ export class TownApp {
     this.ents = new Map();
     this.objects = new Map(); this.doorSt = new Map(); this.doorAnim = new Map();
     this.residents = new Map();
-    this.self = null; this.selfId = null; this.home = null; this.vitals = null; this.clock = null; this.weather = { kind: 'sunny', wind: 0.3 };
+    this.self = null; this.selfId = null; this.home = null; this.vitals = null; this.clock = null; this.weather = { kind: 'sunny', wind: 0.3 }; this.seasonPref = this._loadSeasonPref();
     this.quests = null; this.campaign = null;
     this.me = { x: 0, y: 0, z: 0, rot: 0, building: null, level: 0, room: null, anim: 'idle', emo: 'neutral', vx: 0, vz: 0, seat: null, moving: false, running: false, onStairs: false, jump: 0, ox: 0, oy: 0, oz: 0, slope: 0 };
     this.mod = {}; this.broken = {}; this.things = new Map(); this.built = new Map(); this.signs = {}; this.arrival = null; this.crowd = new Crowd(this);
@@ -369,6 +369,10 @@ export class TownApp {
       onJoystick: (x, y) => this.controls?.setJoystick(x, y),
       onQuality: (q) => { this.quality?.set(q); return this.quality?.setting; },
       getQuality: () => this.quality?.setting || 'auto',
+      getSeason: () => this.seasonPref,
+      onSeason: (s) => this.setSeasonPref(s),
+      canNewPlayer: () => Boolean(this.dev && !this.tg.isTelegram),
+      onNewPlayer: () => { this.tg.resetDevKey(); try { sessionStorage.removeItem('town.first'); } catch { /* private mode */ } location.reload(); },
       onLocate: (t) => this.locate(t),
       step: (t) => this._step(t),
       arrived: (w) => this._arrived(w), onTask: () => this._retarget(), homeWay: () => this._homeWay(), transport: () => this.transport, hero: () => this.transport?.metro?.figure() || null,
@@ -917,7 +921,29 @@ export class TownApp {
   }
 
   /** While the New Year tree stands it is winter with snow, whatever the game calendar says. */
-  _winter() { return Boolean(this.holiday?.active); }
+  _loadSeasonPref() {
+    try {
+      const v = localStorage.getItem('town.season');
+      return ['auto', 'spring', 'summer', 'autumn', 'winter'].includes(v) ? v : 'auto';
+    } catch { return 'auto'; }
+  }
+  setSeasonPref(mode) {
+    const next = ['auto', 'spring', 'summer', 'autumn', 'winter'].includes(mode) ? mode : 'auto';
+    this.seasonPref = next;
+    try { localStorage.setItem('town.season', next); } catch { /* private mode */ }
+    if (this.dev && this.net.connected) {
+      this.net.send('dev', next === 'auto' ? { cmd: 'real' } : { cmd: 'season', season: next, value: next });
+    }
+    this._applyClock();
+    this._applyWeather();
+    this._safe('env', (m) => m.snapWeather?.());
+    return this.seasonPref;
+  }
+  /** While the New Year tree stands it is winter with snow, whatever the game calendar says (unless player overrides season). */
+  _winter() {
+    if (this.seasonPref && this.seasonPref !== 'auto') return this.seasonPref === 'winter';
+    return Boolean(this.holiday?.active);
+  }
   _clockView(c) {
     if (!c) return c;
     let out = c;
@@ -929,15 +955,24 @@ export class TownApp {
         gameHourSeconds: c.hourSeconds,
         hour: (c.realHour + elapsed / 3600) % 24,
         hourSeconds: 3600,
-        season: c.realSeason || c.season,
       };
     }
+    if (this.seasonPref && this.seasonPref !== 'auto') return { ...out, season: this.seasonPref };
     return this._winter() && out.season !== 'winter' ? { ...out, season: 'winter' } : out;
   }
   _weatherView(w) {
-    if (!w || !this._winter()) return w;
-    const kind = w.kind === 'rain' || w.kind === 'storm' ? 'snow' : w.kind;
-    return { ...w, kind, wet: 0, snow: Math.max(0.85, w.snow || 0), temp: Math.min(-3, w.temp ?? -3) };
+    if (!w) return w;
+    if (this._winter()) {
+      const kind = w.kind === 'rain' || w.kind === 'storm' ? 'snow' : w.kind;
+      return { ...w, kind, wet: 0, snow: Math.max(0.85, w.snow || 0), temp: Math.min(-3, w.temp ?? -3) };
+    }
+    if (this.seasonPref && this.seasonPref !== 'auto') {
+      const temps = { spring: 13, summer: 24, autumn: 11 };
+      const kind = w.kind === 'snow' ? 'sunny' : w.kind;
+      const temp = (w.temp ?? 15) < 2 ? temps[this.seasonPref] : w.temp;
+      return { ...w, kind, snow: 0, temp };
+    }
+    return w;
   }
   /** The only two places where season, hour and weather leave for the scene AND the screen: they cannot disagree. */
   _applyClock() {

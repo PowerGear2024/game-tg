@@ -2050,11 +2050,24 @@ class Actions:
             else:
                 sim.weather.set(val, manual=True)
         elif cmd == "season":
-            self.server.dev_clock_override = True
-            sim.clock.set_season(str(d.get("season") or d.get("value")))
+            season = str(d.get("season") or d.get("value") or "")
+            if season in ("spring", "summer", "autumn", "winter"):
+                self.server.dev_clock_override = True
+                sim.clock.set_season(season)
+                if season == "winter":
+                    sim.weather.force_snow(0.75)
+                else:
+                    sim.weather.force_snow(None)
+                    sim.weather.snow = 0.0
+                    sim.weather.temp = {"spring": 13.0, "summer": 24.0, "autumn": 11.0}[season]
+                    if sim.weather.kind == "snow":
+                        sim.weather.set("sunny")
         elif cmd == "real":
             self.server.dev_clock_override = False
             sim.weather.clear_manual()
+            if getattr(sim, "_festive", False):
+                sim.clock.force_season("winter")
+                sim.weather.force_snow(0.6)
         elif cmd == "tp":
             self._dev_tp(s, ctl, b, d)
         elif cmd == "money":

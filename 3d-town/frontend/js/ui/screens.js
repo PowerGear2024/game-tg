@@ -235,11 +235,13 @@ function settings(ui, w) {
   w.fill({ title: t('settings.title'), body: [
     h('div.set.set--col', h('div', t('settings.lang'), h('p', t('settings.langHint'))), langSeg),
     h('div.set.set--col', h('div', t('settings.graphics'), h('p', t('settings.graphicsHint'))), seg([['auto', t('settings.q.auto')], ['low', t('settings.q.low')], ['medium', t('settings.q.medium')], ['high', t('settings.q.high')]], H.getQuality?.() || ui.quality || 'auto', (q) => { ui.quality = q; H.onQuality?.(q); }, t('settings.graphics'))),
+    h('div.set.set--col', h('div', t('settings.season'), h('p', t('settings.seasonHint'))), seg([['auto', t('settings.season.auto')], ['spring', t('season.spring')], ['summer', t('season.summer')], ['autumn', t('season.autumn')], ['winter', t('season.winter')]], H.getSeason?.() || 'auto', (s) => { H.onSeason?.(s); }, t('settings.season'))),
     h('div.set', t('settings.sound'), tog),
     topoTog ? h('div.set', t('settings.toponyms'), topoTog) : null,
     h('div.set.set--col', t('settings.camera'), seg([['follow', t('settings.cam.follow'), 'walk'], ['free', t('settings.cam.free'), 'camera']], ui.cam === 'free' ? 'free' : 'follow', (m) => { if ((ui.cam || 'follow') !== m) H.onToggleCamera?.(); w.close(); }, t('settings.camera'))),
     H.onFullscreen ? h('div.set', t('settings.fullscreen'), btn(t('settings.expand'), () => H.onFullscreen(), { kind: 'quiet', cls: 'btn--sm', ic: 'expand' })) : null,
     ui.fine ? h('div.keys', [['WASD', t('settings.key.wasd')], ['E', t('settings.key.e')], [t('settings.key.spaceKey'), t('settings.key.space')], ['F', t('settings.key.f')], ['Esc', t('settings.key.esc')]].map(([k, tx]) => [h('kbd', k), h('span', tx)])) : h('p.muted.small', { style: { marginTop: '14px' } }, t('settings.touchHint')),
+    H.canNewPlayer?.() ? h('div.set', h('div', t('settings.newPlayer'), h('p', t('settings.newPlayerHint'))), btn(t('settings.newPlayerBtn'), () => H.onNewPlayer?.(), { kind: 'quiet', cls: 'btn--sm', ic: 'user' })) : null,
     w.out ? h('div.quit', h('h3', t('settings.quitQ')), h('p', t('settings.quitP')), h('div.row', btn(t('ui.stay'), () => { w.out = false; w.render(w); }, { kind: 'quiet' }), btn(t('ui.exit'), () => ui.logout(), { ic: 'leave' }))) : h('div.set', h('div', t('settings.endGame'), h('p', t('settings.endGameHint'))), btn(t('ui.exit'), () => { w.out = true; w.render(w); w.body.scrollTop = 1e6; }, { kind: 'quiet', cls: 'btn--sm', ic: 'leave' }))] });
 }
 

@@ -96,6 +96,12 @@ export class TelegramBridge {
     } catch { return `mem_${Math.random().toString(36).slice(2, 10)}`; }
   }
 
+  resetDevKey() {
+    const k = `dev_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+    try { localStorage.setItem(DEV_KEY, k); } catch { /* private mode */ }
+    return k;
+  }
+
   haptic(kind = 'light') {
     if (!this.isTelegram || !this._has('6.1')) return;
     this._try(({ HapticFeedback: h }) => {

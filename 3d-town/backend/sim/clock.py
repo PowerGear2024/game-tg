@@ -160,10 +160,18 @@ class Weather:
             t += (_TEMP[SEASONS[(i + 1) % 4]] - t) * 0.5 * (p - 0.8) / 0.2
         return t - 4.5 * math.cos((c.hour - 3.0) / 24 * 2 * math.pi)
 
+    @property
+    def real(self) -> bool:
+        """The weather of the real city is shown: it is known, no dev command holds the weather and the season of the game is the one outside."""
+        return self.live is not None and not self.manual_override and self.live.get("season", self.clock.season) == self.clock.season
+
+    def _cold(self, temp: float) -> float:
+        return temp if self.forced_snow is None else min(temp, -3.0)
+
     def force_snow(self, depth: Optional[float]) -> None:
         """Snow lies (>= depth), frost holds, it snows instead of raining. None = back to nature."""
         self.forced_snow = None if depth is None else max(0.0, min(1.0, float(depth)))
-        if self.forced_snow is not None and (self.live is None or self.manual_override):
+        if self.forced_snow is not None:
             self.snow, self.wet, self.temp = max(self.snow, self.forced_snow), 0.0, min(self.temp, -3.0)
             self.set("snow" if self.kind in ("rain", "storm") else self.kind)
             if self.bus:
@@ -178,16 +186,20 @@ class Weather:
             return False
         if force:
             self.manual_override = False
+        self.live = dict(snap)
+        if not self.real:                          # the game has another season now: its own weather goes on, rain from the window would not fit
+            return False
         kind = str(snap.get("kind") or "sunny")
         if kind not in _DURATION:
             kind = "sunny"
+        if self.forced_snow is not None and kind in ("rain", "storm"):
+            kind = "snow"
         old = self.kind
-        self.live = dict(snap)
         self.kind = kind
-        self.temp = float(snap.get("temp", self.temp))
+        self.temp = self._cold(float(snap.get("temp", self.temp)))
         self.wind = min(1.0, max(0.0, float(snap.get("wind", self.wind))))
-        self.wet = min(1.0, max(0.0, float(snap.get("wet", self.wet))))
-        self.snow = min(1.0, max(0.0, float(snap.get("snow", self.snow))))
+        self.wet = 0.0 if self.forced_snow is not None else min(1.0, max(0.0, float(snap.get("wet", self.wet))))
+        self.snow = max(self.forced_snow or 0.0, min(1.0, max(0.0, float(snap.get("snow", self.snow)))))
         self.intensity = min(1.0, max(0.0, float(snap.get("intensity", 1.0))))
         if self.bus:
             if old != kind:
@@ -236,15 +248,15 @@ class Weather:
 
     def tick(self, dt: float) -> None:
         h = self.clock.hours(dt)
-        if self.live is not None and not self.manual_override:
+        if self.real:
             # Keep live city weather steady with gentle natural wind gusts
             target_wind = float(self.live.get("wind", _WIND.get(self.kind, 0.25)))
             self.gust = _ease(self.gust, self.rng.uniform(-1, 1), h, 0.05)
             self.wind = min(1.0, max(0.0, _ease(self.wind, target_wind * (1 + 0.18 * self.gust), h, 0.35)))
             self.intensity = _ease(self.intensity, float(self.live.get("intensity", 1.0)), h, 0.2)
-            self.temp = _ease(self.temp, float(self.live.get("temp", self.temp)), h, 0.3)
-            self.wet = _ease(self.wet, float(self.live.get("wet", 0.0)), h, 0.3)
-            self.snow = _ease(self.snow, float(self.live.get("snow", 0.0)), h, 0.3)
+            self.temp = _ease(self.temp, self._cold(float(self.live.get("temp", self.temp))), h, 0.3)
+            self.wet = _ease(self.wet, 0.0 if self.forced_snow is not None else float(self.live.get("wet", 0.0)), h, 0.3)
+            self.snow = max(self.forced_snow or 0.0, _ease(self.snow, float(self.live.get("snow", 0.0)), h, 0.3))
             return
         if self.clock.abs_hours >= self.next_at:
             self._roll()
@@ -273,7 +285,7 @@ class Weather:
     def payload(self) -> dict:
         out = {"type": "weather", "kind": self.kind, "wind": round(self.wind, 3), "wet": round(self.wet, 3),
                "snow": round(self.snow, 3), "temp": round(self.temp, 1), "intensity": round(self.intensity, 3)}
-        if self.live is not None and not self.manual_override:
+        if self.real:
             out["real"] = True
             for k in ("feelsLike", "humidity", "windKmh", "cloudCover", "wmoCode", "source", "updatedAt"):
                 if k in self.live:

@@ -362,7 +362,7 @@ class Sim:
         """While the holiday lasts it is winter and snow lies, whatever the calendar of the town says (contract 11)."""
         on = getattr(self.holiday, "active", None)
         on = bool(on() if callable(on) else on)
-        if on and self.clock.forced is None:
+        if on and not self._festive:
             self._festive = True
             self.clock.force_season("winter")
             self.weather.force_snow(0.6)
