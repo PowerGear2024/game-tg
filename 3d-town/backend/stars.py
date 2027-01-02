@@ -10,17 +10,25 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
+import time
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from aiohttp import ClientSession, ClientTimeout, web
 
 import auth
-from i18n import normalize_lang
+from i18n import get_city_config, normalize_lang, t_sys
 from sim.ledger import ok
 
 logger = logging.getLogger("stars")
 SHARED_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shared")
+START_COOLDOWN = 1.5
+START_CMD_RE = re.compile(r"^/start(?:@[A-Za-z0-9_]{5,32})?(?:[ \t]+(.*))?$", re.DOTALL)
+START_PAYLOAD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+HOST_RE = re.compile(r"^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$")
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
 def _load_catalog() -> Dict[str, Any]:
@@ -39,6 +47,76 @@ def _loc(val: Any, lang: str) -> str:
     return str(val or "")
 
 
+def _int_id(val: Any) -> Optional[int]:
+    return val if isinstance(val, int) and not isinstance(val, bool) else None
+
+
+def clean_public_url(raw: Any) -> str:
+    """HTTPS Mini App origin from config. Empty when the value is not a usable http(s) URL."""
+    if not isinstance(raw, str):
+        return ""
+    text = raw.strip()
+    if not text:
+        return ""
+    parts = urlsplit(text)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        return ""
+    host = parts.hostname
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = host if parts.port is None else f"{host}:{parts.port}"
+    path = parts.path.rstrip("/")
+    return urlunsplit((parts.scheme, netloc, path, "", ""))
+
+
+def public_webapp_url(request: Optional[web.Request] = None) -> str:
+    """Mini App URL: TELEGRAM_WEBAPP_URL, then PUBLIC_URL, then Host + X-Forwarded-Proto."""
+    for key in ("TELEGRAM_WEBAPP_URL", "PUBLIC_URL"):
+        cleaned = clean_public_url(os.environ.get(key, ""))
+        if cleaned:
+            return cleaned
+    if request is None:
+        return ""
+    proto = (request.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+    host = (request.headers.get("Host") or request.host or "").split(",", 1)[0].strip()
+    if not HOST_RE.match(host):
+        return ""
+    hostname = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.split(":", 1)[0]
+    if proto not in ("http", "https"):
+        proto = "http" if hostname.lower() in LOCAL_HOSTS else "https"
+    return clean_public_url(f"{proto}://{host}")
+
+
+def start_payload_of(text: Any) -> Optional[str]:
+    """None if this is not /start; otherwise the deep-link payload (may be empty)."""
+    if not isinstance(text, str):
+        return None
+    m = START_CMD_RE.match(text.strip())
+    if not m:
+        return None
+    payload = (m.group(1) or "").strip()
+    return payload if START_PAYLOAD_RE.fullmatch(payload) else ""
+
+
+def webapp_url_with_start(base: str, payload: str) -> str:
+    if not base:
+        return ""
+    if not payload:
+        return base
+    sep = "&" if "?" in base else "?"
+    return f"{base}{sep}startapp={quote(payload, safe='')}"
+
+
+def bot_lang(language_code: Any) -> str:
+    return normalize_lang(language_code, default="uk")
+
+
+def start_greeting(lang: str, city_name: Optional[Dict[str, str]] = None) -> Tuple[str, str]:
+    names = city_name or get_city_config()["name"]
+    city = str(names.get(lang) or names.get("uk") or names.get("ru") or names.get("en") or "Мій Харків")
+    return t_sys("bot_start", lang, city=city), t_sys("bot_start_btn", lang, city=city)
+
+
 class StarsService:
     def __init__(self, server: Any) -> None:
         self.server = server
@@ -53,6 +131,7 @@ class StarsService:
             "inviteeBonus": int(ref.get("inviteeBonus", 120)),
             "maxRewarded": int(ref.get("maxRewarded", 20)),
         }
+        self._start_seen: Dict[int, float] = {}
 
     @property
     def enabled(self) -> bool:
@@ -290,4 +369,49 @@ class StarsService:
             fulfilled, _ = self.fulfill_order(order_id, charge_id)
             return web.json_response({"ok": True, "fulfilled": fulfilled})
 
+        reply = self._start_reply(request, msg if isinstance(msg, dict) else None)
+        if reply is not None:
+            return web.json_response(reply)
         return web.json_response({"ok": True})
+
+    def _allow_start(self, chat_id: int) -> bool:
+        now = time.monotonic()
+        last = self._start_seen.get(chat_id, 0.0)
+        if now - last < START_COOLDOWN:
+            return False
+        self._start_seen[chat_id] = now
+        if len(self._start_seen) > 4000:
+            cutoff = now - 60.0
+            self._start_seen = {k: v for k, v in self._start_seen.items() if v >= cutoff}
+        return True
+
+    def _start_reply(self, request: web.Request, msg: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Private-chat /start: greet and open the Mini App. Other chats and messages stay silent."""
+        if not isinstance(msg, dict):
+            return None
+        chat = msg.get("chat") if isinstance(msg.get("chat"), dict) else {}
+        if str(chat.get("type") or "") != "private":
+            return None
+        payload = start_payload_of(msg.get("text"))
+        if payload is None:
+            return None
+        chat_id = _int_id(chat.get("id"))
+        if chat_id is None:
+            return None
+        if not self._allow_start(chat_id):
+            return None
+        base = public_webapp_url(request)
+        if not base:
+            logger.warning("Mini App URL is not configured: /start cannot open the game")
+            return None
+        sender = msg.get("from") if isinstance(msg.get("from"), dict) else {}
+        lang = bot_lang(sender.get("language_code") or chat.get("language_code"))
+        names = (getattr(self.server, "city", None) or {}).get("name")
+        text, button = start_greeting(lang, names if isinstance(names, dict) else None)
+        url = webapp_url_with_start(base, payload)
+        return {
+            "method": "sendMessage",
+            "chat_id": chat_id,
+            "text": text,
+            "reply_markup": {"inline_keyboard": [[{"text": button, "web_app": {"url": url}}]]},
+        }
