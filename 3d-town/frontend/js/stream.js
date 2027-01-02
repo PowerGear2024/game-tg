@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The big city around the player (CONTRACT §24, docs/CITY.md §3): /world/index.json once, then 64 m pieces by distance and view direction.
  *   const s = new CityStream(app, index); s.update(dt) every frame; await s.settle(ms) behind a splash or a veil; s.quarterWorld() → old quarter as one world
@@ -7,6 +8,7 @@
 import { addPlots } from './builder/lots.js';
 import { expand, expandSteps, unitAt } from './buildings/expand.js';
 import { Blanks } from './blanks.js';
+import { KHARKIV_OSM } from './ui/kharkiv-osm.js';
 
 export const TILE = 64;
 /** Metres from the player to the edge of a piece; most = pieces with everything in them at once. */
@@ -33,11 +35,59 @@ function mend(W) {
   return (W.mended = n);
 }
 
+/** @typedef {import('./types.js').WorldIndex} WorldIndex */
+/** @typedef {import('./types.js').ChunkRecord} ChunkRecord */
+
 export class CityStream {
-  /** app: the core (mod, physics, inter, rig, me). index: becomes app.world. */
+  /**
+   * @param {any} app - the core (mod, physics, inter, rig, me)
+   * @param {WorldIndex} index - becomes app.world
+   */
   constructor(app, index) {
-    this.app = app; this.index = index; this.v = index.rev ? `?v=${index.rev}` : ''; this.all = new Set(index.chunks); this.chunks = new Map(); this.live = new Set();
-    this.arch = new Map(); this.house = new Map(); this.known = new Map(); this.busy = 0; this.t = 0; this.job = null; this.want = [];
+    const isKh = (index.transit || []).some((r) => r.id === 'metro');
+    if (isKh && KHARKIV_OSM) {
+      const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+      const polyInOld = (pts) => Array.isArray(pts) && pts.length && pts.every(([x, z]) => inOld(x, z));
+      const W_MAP = { motorway: 10, trunk: 9, primary: 8, secondary: 6.5, tertiary: 5.2, residential: 4.2 };
+      // Replace compressed procedural roads & zones with 100% real OpenStreetMap Kharkiv roads, parks & water
+      index.quarter = [];
+      index.districts = (index.districts || []).filter((d) => d.id !== 'old');
+      index.roads = (KHARKIV_OSM.roads || []).map((r) => ({
+        id: r.id,
+        name: r.name || '',
+        kind: 'road',
+        cls: r.cls,
+        surface: 'asphalt',
+        width: W_MAP[r.cls] || 5,
+        sidewalk: r.cls === 'primary' || r.cls === 'secondary' || r.cls === 'trunk' ? 1.4 : 0.8,
+        points: r.pts,
+        closed: false,
+      }));
+      index.zones = (KHARKIV_OSM.parks || []).map((p) => ({
+        id: p.id,
+        type: p.kind === 'forest' ? 'forest' : 'park',
+        name: p.name || '',
+        poly: p.poly,
+      }));
+      if (index.water?.bodies) {
+        const baseWater = index.water.bodies.filter((b) => !polyInOld(b.poly));
+        const osmWater = (KHARKIV_OSM.waterPolys || []).map((w) => ({ id: w.id, kind: 'water', name: w.name || '', poly: w.poly }));
+        index.water = { ...index.water, bodies: [...baseWater, ...osmWater] };
+      }
+      index.plazas = (index.plazas || []).filter((q) => (q.poly ? !polyInOld(q.poly) : !inOld(q.x, q.z)));
+    }
+    this.app = app; this.index = index; this.v = index.rev ? `?v=${index.rev}` : ''; this.all = new Set(index.chunks);
+    /** @type {Map<string, ChunkRecord>} */ this.chunks = new Map();
+    /** @type {Set<ChunkRecord>} */ this.live = new Set();
+    this.arch = new Map(); this.house = new Map(); this.known = new Map(); this.busy = 0; this.t = 0;
+    /** @type {any} */ this.job = null;
+    /** @type {ChunkRecord[]} */ this.want = [];
+    /** @type {Map<string, Promise<any>>} */ this._archP = new Map();
+    this.settling = false;
+    /** @type {string[]} */ this.slow = [];
+    /** @type {{ id: string, c: ChunkRecord, b: any } | null} */ this.inner = null;
+    /** @type {Set<string> | null} */ this.pinned = null;
+    /** @type {number[] | null} */ this.box = null;
     this.stat = { in: 0, out: 0, ms: 0, worst: 0, name: '', steps: 0 }; this.hillN = new Map();
     // Modules made for one world find empty lists here; the pieces fill the ones that are asked live.
     for (const k of LISTS) index[k] = []; this.archO = {}; mend(index);
@@ -66,12 +116,18 @@ export class CityStream {
   /** Step by step: the houses of a piece as ordinary records. */
   *prepare(c) {
     if (c.part) return;
-    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
     const isKh = (this.index.transit || []).some((r) => r.id === 'metro');
+    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const homeId = this.app.home?.buildingId || null;
     const { raw } = c, list = [];
     const removedIds = new Set();
     for (const b of raw.buildings || []) {
-      if (isKh && b.kind !== 'landmark' && !String(b.id).startsWith('lm_') && inOld(b.x, b.z)) {
+      // In OSM Kharkiv mode, keep all 55 Kharkiv landmarks, player homes (incl. server-assigned homeId), apartment blocks & public buildings outside old western village
+      const isLandmark = b.kind === 'landmark' || /^(lm|shed)_/.test(String(b.id));
+      const isPlayerHome = Boolean(b.playerHome) || (homeId && b.id === homeId);
+      const isCityPlayable = (b.access === 'flats' || b.access === 'public' || /^(b|pub)_/.test(String(b.id))) && !inOld(b.x, b.z);
+      const keepBld = !isKh || isLandmark || isPlayerHome || isCityPlayable;
+      if (!keepBld) {
         removedIds.add(b.id);
         continue;
       }
@@ -79,18 +135,17 @@ export class CityStream {
     }
     // A landmark reaches far beyond the piece of its centre, so its walls come with the view ring.
     const lm = new Set((raw.landmarks || []).map((l) => l.id)), big = (o) => lm.has(o.ref) || lm.has(o.b);
-    const keepProp = (p) => !isKh || p.kind === 'metro_entrance' || !inOld(p.x, p.z);
-    const keepCol = (o) => !isKh || (!removedIds.has(o.ref) && !removedIds.has(o.b) && !(o.x !== undefined && inOld(o.x, o.z) && !big(o)));
-    const keepLine = (f) => !isKh || !inOld(f.ax, f.az);
+    const keepProp = (p) => !isKh || p.kind === 'metro_entrance' || !removedIds.has(p.b);
+    const keepCol = (o) => !isKh || (!removedIds.has(o.ref) && !removedIds.has(o.b));
     c.part = {
       ...raw,
       id: c.key,
       buildings: list,
       props: (raw.props || []).filter(keepProp),
-      interact: (raw.interact || []).filter((it) => !isKh || !removedIds.has(it.b) && !inOld(it.x, it.z)),
-      fences: (raw.fences || []).filter(keepLine),
-      gates: (raw.gates || []).filter((g) => !isKh || !inOld(g.x, g.z)),
-      beds: (raw.beds || []).filter((b) => !isKh || !inOld(b.x, b.z)),
+      interact: (raw.interact || []).filter((it) => !isKh || !removedIds.has(it.b)),
+      fences: isKh ? [] : (raw.fences || []),
+      gates: isKh ? [] : (raw.gates || []),
+      beds: isKh ? [] : (raw.beds || []),
       hills: raw.hills || [],
       relief: this.index.relief,
       colliders: (raw.colliders || []).filter((o) => !big(o) && keepCol(o)),
@@ -117,7 +172,8 @@ export class CityStream {
   }
   /** The next piece of work or null. What the player will touch first, then the view, and between them the taking away. */
   next() {
-    let best = null, bd = 1e9, kind = '';
+    /** @type {ChunkRecord | null} */ let best = null;
+    let bd = 1e9, kind = '';
     for (const c of this.want) {
       if (!c.raw) continue;
       if (c.wantS && !c.solid && c.ds - 60 < bd) { best = c; bd = c.ds - 60; kind = 'solid'; }
@@ -131,19 +187,20 @@ export class CityStream {
   /** Once, when the modules exist: the parts of compact houses and the far view of the whole city. */
   introduce() {
     const isKh = (this.index.transit || []).some((r) => r.id === 'metro');
-    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
     this.app._safe('buildings', (m) => {
       m.setParts?.({ templates: this.tpl, arch: this.archO });
-      if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.((this.index.blocks || []).filter((b) => !isKh || !inOld(b.x, b.z)));
-      m.setFarHouses?.((this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9]) && (!isKh || !inOld(r[0], r[1]))));
+      if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.(isKh ? [] : (this.index.blocks || []));
+      m.setFarHouses?.(isKh ? [] : (this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9])));
     });
   }
 
   /** What the painted map needs: all houses and landmarks of the city, loaded or not. */
   map() {
-    const W = this.index, isKh = (W.transit || []).some((r) => r.id === 'metro'), inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const W = this.index, isKh = (W.transit || []).some((r) => r.id === 'metro');
+    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const homeId = this.app.home?.buildingId || '';
     const poi = new Map(W.pois.map((p) => [p.id, p.name])), at = new Map((W.blocks || []).map((b) => [b.id, b.address])), hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-    const buildings = (W.far || []).filter(([x, z, , , , , , , , id]) => !isKh || /^(lm|shed)_/.test(id) || !inOld(x, z)).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
+    const buildings = (W.far || []).filter(([x, z, , , , , , , , id]) => !isKh || /^(lm|shed|pub)_/.test(id) || id === homeId || (/^b_/.test(id) && !inOld(x, z))).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
     const near = (c) => c.view === 2 && c.part && this.dist(c, this.app.me.x, this.app.me.z) < 80;
     return { ...W, buildings, trees: [], fences: [], beds: [], hills: [], parts: () => [...this.live].filter(near).map((c) => c.part), feast: () => { const h = this.app.holiday; return h?.active && h.tree ? { tree: h.tree, plan: this.app.mod.holiday?.main?.plan } : null; }, version: () => { let n = this.app.holiday?.active ? (this.app.mod.holiday?.main?.plan ? 2 : 1) : 0; for (const c of this.live) if (near(c)) n = (n * 31 + c.ix * 997 + c.iz) | 0; return n; } };
   }
@@ -188,7 +245,9 @@ export class CityStream {
 
   // ---- storeys of the apartment blocks: one opened section of one storey, where the player stands or is about to go in
   _storey() {
-    if (this.want.some((c) => c.wantS && c.solid !== 2 && c.ds < 20)) return null; const { me } = this.app; let best = null, bd = 9;
+    if (this.want.some((c) => c.wantS && c.solid !== 2 && c.ds < 20)) return null; const { me } = this.app;
+    /** @type {{ b: any, c: ChunkRecord, d: number } | null} */ let best = null;
+    let bd = 9;
     for (const c of this.live) if (c.solid === 2) for (const b of c.part.buildings) if (b.arch === 'block' || b.compact?.arch === 'block') {
       const co = Math.cos(b.rotY || 0), si = Math.sin(b.rotY || 0), dx = me.x - b.x, dz = me.z - b.z, lx = dx * co - dz * si, lz = dx * si + dz * co, d = Math.hypot(Math.max(Math.abs(lx) - b.w / 2, 0), Math.max(Math.abs(lz) - (b.d || 12) / 2, 0));
       if (d < bd) { bd = d; best = { b, c, d }; }
@@ -235,7 +294,12 @@ export class CityStream {
     for (const c of this.want) { const d = this.dist(c, x, z); if (d < 26 && c.wantS && c.solid !== 2) return false; if (d < far && (c.view !== 2 || this.app.mod.terrain?.chunkReady?.(c.key) === false)) return false; }
     return Boolean(this.want.length) && this.ground(x, z);
   }
-  /** Behind the splash or a veil: work without regard for the frame time until the surroundings stand. */
+  /**
+   * Behind the splash or a veil: work without regard for the frame time until the surroundings stand.
+   * @param {number} [ms]
+   * @param {number} [far]
+   * @param {(() => void) | null} [step]
+   */
   async settle(ms = 8000, far = 40, step = null) {
     const end = performance.now() + ms, { me, perf } = this.app, n = (perf.veil = (perf.veil || 0) + 1); // the last one to start ends it
     try { while (performance.now() < end) { this.plan(); this.work(25); step?.(); if (this.ready(me.x, me.z, far)) return true; await sleep(this.job ? 0 : 20); } } finally { if (perf.veil === n) perf.veil = 0; }
@@ -244,7 +308,11 @@ export class CityStream {
 
   /** The old quarter as one ordinary world, for the modules that decorate or populate only it. */
   async quarterWorld() {
-    const W = this.index, Q = W.quarter, xs = Q.map((p) => p[0]), zs = Q.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), list = [];
+    const W = this.index, Q = W?.quarter;
+    if (!Array.isArray(Q) || Q.length < 3) {
+      return { ...W, edge: [], zones: [], roads: [], plazas: [], pois: [], bridges: [], piers: [], forbid: [], buildings: [], props: [], trees: [], bushes: [], flowers: [], grasses: [], lamps: [], hills: [] };
+    }
+    const xs = Q.map((p) => p[0]), zs = Q.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), list = [];
     this.box = [x0, z0, x1, z1];
     for (let i = Math.floor(x0 / TILE); i <= Math.floor(x1 / TILE); i++) for (let j = Math.floor(z0 / TILE); j <= Math.floor(z1 / TILE); j++) { const c = this.chunk(`${i}:${j}`); if (c) list.push(c); }
     this.pinned = new Set(list.map((c) => c.key)); await Promise.all(list.map((c) => this.fetch(c)));

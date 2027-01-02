@@ -48,7 +48,7 @@ const ROAD_SOUND = { asphalt: 'stone', cobble: 'stone', slab: 'stone', gravel: '
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Lets the browser paint; does not hang in a hidden tab. */
 const breathe = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); setTimeout(r, 0); }); });
-const inPoly = (p, x, z) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+const inPoly = (p, x, z) => { if (!p || p.length < 3) return false; let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
 const wrapPi = (d) => { d %= Math.PI * 2; return d > Math.PI ? d - Math.PI * 2 : d < -Math.PI ? d + Math.PI * 2 : d; };
 const plain = (id) => String(id).replace(/^[a-z]:/, '');
 
@@ -202,7 +202,7 @@ class Arrival {
   }
   _next() {
     const s = this.scene[++this.i]; if (!s) return this.end();
-    this.t = 0; this.sec = Math.max(2, s.sec || 4); this.line.textContent = s.text || '';
+    this.t = 0; this.sec = Math.max(2, s.sec || 4); this.line.textContent = s.text ? tText(s.text) : '';
     this._place(); return undefined;
   }
   /** Street door of our own stairs: the nearest entry of the house to where we stand (our flat). */
@@ -1683,7 +1683,7 @@ export class TownApp {
       const label = mine ? t('hud.myHome') : q ? `${b.address}, ${t('app.apt', { n: q[1] })}` : b.access === 'public' ? b.name : this.inter.ownerNames(b.id).length ? t('app.houseOf', { names: this.inter.ownerNames(b.id).join(', ') }) : b.address || b.name;
       return room ? `${label} · ${room}` : label;
     }
-    if (this.stream) for (const p of this.world.plazas) if (p.name && (p.poly ? inPoly(p.poly, me.x, me.z) : Math.hypot(p.x - me.x, p.z - me.z) < p.r)) return p.name;
+    if (this.stream) for (const p of this.world.plazas || []) if (p.name && (p.poly ? inPoly(p.poly, me.x, me.z) : Math.hypot(p.x - me.x, p.z - me.z) < p.r)) return p.name;
     if (this.stream && !inPoly(this.world.quarter, me.x, me.z)) { const r = this._street(12); if (r) return r; } // in the city the street says more than the district
     for (const z of this.world.zones || []) {
       let c = false; const e = z.poly || [];

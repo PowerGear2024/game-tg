@@ -112,6 +112,11 @@ export function cityName(meta, lang = getLang()) {
 }
 
 const _SRV_EXACT = {
+  'Яблоко': ['Яблуко', 'Apple'],
+  'Хлеб': ['Хліб', 'Bread'],
+  'Булочка': ['Булочка', 'Bun'],
+  'Печенье': ['Печиво', 'Cookie'],
+  'Новосел': ['Новосел', 'Newcomer'],
   'Подъезд открыт. Стучите в дверь квартиры': ['Під’їзд відчинено. Стукайте у двері квартири', 'The entrance is open. Knock on the flat door'],
   'Никто не открывает. Похоже, никого нет дома': ['Ніхто не відчиняє. Схоже, нікого немає вдома', 'No one answers. Looks like nobody is home'],
   'Вы у себя дома, дверь открыта': ['Ви вдома, двері відчинені', 'You are at home, the door is open'],
@@ -138,7 +143,16 @@ export function tText(str) {
   const lang = getLang();
   if (lang === 'ru') return str;
   const idx = lang === 'en' ? 1 : 0;
-  const locGuests = (s) => s.replace(/\bГость(\s+[0-9A-F]{4})\b/g, lang === 'en' ? 'Guest$1' : 'Гість$1');
+  const locGuests = (s) => s
+    .replace(/\bГость(\s+[0-9A-F]{4})\b/g, lang === 'en' ? 'Guest$1' : 'Гість$1')
+    .replace(/Проспект Героев Харькова/g, lang === 'en' ? 'Heroiv Kharkova Ave' : 'Проспект Героїв Харкова')
+    .replace(/Плехановская улица/g, lang === 'en' ? 'Heorhiia Tarasenka St' : 'Вулиця Георгія Тарасенка')
+    .replace(/Улица Героев Труда/g, lang === 'en' ? 'Neskorenykh St' : 'Вулиця Нескорених')
+    .replace(/Площадь Свободы/g, lang === 'en' ? 'Freedom Square' : 'Майдан Свободи')
+    .replace(/Площадь Конституции/g, lang === 'en' ? 'Constitution Square' : 'Майдан Конституції')
+    .replace(/Улица Сумская|Сумская улица/g, lang === 'en' ? 'Sumska St' : 'Вулиця Сумська')
+    .replace(/\bЯблоко\b/g, lang === 'en' ? 'Apple' : 'Яблуко')
+    .replace(/\bХлеб\b/g, lang === 'en' ? 'Bread' : 'Хліб');
   const map = (DICTS[lang] && DICTS[lang]._phrases) || null;
   if (map && Object.prototype.hasOwnProperty.call(map, str)) return locGuests(map[str]);
   if (Object.prototype.hasOwnProperty.call(_SRV_EXACT, str)) return _SRV_EXACT[str][idx];

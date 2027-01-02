@@ -173,6 +173,7 @@ class Actions:
         database.HAIR_STYLES = set((server.residents or {}).get("hairStyles", ())) if isinstance(server.residents, dict) else set()
         self.ctl: Dict[int, Ctl] = {}
         self.offline_users: Dict[int, dict] = {}
+        self._restart_positions: set[int] = set()
         self.buildings = {b["id"]: b for b in server.world.get("buildings", ())}
         self.rooms = self.objects.rooms
         self._season = s.clock.season
@@ -511,7 +512,9 @@ class Actions:
         self._claim_referral(pid, s)
         if not resumed:
             self.vitals.join(pid)
-            self.homes.wake_at_home(pid)
+            if pid not in self._restart_positions:
+                self.homes.wake_at_home(pid)
+            self._restart_positions.discard(pid)
             b.slot = None
             b.location = self._loc(b)
             self._wear(b, b.outfitKey, silent=True)
@@ -670,13 +673,17 @@ class Actions:
         return (id(log_[-1]) if log_ else 0, getattr(m, "next_app", 0), getattr(m, "next_board", 0))
 
     def restore(self, saved: Dict[int, dict], away_seconds: float, max_hours: float) -> None:
-        """After a restart: everybody who ever played sleeps at home again, then the town catches up."""
+        """A short server restart preserves a valid saved position; long absences still rest at home."""
         self.sim.players.clear()
+        self._restart_positions.clear()
         for pid, st in saved.items():
             user = self.db.get_user(pid)
             if user:
-                self.new_body(pid, user, st)
-                if self.homes.home_of(pid):
+                b = self.new_body(pid, user, st)
+                b = b or self.sim.players[pid]
+                if away_seconds <= 900 and self.physics.can_stand(b.x, b.z, b.y + 0.1):
+                    self._restart_positions.add(pid)
+                elif self.homes.home_of(pid):
                     self.homes.go_home_offline(pid)
         for pid, b in self.sim.players.items():
             b.location = self._loc(b)
@@ -765,6 +772,11 @@ class Actions:
         m = self.sim.clock.payload()
         if self.server.speed != 1.0:
             m["hourSeconds"] = round(m["hourSeconds"] / self.server.speed, 3)
+        if getattr(self.server, "real_sync", False):
+            from sim.realweather import city_now
+            tz = (getattr(self.server, "city", None) or {}).get("timeZone", "Europe/Kyiv")
+            m.update(city_now(tz))
+            m["realClock"] = not getattr(self.server, "dev_clock_override", False)
         return m
 
     def weather_msg(self) -> dict:
@@ -2006,6 +2018,7 @@ class Actions:
             return
         cmd, sim = d.get("cmd"), self.sim
         if cmd == "time":
+            self.server.dev_clock_override = True
             if isinstance(d.get("hours"), (int, float)):
                 self.catch_up(min(240.0, max(0.0, float(d["hours"]))))
             else:
@@ -2013,9 +2026,17 @@ class Actions:
         elif cmd == "speed":
             self.server.speed = max(0.0, min(60.0, float(d.get("x", d.get("value", 1)))))
         elif cmd == "weather":
-            sim.weather.set(str(d.get("kind") or d.get("value")))
+            val = str(d.get("kind") or d.get("value") or "")
+            if val == "real":
+                sim.weather.clear_manual()
+            else:
+                sim.weather.set(val, manual=True)
         elif cmd == "season":
+            self.server.dev_clock_override = True
             sim.clock.set_season(str(d.get("season") or d.get("value")))
+        elif cmd == "real":
+            self.server.dev_clock_override = False
+            sim.weather.clear_manual()
         elif cmd == "tp":
             self._dev_tp(s, ctl, b, d)
         elif cmd == "money":
@@ -2053,7 +2074,7 @@ class Actions:
                     "items": b.items, "vitals": self.vitals.payload(s.pid), "tick": self.server.stats, "parts": self.server.last_parts,
                     "clock": self.clock_msg(), "home": self.homes.home_of(s.pid), "audit": self.economy.audit(), "residents": len(sim.npcs)})
             return
-        if cmd in ("time", "speed", "weather", "season"):
+        if cmd in ("time", "speed", "weather", "season", "real"):
             self.server.broadcast(self.clock_msg())
             self.server.broadcast(self.weather_msg())
 

@@ -19,3 +19,9 @@ mayor_id.txt
 
 # joined scripts, made by python tools/bundle.py
 3d-town/frontend/build/
+
+# local caches, QA screenshots, and accidental Windows artifacts
+3d-town/tools/worldgen/cache/
+qa_screenshots/
+3d-town/Microsoft/
+3d-town/frontend/Microsoft/

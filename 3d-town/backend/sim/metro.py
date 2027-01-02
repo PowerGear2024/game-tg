@@ -61,24 +61,30 @@ COLORS = {1: "#c8402f", 2: "#2f6fb0", 3: "#3f8f4f"}
 # 15 additional underground Kharkiv Metro entrances synthesized when not present as chunk props
 # (x, z, rotY) — oriented so underground halls stay inside world bounds and clear of neighboring stations
 EXTRA_ENTRANCES: list[tuple[str, str, float, float, float]] = [
-    ("m_zavodska", "Заводська", 942.0, 438.0, 1.35),
-    ("m_turboatom", "Турбоатом", 1006.0, 454.0, 1.35),
-    ("m_palats", "Палац спорту", 1062.0, 476.0, 1.35),
-    ("m_armiiska", "Армійська", 1102.0, 500.0, 1.45),
-    ("m_maselskoho", "Імені О. С. Масельського", 1134.0, 528.0, 1.50),
-    ("m_htz", "Тракторний завод", 1158.0, 558.0, 1.55),
-    ("m_industrialna", "Індустріальна", 1178.0, 590.0, 1.60),
-    ("m_kyivska", "Київська", 892.0, 162.0, 1.15),
-    ("m_pavlova", "Академіка Павлова", 1138.0, -22.0, 1.50),
-    ("m_stud", "Студентська", 1148.0, -115.0, 1.55),
-    ("m_peremoha", "Перемога", -66.0, -536.0, -2.60),
-    ("m_oleksiivska", "Олексіївська", 36.0, -492.0, -2.80),
-    ("m_23serpnia", "23 Серпня", 346.0, -500.0, 3.05),
-    ("m_beketova", "Архітектора Бекетова", 634.0, 96.0, -0.55),
-    ("m_zakhysnykiv", "Захисників України", 884.0, 326.0, -0.65),
+    ("m_zavodska", "Заводська", 974.8, 494.0, 0.91),
+    ("m_turboatom", "Турбоатом", 1039.5, 468.3, 0.99),
+    ("m_palats", "Палац спорту", 1112.2, 504.7, 1.01),
+    ("m_armiiska", "Армійська", 1153.5, 498.7, -1.57),
+    ("m_maselskoho", "Імені О. С. Масельського", 1178.9, 493.7, 1.04),
+    ("m_htz", "Тракторний завод", 1192.0, 528.0, 1.05),
+    ("m_industrialna", "Індустріальна", 1192.0, 578.0, 1.04),
+    ("m_kyivska", "Київська", 914.7, 72.9, 1.63),
+    ("m_pavlova", "Академіка Павлова", 1130.4, 11.2, 1.7),
+    ("m_stud", "Студентська", 1146.0, -61.6, 1.81),
+    ("m_peremoha", "Перемога", 240.6, -575.0, -1.83),
+    ("m_oleksiivska", "Олексіївська", 252.5, -544.2, -2.82),
+    ("m_23serpnia", "23 Серпня", 338.2, -503.3, -1.83),
+    ("m_beketova", "Архітектора Бекетова", 630.1, 52.7, 1.86),
+    ("m_zakhysnykiv", "Захисників України", 891.9, 318.4, 1.09),
 ]
 
 NO_COLUMNS = {"Салтовская", "Ботанический сад", "Перемога", "Олексіївська", "Студентська", "Академіка Павлова", "Індустріальна"}  # one vault from wall to wall
+
+
+def _c(v: float, nd: int = 2) -> int | float:
+    """Compact float for JSON: drop trailing .0 when whole."""
+    r = round(float(v), nd)
+    return int(r) if r.is_integer() else r
 
 
 def plan(deep: float, twin: bool, columns: tuple = (True,)) -> dict:
@@ -95,11 +101,11 @@ def plan(deep: float, twin: bool, columns: tuple = (True,)) -> dict:
     gate = z1 - GATE
 
     def box(x0: float, x1: float, za: float, zb_: float, y0: float, y1: float) -> None:
-        b.append([round((x0 + x1) / 2, 3), round((za + zb_) / 2, 3), round(abs(x1 - x0) / 2, 3), round(abs(zb_ - za) / 2, 3), round(y0, 3), round(y1, 3)])
+        b.append([_c((x0 + x1) / 2), _c((za + zb_) / 2), _c(abs(x1 - x0) / 2), _c(abs(zb_ - za) / 2), _c(y0), _c(y1)])
 
     def floor(x0: float, x1: float, za: float, zb_: float, y: float, y1: Optional[float] = None) -> None:
         lo, hi = min(za, zb_), max(za, zb_)
-        s.append([round((x0 + x1) / 2, 3), round((lo + hi) / 2, 3), round(abs(x1 - x0) / 2, 3), round((hi - lo) / 2, 3), round(y, 3), round(y if y1 is None else y1, 3)])
+        s.append([_c((x0 + x1) / 2), _c((lo + hi) / 2), _c(abs(x1 - x0) / 2), _c((hi - lo) / 2), _c(y), _c(y if y1 is None else y1)])
 
     # down from the street: walls up to the pavement, a ceiling in steps where there is earth above
     floor(-W_ST, W_ST, UP, z1, V, 0.0)
@@ -154,7 +160,7 @@ def plan(deep: float, twin: bool, columns: tuple = (True,)) -> dict:
                 for k in (-1, 1):
                     zc = zh - 7.0 - 6.0 * i
                     box(hx + k * 2.25, hx + k * 2.95, zc - 0.4, zc + 0.4, P, P + HALL_H)
-                    cols[-1].append([k * 2.6, round(zc, 3)])
+                    cols[-1].append([_c(k * 2.6), _c(zc)])
     box(-W_ROOM, W_ROOM, gate - 0.16, gate + 0.16, V - 0.1, V + 1.1)        # turnstiles
     if twin:
         a, c, x0, x1 = gate - 1.4, gate - 4.2, W_ROOM, ASIDE - W_ROOM
@@ -163,7 +169,7 @@ def plan(deep: float, twin: bool, columns: tuple = (True,)) -> dict:
         box(x0, x1, c, c - 0.3, V - 0.5, V + LOW)
         box(x0, x1, a, c, V + LOW - 0.2, V + LOW + 1.5)
     r = {"V": V, "P": P, "z1": z1, "z2": z2, "z3": z3, "zh": zh, "zb": zb, "gate": gate, "up": UP, "twin": twin}
-    return {"b": b, "s": s, "cols": cols, **{k: round(v, 3) if isinstance(v, float) else v for k, v in r.items()}}
+    return {"b": b, "s": s, "cols": cols, **{k: _c(v) if isinstance(v, float) else v for k, v in r.items()}}
 
 
 class Hall:
@@ -190,7 +196,8 @@ class Station:
         self.deep = DEEP + extra
         self.twin = twin
         names = [b for _, L in LINES for a, b in L if a == self.name]
-        self.plan = plan(self.deep, twin, tuple(n not in NO_COLUMNS for n in names) or (True,))
+        self.columns = tuple(n not in NO_COLUMNS for n in names) or (True,)
+        self.plan = plan(self.deep, twin, self.columns)
         self.halls: list[Hall] = []
         self.r2 = (90.0) ** 2
 
@@ -253,7 +260,7 @@ class Way:
                 pts += [[c[0] + u[0] * h, c[1], c[2] + u[1] * h], [n[0] - v[0] * h, n[1], n[2] - v[1] * h], n]
             else:
                 pts += _straight(c, [c[0] + u[0] * SIDING, c[1], c[2] + u[1] * SIDING])
-        self.pts = [[round(v, 2) for v in p] for p in pts]
+        self.pts = [[_c(v, 1) for v in p] for p in pts]
         L = [tuple(self.pts[0])]
         for i in range(0, len(self.pts) - 1, 3):
             L += bezier(self.pts[i:i + 4])
@@ -616,10 +623,10 @@ class Metro:
 
     # -- the station in the world
     def _extra(self, prop: dict, twin: bool) -> float:
-        """Metres to go deeper because the land falls behind the entrance."""
+        """Metres to go deeper because the land falls behind the entrance (2 m buckets to deduplicate plan templates)."""
         s, ph = Station(prop, twin, 0.0), self.sim.physics
         low = min(ph.height(*s.world(x, 0.0, z)[::2]) for z in range(-8, -72, -4) for x in range(-8, 33 if twin else 9, 4))
-        return math.ceil(max(0.0, s.y - low - 0.5) * 2) / 2
+        return math.ceil(max(0.0, s.y - low - 0.5) / 2.0) * 2.0
 
     def _open(self, s: Station) -> None:
         """The solid block inside of the pavilion makes room for the stairs."""
@@ -766,16 +773,19 @@ class Metro:
         if not self.cars:
             return None
         if self._net is None:
-            plans: list[dict] = []
+            specs: list[dict] = []
+            st_specs: list[int] = []
             for s in self.stations:
-                if s.plan not in plans:
-                    plans.append(s.plan)
+                spec = {"deep": _c(s.deep, 2), "twin": s.twin, "cols": [int(c) for c in s.columns]}
+                if spec not in specs:
+                    specs.append(spec)
+                st_specs.append(specs.index(spec))
             self._net = {
-                "fare": price_of(SERVICE), "plans": plans,
-                "stations": [{"name": s.name, "ref": s.ref, "x": s.x, "y": s.y, "z": s.z, "rot": round(s.rot, 5), "plan": plans.index(s.plan), "halls": [self.halls.index(h) for h in s.halls]} for s in self.stations],
-                "halls": [{"id": h.id, "name": h.name, "line": h.line, "hx": h.hx, "st": self.stations.index(h.st)} for h in self.halls],
-                "ways": [{"id": w.id, "n": w.number, "name": w.name, "color": w.color, "dir": w.way, "pts": w.pts, "period": w.period, "end": round(w.end, 3), "phase": w.phase, "count": w.count,
-                          "runs": [[round(v, 3) for v in r] for r in w.runs], "calls": [[c.arr, c.dep, c.stop] for c in w.calls], "halls": [self.halls.index(h) for h in w.halls], "sign": w.sign} for w in self.ways],
+                "fare": price_of(SERVICE), "plans": specs,
+                "stations": [{"name": s.name, "ref": s.ref, "x": _c(s.x, 1), "y": _c(s.y, 1), "z": _c(s.z, 1), "rot": _c(s.rot, 4), "plan": st_specs[i], "halls": [self.halls.index(h) for h in s.halls]} for i, s in enumerate(self.stations)],
+                "halls": [{"id": h.id, "name": h.name, "line": h.line, "hx": _c(h.hx, 1), "st": self.stations.index(h.st)} for h in self.halls],
+                "ways": [{"id": w.id, "n": w.number, "name": w.name, "color": w.color, "dir": w.way, "pts": w.pts, "period": _c(w.period, 1), "end": _c(w.end, 1), "phase": _c(w.phase, 1), "count": w.count,
+                          "runs": [[_c(v, 1) for v in r] for r in w.runs], "calls": [[_c(c.arr, 1), _c(c.dep, 1), c.stop] for c in w.calls], "halls": [self.halls.index(h) for h in w.halls], "sign": w.sign} for w in self.ways],
                 "cars": CARS, "pitch": PITCH, "headway": HEADWAY, "bend": BEND, "v": VMAX, "a": ACC, "no": NO}
         return self._net
 

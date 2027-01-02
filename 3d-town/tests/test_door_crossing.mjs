@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { Physics } from '../frontend/js/physics.js';
+
+const api = await import('../frontend/js/door-entry.js').catch(() => ({}));
+assert.equal(typeof api.DoorEntry, 'function', 'Entry must wait for the real door to open before planning a walk');
+const physics = new Physics({ buildings: [], supports: [{ id: 'floor', x: 10, z: 20, hw: 20, hd: 20, rotY: 0, kind: 'flat', y: 6.2 }] });
+const door = { id: 'shop/door_entry', x: 10, y: 6.2, z: 20, rotY: 0, building: 'shop' }, me = { x: 10.5, y: 6.2, z: 21, building: null };
+const entry = new api.DoorEntry(door, me, 0);
+assert.equal(entry.update(100, { open: false }, 0, me, physics), null);
+assert.equal(entry.update(200, { open: true }, 0.5, me, physics), null);
+assert.deepEqual(entry.update(500, { open: true }, 1, me, physics), { x: 10, y: 6.2, z: 18.8 });
+assert.equal(entry.active, false);
+assert.equal(entry.update(600, { open: true }, 1, me, physics), null);
+const expired = new api.DoorEntry(door, me, 0);
+assert.equal(expired.update(5000, { open: false }, 0, me, physics), null);
+assert.equal(expired.active, false);
+const cancelled = new api.DoorEntry(door, me, 0);
+assert.equal(cancelled.update(200, { open: true }, 1, { ...me, x: 30 }, physics), null);
+assert.equal(cancelled.active, false);
+const exit = new api.DoorEntry(door, { ...me, z: 19, building: 'shop' }, 0);
+assert.deepEqual(exit.update(500, { open: true }, 1, { ...me, z: 19 }, physics), { x: 10, y: 6.2, z: 21.2 });
+console.log('OK: door acknowledgement, animation, centreline crossing, exit, timeout and cancellation.');

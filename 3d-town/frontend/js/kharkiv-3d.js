@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Kharkiv 3D World Sync Layer:
  * Brings every Kharkiv 2D map feature into the 3D scene with lightweight geometry & distance culling:
@@ -164,22 +165,28 @@ function makeSignTexture(w, h, drawFn) {
   return tex;
 }
 
+/** @typedef {import('./types.js').WorldIndex} WorldIndex */
+
 export class Kharkiv3D {
+  /** @param {{ world?: WorldIndex, quality?: string, [key: string]: any }} ctx */
   constructor(ctx) {
     this.ctx = ctx;
-    this.world = ctx?.world;
+    /** @type {WorldIndex | undefined} */ this.world = ctx?.world;
     this.group = new THREE.Group();
     this.group.name = 'kharkiv3d';
-    this._disposables = [];
-    this._waterMats = [];
-    this._trains = [];
-    this._vehicles = [];
-    this._retailMeshes = [];
-    this._metroEntrances = [];
-    this._metroOverlay = null;
+    /** @type {Array<{ dispose?: () => void }>} */ this._disposables = [];
+    /** @type {THREE.MeshStandardMaterial[]} */ this._waterMats = [];
+    /** @type {Array<any>} */ this._trains = [];
+    /** @type {Array<any>} */ this._vehicles = [];
+    /** @type {Array<any>} */ this._retailMeshes = [];
+    /** @type {Array<any>} */ this._metroEntrances = [];
+    /** @type {HTMLDivElement | null} */ this._metroOverlay = null;
     this._t = 0;
     this._cullSq = ctx?.quality === 'low' ? 150 * 150 : 250 * 250;
     this._retailCullSq = ctx?.quality === 'low' ? 180 * 180 : 320 * 320;
+    this._bounds = worldBounds(this.world);
+    /** @type {ReturnType<Kharkiv3D['_makeSharedResources']>} */
+    this._shared = /** @type {any} */ (null);
 
     // Activate only in the Kharkiv city world
     const isKharkiv = Boolean(
@@ -188,7 +195,6 @@ export class Kharkiv3D {
     );
     if (!isKharkiv) return;
 
-    this._bounds = worldBounds(this.world);
     this._shared = this._makeSharedResources();
 
     this._buildExtraRivers();
@@ -586,9 +592,12 @@ export class Kharkiv3D {
       }));
 
       for (const st of line.stations || []) {
-        if (!Array.isArray(st.at) || st.at.length < 2) continue;
-        const x = clamp(st.at[0], this._bounds.minX + 10, this._bounds.maxX - 10);
-        const z = clamp(st.at[1], this._bounds.minZ + 10, this._bounds.maxZ - 10);
+        const stAt = /** @type {any} */ (st).at;
+        const sx = Array.isArray(stAt) ? stAt[0] : st.x;
+        const sz = Array.isArray(stAt) ? stAt[1] : st.z;
+        if (!Number.isFinite(sx) || !Number.isFinite(sz)) continue;
+        const x = clamp(sx, this._bounds.minX + 10, this._bounds.maxX - 10);
+        const z = clamp(sz, this._bounds.minZ + 10, this._bounds.maxZ - 10);
 
         // Skip stations already represented by a full 3D metro hall or already placed at this hub
         if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < 32)) continue;
@@ -872,35 +881,20 @@ export class Kharkiv3D {
     }
   }
 
-  // ── 5B. REAL OPENSTREETMAP KHARKIV 3D BLOCKS & WESTERN INFILL STREETS ─────
+  // ── 5B. REAL OPENSTREETMAP KHARKIV 3D BUILDINGS (SINGLE INSTANCED LAYER) ──
   _buildOsmKharkivBlocks() {
     if (!KHARKIV_OSM) return;
     const t = (o) => this._track(o);
 
-    // 1) Real OSM Kharkiv streets in the cleared western village zone (Панасівка / Сортувальня)
-    const roadMat = t(new THREE.MeshStandardMaterial({ color: '#474c52', roughness: 0.92 }));
-    const inWest = (x, z) => x >= -155 && x <= 170 && z >= -135 && z <= 155;
-    for (const r of KHARKIV_OSM.roads || []) {
-      if (!/^(motorway|trunk|primary|secondary|tertiary)$/.test(r.cls)) continue;
-      if (!r.pts || r.pts.length < 2) continue;
-      if (!r.pts.some(([x, z]) => inWest(x, z))) continue;
-      const w = r.cls === 'primary' || r.cls === 'trunk' ? 7.5 : r.cls === 'secondary' ? 6.0 : 4.5;
-      const geo = buildRibbonGeo(r.pts, w, 0.11, this.world);
-      if (geo) {
-        t(geo);
-        const m = new THREE.Mesh(geo, roadMat);
-        m.receiveShadow = true;
-        this.group.add(m);
-      }
-    }
-
-    // 2) Real OSM Kharkiv central & urban blocks via 2 single-draw-call InstancedMeshes
-    const existing = [
-      ...(this.world.far || []),
-      ...(this.world.buildings || []),
-    ].filter((b) => Number.isFinite(b.x) && Number.isFinite(b.z));
+    // Real OSM Kharkiv urban buildings via 2 single-draw-call InstancedMeshes (walls + roofs).
+    // Roads are now natively painted into 3D terrain via stream.js -> terrain/fields.js.
+    const existing = (this.world?.far || [])
+      .filter((r) => /^(lm|shed)_/.test(String(r[9] || '')))
+      .map((r) => ({ x: r[0], z: r[1], w: r[3] || 14, d: r[4] || 14 }));
     const retail = KHARKIV_RETAIL_SPOTS || [];
-    const roads = (this.world.roads || []).filter((r) => Array.isArray(r.points) && r.points.length >= 2);
+    const majorRoads = (KHARKIV_OSM.roads || []).filter(
+      (r) => /^(motorway|trunk|primary|secondary)$/.test(r.cls) && Array.isArray(r.pts) && r.pts.length >= 2,
+    );
 
     const ptSegDistSq = (px, pz, ax, az, bx, bz) => {
       const dx = bx - ax, dz = bz - az;
@@ -912,25 +906,25 @@ export class Kharkiv3D {
 
     const keep = [];
     for (const b of KHARKIV_OSM.buildings || []) {
-      if (keep.length >= 900) break;
-      if (b.x < this._bounds.minX + 18 || b.x > this._bounds.maxX - 18) continue;
-      if (b.z < this._bounds.minZ + 18 || b.z > this._bounds.maxZ - 18) continue;
-      const rad = Math.max(b.w, b.d) * 0.5;
+      if (keep.length >= 2600) break;
+      if (b.x < this._bounds.minX + 14 || b.x > this._bounds.maxX - 14) continue;
+      if (b.z < this._bounds.minZ + 14 || b.z > this._bounds.maxZ - 14) continue;
+      const rad = Math.max(b.w, b.d) * 0.45;
       let blocked = false;
       for (const sp of retail) {
-        if (Math.hypot(b.x - sp.x, b.z - sp.z) < rad + 10) { blocked = true; break; }
+        if (Math.hypot(b.x - sp.x, b.z - sp.z) < rad + 9) { blocked = true; break; }
       }
       if (blocked) continue;
       for (const ex of existing) {
-        const exRad = Math.max(ex.w || 10, ex.d || 10) * 0.55;
+        const exRad = Math.max(ex.w, ex.d) * 0.55;
         if (Math.hypot(b.x - ex.x, b.z - ex.z) < rad + exRad) { blocked = true; break; }
       }
       if (blocked) continue;
-      for (const r of roads) {
-        const minR = rad + (r.width || 6) * 0.65 + 1.5;
+      for (const r of majorRoads) {
+        const minR = rad + (r.w || 8) * 0.5 + 1.0;
         const minR2 = minR * minR;
-        for (let i = 0; i < r.points.length - 1; i++) {
-          const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1];
+        for (let i = 0; i < r.pts.length - 1; i++) {
+          const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
           if (ptSegDistSq(b.x, b.z, ax, az, bx, bz) < minR2) { blocked = true; break; }
         }
         if (blocked) break;
@@ -964,7 +958,8 @@ export class Kharkiv3D {
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       wallMesh.setMatrixAt(i, dummy.matrix);
-      wallMesh.setColorAt(i, palette[(b.id || i) % palette.length]);
+      const cid = typeof b.id === 'number' && Number.isFinite(b.id) ? Math.abs(b.id | 0) : i;
+      wallMesh.setColorAt(i, palette[cid % palette.length]);
 
       dummy.position.set(b.x, y + h + 0.22, b.z);
       dummy.scale.set(b.w, 1, b.d);
@@ -1114,7 +1109,8 @@ export class Kharkiv3D {
   /** Native interaction prompt when standing near any of the 18 added 3D metro pavilions. */
   prompt(me) {
     if (!me || !this._metroEntrances.length) return undefined;
-    let best = null, bestD = 7.2;
+    /** @type {any} */ let best = null;
+    let bestD = 7.2;
     for (const st of this._metroEntrances) {
       const d = Math.hypot(st.x - me.x, st.z - me.z);
       if (d < bestD && Math.abs(st.y - me.y) < 3.0) { bestD = d; best = st; }
@@ -1168,9 +1164,12 @@ export class Kharkiv3D {
       const list = document.createElement('div');
       list.style.cssText = 'display:flex;flex-direction:column;gap:5px';
       for (const st of line.stations || []) {
-        if (!Array.isArray(st.at) || st.at.length < 2) continue;
+        const stAt = /** @type {any} */ (st).at;
+        const sx = Array.isArray(stAt) ? stAt[0] : st.x;
+        const sz = Array.isArray(stAt) ? stAt[1] : st.z;
+        if (!Number.isFinite(sx) || !Number.isFinite(sz)) continue;
         const isHere = st.name === station.name;
-        const is3d = hasHall(st.at);
+        const is3d = hasHall([sx, sz]);
         const row = document.createElement('div');
         row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:11px;background:${isHere ? 'rgba(255,213,90,.16)' : 'rgba(255,255,255,.06)'}`;
         const nm = document.createElement('div');
@@ -1181,8 +1180,8 @@ export class Kharkiv3D {
         if (!isHere) {
           const acts = document.createElement('div');
           acts.style.cssText = 'display:flex;gap:5px;flex-shrink:0';
-          const tx = clamp(st.at[0], this._bounds.minX + 10, this._bounds.maxX - 10);
-          const tz = clamp(st.at[1], this._bounds.minZ + 10, this._bounds.maxZ - 10);
+          const tx = clamp(sx, this._bounds.minX + 10, this._bounds.maxX - 10);
+          const tz = clamp(sz, this._bounds.minZ + 10, this._bounds.maxZ - 10);
           const goBtn = document.createElement('button');
           goBtn.type = 'button';
           goBtn.textContent = 'Таксі';

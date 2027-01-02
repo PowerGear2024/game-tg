@@ -45,7 +45,7 @@ FAR = 260.0                       # m: nobody sees a tram from here
 CATCH_UP, HURRY = 0.18, 1.6       # faster than the timetable on the way / while standing
 RESYNC = 4.0
 MOVES = {"idle", "walk", "run", "jump"}
-PUSH = 1.75                       # m from the middle of the rails: nobody stands closer to a moving car
+PUSH = 2.5                        # m from the middle of the rails: nobody stands closer to a moving car
 
 
 class Part:
@@ -552,7 +552,8 @@ class Transport:
         # a place clear of every rail first: who lands on the other track only stops the next car; right beside this one if there is no better
         for sd, m, along, any_ in ((q, PUSH + w, a, n) for n in (False, True) for a in (0.0, 1.2, -1.2, 2.4, -2.4) for w in ((0.0,) if n else (0.0, 0.6, 1.2, 2.0, 3.5, 5.0)) for q in (side, -side)):
             X, Z = x + nx * m * sd + nz * along, z + nz * m * sd - nx * along
-            g = ph.ground(X, Z, y + 0.3) if ph.can_stand(X, Z, y + 0.3) and (any_ or not self.on_rails(X, Z)) else None
+            clear_hull = abs(c.local(X, Z)[0]) > WIDTH + getattr(b, "r", 0.25) + 0.1
+            g = ph.ground(X, Z, y + 0.3) if clear_hull and ph.can_stand(X, Z, y + 0.3) and (any_ or not self.on_rails(X, Z)) else None
             if g is not None:
                 return X, g, Z
         return None

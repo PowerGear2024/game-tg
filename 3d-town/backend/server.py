@@ -15,6 +15,7 @@ import base64
 import gc
 import gzip
 import hashlib
+import io
 import json
 import logging
 
@@ -66,7 +67,7 @@ TICK = 0.1
 TICK_BUDGET = 0.020
 AOI_R = float(os.environ.get("AOI_R", "120"))          # m, nobody hears of a body further away (CONTRACT §24)
 HEAVY = 262_144                # bytes still waiting in the socket of a slow client: nothing more is written until it has read them
-SAVE_EVERY = float(os.environ.get("SAVE_EVERY", "30"))
+SAVE_EVERY = float(os.environ.get("SAVE_EVERY", "60"))
 # A reload or a lost mobile connection within this time continues where the player stood; later the body goes home (§8).
 DISCONNECT_GRACE = float(os.environ.get("DISCONNECT_GRACE", "120"))
 MAX_AWAY_HOURS = float(os.environ.get("MAX_AWAY_HOURS", "12"))   # game hours the town catches up after a restart
@@ -255,6 +256,29 @@ def content_policy(html: str) -> str:
 # ---------------------------------------------------------------------------
 # Town server
 # ---------------------------------------------------------------------------
+
+def _serialize_world(state: Dict[str, Any], offers: Dict[str, Any], players_raw: Dict[int, Any]) -> tuple[str, Dict[int, str], int]:
+    """Stream world state + offers via StringIO to avoid duplicate giant string copies in RAM."""
+    base = dumps(state)
+    if offers:
+        buf = io.StringIO()
+        buf.write(base[:-1])
+        buf.write(',"offers":{')
+        first = True
+        for i, o in offers.items():
+            if not first:
+                buf.write(",")
+            first = False
+            buf.write('"')
+            buf.write(str(i))
+            buf.write('":')
+            buf.write(dumps(o))
+        buf.write("}}")
+        base = buf.getvalue()
+        buf.close()
+    players = {int(p): dumps(st) for p, st in players_raw.items()}
+    return base, players, len(base) // 1024
+
 
 class TownServer:
     def __init__(self) -> None:
@@ -619,7 +643,7 @@ class TownServer:
                 self._save_task = asyncio.create_task(self.save())
             if n % 10 == 5:                                      # right after a tick: the young every second, the middle ones every ten, all every ten minutes
                 t1 = time.perf_counter()
-                gc.collect(2 if n % 6000 == 3005 else 1 if n % 100 == 5 else 0)
+                gc.collect(2 if n % 6000 == 3005 else 1 if n % 300 == 5 else 0)
                 self.stats["gc_ms"] = round(max(self.stats.get("gc_ms", 0.0) * 0.99, (time.perf_counter() - t1) * 1000), 1)
             if n % 600 == 300 and (self._backup_task is None or self._backup_task.done()):
                 self._backup_task = asyncio.create_task(self.backups())
@@ -673,25 +697,32 @@ class TownServer:
                 state["quests"] = self.quests_light()
             if "careers" in LIVE_PARTS and self.sim.careers is not None:
                 state.setdefault("careers", self.sim.careers.to_state())
-            blob = dumps(state)
-            players = {int(p): dumps(st) for p, st in self.actions.players_state().items()}
+            players_raw = self.actions.players_state()
         except Exception:
             logger.exception("World state cannot be serialised; previous save is kept")
             return
+        try:
+            blob, players, kb = await asyncio.to_thread(_serialize_world, state, offers, players_raw)
+        except MemoryError:
+            logger.warning("Autosave skipped due to MemoryError; previous save kept")
+            gc.collect()
+            return
+        except Exception:
+            logger.exception("World state cannot be serialised; previous save is kept")
+            return
+        finally:
+            state = None  # type: ignore[assignment]
+            offers = {}
+            players_raw = {}
         ms = (time.perf_counter() - t0) * 1000
-        texts, t1 = [], time.perf_counter()
-        for i, o in offers.items():
-            texts.append(f'"{i}":{dumps(o)}')
-            if time.perf_counter() - t1 > 0.004:
-                await asyncio.sleep(0.01)
-                t1 = time.perf_counter()
-        self.stats["save_ms"], self.stats["save_kb"] = ms, (len(blob) + sum(map(len, texts))) // 1024
-        if offers:
-            blob = blob[:-1] + ',"offers":{' + ",".join(texts) + "}}"
+        self.stats["save_ms"], self.stats["save_kb"] = ms, kb
         if ms > 40:
-            logger.warning("Serialising the world took %.0f ms (%d KB)", ms, len(blob) // 1024)
+            logger.warning("Serialising the world took %.0f ms (%d KB)", ms, kb)
         try:
             await asyncio.to_thread(self.db.save_world, rev, blob, players)
+        except MemoryError:
+            logger.warning("Autosave DB write skipped due to MemoryError; previous save kept")
+            gc.collect()
         except Exception:
             logger.exception("Autosave failed")
 

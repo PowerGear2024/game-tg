@@ -163,7 +163,8 @@ class Painter {
     }
     g.restore();
     const line = (r) => { const p = new Path2D(); poly(p, r.points, r.closed); return p; };
-    const R = (w.roads || []).filter((r) => !this.inland || !polyInOld(r.points)).map((r) => [r, r._mp ||= line(r)]);
+    // When OSM road layers are active for Kharkiv, skip duplicate stroke of w.roads (already drawn by osmRes/Tert/Sec/Prim)
+    const R = (this.inland && this.osmRes) ? [] : (w.roads || []).map((r) => [r, r._mp ||= line(r)]);
     for (const [r, p] of R) { const art = this.inland && r.width >= 9; g.strokeStyle = art ? COL.arterialE : r.surface === 'asphalt' ? COL.asphaltE : COL.roadEdge; g.lineWidth = r.width + 2 * (r.sidewalk || 0) + 1; g.stroke(p); }
     const plazas = (w.plazas || []).filter((q) => !this.inland || (q.poly ? !polyInOld(q.poly) : !inOldVillage(q.x, q.z)));
     const pl = plazas.map((p) => { if (!p._mp) { p._mp = new Path2D(); if (p.shape === 'circle' || !p.poly) p._mp.arc(p.x, p.z, p.r || 8, 0, 7); else poly(p._mp, p.poly); } return p._mp; });
@@ -213,11 +214,12 @@ class Painter {
   /** cut: [x, z, r] = only what reaches into the square of half side r around this point; Госпром is 200 m long. */
   roofs(g, homeId, cut = null) {
     if (this.osmBuildings) {
-      g.fillStyle = 'rgba(182,162,138,.62)'; g.fill(this.osmBuildings);
-      g.strokeStyle = 'rgba(116,96,74,.45)'; g.lineWidth = 0.45; g.stroke(this.osmBuildings);
+      g.save(); g.translate(0.7, 1.0); g.fillStyle = 'rgba(42,28,16,.20)'; g.fill(this.osmBuildings); g.restore();
+      g.fillStyle = '#c4a482'; g.fill(this.osmBuildings);
+      g.strokeStyle = '#735a42'; g.lineWidth = 0.52; g.stroke(this.osmBuildings);
     }
     for (const b of this.w.buildings || []) {
-      if (this.inland && b.kind !== 'landmark' && inOldVillage(b.x, b.z)) continue;
+      if (this.inland && b.kind !== 'landmark' && b.id !== homeId) continue;
       if (cut) { const far = cut[2] + 2 + Math.hypot(b.w || 9, b.d || 8) / 2; if (Math.abs(b.x - cut[0]) > far || Math.abs(b.z - cut[1]) > far) continue; }
       const own = b.id === homeId, lm = b.kind === 'landmark' && this.w.parts, sh = lm && SHAPE[b.id]; if (MARK[sh]) { g.save(); rot(g, b); MARK[sh](g, b.w || 9, b.d || 8); g.restore(); continue; }
       const col = own ? '#ffc53d' : lm ? '#daa252' : b.style?.roofColor || '#c9472f', o = footprint(b), W = b.w || 9, D = b.d || 8, alongX = (b.style?.roofRidge || (W >= D ? 'x' : 'z')) === 'x';

@@ -85,6 +85,23 @@ function simplifyLine(pts, tol = 2.2) {
   return [pts[0], pts[pts.length - 1]];
 }
 
+function simplifyRing(pts, tol = 3.5) {
+  const open = pts.length > 2 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]
+    ? pts.slice(0, -1)
+    : pts;
+  if (open.length < 3) return [];
+  let farIdx = 1, farD = -1;
+  for (let i = 1; i < open.length; i++) {
+    const d = Math.hypot(open[i][0] - open[0][0], open[i][1] - open[0][1]);
+    if (d > farD) { farD = d; farIdx = i; }
+  }
+  if (farD < 4) return [];
+  const a = simplifyLine(open.slice(0, farIdx + 1), tol);
+  const b = simplifyLine(open.slice(farIdx).concat([open[0]]), tol);
+  const ring = a.slice(0, -1).concat(b.slice(0, -1));
+  return ring.length >= 3 ? ring : [];
+}
+
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
@@ -215,11 +232,11 @@ function convertOsmToKharkiv(raw) {
         });
       }
     } else if (tags.natural === 'water' && closed) {
-      const simp = simplifyLine(pts, 3.5);
-      if (simp.length >= 4) waterPolys.push({ id: `osm_wp_${el.id}`, name, poly: simp });
+      const simp = simplifyRing(pts, 3.2);
+      if (simp.length >= 3) waterPolys.push({ id: `osm_wp_${el.id}`, name, poly: simp });
     } else if ((tags.leisure === 'park' || tags.leisure === 'garden' || tags.landuse === 'forest') && closed) {
-      const simp = simplifyLine(pts, 4.0);
-      if (simp.length >= 4) {
+      const simp = simplifyRing(pts, 3.5);
+      if (simp.length >= 3) {
         parks.push({
           id: `osm_p_${el.id}`,
           kind: tags.landuse === 'forest' ? 'forest' : 'park',
@@ -281,7 +298,9 @@ function convertOsmToKharkiv(raw) {
     parks,
     railways,
     metro,
-    buildings: buildings.slice(0, 1800),
+    buildings: buildings
+      .sort((a, b) => (b.w * b.d) - (a.w * a.d))
+      .slice(0, 2600),
   };
 }
 

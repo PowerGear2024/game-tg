@@ -13,11 +13,90 @@ import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
 
 const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
 const LOW = 2.7, UP = 0.9, W_ST = 1.7, HALF_P = 4.3, WALL = 7.1, SEG = 6, SHOW = 34;
+const SLOPE = 0.6, DEEP = 4.6, ROOM = 9.0, GATE = 4.2, HALL_H = 4.6, LEN = 48.0, SHAFT = 3.9, ASIDE = 24.0, W_ROOM = 4.2;
+
+/** Expand compact server plan spec {deep, twin, cols} into exact same solids as backend/sim/metro.py:plan(). */
+function expandPlan(p) {
+  if (p && p.b) return p;
+  const deep = p.deep, twin = Boolean(p.twin), columns = p.cols?.length ? p.cols : [1];
+  const b = [], s = [];
+  const V = -deep, z1 = UP - deep / SLOPE, z2 = z1 - ROOM, P = V - DEEP;
+  const zh = z2 - SHAFT, z3 = z2 - DEEP / SLOPE, zb = zh - LEN, gate = z1 - GATE;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const box = (x0, x1, za, zb_, y0, y1) => b.push([r2((x0 + x1) / 2), r2((za + zb_) / 2), r2(Math.abs(x1 - x0) / 2), r2(Math.abs(zb_ - za) / 2), r2(y0), r2(y1)]);
+  const floor = (x0, x1, za, zb_, y, y1 = y) => { const lo = Math.min(za, zb_), hi = Math.max(za, zb_); s.push([r2((x0 + x1) / 2), r2((lo + hi) / 2), r2(Math.abs(x1 - x0) / 2), r2((hi - lo) / 2), r2(y), r2(y1)]); };
+
+  floor(-W_ST, W_ST, UP, z1, V, 0);
+  for (const k of [-1, 1]) box(k * W_ST, k * (W_ST + 0.3), UP + 0.25, z1, V - 1, -0.02);
+  let z = -3.35;
+  while (z > z1) {
+    const e = Math.max(z1, z - 1.2), y = (z - UP) * SLOPE + LOW;
+    if (y < -0.3) box(-W_ST, W_ST, z, e, y, Math.max(y + 0.1, Math.min(y + 2.0, -0.05)));
+    z = e;
+  }
+  box(-2.1, 2.1, -3.5, -3.2, -0.12, 3.1);
+  const cols = [];
+  const halls = [[0, true], ...(twin ? [[ASIDE, false]] : [])];
+  for (const [hx, street] of halls) {
+    cols.push([]);
+    const za = street ? z1 : gate - 0.4;
+    floor(hx - W_ROOM, hx + W_ROOM, za, z2, V);
+    box(hx - W_ROOM - 0.3, hx + W_ROOM + 0.3, za + 0.3, z2 - 0.3, V + LOW, V + LOW + 1.7);
+    for (const k of [-1, 1]) {
+      if (street) box(hx + k * W_ST, hx + k * (W_ROOM + 0.3), za, za + 0.3, V - 0.5, V + LOW);
+      box(hx + k * W_ST, hx + k * (W_ROOM + 0.3), z2, z2 - 0.3, V - 0.5, V + LOW);
+      const hole = twin && (k > 0) === street;
+      if (hole) {
+        box(hx + k * W_ROOM, hx + k * (W_ROOM + 0.3), za, gate - 1.4, V - 0.5, V + LOW);
+        box(hx + k * W_ROOM, hx + k * (W_ROOM + 0.3), gate - 4.2, z2, V - 0.5, V + LOW);
+      } else {
+        box(hx + k * W_ROOM, hx + k * (W_ROOM + 0.3), za, z2, V - 0.5, V + LOW);
+      }
+    }
+    if (!street) box(hx - W_ROOM - 0.3, hx + W_ROOM + 0.3, za, za + 0.3, V - 0.5, V + LOW);
+    floor(hx - W_ST, hx + W_ST, z2, z3, P, V);
+    for (const k of [-1, 1]) {
+      box(hx + k * W_ST, hx + k * (W_ST + 0.2), z2, zh, P - 0.5, V + LOW);
+      let zz = zh;
+      while (zz > z3 + 0.01) {
+        const e = Math.max(z3, zz - 1.0);
+        box(hx + k * W_ST, hx + k * (W_ST + 0.15), zz, e, P - 0.2, V + (zz - z2) * SLOPE + 1.0);
+        zz = e;
+      }
+      box(hx + k * W_ST, hx + k * (HALF_P + 0.3), zh, zh + 0.3, P - 0.5, P + HALL_H);
+      box(hx + k * (HALF_P - 0.25), hx + k * (HALF_P - 0.15), zh, zb, P - 0.3, P + 1.25);
+      box(hx + k * WALL, hx + k * (WALL + 0.4), zh + 1, zb - 1, P - 1.5, P + HALL_H);
+    }
+    box(hx - W_ST, hx + W_ST, z2, zh, V + LOW, V + LOW + 1.5);
+    box(hx - HALF_P, hx + HALF_P, zb, zb - 0.3, P - 0.5, P + HALL_H);
+    box(hx - WALL - 0.4, hx + WALL + 0.4, zh + 0.3, zb - 0.3, P + HALL_H, P + HALL_H + 1.8);
+    floor(hx - HALF_P, hx + HALF_P, zh, zb, P);
+    if (columns[cols.length - 1]) {
+      for (let i = 0; i < 7; i++) {
+        for (const k of [-1, 1]) {
+          const zc = zh - 7.0 - 6.0 * i;
+          box(hx + k * 2.25, hx + k * 2.95, zc - 0.4, zc + 0.4, P, P + HALL_H);
+          cols[cols.length - 1].push([r2(k * 2.6), r2(zc)]);
+        }
+      }
+    }
+  }
+  box(-W_ROOM, W_ROOM, gate - 0.16, gate + 0.16, V - 0.1, V + 1.1);
+  if (twin) {
+    const a = gate - 1.4, c = gate - 4.2, x0 = W_ROOM, x1 = ASIDE - W_ROOM;
+    floor(x0 - 0.1, x1 + 0.1, a, c, V);
+    box(x0, x1, a, a + 0.3, V - 0.5, V + LOW);
+    box(x0, x1, c, c - 0.3, V - 0.5, V + LOW);
+    box(x0, x1, a, c, V + LOW - 0.2, V + LOW + 1.5);
+  }
+  return { b, s, cols, V: r2(V), P: r2(P), z1: r2(z1), z2: r2(z2), z3: r2(z3), zh: r2(zh), zb: r2(zb), gate: r2(gate), up: r2(UP), twin };
+}
 const coins = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'монета' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'монети' : 'монет'}`;
 const _m = new THREE.Matrix4(), _q = [0, 0, 0], _r = [0, 0, 0], _v = new THREE.Vector3();
 
 export class Metro {
   constructor(T, net, Car) {
+    if (Array.isArray(net?.plans)) net.plans = net.plans.map(expandPlan);
     this.T = T; this.app = T.app; this.net = net; this.fare = net.fare; this.below = false; this.k = 0; this.cars = []; this.views = new Map(); this.halls = new Map(); this.said = '';
     this.app.rig.roof = (p, f) => this._roof(p, f); this.stations = net.stations.map((s, i) => ({ ...s, i, c: Math.cos(s.rot), s: Math.sin(s.rot), plan: net.plans[s.plan] })); this.ways = net.ways.map((d) => new Way(d, net));
     for (const w of this.ways) for (let j = 0; j < w.count; j++) for (let i = 0; i < net.cars; i++) { const c = new Car(net.no + this.cars.length, w); Object.assign(c, { M: this, metro: true, got: true, phase: w.phase + j * net.headway, off: ((net.cars - 1) / 2 - i) * net.pitch, nth: i, run: j, row: (w.n - 1) * 2 + w.way, dir: 0 }); c.move = Metro.move; this.cars.push(c); }
@@ -55,7 +134,25 @@ export class Metro {
   /** The eye of somebody in the pavilion or below: under the roof, over the steps, then under the ceiling; it never looks out of the pavement behind the back wall. */
   _roof(pos, f) {
     const s = this.here?.[0] || this.porch; if (!s) return; const P = s.plan, [lx, lz] = this.local(s, pos.x, pos.z), [fx, fz] = this.local(s, f.x, f.z), fy = f.y - s.y, low = P.V + LOW - 0.75, Z = -3.1, R = 2.35, ceil = (z) => (z > P.z1 ? Math.max(low, Math.min(-0.12, (z - UP) * 0.6 + LOW) - 0.7) : z > P.zh ? low : -1);
-    if (fz <= Z || fy < P.V + 1.9) { if (lz < Z) pos.y = Math.min(pos.y, s.y + ceil(lz)); if (fz < P.z1 && lz > P.z1) pos.y = Math.min(pos.y, f.y + ((P.V + 2.05 - fy) * (lz - fz)) / (P.z1 - fz)); return; } // below the board at the foot of the stairs
+    if (fz <= Z || fy < P.V + 1.9) {
+      if (lz < Z) pos.y = Math.min(pos.y, s.y + ceil(lz));
+      if (fz < P.z1 && lz > P.z1) pos.y = Math.min(pos.y, f.y + ((P.V + 2.05 - fy) * (lz - fz)) / (P.z1 - fz));
+      if (fz <= P.zh + 1.0 && fy < P.P + 2.8) {
+        const hs = (s.halls || []).map((i) => this.net.halls[i]).filter(Boolean);
+        const hall = hs.reduce((b, h) => (!b || Math.abs(fx - h.hx) < Math.abs(fx - b.hx) ? h : b), null);
+        const hx = hall ? hall.hx : 0, hi = hall ? s.halls.indexOf(this.net.halls.indexOf(hall)) : 0;
+        const hasCols = Boolean(P.cols?.[hi]?.length);
+        const padX = hasCols ? 2.05 : HALF_P - 0.55;
+        const clx = clamp(lx, hx - padX, hx + padX);
+        const clz = clamp(lz, P.zb + 0.8, P.zh - 0.5);
+        if (clx !== lx || clz !== lz) {
+          const q = this.world(s, clx, 0, clz);
+          pos.x = q[0]; pos.z = q[2];
+        }
+        pos.y = clamp(pos.y, s.y + P.P + 0.6, s.y + P.P + 4.0);
+      }
+      return;
+    } // below the board at the foot of the stairs
     let y = pos.y - s.y; const dx = lx - fx, dz = lz - fz;
     if (Math.abs(fx) < 2.05 && fz < 3.5) { const out = Math.min(1, (2.1 - Math.sign(dx) * fx) / (Math.abs(dx) || 1e-6), dz > 0 ? (3.55 - fz) / dz : 9); y = Math.min(y, fy + Math.max(0.1, R - fy) / out); }
     else if (lz < 3.6) y -= Math.max(0, y - R) * clamp((2.7 - Math.abs(lx)) / 0.6, 0, 1); // he walks out, the eye still looks through the door

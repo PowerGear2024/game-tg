@@ -584,7 +584,7 @@ class Townsfolk:
         b = r.random() * 6.283 + (k % 4) * 1.571
         x, z = x + math.sin(a) * d + math.sin(b) * 0.75, z + math.cos(a) * d + math.cos(b) * 0.75
         q = self.sim.nav.nearest_free(x, self.ground(x, z), z, 6.0)
-        return None if q is None else tuple(q[:3])
+        return None if q is None else self.beside(tuple(q[:3]))
 
     # -- timetable ---------------------------------------------------------------------------------
     def plan(self, m: Person, day: int) -> None:

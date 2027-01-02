@@ -20,7 +20,7 @@ SWITCH = 18.0                     # length of a change of rails
 GAP = 1.5                         # from a standing car to the change of rails
 VMAX, ACC, BRAKE, LATERAL, VMIN = 14.0, 1.7, 1.8, 2.0, 3.6
 DWELL, START, TERMINUS = 8.5, 12.0, 13.0   # s at a stop, at the first one, at least at the last one
-HEADWAY = 180.0                   # s between cars of one line
+HEADWAY = 168.0                   # s between cars; a multiple of the 24 s traffic-light cycle
 STEP = 0.5                        # s between the entries of the run table
 TIGHT, WIDE = 9.0, 20.0           # radius of street corners, of slight bends
 

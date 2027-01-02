@@ -5,6 +5,64 @@
 import { h, icon, btn, coins, bar, clear, fmt, plural, setText, clamp, seg } from './dom.js';
 import { itemPicture, ITEMS, GLYPHS, PICTURES } from './icons.js';
 import { distText } from './data.js';
+import { getLang, tText } from '../i18n.js';
+import { localizeKharkiv } from './citymap-kharkiv.js';
+
+const jl = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
+const JOB_TITLES_UK = {
+  'Водитель трамвая': 'Водій трамвая',
+  'Музыкант': 'Музикант',
+  'Фотограф': 'Фотограф',
+  'Дворник': 'Двірник',
+  'Экскурсовод': 'Екскурсовод',
+  'Медсестра / медбрат': 'Медсестра / медбрат',
+  'Помощник врача скорой': 'Помічник лікаря швидкої',
+  'Помощник ветеринара': 'Помічник ветеринара',
+  'Таксист': 'Таксист',
+  'Помощник в гостинице': 'Помічник у готелі',
+  'Строитель': 'Будівельник',
+  'Патрульный': 'Патрульний',
+  'Пекарь': 'Пекар',
+  'Продавец': 'Продавець',
+  'Почтальон': 'Листоноша',
+  'Бариста': 'Бариста',
+  'Библиотекарь': 'Бібліотекар',
+  'Флорист': 'Флорист',
+  'Автомеханик': 'Автомеханік',
+  'Фермер': 'Фермер',
+  'Официант': 'Офіціант',
+  'Повар': 'Кухар',
+  'Врач': 'Лікар',
+  'Садовник': 'Садівник',
+};
+const JOB_TITLES_EN = {
+  'Водитель трамвая': 'Tram driver',
+  'Музыкант': 'Musician',
+  'Фотограф': 'Photographer',
+  'Дворник': 'Street cleaner',
+  'Экскурсовод': 'Tour guide',
+  'Медсестра / медбрат': 'Nurse',
+  'Помощник врача скорой': 'Paramedic assistant',
+  'Помощник ветеринара': 'Vet assistant',
+  'Таксист': 'Taxi driver',
+  'Помощник в гостинице': 'Hotel assistant',
+  'Строитель': 'Builder',
+  'Патрульный': 'Patrol officer',
+  'Пекарь': 'Baker',
+  'Продавец': 'Shop assistant',
+  'Почтальон': 'Courier',
+  'Бариста': 'Barista',
+  'Библиотекарь': 'Librarian',
+  'Флорист': 'Florist',
+  'Автомеханик': 'Mechanic',
+  'Фермер': 'Farmer',
+  'Официант': 'Waiter',
+  'Повар': 'Cook',
+  'Врач': 'Doctor',
+  'Садовник': 'Gardener',
+};
+const jobTitle = (s) => { const l = getLang(); return l === 'uk' ? (JOB_TITLES_UK[s] || tText(s)) : l === 'en' ? (JOB_TITLES_EN[s] || tText(s)) : s; };
+const placeLoc = (s) => (s ? localizeKharkiv(null, s) : '');
 
 const CSS = `
 .jobs__top { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; padding: 2px 0 10px; font-size: 14px; color: var(--ink-2); font-weight: 600; }
@@ -54,7 +112,7 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .shift.flash, .mitem { animation: none; } }`;
 
 const time = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const word = (q) => (q >= 0.9 ? 'отлично' : q >= 0.7 ? 'хорошо' : q >= 0.45 ? 'сносно' : 'плохо');
+const word = (q) => (q >= 0.9 ? jl('відмінно', 'отлично', 'great') : q >= 0.7 ? jl('добре', 'хорошо', 'good') : q >= 0.45 ? jl('стерпно', 'сносно', 'fair') : jl('погано', 'плохо', 'poor'));
 const LANE = ['#c9472f', '#2f7fb8', '#5c9430'];
 const drawn = (id, n) => icon(ITEMS[id] ? 'it-' + id : GLYPHS[id] || PICTURES[id] ? id : itemPicture(id, n));
 const pic = (i) => (i.c ? h('span.mt__sw', { style: { background: i.c } }) : drawn(i.id, i.n));
@@ -67,37 +125,37 @@ export function mountJobs(ui) {
   // ── board ──
   function open() { J.pick = null; J.wait = true; send('board'); }
   const dist = (j) => { const v = ui.view(); return v ? Math.hypot(j.x - v.x, j.z - v.z) : 0; };
-  const mood = (d) => (d >= 1.08 ? h('span.up', 'нужны люди') : d <= 0.92 ? h('span.down', 'мало заказов') : null);
+  const mood = (d) => (d >= 1.08 ? h('span.up', jl('потрібні люди', 'нужны люди', 'hiring')) : d <= 0.92 ? h('span.down', jl('мало замовлень', 'мало заказов', 'low demand')) : null);
   function showBoard() { ui.win.open('jobs', drawBoard, null, { wide: true }); }
   function drawBoard(w) {
     const B = J.board, one = J.pick && B.jobs.find((j) => j.id === J.pick); w.el.classList.add('jobs'); if (one) return drawJob(w, one);
     const T = { all: () => true, open: (j) => j.open, city: (j) => j.service, mine: (j) => j.shifts > 0 };
     let L = B.jobs.filter((j) => (B.place ? j.place === B.place : T[J.tab](j))); L = L.sort((a, b) => b.open - a.open || dist(a) - dist(b));
     w.fill({
-      title: B.place ? L[0]?.placeName || 'Работа' : 'Работа в городе', extra: ui.money == null ? null : coins(ui.money, 'coins--own'),
+      title: B.place ? placeLoc(L[0]?.placeName) || jl('Робота', 'Работа', 'Job') : jl('Робота в місті', 'Работа в городе', 'Jobs in the city'), extra: ui.money == null ? null : coins(ui.money, 'coins--own'),
       body: [
-        h('div.jobs__top', h('span', B.today >= B.max ? 'На сегодня норма выполнена, приходите завтра' : `Сегодня отработано ${Math.floor(B.today / 60)} из ${B.max / 60} ч`), B.place ? btn('Все работы', () => { B.place = null; w.render(w); }, { kind: 'quiet', cls: 'btn--sm' }) : null),
-        B.place ? null : seg([['all', 'Все'], ['open', 'Открыты'], ['city', 'Службы'], ['mine', 'Мои']], J.tab, (v) => { J.tab = v; w.render(w); }, 'Какие работы показать'),
+        h('div.jobs__top', h('span', B.today >= B.max ? jl('На сьогодні норму виконано, приходьте завтра', 'На сегодня норма выполнена, приходите завтра', 'Daily limit reached, come back tomorrow') : jl(`Сьогодні відпрацьовано ${Math.floor(B.today / 60)} із ${B.max / 60} год`, `Сегодня отработано ${Math.floor(B.today / 60)} из ${B.max / 60} ч`, `Worked today: ${Math.floor(B.today / 60)} of ${B.max / 60} h`)), B.place ? btn(jl('Усі роботи', 'Все работы', 'All jobs'), () => { B.place = null; w.render(w); }, { kind: 'quiet', cls: 'btn--sm' }) : null),
+        B.place ? null : seg([['all', jl('Усі', 'Все', 'All')], ['open', jl('Відкриті', 'Открыты', 'Open')], ['city', jl('Служби', 'Службы', 'Services')], ['mine', jl('Мої', 'Мои', 'Mine')]], J.tab, (v) => { J.tab = v; w.render(w); }, jl('Які роботи показати', 'Какие работы показать', 'Filter jobs')),
         h('div', { style: { height: '10px' } }),
         L.length ? h('div.jobs__grid', L.map((j) => h('button.jb', { cls: j.open ? '' : 'shut', click: () => { J.pick = j.id; w.body.scrollTop = 0; w.render(w); } }, h('span.jb__ic', drawn(j.icon)),
-          h('h4', j.title), h('span.jb__pay', coins(j.shiftPay), 'за смену'),
-          h('p', j.open ? [j.placeName, ', ', j.here ? 'вы на месте' : distText(dist(j))] : j.shut || `Закрыто, смены с ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, h('br'), j.shifts ? j.rankTitle : j.easy ? 'Возьмут сразу' : 'Без опыта', mood(j.demand) ? [', ', mood(j.demand)] : null))))
-          : h('div.empty', icon('scroll'), h('h3', 'Пока пусто'), h('p', J.tab === 'mine' ? 'Отработайте первую смену, и работа появится здесь.' : 'Сейчас всё закрыто. Загляните утром.')),
+          h('h4', jobTitle(j.title)), h('span.jb__pay', coins(j.shiftPay), jl('за зміну', 'за смену', 'per shift')),
+          h('p', j.open ? [placeLoc(j.placeName), ', ', j.here ? jl('ви на місці', 'вы на месте', 'you are here') : distText(dist(j))] : j.shut || jl(`Зачинено, зміни з ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, `Закрыто, смены с ${j.hours[0]} до ${j.hours[1] % 24 || 24}`, `Closed, shifts ${j.hours[0]}–${j.hours[1] % 24 || 24}`), h('br'), j.shifts ? j.rankTitle : j.easy ? jl('Візьмуть одразу', 'Возьмут сразу', 'Instant hire') : jl('Без досвіду', 'Без опыта', 'No experience'), mood(j.demand) ? [', ', mood(j.demand)] : null))))
+          : h('div.empty', icon('scroll'), h('h3', jl('Поки порожньо', 'Пока пусто', 'Nothing here yet')), h('p', J.tab === 'mine' ? jl('Відпрацюйте першу зміну, і робота з’явиться тут.', 'Отработайте первую смену, и работа появится здесь.', 'Finish your first shift to see it here.') : jl('Зараз усе зачинено. Зазирніть уранці.', 'Сейчас всё закрыто. Загляните утром.', 'Everything is closed right now. Check back in the morning.'))),
       ],
     });
   }
   function drawJob(w, j) {
     const fact = (a, b) => h('div.jfact', h('b', b), a);
     w.fill({
-      title: j.title,
+      title: jobTitle(j.title),
       body: [
-        h('p.jobs__does', j.does, j.worker?.name ? h('span.jobs__now', `Сейчас здесь ${j.worker.name}. ${j.worker.bot ? 'На время вашей смены это место станет вашим.' : 'Дел хватит на двоих.'}`) : null, j.easy ? h('span.jobs__now', 'Сюда берут сразу, даже если вы устали и голодны.') : null),
-        h('div.jfacts', fact('за хорошую смену', `около ${fmt(j.shiftPay)}`), fact('смена', '4–6 минут'), fact('место', j.placeName), fact('часы', j.hours[0] === 0 && j.hours[1] === 24 ? 'круглосуточно' : `${j.hours[0]}:00–${j.hours[1] % 24 || 24}:00`), j.tips ? fact('чаевые', 'если клиент доволен') : null, fact('спрос сегодня', j.demand >= 1.08 ? 'высокий' : j.demand <= 0.92 ? 'низкий' : 'обычный')),
-        h('h3', `${j.rankTitle}, ${j.next ? `до повышения ${j.next - j.shifts} ${plural(j.next - j.shifts, 'смена', 'смены', 'смен')}` : 'высший ранг'}`),
+        h('p.jobs__does', j.does, j.worker?.name ? h('span.jobs__now', jl(`Зараз тут ${j.worker.name}. `, `Сейчас здесь ${j.worker.name}. `, `Currently here: ${j.worker.name}. `), j.worker.bot ? jl('На час вашої зміни це місце стане вашим.', 'На время вашей смены это место станет вашим.', 'It becomes yours for your shift.') : jl('Справ вистачить на двох.', 'Дел хватит на двоих.', 'Plenty of work for two.')) : null, j.easy ? h('span.jobs__now', jl('Сюди беруть одразу, навіть якщо ви втомилися й зголодніли.', 'Сюда берут сразу, даже если вы устали и голодны.', 'Instant hire even when tired or hungry.')) : null),
+        h('div.jfacts', fact(jl('за хорошу зміну', 'за хорошую смену', 'good shift pay'), `${jl('близько', 'около', 'about')} ${fmt(j.shiftPay)}`), fact(jl('зміна', 'смена', 'duration'), jl('4–6 хвилин', '4–6 минут', '4–6 min')), fact(jl('місце', 'место', 'place'), placeLoc(j.placeName)), fact(jl('години', 'часы', 'hours'), j.hours[0] === 0 && j.hours[1] === 24 ? jl('цілодобово', 'круглосуточно', '24/7') : `${j.hours[0]}:00–${j.hours[1] % 24 || 24}:00`), j.tips ? fact(jl('чайові', 'чаевые', 'tips'), jl('якщо клієнт задоволений', 'если клиент доволен', 'for happy clients')) : null, fact(jl('попит сьогодні', 'спрос сегодня', 'demand'), j.demand >= 1.08 ? jl('високий', 'высокий', 'high') : j.demand <= 0.92 ? jl('низький', 'низкий', 'low') : jl('звичайний', 'обычный', 'normal'))),
+        h('h3', `${j.rankTitle}, ${j.next ? jl(`до підвищення ${j.next - j.shifts} змін`, `до повышения ${j.next - j.shifts} ${plural(j.next - j.shifts, 'смена', 'смены', 'смен')}`, `${j.next - j.shifts} shifts to promotion`) : jl('найвищий ранг', 'высший ранг', 'top rank')}`),
         h('div.ladder', j.ranks.map((r, i) => h('span', { cls: i < j.rank ? 'on' : '' }, r))),
-        h('h3', 'Что вы будете делать'), h('div', j.tasks.map((t) => h('div.jtask', { cls: t.rank > j.rank ? 'lock' : '' }, icon(t.rank > j.rank ? 'lock' : 'check'), t.title, t.rank > j.rank ? h('small', `с ранга ${t.rank}`) : null))),
+        h('h3', jl('Що ви будете робити', 'Что вы будете делать', 'What you will do')), h('div', j.tasks.map((t) => h('div.jtask', { cls: t.rank > j.rank ? 'lock' : '' }, icon(t.rank > j.rank ? 'lock' : 'check'), t.title, t.rank > j.rank ? h('small', jl(`з рангу ${t.rank}`, `с ранга ${t.rank}`, `rank ${t.rank}+`)) : null))),
       ],
-      foot: h('div.row', btn('Назад', () => { J.pick = null; w.render(w); }, { kind: 'quiet' }), J.board.busy ? btn('Вы на смене', null, { disabled: true }) : !j.open ? btn(j.shut ? 'Машин нет' : 'Закрыто', null, { disabled: true }) : j.here ? btn('Начать смену', () => { if (j.car) ui.send('transport', { cmd: 'taxi', do: 'shift', car: j.car }); else send('start', { id: j.id }); ui.win.close(); }, { ic: 'check' }) : btn('Показать дорогу', () => ui.locate({ x: j.x, z: j.z, label: j.car ? 'Свободное такси' : j.placeName }), { ic: 'pin' })),
+      foot: h('div.row', btn(jl('Назад', 'Назад', 'Back'), () => { J.pick = null; w.render(w); }, { kind: 'quiet' }), J.board.busy ? btn(jl('Ви на зміні', 'Вы на смене', 'On shift'), null, { disabled: true }) : !j.open ? btn(j.shut ? jl('Машин немає', 'Машин нет', 'No cars') : jl('Зачинено', 'Закрыто', 'Closed'), null, { disabled: true }) : j.here ? btn(jl('Почати зміну', 'Начать смену', 'Start shift'), () => { if (j.car) ui.send('transport', { cmd: 'taxi', do: 'shift', car: j.car }); else send('start', { id: j.id }); ui.win.close(); }, { ic: 'check' }) : btn(jl('Показати дорогу', 'Показать дорогу', 'Show route'), () => ui.locate({ x: j.x, z: j.z, label: j.car ? jl('Вільне таксі', 'Свободное такси', 'Free taxi') : placeLoc(j.placeName) }), { ic: 'pin' })),
     });
   }
 
@@ -223,18 +281,18 @@ export function mountJobs(ui) {
     J.end = m; ui.win.whenFree(() => ui.win.open('payday', (w) => {
       const row = (a, b) => [h('span', a), h('b', b)]; w.el.classList.add('jobs');
       w.fill({
-        title: 'Смена окончена', body: [
-          h('div.jend', m.error ? h('p', m.error) : h('div.jend__n', icon('coin'), `+${fmt(m.net)}`), h('p', `${m.title}, ${m.reason}`)),
-          m.rankUp ? h('div.jrank', h('b', `Новый ранг: ${m.rankTitle}`), m.news?.length ? `Теперь вам доверят: ${m.news.join(', ')}` : 'Платить будут больше') : null,
-          m.error ? null : h('div.jsum', row('Работа', fmt(m.pay)), m.tips ? row('Чаевые', `+${fmt(m.tips)}`) : null, row('Налог в казну города', `−${fmt(m.tax)}`), m.debt ? row('В счёт долга городу', `−${fmt(m.debt)}`) : null, m.xp ? row('Опыт', `+${m.xp}`) : null, row('Отработано', `${Math.floor(m.minutes / 60)} ч ${m.minutes % 60} мин`), row('Аккуратность', `${Math.round(m.accuracy * 100)}%`), row('Темп', m.pace >= 1.1 ? 'быстрый' : m.pace >= 0.85 ? 'ровный' : 'медленный'), m.streak > 1 ? row('Лучшая серия', m.streak) : null),
-          m.capped ? h('p.muted.small', { style: { marginBottom: '12px' } }, 'Сегодня вы уже много заработали, поэтому ставка стала ниже. Завтра всё начнётся заново.') : null, m.tired ? h('p.muted.small', { style: { marginBottom: '12px' } }, 'Вы устали или проголодались, часть заработка пропала. Поешьте и отдохните.') : null,
-          m.watched ? h('p.muted.small', { style: { marginBottom: '12px' } }, 'Движения повторяются точь-в-точь, поэтому ставка снижена. Поработайте в своём ритме, и она вернётся.') : null,
-          m.lunch ? h('p.jsays', h('b', 'Обед на работе'), 'После смены вас накормили.') : null,
+        title: jl('Зміну завершено', 'Смена окончена', 'Shift ended'), body: [
+          h('div.jend', m.error ? h('p', m.error) : h('div.jend__n', icon('coin'), `+${fmt(m.net)}`), h('p', `${jobTitle(m.title)}, ${m.reason}`)),
+          m.rankUp ? h('div.jrank', h('b', jl(`Новий ранг: ${m.rankTitle}`, `Новый ранг: ${m.rankTitle}`, `New rank: ${m.rankTitle}`)), m.news?.length ? `${jl('Тепер вам довірять', 'Теперь вам доверят', 'Unlocked')}: ${m.news.join(', ')}` : jl('Платитимуть більше', 'Платить будут больше', 'Higher pay')) : null,
+          m.error ? null : h('div.jsum', row(jl('Робота', 'Работа', 'Work'), fmt(m.pay)), m.tips ? row(jl('Чайові', 'Чаевые', 'Tips'), `+${fmt(m.tips)}`) : null, row(jl('Податок у казну', 'Налог в казну города', 'City tax'), `−${fmt(m.tax)}`), m.debt ? row(jl('В рахунок боргу', 'В счёт долга городу', 'Debt'), `−${fmt(m.debt)}`) : null, m.xp ? row(jl('Досвід', 'Опыт', 'XP'), `+${m.xp}`) : null, row(jl('Відпрацьовано', 'Отработано', 'Time'), `${Math.floor(m.minutes / 60)} ${jl('год', 'ч', 'h')} ${m.minutes % 60} ${jl('хв', 'мин', 'm')}`), row(jl('Акуратність', 'Аккуратность', 'Accuracy'), `${Math.round(m.accuracy * 100)}%`), row(jl('Темп', 'Темп', 'Pace'), m.pace >= 1.1 ? jl('швидкий', 'быстрый', 'fast') : m.pace >= 0.85 ? jl('рівний', 'ровный', 'steady') : jl('повільний', 'медленный', 'slow')), m.streak > 1 ? row(jl('Найкраща серія', 'Лучшая серия', 'Best streak'), m.streak) : null),
+          m.capped ? h('p.muted.small', { style: { marginBottom: '12px' } }, jl('Сьогодні ви вже багато заробили, ставку знижено до завтра.', 'Сегодня вы уже много заработали, поэтому ставка стала ниже. Завтра всё начнётся заново.', 'Daily high-earning cap reached; rate reduced until tomorrow.')) : null, m.tired ? h('p.muted.small', { style: { marginBottom: '12px' } }, jl('Ви втомилися або зголодніли, частину заробітку втрачено.', 'Вы устали или проголодались, часть заработка пропала. Поешьте и отдохните.', 'Tired or hungry — part of the pay was lost.')) : null,
+          m.watched ? h('p.muted.small', { style: { marginBottom: '12px' } }, jl('Рухи повторюються точнісінько, ставку знижено.', 'Движения повторяются точь-в-точь, поэтому ставка снижена. Поработайте в своём ритме, и она вернётся.', 'Repeated pattern detected; rate reduced.')) : null,
+          m.lunch ? h('p.jsays', h('b', jl('Обід на роботі', 'Обед на работе', 'Staff meal')), jl('Після зміни вас нагодували.', 'После смены вас накормили.', 'You got a meal after the shift.')) : null,
           m.says ? h('p.jsays', h('b', m.says.name), m.says.text) : null,
           m.tasks.length ? h('div', m.tasks.map((t) => h('div.jtask', icon(t.q >= 0.45 ? 'check' : 'close'), t.title, h('span.jstars', { cls: t.q >= 0.7 ? 'up' : t.q < 0.45 ? 'down' : '' }, word(t.q))))) : null,
-          m.next ? h('p.muted.small', `До следующего ранга ${m.next - m.shifts} ${plural(m.next - m.shifts, 'хорошая смена', 'хорошие смены', 'хороших смен')}`) : null,
+          m.next ? h('p.muted.small', jl(`До наступного рангу: ${m.next - m.shifts} змін`, `До следующего ранга ${m.next - m.shifts} ${plural(m.next - m.shifts, 'хорошая смена', 'хорошие смены', 'хороших смен')}`, `${m.next - m.shifts} good shifts to next rank`)) : null,
         ],
-        foot: h('div.row', btn('Другая работа', open, { kind: 'quiet' }), btn('Готово', () => ui.win.close(), { ic: 'check' })),
+        foot: h('div.row', btn(jl('Інша робота', 'Другая работа', 'Another job'), open, { kind: 'quiet' }), btn(jl('Готово', 'Готово', 'Done'), () => ui.win.close(), { ic: 'check' })),
       });
     }));
   }
