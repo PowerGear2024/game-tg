@@ -1461,7 +1461,7 @@ export class TownApp {
     }
     if (w.target && w.target.type === undefined) { // moving creature: re-aim when it wanders off
       if (Math.hypot(w.target.x - me.x, w.target.z - me.z) < (w.target.kind === 'pet' ? 1.3 : 1.7)) { this.walk = null; this.act(this.inter.describe(w.target, me)); return false; }
-      if ((w.re = (w.re || 0) + dt) > 1.2) { const s = this.inter.standFor(w.target, me); if (Math.hypot(s.x - w.goal.x, s.z - w.goal.z) > 1) { const t = w.target; if (++w.tries > 12) { this.walk = null; return false; } w.goal = s; this.walkTo(s, w.run, t, w.tries); if (this.walk !== w) return Boolean(this.walk) && this._autoSteer(dt, out); } w.re = 0; }
+      if ((w.re = (w.re || 0) + dt) > 1.2) { const s = this.inter.standFor(w.target, me); if (Math.hypot(s.x - w.goal.x, s.z - w.goal.z) > 1) { const t = w.target; if (++w.tries > 12) { this.walk = null; this.beacons.tap?.hide?.(); this.ui.toast(t('app.noPathTarget'), 'info'); return false; } w.goal = s; this.walkTo(s, w.run, t, w.tries); if (this.walk !== w) return Boolean(this.walk) && this._autoSteer(dt, out); } w.re = 0; }
     }
     // Whatever holds him up (a door that never opens, a crowd, a parked car): not from the spot for some seconds = give up and say so.
     if (w.hx === undefined || Math.hypot(me.x - w.hx, me.z - w.hz) > 0.5) { w.hx = me.x; w.hz = me.z; w.still = 0; } else if ((w.still += dt) > 5) return this._walkFails();

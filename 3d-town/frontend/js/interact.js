@@ -434,14 +434,14 @@ export class Interactions {
   /** Closed doors that may be opened do not block a path. */
   doorsAround(x, y, z, r) {
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL), out = [];
-    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of this.grid.get(key(i, j)) || []) if (o.type === 'door' && Math.abs(o.y - y) < 1 && !this.absent.has(o.building) && Math.hypot(o.x - x, o.z - z) < r) out.push(o);
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of this.grid.get(key(i, j)) || []) if (o.type === 'door' && Math.abs(o.y - y) < 1.45 && !this.absent.has(o.building) && Math.hypot(o.x - x, o.z - z) < r) out.push(o);
     return out.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
   doorNear(x, y, z, r = 0.75) {
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
     let best = null, bd = r;
     for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of this.grid.get(key(i, j)) || []) {
-      if (o.type !== 'door' || Math.abs(o.y - y) > 1 || this.absent.has(o.building)) continue;
+      if (o.type !== 'door' || Math.abs(o.y - y) > 1.45 || this.absent.has(o.building)) continue;
       const d = Math.hypot(o.x - x, o.z - z);
       if (d < bd) { bd = d; best = o; }
     }

@@ -1,4 +1,8 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: '.',
@@ -19,6 +23,10 @@ export default defineConfig({
     sourcemap: false,
     emptyOutDir: true,
     rollupOptions: {
+      input: {
+        main: resolve(ROOT, 'index.html'),
+        studio: resolve(ROOT, 'studio.html'),
+      },
       output: {
         manualChunks: {
           'three-vendor': ['three', 'three/examples/jsm/utils/BufferGeometryUtils.js'],

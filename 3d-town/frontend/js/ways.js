@@ -21,7 +21,7 @@ const stairsOf = (physics, inter, p, zone) => (flatOf(physics.locate(p.x, (p.y |
 export function findPath(...a) { const it = pathSteps(...a); let r; do r = it.next(); while (!r.done); return r.value; }
 /** The same in small parts (< 1 ms each), so a long way never holds up a frame. */
 export function* pathSteps(physics, inter, me, goal) {
-  const from = { x: me.x, y: me.y, z: me.z, building: me.building }, to = { x: goal.x, y: goal.y || 0, z: goal.z };
+  const from = { x: me.x, y: me.y, z: me.z, building: me.building, room: me.room }, to = { x: goal.x, y: goal.y || 0, z: goal.z };
   const A = zoneOf(physics, inter, from.x, from.y, from.z), B = zoneOf(physics, inter, to.x, to.y, to.z), open = new Set(['', A, B, stairsOf(physics, inter, from, A), stairsOf(physics, inter, to, B)]), may = (z) => open.has(z);
   const far = Math.hypot(to.x - from.x, to.z - from.z); let a = null, b = null;
   if (far < 30 || A === B) { a = yield* search(physics, inter, from, to, G, 0.27, 5000, may); if (a.full) return a.path; }
@@ -118,7 +118,7 @@ function* search(physics, inter, from, goal, G, R, limit, may) {
   const g = physics.ground(goal.x, goal.z, goal.y + 0.2);
   const gy = g ?? goal.y;
   const nodes = [], open = [], seen = new Map(), cells = new Map();
-  const id = (i, j, y) => `${i},${j},${Math.round(y / 1.3)}`;
+  const id = (i, j, y) => `${i},${j},${Math.round(y / 0.65)}`;
   const h = (x, y, z) => Math.hypot(x - goal.x, z - goal.z) + Math.abs(y - gy) * 2.5;
   const push = (n) => { let i = open.push(n) - 1; while (i) { const p = (i - 1) >> 1; if (open[p].f <= n.f) break; open[i] = open[p]; i = p; } open[i] = n; };
   const pop = () => {
@@ -150,7 +150,7 @@ function* search(physics, inter, from, goal, G, R, limit, may) {
         const d = inter?.doorNear(x, y, z);
         if (!d || inter.doorState(d.id).open || !inter.passable(d, from)) continue;
         const dx = x - d.x, dz = z - d.z, off = Math.abs(dx * d.cos - dz * d.sin);
-        if (off > d.w / 2 - 0.24) continue;
+        if (off > d.w / 2 - 0.16) continue;
         cost += 0.8;
       }
       const k = id(i, j, y), ng = c.g + cost, old = seen.get(k);

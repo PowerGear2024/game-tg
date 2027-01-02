@@ -1269,6 +1269,8 @@ def create_app() -> web.Application:
     files("/assets/", ASSETS_DIR, "public, max-age=3600")
     if DEV_MODE:
         files("/dev/", DEV_DIR)
+        single("/studio", "studio.html")
+        single("/studio.html", "studio.html")
     return app
 
 

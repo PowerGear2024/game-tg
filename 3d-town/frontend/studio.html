@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>3D-Town Studio — Scene Editor</title>
+  <link rel="stylesheet" href="./js/studio/studio.css">
+</head>
+<body>
+  <div class="studio-root">
+    <header class="studio-top">
+      <div class="brand"><span class="brand-dot"></span>3D-Town Studio</div>
+      <select id="preset-select" class="btn" aria-label="Пресет сцени">
+        <option value="kharkiv">Пресет: Харків (Сквер Перемоги)</option>
+        <option value="empty">Пресет: Порожня сцена</option>
+      </select>
+      <button id="btn-load-preset" class="btn" type="button">Завантажити</button>
+      <div class="sep"></div>
+      <button id="btn-tool-translate" class="btn active" type="button" title="Переміщення (W)">Move (W)</button>
+      <button id="btn-tool-rotate" class="btn" type="button" title="Обертання (E)">Rotate (E)</button>
+      <button id="btn-tool-scale" class="btn" type="button" title="Масштаб (R)">Scale (R)</button>
+      <button id="btn-snap" class="btn" type="button" title="Прив'язка до сітки (G)">Snap: Off</button>
+      <div class="sep"></div>
+      <button id="btn-undo" class="btn" type="button" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="btn-redo" class="btn" type="button" title="Redo (Ctrl+Y)" disabled>Redo</button>
+      <div class="spacer"></div>
+      <button id="btn-import" class="btn" type="button">Import JSON</button>
+      <button id="btn-export" class="btn" type="button">Export JSON</button>
+      <button id="btn-play" class="btn play" type="button" title="Play Mode (Space)">▶ Play</button>
+      <input id="file-import" type="file" accept=".json,application/json" hidden>
+    </header>
+
+    <aside class="panel-left">
+      <div class="section">
+        <div class="section-title">Префаби</div>
+        <div id="prefab-list" class="prefab-groups"></div>
+      </div>
+      <div class="section section-grow">
+        <div class="section-title">
+          <span>Ієрархія (<span id="node-count">0</span>)</span>
+          <button id="btn-focus" class="btn small" type="button" title="Фокус (F)">Focus</button>
+        </div>
+        <div id="hierarchy" class="hierarchy"></div>
+      </div>
+    </aside>
+
+    <main class="viewport">
+      <canvas id="studio-canvas" tabindex="0"></canvas>
+      <div id="play-hud" class="play-hud hidden">
+        Play Mode — WASD рух · Q/E поворот · Shift біг · Space / Esc вихід
+      </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </main>
+
+    <aside class="panel-right">
+      <div class="section">
+        <div class="section-title">Інспектор об’єкта</div>
+        <div id="inspector"></div>
+      </div>
+      <div class="section">
+        <div class="section-title">Сцена / Середовище</div>
+        <div class="field">
+          <label for="env-name">Назва сцени</label>
+          <input id="env-name" type="text">
+        </div>
+        <div class="field">
+          <label for="env-city">City ID</label>
+          <input id="env-city" type="text">
+        </div>
+        <div class="field">
+          <label for="env-hour">Час доби: <span id="env-hour-val">16.5</span> год</label>
+          <input id="env-hour" type="range" min="0" max="24" step="0.25">
+        </div>
+        <div class="field">
+          <label for="env-fog">Туман: <span id="env-fog-val">0.0020</span></label>
+          <input id="env-fog" type="range" min="0" max="0.015" step="0.0005">
+        </div>
+        <label class="check-row">
+          <input id="env-grid" type="checkbox">
+          <span>Показувати сітку</span>
+        </label>
+        <div class="row">
+          <button id="btn-download-scene" class="btn small primary" type="button">Завантажити scene.json</button>
+        </div>
+      </div>
+      <div class="section">
+        <div class="section-title">Гарячі клавіші</div>
+        <div class="muted-note">
+          W / E / R — інструмент · G — snap<br>
+          F — фокус камери · Del — видалити<br>
+          Ctrl+D — дублювати · Ctrl+Z/Y — undo/redo<br>
+          Space — Play Mode
+        </div>
+      </div>
+    </aside>
+
+    <footer class="studio-foot">
+      <span id="stat-fps">FPS: --</span>
+      <span id="stat-tool">Tool: translate</span>
+      <span id="stat-cam">Cam: 0, 0, 0</span>
+      <span id="stat-nodes">Nodes: 0</span>
+      <span class="spacer"></span>
+      <span id="stat-mode">Edit Mode</span>
+    </footer>
+  </div>
+
+  <div id="export-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="section-title">
+        <span>Експорт сцени</span>
+        <button id="btn-modal-close" class="btn small" type="button">✕</button>
+      </div>
+      <div class="row">
+        <button id="tab-scene-json" class="btn active" type="button">scene.json (v1)</button>
+        <button id="tab-city-patch" class="btn" type="button">city.json patch</button>
+      </div>
+      <textarea id="export-text" readonly></textarea>
+      <div class="row">
+        <button id="btn-copy-export" class="btn primary" type="button">Копіювати</button>
+        <button id="btn-download-export" class="btn" type="button">Завантажити файл</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/studio/main.js"></script>
+</body>
+</html>

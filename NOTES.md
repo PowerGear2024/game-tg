@@ -9,6 +9,20 @@
 
 ---
 
+## 2027-01-02 — Чекпоїнт `4438aab`, формат `scene.json` v1 і браузерна 3D Scene Studio
+
+- **Git (`lunesko/soft-launch`)**: створено локальний коміт **`4438aab`** (7 файлів: Chunk Web Worker `chunk-prepare.js`, `chunk.worker.js`, `chunk-worker.js`, інтеграція в `stream.js`, `test_chunk_worker.mjs`; `.env` не закомічено, без `git push`).
+- **Декларативний формат сцени `scene.json` v1 (`frontend/js/engine/scene-doc.js`, `// @ts-check`)**: чистий модуль без залежностей від DOM/Three.js — `PREFAB_CATALOG` (18 префабів включно з 6 реальними пам’ятками Харкова), `createEmptyScene`, `createKharkivPresetScene`, `validateSceneDoc`, `addNode`/`updateNode`/`duplicateNode`/`removeNode` (зі синхронізацією `doc.spawn` і без зайвих `undefined`-ключів), `serializeScene`/`parseScene`, `exportCityManifestPatch`. Типи додано в `frontend/js/types.js`.
+- **Браузерна 3D Scene Studio (`frontend/studio.html`, `frontend/js/studio/`)**:
+  - `prefabs.js` (`// @ts-check`): процедурні префаби + `StudioLandmarkHost` (ліниво підвантажує реальні пам’ятки Харкова через `landmarks/index.js` і шарить геометрію/матеріал між копіями).
+  - `main.js` (`// @ts-check`) + `studio.css`: темна IDE-тема, `OrbitControls` + `TransformControls` (`scene.add(transform.getHelper())`), raycast-вибір, Snap (`G`), Undo/Redo (`Ctrl+Z/Y`), гарячі клавіші (`W/E/R/F/Del/Ctrl+D/Space`), інспектор, пресети, автозбереження чернетки в `localStorage`, експорт/імпорт `scene.json` і `city.json patch`, а також **Play Mode** (WASD-ходьба капсулою та спрацювання `trigger_zone`).
+- **Multi-page Vite і DEV-роутинг**:
+  - `frontend/vite.config.js`: додано окрему точку входу `studio.html` (`dist/studio.html` + `dist/bundle/studio-*.js` **73.31 kB** / 20.65 kB gzip, без роздування основного Telegram Mini App бандла).
+  - `backend/server.py`: роути `/studio` і `/studio.html` доступні **тільки** при `DEV_MODE=1`.
+- **Тести і перевірки**: додано `tests/test_scene_studio.mjs`; `npm run typecheck` (`exit 0`, 0 помилок), `npm run build` (`exit 0`), 6/6 JS-тестів (`test_scene_studio.mjs`, `test_chunk_worker.mjs`, `test_city_pack.mjs`, `test_door_crossing.mjs`, `test_shop_entry.mjs`, `test_tram_boarding.mjs`), `pytest tests/test_i18n_city.py tests/test_stage1_scaling.py tests/test_sprint3_tg.py -q` (**13 passed**).
+
+---
+
 ## 2027-01-02 — Чекпоїнт `b27d352` і Chunk Web Worker для `CityStream`
 
 - **Git (`lunesko/soft-launch`)**: створено чистий локальний коміт **`b27d352`** (23 файли: типізація `network.js`/`interact.js`, реєстр City-as-Data `city-pack`, маніфест `shared/cities/kharkiv/city.json`, тести; `.env` не закомічено, без `git push`).

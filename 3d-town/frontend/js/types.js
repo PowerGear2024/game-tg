@@ -258,4 +258,72 @@
  * @property {any | null} [templates]
  */
 
+/** @typedef {[number, number, number]} Vec3 */
+
+/**
+ * @typedef {Object} SceneNodeCollider
+ * @property {boolean} enabled
+ * @property {Vec3} [halfExtents]
+ */
+
+/**
+ * @typedef {Object} SceneNodeInteract
+ * @property {boolean} enabled
+ * @property {string} label
+ * @property {string} [action]
+ */
+
+/** @typedef {'landmark' | 'building' | 'prop' | 'trigger' | 'spawn' | 'light' | 'box' | 'sphere' | 'cylinder' | 'beacon'} SceneNodeKind */
+
+/**
+ * @typedef {Object} SceneNode
+ * @property {string} id
+ * @property {string} name
+ * @property {SceneNodeKind} kind
+ * @property {string} prefab
+ * @property {Vec3} pos
+ * @property {Vec3} rot
+ * @property {Vec3} scale
+ * @property {string} [color]
+ * @property {string[]} [tags]
+ * @property {SceneNodeCollider} [collider]
+ * @property {SceneNodeInteract} [interact]
+ * @property {boolean} [visible]
+ * @property {boolean} [locked]
+ */
+
+/**
+ * @typedef {Object} SceneEnvironment
+ * @property {number} skyHour
+ * @property {number} fogDensity
+ * @property {number} groundSize
+ * @property {string} groundColor
+ * @property {boolean} grid
+ */
+
+/**
+ * @typedef {Object} SceneDocument
+ * @property {number} schemaVersion
+ * @property {{ id: string, name: string, cityId: string, updatedAt: string }} meta
+ * @property {SceneEnvironment} environment
+ * @property {{ x: number, y: number, z: number, rotY: number }} spawn
+ * @property {SceneNode[]} nodes
+ */
+
+/**
+ * @typedef {Object} SceneValidationResult
+ * @property {boolean} ok
+ * @property {string[]} errors
+ */
+
+/**
+ * @typedef {Object} PrefabDescriptor
+ * @property {string} id
+ * @property {string} label
+ * @property {SceneNodeKind} kind
+ * @property {'Landmarks' | 'Buildings' | 'Nature' | 'Props' | 'Logic'} category
+ * @property {string} defaultColor
+ * @property {Vec3} defaultScale
+ */
+
 export {};
