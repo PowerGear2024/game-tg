@@ -435,6 +435,7 @@ export class TownApp {
       if (!this.o.modules) for (const w of [['nature/atlas.js', 'foliageAtlas', [low ? 1024 : 2048]], ...(this.city ? [['nature/library.js', 'shapes', [], true]] : []), ['buildings/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['furniture/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['characters/material.js', 'layers'], ['terrain/waves.js', 'waveTexture'], ['props/detail.js', 'detail']]) want(...w); }
     this.ctx = { THREE, scene: this.scene, camera: this.camera, renderer: this.renderer, world, catalog: this.catalog, physics: this.physics, quality: this.quality.level, env: null, focus: this.rig.focus, jobs: this.perf.jobs, perf: this.perf };
     this.inter = new Interactions({
+      boss: () => Boolean(this.ui?.self?.mayor),
       world, physics: this.physics, residents: this.residents, home: () => this.home, keys: () => this.keys, guests: () => this.guests, hour: () => { const c = this.clock; return c ? (c.hour + (performance.now() - (c.at || performance.now())) / 1000 / (c.hourSeconds || 120)) % 24 : null; }, hours: () => this.hours,
       doorState: (id) => this.doorSt.get(id) || CLOSED, object: (id) => this.objects.get(id), entities: () => this.ents, selfId: () => this.selfId,
       season: () => this._clockView(this.clock)?.season, working: () => typeof this.ui.duty === 'string',
@@ -1111,7 +1112,7 @@ export class TownApp {
     if (this.inter.absent.has(d.building)) { this._plates.delete(id); this.labels?.set(id, null); return; }
     const names = flats ? [] : this.inter.ownerNames(d.building), nr = flats && /~e(\d+)/.exec(d.id), no = flats && +(this.home?.unit || '').split('/')[1], own = this.home?.buildingId === d.building && (!flats || Boolean(nr && no) && Math.ceil(no / (d.b.type === 'A' ? 1 : 2) / d.b.floors) === +nr[1]), shop = flats && !nr && this.inter.placeTitle(d, { zone: 'shop' });
     this._plates.set(id, d);
-    try { this.labels?.set(id, { name: own ? t('hud.myHome') : shop || (flats ? `${d.b.address}${nr && d.b.entrances > 1 ? `, ${t('app.entrance', { n: nr[1] })}` : ''}` : d.b.access === 'public' ? d.b.name : names.length ? names.join(', ') : t('app.freeHouse')), house: true }); } catch (e) { this._complain('labels', e); }
+    try { this.labels?.set(id, { name: own ? t('hud.myHome') : shop || (flats ? `${d.b.address}${nr && d.b.entrances > 1 ? `, ${t('app.entrance', { n: nr[1] })}` : ''}` : d.b.access === 'public' ? d.b.name : d.b.governorHome ? t('app.govResidence') : names.length ? names.join(', ') : t('app.freeHouse')), house: true }); } catch (e) { this._complain('labels', e); }
   }
   /** A piece of the big city can be walked now: give its houses and doors the state the server has told so far. */
   _partIn(P) {
@@ -1265,7 +1266,7 @@ export class TownApp {
     return undefined;
   }
   /** In the first days far events stay quiet: a newcomer can not get there yet, and the banner would hide his task. */
-  _news(e) { const p = e?.pos || e, x = Array.isArray(p) ? p[0] : p?.x, z = Array.isArray(p) ? p[p.length - 1] : p?.z; if (this.stream && this.campaign?.day < 5 && x != null && Math.hypot(x - this.me.x, z - this.me.z) > 250) return; this.ui.event(e); }
+  _news(e) { if (this.ui?.self?.mayor && /breakdown|lost_|rain_help|shop_shortage|sick_day|visitor|quarrel/.test(e?.kind || '')) return; const p = e?.pos || e, x = Array.isArray(p) ? p[0] : p?.x, z = Array.isArray(p) ? p[p.length - 1] : p?.z; if (this.stream && this.campaign?.day < 5 && x != null && Math.hypot(x - this.me.x, z - this.me.z) > 250) return; this.ui.event(e); }
   setWaypoint(goal) { this.goals.way = goal; this._lead(); }
   /** The arrow and the light lead to the next door or round the house; a person who walks on is followed. */
   _step(goal) { const e = goal?.who && this.ents.get(goal.who), q = e ? { ...goal, x: e.x, y: e.y, z: e.z } : goal; const is = (g) => g && goal && (g === goal || (g.who || '') === (goal.who || '') && Math.abs(g.x - goal.x) < 0.1 && Math.abs(g.z - goal.z) < 0.1), W = this.ways ||= { quest: this._wayOut(), way: this._wayOut(), work: this._wayOut(), tap: this._wayOut() }; // each goal has its own search, or they would spoil each other's path

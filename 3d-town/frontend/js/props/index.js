@@ -35,7 +35,7 @@ const STATEKEYS = ['broken', 'label', 'text'];
 export class Props {
   constructor(ctx) {
     this.ctx = ctx; this.world = ctx.world || {}; this.presence = new Map(); this.places = new Map(); this.byBuilding = new Map(); this.dirty = new Set(); this.parts = new Map(); this.jobs = []; this.kept = new Map(); this.sale = new Map(); this.group = new THREE.Group(); this.group.name = 'props';
-    { const lite = ctx.quality === 'low', big = Boolean(this.world.relief) || (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: Math.round((big ? 400000 : 60000) * k), index: Math.round((big ? 800000 : 120000) * k), inst: big ? 2750 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
+    { const lite = ctx.quality === 'low', big = Boolean(this.world.relief) || (this.world.props || []).length > 300, k = lite ? 0.62 : 1; this.lib = new Library({ gl: ctx.renderer?.getContext(), lite, atlas: lite ? 1024 : 2048, verts: Math.round((big ? 900000 : 60000) * k), index: Math.round((big ? 2100000 : 120000) * k), inst: big ? 2750 : 400 }); } this.group.add(this.lib.group); this.fx = new Particles(); this.group.add(this.fx.mesh);
     this.traces = new Map(); this.pegs = new Map(); this.items = []; this.byId = new Map(); this.fences = new Map(); this.active = []; this.queue = []; this.chunks = new Map(); this.lamps = [];
     this.t = 0; this.lodT = 0; this.seaT = 0; this.last = new THREE.Vector3(1e9, 0, 0); this.season = this._season(); this.q = Q[ctx.quality] || Q.high; this.fx.k = this.q.k;
     this.mailboxes = new Map(); this.tracks = this._tracks(this.world.transit);
@@ -319,6 +319,7 @@ export class Props {
     if (this.queue.length || this.making || this.jobs.length || this.dirty.size) { const P = this.ctx.perf, busy = this.queue.length || this.making, d = busy ? 1e9 : this._pick(), ms = P ? P.slice('props', d < 45 ? 6 : 3) : 3; if (ms > 0) { const t = performance.now(); if (busy) this._build(ms); else if (this.jobs.length && !this.bake) this._work(ms); else this._rebake(ms); P?.done('props', performance.now() - t); } }
     for (const it of this.active) for (const m of it.mv) { if (m.still) continue; this._anim(it, m, this.t, dt); m.W.multiplyMatrices(m.base, m.A); L.dyn.place(m.sid, m.W); if (m.cid >= 0) L.clear.place(m.cid, m.W); }
     this.seaT -= dt; if (this.seaT <= 0) { this.seaT = 0.8; this._seasons(); }
+    if (this.lib.lost) { this.lib.renew(); for (const c of this.chunks.values()) { c.step = 0; c.merge = null; this.dirty.add(c); } }
     const TP = this.ctx.perf, tm = this.turn?.length ? (TP ? TP.slice('props season', 3) : 3) : 0; if (tm > 0) { const t0 = performance.now(); do { const it = this.turn[this.turn.length - 1]; if (it.dead) { this.turn.pop(); continue; } const pk = this._params(it), l = [2, 1, 0].find((q) => q >= Math.min(it.lod < 0 ? 2 : it.lod, 2) && !this.lib.has(it.kind, pk, q)); if (l !== undefined && !it.gone) this.lib.get(it.kind, pk, l, { bake: it.bake }); else { this.turn.pop(); this._refresh(it); } } while (this.turn.length && performance.now() - t0 < tm); TP?.done('props season', performance.now() - t0); }
     this._flicker(); this.vehicles?.update(dt); this.fx.update();
   }

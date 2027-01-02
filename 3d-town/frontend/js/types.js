@@ -66,6 +66,8 @@
  * @property {Array<any>} [far]
  * @property {any} [relief]
  * @property {number} [mended]
+ * @property {string} [credit]
+ * @property {any[]} [realRows]
  * @property {Array<any>} buildings
  * @property {Array<any>} props
  * @property {Array<any>} interact

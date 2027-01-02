@@ -279,9 +279,9 @@ class Transport:
         if not self.cars or dt <= 0 or dt >= 1.0:              # big steps = hours skipped after a pause of the server (sim.advance)
             return
         self._n += 1
-        self.guard.begin(self._n)
         dt *= 1.0 + max(-0.015, min(0.015, 0.05 * math.remainder(time.time() - self.now, 24.0)))      # keeps pace with the clock of the traffic lights
         now = self.now = self.now + dt
+        self.guard.begin(self._n, now)
         pl = self.sim._pl
         slow = [c for c in self.cars if c.driver is not None or c.phase - c.tau > 1.5]
         if slow:

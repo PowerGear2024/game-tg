@@ -39,7 +39,12 @@ export class Batch extends THREE.BatchedMesh {
       gl.bindBuffer(gl.COPY_WRITE_BUFFER, null); const a = new THREE.GLBufferAttribute(buf, type, size, el, cap); a.normalized = norm; a.array = EMPTY; return a;
     };
     for (const [name, size, bytes, t, el, norm] of LAYOUT) g.setAttribute(name, make(name, was.attributes[name], capV, this.capV, bytes, gl[t], size, el, norm));
-    g.setIndex(make('index', was.index, capI, this.capI, 4, gl.UNSIGNED_INT, 1, 4, false)); this.capV = capV; this.capI = capI; this.geometry = g; was.dispose();
+    g.setIndex(make('index', was.index, capI, this.capI, 4, gl.UNSIGNED_INT, 1, 4, false)); this.capV = capV; this.capI = capI; this.geometry = g; was.dispose(); if (was.index && !this._whole()) this.onlost?.(this);
+  }
+  /** Some phones lose what was copied between two big buffers: models uploaded earlier (the body of a taxi) are no longer seen, later ones are. Compare the first corner of a few models with what was sent. */
+  _whole() {
+    const gl = this.gl, L = this.gs.filter((s) => s?.h && s.v && s.count), at = this.geometry.attributes.position.buffer, out = new Float32Array(3); let ok = true; if (!L.length) return true;
+    gl.bindBuffer(gl.COPY_READ_BUFFER, at); for (let i = 0; i < 6 && ok; i++) { const s = L[Math.floor((i * (L.length - 1)) / 5)]; gl.getBufferSubData(gl.COPY_READ_BUFFER, s.vs * 12, out); ok = out[0] === s.h[0] && out[1] === s.h[1] && out[2] === s.h[2]; } gl.bindBuffer(gl.COPY_READ_BUFFER, null); return ok;
   }
   /** Pack a Kit geometry and upload it at vertex vs / index is. */
   _write(g, vs, is) {
@@ -55,7 +60,7 @@ export class Batch extends THREE.BatchedMesh {
   replace(id, g) {
     const s = this.gs[id]; s.count = 0; const v = g ? g.attributes.position.count : 0, i = g ? g.index.count : 0;
     if (v > s.v || i > s.i || v < s.v * 0.7) { this.rv.free(s.vs, s.v); this.ri.free(s.is, s.i); s.v = v; s.i = i; if (v) { s.vs = this.rv.alloc(v); s.is = this.ri.alloc(i); if (this.rv.end > this.capV || this.ri.end > this.capI) this._resize(Math.max(this.capV, Math.ceil(this.rv.end * 1.08)), Math.max(this.capI, Math.ceil(this.ri.end * 1.08))); } }
-    if (!g) return; this._write(g, s.vs, s.is); const b = g.boundingSphere; s.start = s.is * 4; s.count = i; s.x = b.center.x; s.y = b.center.y; s.z = b.center.z; s.r = b.radius; g.dispose();
+    if (!g) return; this._write(g, s.vs, s.is); const b = g.boundingSphere; s.start = s.is * 4; s.count = i; s.h = g.attributes.position.array.slice(0, 3); s.x = b.center.x; s.y = b.center.y; s.z = b.center.z; s.r = b.radius; g.dispose();
   }
   drop(id) { this.replace(id, null); this.freeG.push(id); }
   /** Take an instance away; its slot is reused by the next add(). */

@@ -178,6 +178,10 @@ class Mayor:
         for bid in self.states:
             self._place(bid)
         self.builder = Builder(self) if hasattr(sim.economy, "stores") else None      # проекты домов, ремонт и мебель
+        self.office = None
+        if hasattr(sim.economy, "stores") and getattr(sim, "events", None) is not None:
+            from .office import Office                       # приём в кабинете губернатора
+            self.office = Office(sim)
         self.bus.on("interacted", self._on_interacted)
         self.bus.on("site_work", self._on_builder)
         self.bus.on("property_sold", self._on_sold)
@@ -308,7 +312,7 @@ class Mayor:
             log.warning("mayor command %r refused for %s", cmd[:20], pid)
             return self._toast(pid, "Это может только губернатор", "warn")
         fn = {"approve": self._approve, "reject": self._reject, "build": self._direct, "demolish": self._direct, "repaint": self._direct,
-              "announce": self._announce, "unannounce": self._unannounce, "title": self._title, "list": self._list}.get(cmd)
+              "announce": self._announce, "unannounce": self._unannounce, "title": self._title, "list": self._list, "case": self._case}.get(cmd)
         if fn is None:
             return self._toast(pid, "Такой команды нет", "warn")
         why = fn(pid, d)
@@ -319,6 +323,9 @@ class Mayor:
     # ------------------------------------------------------------------ команды мэра
     def _list(self, pid: Any, d: Dict[str, Any]) -> str:
         return ""
+
+    def _case(self, pid: Any, d: Dict[str, Any]) -> str:
+        return self.office.decide(pid, d) if self.office is not None else "Приёма сегодня нет"
 
     def _pending(self, d: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         i = d.get("id")
@@ -541,13 +548,14 @@ class Mayor:
         homes = self.sim.homes
         return [homes.name_of(w) for w in homes.residents_of(bid)]
 
-    def send_mayor(self, pid: Any) -> None:
+    def send_mayor(self, pid: Any, page: str = "") -> None:
         if not self.is_mayor(pid):
             return
         done = sorted((a for a in self.apps.values() if a["status"] != "pending"), key=lambda a: -(a.get("decided") or 0))[:15]
         wait = sorted((a for a in self.apps.values() if a["status"] == "pending"), key=lambda a: a["id"])
         self.bus.push(("player", pid), {"type": "mayor", "title": self.title, "titles": list(TITLES), "applications": [self._app_view(a, True) for a in wait + done],
-                                        "log": [{"t": e["t"], "cmd": e["cmd"], "text": e["text"]} for e in list(self.log)[-30:]][::-1]})
+                                        "log": [{"t": e["t"], "cmd": e["cmd"], "text": e["text"]} for e in list(self.log)[-30:]][::-1],
+                                        **({"office": self.office.view(pid)} if self.office is not None else {}), **({"open": page} if page else {})})
 
     def _to_mayor(self, note: str = "") -> None:
         for pid in list(self.sim.players):
@@ -875,6 +883,8 @@ class Mayor:
         self._changed(bid)
 
     def tick(self, dt: float) -> None:
+        if self.office is not None:
+            self.sim.guard.run("office", self.office.tick, dt)
         for bid, s in list(self.states.items()):
             if s["state"] == "demolition" and s.get("evacuate", 0) > 0:
                 s["evacuate"] = max(0.0, s["evacuate"] - dt)

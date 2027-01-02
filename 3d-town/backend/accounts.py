@@ -2,7 +2,7 @@
 
 Until creation is finished an account has no town number and no body; the only messages accepted are `ping` and `create`.
 
-C→S  create {cmd:'check', name} | {cmd:'name', name} | {cmd:'look', look} | {cmd:'back'} | {cmd:'finish', name?, look?}
+C→S  create {cmd:'check', name} | {cmd:'name', name} | {cmd:'look', look} | {cmd:'back'} | {cmd:'finish', name?, look?, quarter?}
 S→C  create {step:'name'|'look'|'done', name, look, suggest:[name…], mayor:bool, min, max, cmd?, ok?, free?, error?}
      The first one comes right after connecting, also after a reconnect: `step`, `name` and `look` are what was saved.
      check → {cmd:'check', name, free, error?, suggest}. name → step 'look' or an error. finish → {step:'done', done:true, id:'p:27', no:27}, then `welcome` with firstEntry:true.
@@ -128,10 +128,15 @@ class Creation:
             name = sug[0] if sug else ""
         city = getattr(self.server, "city", None)
         out = {"type": "create", "step": a["step"], "name": name, "look": a["look"], "suggest": sug, "mayor": a["mayor"], "min": NICK_MIN, "max": NICK_MAX, **extra}
+        if a["step"] == "look" and not a["mayor"]:          # the governor has his residence
+            out["quarters"] = self._estate().start_quarters() if self._estate() else []
         if city:
             out["cityId"] = city["id"]
             out["city"] = city
         return out
+
+    def _estate(self) -> Any:
+        return getattr(getattr(self.server, "sim", None), "estate", None)
 
     def _refuse(self, s: Any, cmd: str, name: str, error: str) -> None:
         lang = getattr(s, "lang", "ru")
@@ -176,6 +181,9 @@ class Creation:
                 self._refuse(s, "finish", a["nickname"], t_sys("nick_first", lang))
                 return False
             no = self.db.finish_creation(s.tg)
+            q = d.get("quarter")
+            if isinstance(q, str) and not a["mayor"] and self._estate() and any(r["id"] == q for r in self._estate().start_quarters()):
+                self._estate().wish[f"p:{no}"] = q
             if a["mayor"] and self.server.sim.mayor is not None:
                 self.server.sim.mayor.styled = True         # he began with the prepared look and made it his own
             s.send({"type": "create", "step": "done", "done": True, "ok": True, "cmd": "finish", "id": f"p:{no}", "no": no, "name": a["nickname"]})

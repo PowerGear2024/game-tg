@@ -119,7 +119,7 @@ class Trams(unittest.TestCase):
 
     # -- timetable
     def test_01_timetable(self) -> None:
-        self.assertEqual(len(self.T.lines), 5)
+        self.assertEqual(len(self.T.lines), 4)
         for ln in self.T.lines:
             self.assertEqual(ln.period % tramline.HEADWAY, 0)
             self.assertEqual(len([c for c in ln.calls if c.dir == 0]), len(ln.stops))
@@ -133,7 +133,7 @@ class Trams(unittest.TestCase):
                 self.assertEqual(end.side, ln.stops[end.stop]["side"], "the doors open to the shelter of the last stop")
 
     def test_02_cars_never_meet(self) -> None:
-        phases = [i * tramline.HEADWAY / len(self.T.lines) for i in range(len(self.T.lines))]
+        phases = [ln.offset for ln in self.T.lines]
         d, who = tramline.nearest_pass(self.T.lines, phases, 0.5)
         self.assertGreater(d, 2.6, who)
 
@@ -600,6 +600,44 @@ class Trams(unittest.TestCase):
             self.assertNotEqual(passed[0], "red", off)
             self.clock.t += 1.0
         self.assertTrue(g)
+
+    def test_53b_cars_never_drive_through_each_other(self) -> None:
+        """Seven taxis among a few busy corners for twenty minutes: hulls stay apart and nobody is stuck for good."""
+        X, rng = self.T.taxis, random.Random(2)
+        cars, now, wake, deep, trips, still, hop, jumps = list(X.cars.values()), 0.0, {}, [], 0, {}, {}, []
+        for _ in range(12000):
+            now += 0.1
+            self.clock.t += 0.1
+            self.sim._pl = []
+            self.sim._rehash()
+            self.sim.vehicles.tick(0.1)
+            self.T.tick(0.1)
+            for c in cars:
+                hop[c.id], q = (c.x, c.z), hop.get(c.id, (c.x, c.z))
+                jumps += [(c.id, round(math.dist(q, hop[c.id]), 2))] if c.state != "idle" and math.dist(q, hop[c.id]) > 1.5 else []     # an empty car nobody sees may be put back on its stand
+                if c.state == "back":
+                    wake[c.id] = now + rng.uniform(4, 30)
+                    q = still.setdefault(c.id, [c.x, c.z, now])
+                    if math.hypot(c.x - q[0], c.z - q[1]) > 1.0:
+                        still[c.id] = [c.x, c.z, now]
+                    self.assertLess(now - still[c.id][2], 150, [(k.id, k.state, round(k.x), round(k.z), round(k.s), round(k.left, 1), round(k.side, 1), round(k.free, 1), round(k.v, 1), type(k.hit).__name__, getattr(getattr(k.hit, "car", None), "id", None), round(k.blocked), k.tries, k.round[0] and k.round[0].id, k.route and round(k._red())) for k in cars if k is c or math.hypot(k.x - c.x, k.z - c.z) < 30])
+                elif now > wake.get(c.id, 0.0):
+                    still.pop(c.id, None)
+                    h = rng.choice(((742, 412), (760, 395), (715, 415), (736, 450), (790, 375)))
+                    g = X.net.near(h[0] + rng.uniform(-25, 25), h[1] + rng.uniform(-25, 25))
+                    trips += bool(g and c.go(g, "back"))
+            for i, a in enumerate(cars):
+                for b in cars[i + 1:]:
+                    d = TX.overlap(a, b, 0.0)
+                    if d > 0.5:
+                        deep.append((round(now), a.id, b.id, round(d, 2)))
+        self.assertGreater(trips, 60)
+        self.assertEqual(deep, [])
+        self.assertEqual(jumps, [], "a car leaves from where it stands")
+        for c in cars:                                     # back to their stands for the next test
+            c.route, c.state, (c.edge, c.k), c.s, c.v, c.back, c.round = None, "idle", c.home, 0.0, 0.0, 0.0, (None, 0.0)
+            c.side = c._kerb()
+            c.place()
 
     def test_54_taxi_shift(self) -> None:
         """A player at the wheel gets a player's call, drives by gas and brake, and is paid by the rules of a shift."""

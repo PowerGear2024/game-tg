@@ -19,6 +19,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import plan  # noqa: E402
 import sections  # noqa: E402
+import houses  # noqa: E402
 import town  # noqa: E402
 import veg  # noqa: E402
 from build_blocks import SITES, Blocks  # noqa: E402
@@ -93,6 +94,7 @@ class World:
     def __init__(self, c):
         self.c, self.rng, self.n, self.log = c, random.Random(41), {}, []
         self.old = {b['id']: b for b in c.old['buildings']}
+        self.old[houses.GOV_HOUSE_ID] = houses.generate_building(houses.GOV_HOUSE_ID)
         self.first = set(self.old)
         self.w = {k: copy.deepcopy(c.old[k]) for k in KEEP_LISTS}
         self.w.update(version=7, seed=c.old['seed'], bounds=list(plan.BOUNDS), edge=[[R2(x), R2(z)] for x, z in c.edge], quarter=c.old['edge'], bus=c.old['bus'], spawn=c.old['spawn'], memorial=c.old['memorial'],
@@ -628,6 +630,7 @@ class World:
         ids = [f'house_{k:02d}' for k in range(1, 49)]
         self.rng.shuffle(ids)
         done, nh, np_ = [], 100, 0
+        gov_arch = houses.GOV_HOUSE_ID
         for i in order:
             l = c.lots[i]
             x, z, r, W, D = l['x'], l['z'], l['rotY'], l['w'], l['d']
@@ -643,11 +646,18 @@ class World:
             if arch:
                 nh += 1
                 bid = f'house_{nh}'
+                if bid == 'house_133':                          # Пляжная улица, 13: the lot of the governor's villa
+                    ge = SITES[gov_arch]['extent']
+                    if ge[2] - ge[0] < W - 3.2 and ge[3] - ge[1] < D - 7:
+                        arch = gov_arch
                 e = SITES[arch]['extent']
                 bx, bz = l2w(x, z, r, -(e[0] + e[2]) / 2, D / 2 - 3.6 - e[3])
                 src = self.old[arch]
                 dr = next(d for d in src['doors'] if d['kind'] == 'entry')
-                l['b'] = dict(id=bid, arch=arch, kind='house', access='private', initial='built', free=True, x=R2(bx), z=R2(bz), rotY=R3(r), y=l['y'], w=src['w'], d=src['d'], lot='lot_' + bid, owners=[], name='Свободный дом')
+                gov = arch == gov_arch
+                l['b'] = dict(id=bid, arch=arch, kind='house', access='private', initial='built', free=not gov, x=R2(bx), z=R2(bz), rotY=R3(r), y=l['y'], w=src['w'], d=src['d'], lot='lot_' + bid, owners=[], name='Резиденция губернатора' if gov else 'Свободный дом')
+                if gov:
+                    l['b']['governorHome'] = True
                 gx = -(e[0] + e[2]) / 2 + dr['x']
                 self.c.mark('bld', c.obb(*l2w(bx, bz, r, (e[0] + e[2]) / 2, (e[1] + e[3]) / 2), (e[2] - e[0]) / 2, (e[3] - e[1]) / 2, r))
                 w['buildings'].append(l['b'])

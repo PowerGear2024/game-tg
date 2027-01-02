@@ -185,6 +185,8 @@ class Actions:
         self._mayors: Dict[int, bool] = {}
         if self.sim.mayor is not None:              # modules know town numbers only; the Telegram account behind them is ours
             self.sim.mayor.tg_of = self.db.tg_of
+            from sim.residence import ensure
+            ensure(self.sim)
         self._ents: Dict[str, dict] = {}
         self._auto_t = 0.0
         self._weather_t = 0.0
@@ -1538,7 +1540,11 @@ class Actions:
             self.use_work(s, ctl, b, it, 0)
 
     def use_work(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
-        if self.sim.mayor is not None and (it["id"] == "pub_hall/reception_desk_1" or it["id"] == "pub_hall/mayor_desk" and self.is_mayor(s.pid)):
+        if self.sim.mayor is not None and it["id"] == "pub_hall/mayor_desk" and self.is_mayor(s.pid):
+            self.sim.mayor.send_mayor(s.pid, "office")     # his own work: the cases of the day (office.py)
+            self.take_slot(s, ctl, b, it, slot)
+            return self._emit_used(s.who, it, "read")
+        if self.sim.mayor is not None and it["id"] == "pub_hall/reception_desk_1":
             self.sim.mayor.open_board(s.pid)         # the desk where applications are taken
             return self._emit_used(s.who, it, "read")
         if self.careers is not None and self.careers.use(s.pid, it["id"], work=True):

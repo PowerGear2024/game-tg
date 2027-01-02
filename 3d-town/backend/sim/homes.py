@@ -284,7 +284,9 @@ class Homes:
             if name:
                 cur["name"] = name
             self._sync_chest(p)
-            return cur
+            from .residence import ensure
+            ensure(self.sim)
+            return self.home_of(p) or cur
         self.release_inactive()
         building, bed = self._new_bed(p, near_building=near_building)
         chest = (cur or {}).get("chest") or {"money": 0, "items": {}}
@@ -292,6 +294,8 @@ class Homes:
                          "since": abs_hours(self.sim), "chest": chest}
         self._sync_chest(p)
         self._announce(p)
+        from .residence import ensure
+        ensure(self.sim)
         return self.homes[p]
 
     def _announce(self, pid: str) -> None:
@@ -349,6 +353,9 @@ class Homes:
         """Освободить дома тех, кого не было 30 реальных дней. Сундук ждёт хозяина."""
         now, out = now or time.time(), []
         for p, h in self.homes.items():
+            from .residence import governor_no
+            if governor_no(self.sim) == p:
+                continue
             if h.get("bed") and now - h["seen"] > INACTIVE_SECONDS and not self._online(p):
                 old = self._place(h) or h["building"]
                 h.update(bed=None, building=None, unit=None)
@@ -450,7 +457,12 @@ class Homes:
         living = self._living()
         est = getattr(self.sim, "estate", None)
         flats = {f for f in living if self.is_flat(f)} | {str(r["id"]) for r in (est.s.rows("props") if hasattr(est, "s") else ()) if self.is_flat(r["id"])}
-        return {b: self.owner_names(b, living) for b in ids + sorted(flats)}
+        from .residence import title_of
+        out = {b: self.owner_names(b, living) for b in ids + sorted(flats)}
+        for b in list(out):
+            if title_of(self.sim, b):
+                out[b] = [title_of(self.sim, b)]
+        return out
 
     def plate(self, building: str) -> str:
         names = self.owner_names(building)
@@ -461,6 +473,9 @@ class Homes:
             return f"Квартира {no}: " + ", ".join(names) if names else f"Свободная квартира {no}"
         if not self.is_built(building):
             return "Участок под застройку"
+        from .residence import title_of
+        if title_of(self.sim, building):
+            return title_of(self.sim, building)
         return "Свободный дом" if not names else ("Дом: " + ", ".join(names))
 
     def payload(self, pid: Any) -> Dict[str, Any]:

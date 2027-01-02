@@ -52,11 +52,12 @@ class Guard:
         self._at = -1.0
         self._frame = -1
         self._cached_frame = -2
+        self.now = 0.0                                     # the clock of the transport, the same one `tick` gets
         self.led: dict[Any, list] = {}                     # players led aside: [last time, x, z] until their own client has answered
 
-    def begin(self, frame: int) -> None:
+    def begin(self, frame: int, now: float) -> None:
         """Start a new transport tick so `look()` runs once per tick instead of once per car."""
-        self._frame = frame
+        self._frame, self.now = frame, now
 
     def look(self) -> list[Mover]:
         """Once per tick: everybody who is moving outside of the houses."""
@@ -111,7 +112,7 @@ class Guard:
                 b.x, b.y, b.z = x, y, z
                 if hasattr(b, "pid"):
                     b.location = ph.locate(x, y, z)
-                    self.led[b.pid] = [time.monotonic(), x, z]
+                    self.led[b.pid] = [self.now, x, z]
                     b.pushed = getattr(b, "pushed", 0.0) + 2 * abs(got)        # not at the cost of his own steps (actions.on_move)
                 return abs(off + got * sd) >= need - 0.01
         return False

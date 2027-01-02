@@ -20,6 +20,16 @@ const LISTS = ['buildings', 'props', 'interact', 'trees', 'bushes', 'beds', 'roc
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const chunkKey = (x, z) => `${Math.floor(x / TILE)}:${Math.floor(z / TILE)}`;
 
+/** What the camera must not go through: the walls of the houses with a true outline, as thin houses. */
+function wallsOf(list) {
+  /** @type {any[]} */ const out = [];
+  for (const r of list) r.poly.forEach((a, i) => {
+    const b = r.poly[(i + 1) % r.poly.length], w = Math.hypot(b[0] - a[0], b[1] - a[1]); if (w < 2.5 || r.blind?.includes(i)) return; const ux = (b[0] - a[0]) / w, uz = (b[1] - a[1]) / w, h = 3 * r.floors + 0.5;
+    out.push({ id: `${r.id}#${i}`, x: (a[0] + b[0]) / 2 + uz * 0.6, z: (a[1] + b[1]) / 2 - ux * 0.6, y: r.y, rotY: Math.atan2(-uz, ux), w, d: 1.2, levels: [{ level: 0, y: 0.2, h, outline: [] }], style: { roof: 'flat' } });
+  });
+  return out;
+}
+
 /** Paths that stop a few metres short of the next pavement are led up to it; otherwise the bare strip ends in the snow with a round rim. */
 function mend(W) {
   const inside = (p, x, z) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
@@ -230,6 +240,12 @@ export class CityStream {
 
   /** Once, when the modules exist: the parts of compact houses and the far view of the whole city. */
   introduce() {
+    if (this.index.credit) {
+      this._json('real_far.json')
+        .then((rows) => this.app._safe('buildings', (m) => m.setRealFar?.(rows)) || rows)
+        .then((rows) => { const M = this.app.ui?.mapUI; this.index.realRows = rows; if (M?.P) { M.P.w.realRows = rows; M.setHome(); } })
+        .catch((e) => console.error('[stream] real_far', e.message));
+    }
     const pack = getCityPack();
     const hideFar = hasCityOsm(this.index, pack) && Boolean(pack.manifest?.world?.hideLegacyFarHouses);
     this.app._safe('buildings', (m) => {
@@ -259,6 +275,7 @@ export class CityStream {
       W.buildings.push(...P.buildings); app.rig.addHouses(P.buildings); this._foot(); yield;
       for (const b of P.buildings) { app._safe('buildings', (m) => m.addBuildings?.([b])); yield; }
     }
+    if (P.real) { app.rig.addHouses((P.walls = wallsOf(P.real))); app._safe('buildings', (m) => m.addReal?.(c.key, P.real)); yield; }
     if (N?.addChunkSteps && !N.off) yield* N.addChunkSteps(c.key, P);
     c.view = 2; this.stat.in++;
   }
@@ -277,6 +294,7 @@ export class CityStream {
   *viewOut(c) {
     if (c.solid) yield* this.solidOut(c); const { app } = this, P = c.part, W = this.index; c.view = 1;
     if (P.buildings.length) { const ids = P.buildings.map((b) => b.id); app._safe('buildings', (m) => m.removeBuildings?.(ids)); app.rig.dropHouses(ids); this.cut(W.buildings, P.buildings); this._foot(); yield; }
+    if (P.real) { app.rig.dropHouses(P.walls.map((w) => w.id)); app._safe('buildings', (m) => m.removeReal?.(c.key)); }
     app._safe('nature', (m) => m.removeChunk?.(c.key)); yield; for (const k of ['landmarks', 'terrain']) app._safe(k, (m) => m.removeChunk?.(c.key));
     if (c.big.colliders.length) yield* this._drop(c.big.id);
     for (const h of P.hills) { const k = `${h.x}:${h.z}:${h.r}`, n = this.hillN.get(k) - 1; this.hillN.set(k, n); if (!n) { const i = W.hills.findIndex((q) => q.x === h.x && q.z === h.z && q.r === h.r); if (i >= 0) W.hills.splice(i, 1); } }

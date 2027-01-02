@@ -82,6 +82,9 @@ export function t(key, vars) {
   return s;
 }
 
+/** Inline 3-language helper matching upstream `i18n.js`. */
+export const lx = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
+
 /** Slavic (uk/ru) 3-form or English 2-form plural helper. */
 export function pluralForms(n, one, few, many) {
   const lang = getLang();

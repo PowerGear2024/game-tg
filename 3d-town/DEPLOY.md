@@ -10,52 +10,46 @@
 4. **HTTPS.** Без него Telegram не откроет игру.
 5. **База игроков.** Файл из `TOWN_DB_PATH` хранить вне папки с кодом и не удалять при обновлении: в нём персонажи, монеты и квартиры. Тестовую базу с компьютера владельца не переносить.
 
-## Шаги (Ubuntu / Debian)
+## Шаги
 
-Проверено на Python 3.15; берите 3.12 или новее. Серверу нужно около 2 ГБ памяти. Зависимость одна: `aiohttp`.
+Проверено на Python 3.15; берите 3.12 или новее. Серверу нужно около 2 ГБ памяти, с запасом 4 ГБ: новая версия перед заменой пробуется рядом со старой. Зависимость одна: `aiohttp`.
 
-```bash
-sudo useradd --system --home /opt/3d-town --shell /usr/sbin/nologin town
-sudo git clone https://github.com/PowerGear2024/game-tg /opt/game-tg
-sudo ln -s /opt/game-tg/3d-town /opt/3d-town
-sudo mkdir -p /var/lib/3d-town /var/backups/3d-town
-sudo python3 -m venv /opt/town-venv
-sudo /opt/town-venv/bin/pip install -r /opt/3d-town/backend/requirements.txt
-sudo cp /opt/3d-town/.env.example /opt/3d-town/.env
-sudo chmod 600 /opt/3d-town/.env
-sudo chown -R town: /opt/game-tg /var/lib/3d-town /var/backups/3d-town
-```
-
-В `.env` заполнить `TELEGRAM_BOT_TOKEN`, `MAYOR_TG_ID`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_APP_SHORT_NAME`, оставить `DEV_MODE=0`, `TOWN_WORLD=city` и поставить `TOWN_DB_PATH=/var/lib/3d-town/town.db`.
-
-`/etc/systemd/system/3d-town.service`:
-
-```ini
-[Unit]
-Description=Moy Kharkov
-After=network-online.target
-
-[Service]
-User=town
-WorkingDirectory=/opt/3d-town
-EnvironmentFile=/opt/3d-town/.env
-ExecStart=/opt/town-venv/bin/python backend/server.py
-Restart=always
-RestartSec=3
-TimeoutStopSec=30
-LimitNOFILE=8192
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Сервер сам `.env` не читает, его передаёт строка `EnvironmentFile`.
+**1. Установка** (Ubuntu или Debian):
 
 ```bash
-sudo systemctl daemon-reload && sudo systemctl enable --now 3d-town
+curl -fsSL https://raw.githubusercontent.com/PowerGear2024/game-tg/main/3d-town/deploy/install.sh -o install.sh
+sudo bash install.sh
 ```
 
-Nginx и сертификат: `nginx/3d-town.conf`, в нём заменить `your-domain.example` (см. README). Затем в @BotFather указать адрес `https://домен` для Mini App.
+**2. Настройки** вписывает сам владелец: `sudo nano /etc/3d-town.env`
+
+| Строка | Что вписать |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | токен бота от @BotFather |
+| `MAYOR_TG_ID` | Telegram ID владельца, он станет губернатором |
+| `TELEGRAM_BOT_USERNAME` | имя бота без `@` |
+| `TELEGRAM_APP_SHORT_NAME` | короткое имя Mini App |
+| `TELEGRAM_WEBAPP_URL` | необязательно: `https://домен` Mini App для кнопки `/start`. Если пусто, берётся `PUBLIC_URL`, иначе Host и `X-Forwarded-Proto` запроса |
+| `DEV_MODE` | оставить `0` |
+
+**3. Первый запуск и автообновление:**
+
+```bash
+sudo /opt/3d-town/update.sh
+sudo systemctl enable --now 3d-town-update.timer
+```
+
+**4. Адрес.** `nginx/3d-town.conf`: заменить `your-domain.example`, получить сертификат (см. README). Затем в @BotFather указать `https://домен` для Mini App.
+
+### Если игра на этом сервере уже работает
+
+В её базе лежат персонажи и монеты игроков. Сначала остановить старый сервер и найти его `town.db` (строка `TOWN_DB_PATH` в настройках или папка `backend/`). Переименовать старую папку, не удалять. После шагов 1 и 2, до шага 3, положить копию базы на новое место:
+
+```bash
+sudo install -o town -g town -m 640 СТАРАЯ_ПАПКА/backend/town.db /var/lib/3d-town/town.db
+```
+
+Если рядом со старой базой лежат `town.db-wal` и `town.db-shm`, сервер был остановлен не до конца: запустить его и остановить ещё раз.
 
 ## Проверка
 
@@ -66,14 +60,27 @@ curl -s http://127.0.0.1:8080/api/health   # "status": "ok", "devMode": false
 
 Потом владелец открывает игру из бота **первым**, создаёт персонажа и проверяет, что у него титул «Губернатор» и открывается доска объявлений. Второй человек заходит со своего Telegram: у него этих прав быть не должно. Открытая в обычном браузере игра пускать внутрь не должна.
 
-## Обновление
+## Обновление: само, с GitHub
+
+Раз в 2 минуты сервер смотрит ветку `main`. Если там есть новое:
+
+1. скачивает и запускает новую версию рядом, на пустой базе. Не запустилась: остаётся старая, игроки ничего не заметят;
+2. ждёт, пока в городе никого не будет, но не дольше 30 минут;
+3. делает копию базы, переключает версию и перезапускает город;
+4. если новая версия не отвечает, возвращает прошлую.
 
 ```bash
-cd /opt/game-tg && sudo -u town git pull --ff-only && sudo systemctl restart 3d-town
+journalctl -u 3d-town-update -n 30               # что делало автообновление
+sudo systemctl start 3d-town-update              # обновить сейчас
+sudo systemctl disable --now 3d-town-update.timer   # выключить автообновление
 ```
 
-Копии базы сервер делает сам раз в час и раз в день в `BACKUP_DIR`. Перед большим обновлением: `python backend/backup.py now` с теми же переменными окружения.
+Всё, что попало в `main`, через несколько минут будет у игроков. Недоделанное держать в своей ветке. Сам `update.sh` работает от root, поэтому из репозитория не обновляется: если он изменился, об этом напишет журнал, тогда прочитать его и запустить `install.sh` ещё раз.
+
+Копии базы сервер делает сам раз в час и раз в день в `/var/backups/3d-town`.
 
 ## Чего пока никто не проверял
 
 Вход через настоящего бота, приглашения друзей и игру на настоящем телефоне. Оплата Telegram Stars выключена (`STARS_ENABLED=0`), включать её только после проверки.
+
+Скрипты `deploy/` проверены в Ubuntu на маленьком подставном сервере (8 случаев: первая установка, игроки в городе, сломанная версия, возврат прошлой и другие). На настоящем сервере вместе с игрой они ещё не запускались.

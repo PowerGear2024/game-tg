@@ -837,9 +837,26 @@ class TownDatabase:
         except sqlite3.IntegrityError:
             return None
 
+    def undelivered_stars(self, player_no: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Paid, but the goods are not handed over yet: the server went down in between."""
+        with self._lock:
+            q, a = "SELECT * FROM stars_orders WHERE status = 'paid'", ()
+            if player_no is not None:
+                q, a = q + " AND player_no = ?", (int(player_no),)
+            return [dict(r) for r in self._conn.execute(q, a).fetchall()]
+
+    def set_stars_status(self, order_id: str, old: Tuple[str, ...], new: str) -> bool:
+        with self._tx() as c:
+            return c.execute(f"UPDATE stars_orders SET status = ? WHERE order_id = ? AND status IN ({','.join('?' * len(old))})", (new, order_id, *old)).rowcount > 0
+
+    def stars_order_by_charge(self, charge: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM stars_orders WHERE tg_charge_id = ?", (charge,)).fetchone()
+            return dict(r) if r else None
+
     def paid_stars_skus(self, player_no: int) -> Dict[str, int]:
         with self._lock:
-            rows = self._conn.execute("SELECT sku, COUNT(*) AS n FROM stars_orders WHERE player_no = ? AND status = 'paid' GROUP BY sku", (int(player_no),)).fetchall()
+            rows = self._conn.execute("SELECT sku, COUNT(*) AS n FROM stars_orders WHERE player_no = ? AND status IN ('paid', 'done') GROUP BY sku", (int(player_no),)).fetchall()
             return {str(r["sku"]): int(r["n"]) for r in rows}
 
     def close(self) -> None:

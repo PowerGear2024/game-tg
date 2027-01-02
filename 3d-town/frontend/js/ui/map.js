@@ -208,6 +208,16 @@ class Painter {
       for (const t of p.trees || []) { const r = 1.7 * (t.scale || 1), pine = /pine|spruce/.test(t.species); g.fillStyle = 'rgba(42,28,16,.15)'; g.beginPath(); g.arc(t.x + 0.5, t.z + 0.8, r, 0, 7); g.fill(); g.fillStyle = pine ? COL.pine : COL.tree; g.beginPath(); g.arc(t.x, t.z, r, 0, 7); g.fill(); g.fillStyle = pine ? '#4b8660' : COL.tree2; g.globalAlpha = pine ? 0.52 : 0.82; g.beginPath(); g.arc(t.x - r * 0.25, t.z - r * 0.3, r * 0.55, 0, 7); g.fill(); g.globalAlpha = 1; }
     }
   }
+  /** Houses of the real map by their outline; rows of real_far.json, parts above the ground are left out.
+   * @param {CanvasRenderingContext2D} g @param {[number, number, number] | null} cut */
+  real(g, cut) {
+    const R = this.w.realRows; if (!R) return;
+    /** @type {any} */ const self = this;
+    if (self.cells?.R !== R) { self.cells = new Map(); self.cells.R = R; for (const q of R) { if (q.length > 10 && q[3] - q[2] > 1.2) continue; const p = q[1], k = `${Math.floor(p[0] / 128)}:${Math.floor(p[1] / 128)}`; const arr = self.cells.get(k); if (arr) arr.push(q); else self.cells.set(k, [q]); } }
+    const draw = (q) => { const P = new Path2D(); for (const p of [q[1], ...(q[9] || [])]) { for (let i = 0; i < p.length; i += 2) i ? P.lineTo(p[i], p[i + 1]) : P.moveTo(p[0], p[1]); P.closePath(); } g.save(); g.translate(0.7, 1.1); g.fillStyle = 'rgba(42,28,16,.2)'; g.fill(P, 'evenodd'); g.restore(); g.fillStyle = q[8] ? '#e0b489' : '#d9c7a8'; g.fill(P, 'evenodd'); g.strokeStyle = '#8d6f52'; g.lineWidth = 0.5; g.stroke(P); };
+    if (!cut) { for (const l of self.cells.values()) l.forEach(draw); return; }
+    const r = cut[2] + 140; for (let i = Math.floor((cut[0] - r) / 128); i <= Math.floor((cut[0] + r) / 128); i++) for (let j = Math.floor((cut[1] - r) / 128); j <= Math.floor((cut[1] + r) / 128); j++) self.cells.get(`${i}:${j}`)?.forEach(draw);
+  }
   /** @param {CanvasRenderingContext2D} g @param {string} homeId @param {[number, number, number] | null} [cut] */
   roofs(g, homeId, cut = null) {
     if (this.osmBuildings) {
@@ -229,6 +239,7 @@ class Painter {
       g.beginPath(); if (alongX) { g.moveTo(-W / 2, -0.25); g.lineTo(W / 2, -0.25); } else { g.moveTo(-0.25, -D / 2); g.lineTo(-0.25, D / 2); } g.strokeStyle = 'rgba(255,248,225,.42)'; g.lineWidth = 0.34; g.stroke();
       if (sh === 'dome') dome(g, W, D); g.restore();
     }
+    this.real(g, cut);
     g.save(); g.translate(0.5, 0.8); g.fillStyle = 'rgba(42,28,16,.14)'; g.fill(this.trees.a); g.fill(this.trees.p); g.restore();
     g.fillStyle = COL.tree; g.fill(this.trees.a); g.fillStyle = COL.pine; g.fill(this.trees.p); g.fillStyle = COL.tree2; g.globalAlpha = 0.82; g.fill(this.trees.b); g.globalAlpha = 1;
   }

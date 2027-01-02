@@ -69,14 +69,15 @@ class Running(unittest.TestCase):
         b.x, b.y, b.z, b.speed, b.anim, b.rot = x, g, z, 0.0, "idle", math.atan2(nx, nz)
         c = self.bring(ln, d, s, 60.0, rng.choice((0.0, 0.0, 12.0)))
         gap, going, t, out, sent = rng.uniform(0.0, 12.0), 0.0, 0.0, {"deep": 0.0, "jump": 0.0, "v0": 0.0, "vmin": 99.0, "kind": kind}, []
-        jumps = len([m for who, m in self.t.out if m.get("type") == "correct"])
         for _ in range(260):
+            was, heard = (b.x, b.z), len(self.t.out)
             self.step(b)
+            if going:                                      # a correction that tells him where he already is moves nobody
+                out["jump"] += sum(1 for who, m in self.t.out[heard:] if m.get("type") == "correct" and math.hypot(m["pos"][0] - was[0], m["pos"][2] - was[1]) > 0.7)
             v, x0, z0 = c.v, b.x, b.z
             dist = (s - c.front()) * up
             if not going and dist <= (gap if kind != "flank" else -rng.uniform(1.0, 12.0)) + v * ((w - 1.45) / RUN):
                 going, out["v0"] = 0.1, v
-                jumps = len([m for who, m in self.t.out if m.get("type") == "correct"])
             out["deep"] = max(out["deep"], self.depth(c, b))
             if going:
                 going += STEP
@@ -106,11 +107,25 @@ class Running(unittest.TestCase):
             t += STEP
             if going > 4.5:
                 break
-        out["jumps"] = len([m for who, m in self.t.out if m.get("type") == "correct"]) - jumps if going else 0
         return out
 
     def step(self, b) -> None:
         self.t.step(STEP)
+
+    def test_led_aside_is_corrected_only_after_a_while(self) -> None:
+        """The time of day and the uptime of the machine are two clocks: mixed up, the player was pulled back at once or never."""
+        from sim.giveway import Guard
+        for now in (5.0, 40000.0, 86399.0):
+            g, b, heard = Guard(self.sim), self.sim.players[BOB], []
+            b.x, b.z, b.rot, b.speed = 0.0, 12.0, 0.0, 0.0
+            b.y = self.sim.physics.ground(b.x, b.z, 1.0)
+            for i in range(30):
+                g.begin(i, now + i * 0.1)
+                if i == 0:
+                    g.lead(b, 1.0, 0.0, 0.9, 1.2, 0.1)
+                    self.assertIn(b.pid, g.led)
+                g.tick(g.now, lambda who, i=i: heard.append(i))
+            self.assertEqual(heard, [16], now)
 
     def test_crossings(self) -> None:
         rng = random.Random(7)
@@ -118,9 +133,9 @@ class Running(unittest.TestCase):
         bad = [r for r in R if r["deep"] > 0.06]
         fast = [r for r in R if r["v0"] > 8 and r["kind"] == "stay"]
         stop = [r for r in fast if r["vmin"] < 0.5]
-        print(f"{len(R)} runs, {len(bad)} overlaps, deepest {max(r['deep'] for r in R):.2f} m, moved by a jump {sum(r['jumps'] for r in R)}, stopped before who stays on the rails {len(stop)} of {len(fast)}")
+        print(f"{len(R)} runs, {len(bad)} overlaps, deepest {max(r['deep'] for r in R):.2f} m, moved by a jump {sum(r['jump'] for r in R):.0f}, stopped before who stays on the rails {len(stop)} of {len(fast)}")
         self.assertEqual(len(bad), 0, bad[:4])
-        self.assertEqual(sum(r["jumps"] for r in R), 0)
+        self.assertEqual(sum(r["jump"] for r in R), 0)
 
     def road(self, rng: random.Random, v, at, tick, half: float, front: float, go) -> tuple[float, float]:
         """Somebody runs across the street close in front of a taxi or the bus and stops in the lane. (deepest overlap, speed at the start)"""

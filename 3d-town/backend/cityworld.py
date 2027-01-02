@@ -57,6 +57,21 @@ class Block(arch.House):
         return [o for o in arch.block_list(self, key, self.lib["templates"], (f,), e) if arch.flat_of(o["id"]) is None]
 
 
+def walked(world: Dict[str, Any]) -> Dict[str, Any]:
+    """What the residents' navigation has to know: all of a small city, and only the lived-in part (`walked`) of one with real-scale districts.
+    A grid of half-metre cells over the real centre would need 2.5 GB and minutes; players there need physics alone."""
+    part = world.get("walked")
+    if not part:
+        return world
+    x0, z0, x1, z1 = part["bounds"]
+
+    def near(o: Dict[str, Any]) -> bool:
+        pts = o.get("points") or o.get("poly")
+        return any(x0 <= p[0] <= x1 and z0 <= p[1] <= z1 for p in pts) if pts else x0 <= o["x"] <= x1 and z0 <= o["z"] <= z1
+    lists = {k: [o for o in world[k] if near(o)] for k in ("roads", "plazas", "forbid", "crossings", "colliders", "supports", "hills") if world.get(k)}
+    return {**world, **lists, "edge": part["edge"], "bounds": part["bounds"]}
+
+
 def load(folder: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     world = areas.load(folder)
     full = []

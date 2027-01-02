@@ -83,7 +83,7 @@ export class MayorPanel {
   // ── messages ──
   ready() { this._dot(); }
   open() { if (this.boss || this.deputy) this._win('mayor', 'home'); else this._win('board', 'news'); }
-  mayor(m) { this.apps = m.applications || []; this.log = m.log || []; if (m.titles) this.titles = m.titles; if (m.title) this.title = m.title; this._dot(); this._soft('mayor'); }
+  mayor(m) { this.apps = m.applications || []; this.log = m.log || []; if (m.titles) this.titles = m.titles; if (m.title) this.title = m.title; this.office = m.office || null; this._dot(); if (m.open && this.boss) this._win('mayor', m.open); else this._soft('mayor'); }
   application(m) {
     if (m.list) { this.mine = m.list; if (m.rules) this.rules = m.rules; for (const b of m.buildings || []) this.states.set(b.id, b); if (m.lots) this.lots = m.lots; }
     else if (m.id != null) { const i = this.mine.findIndex((a) => a.id === m.id); if (i < 0) this.mine.unshift(m); else this.mine[i] = { ...this.mine[i], ...m }; }
@@ -105,7 +105,7 @@ export class MayorPanel {
     if (!this.boss) return null; this._crewP ||= import('./crew.js').then((x) => { document.head.append(h('style', { id: 'crew-css' }, x.CREW_CSS)); this.crewView = x.crewPage; this._soft('mayor'); }).catch((e) => { this._crewP = null; console.warn('crew', e.message); });
     return this.crewView ? this.crewView(this, w) : empty('clock', 'Открываем книгу', 'Секунду.');
   }
-  _dot() { const n = this._waiting(), d = this.ui.hud?.cdot; if (d) { setText(d, n); d.hidden = !n; } }
+  _dot() { const n = this._waiting(), d = this.ui.hud?.cdot; if (d) { setText(d, n); d.hidden = !n; this.ui.hud.dots?.(); } }
   _waiting() { return this.apps.filter((a) => a.status === 'pending').length + (this.buys || []).filter((a) => a.status === 'wait').length + (this.ui.fines?.cases.length || 0); }
   /** New data must not take the field away from somebody who is typing. */
   _soft(name) { const w = this.ui.win.cur; if (!w || w.name !== name) return; const a = document.activeElement; if (w.body?.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'range') { w.stale = true; return; } this.ui.win.refresh(name); }
@@ -183,7 +183,8 @@ export class MayorPanel {
     const p = this.apps.filter((a) => a.status === 'pending').length, b = (this.buys || []).filter((a) => a.status === 'wait').length + (this.ui.fines?.cases.length || 0), S = [...this.states.values()].filter((s) => s.state !== 'plot' && s.label).length, r = this.report;
     if (this.deputy) return [['apps', 'Заявки', 'hammer', b ? `Ждут решения: ${b}` : this.rights.map((k) => (BUY[k] || BUY.shop)[0]).join(', '), b], ['budget', 'Бюджет', 'coin', r ? money(r.balance) : 'Доходы и расходы']];
     const c = this.crew_;
-    return [['apps', 'Заявки', 'hammer', p + b ? `Ждут решения: ${p + b}` : 'Стройка, жильё, покупки', p + b], ['houses', 'Дома и участки', 'home', S ? `Идут работы: ${S}` : 'Стройка, снос, покраска'], ['news', 'Объявление', 'scroll', this.news?.title || 'Доска пуста'],
+    const o = this.office, k = o?.cases.length || 0;
+    return [['office', 'Приём', 'crest', k ? `Дел на столе: ${k}` : 'Ваша работа в ратуше', k], ['apps', 'Заявки', 'hammer', p + b ? `Ждут решения: ${p + b}` : 'Стройка, жильё, покупки', p + b], ['houses', 'Дома и участки', 'home', S ? `Идут работы: ${S}` : 'Стройка, снос, покраска'], ['news', 'Объявление', 'scroll', this.news?.title || 'Доска пуста'],
       ['taxes', 'Налоги и правила', 'it-wallet', r ? `Подоходный ${pct(r.taxes?.find((t) => t.id === 'income')?.rate ?? 0)}` : 'Ставки, порог, зарплаты'], ['crew', 'Горожане на работе', 'briefcase', c ? `Сегодня заработали для вас ${fmt(c.today)}` : 'Ваш доход и профессии'], ['budget', 'Бюджет', 'coin', r ? money(r.balance) : 'Доходы и расходы'], ['people', 'Жители', 'users', 'Поиск по ID, пособия, заместители'], ['self', 'Титул и образ', 'crest', this.title || mayorTitle(this.ui.self) || ''], ['log', 'Журнал решений', 'book', 'Кто, что и когда']];
   }
   _go(w, page) { w.page = page; w.sub = null; w.body.scrollTop = 0; if (page === 'log') this._ask('log'); if (['taxes', 'budget'].includes(page)) this._ask('report'); if (page === 'apps') this._ask('apps'); if (page === 'crew') this._crewAsk(); w.q = ''; w.render(w, w.arg); }
@@ -192,9 +193,18 @@ export class MayorPanel {
     const nav = h('nav.gv__nav', { 'aria-label': 'Разделы' }, P.map(([id, t, ic, , n]) => h('button', { cls: id === page ? 'on' : '', 'aria-current': id === page ? 'page' : null, click: () => this._go(w, id) }, icon(ic), h('span', t), n ? h('i', n) : null)));
     const list = () => P.map(([id, t, ic, sub, n]) => h('button.li', { click: () => this._go(w, id) }, h('span.pic.wood', icon(ic)), h('span.grow', h('h4', t), h('p', sub)), n ? h('i.n', n) : null, icon('chevron')));
     const back = h('button.gv__back', { click: () => { if (w.sub) { w.sub = null; w.render(w, w.arg); } else this._go(w, 'home'); } }, icon('back'), w.sub ? cur?.[1] : 'Кабинет');
-    const view = { apps: this._apps, houses: this._houses, news: this._news, taxes: this._taxes, budget: this._budgetPage, crew: this._crewPage, people: this._people, self: this._self, log: this._log }[page];
+    const view = { office: this._office, apps: this._apps, houses: this._houses, news: this._news, taxes: this._taxes, budget: this._budgetPage, crew: this._crewPage, people: this._people, self: this._self, log: this._log }[page];
     w.stale = false; const V = view ? view.call(this, w) : null, foot = V?.foot || null;
     w.fill({ title: page === 'home' || wide ? this.deputy ? 'Кабинет заместителя' : `Кабинет ${(this.title || mayorTitle(this.ui.self)) === 'Мэр' ? 'мэра' : 'губернатора'}` : cur[1], body: h('div.gv', nav, h('div.gv__page', page === 'home' ? list() : [back, w.sub && wide ? h('button.link', { click: () => { w.sub = null; w.render(w, w.arg); } }, icon('back'), 'Назад') : null, w.sub || !wide ? null : h('h3', cur[1]), V?.body ?? V])), foot });
+  }
+  /** The governor's own work (office.py): cases of the day, decided at the desk in the town hall. */
+  _office(w) {
+    const o = this.office; if (!o) return empty('clock', 'Открываем папку', 'Дела сейчас появятся.');
+    const way = () => { const b = this.ui.building('pub_hall'); this.ui.win.close(); if (b) this.ui.locate({ x: b.x, z: b.z, label: 'Ратуша, ваш кабинет' }); };
+    return [h('p.muted', o.done < o.max ? `За каждое решение оклад ${money(o.pay)}. Сегодня решено: ${o.done} из ${o.max}.` : 'Оклад за сегодня выплачен полностью. Решать дела можно и дальше.'),
+      o.here || !o.cases.length ? null : h('div.ask', h('h3', 'Решают в ратуше'), h('p', 'Ваш кабинет на втором этаже, стол губернатора.'), h('div.gv__rows', btn('Показать путь', way, { ic: 'pin' }))),
+      o.cases.length ? o.cases.map((c) => h('div.ap', h('div.ap__h', h('span.pic.wood', icon('scroll')), h('div.grow', h('h4', c.title), h('p', c.text), c.cost ? h('p', `Из казны: ${money(c.cost)}`) : null)),
+        o.here ? h('div.gv__rows', btn(c.no, () => this._cmd({ cmd: 'case', id: c.id, yes: false }), { kind: 'quiet', ic: 'close' }), btn(c.yes, () => this._cmd({ cmd: 'case', id: c.id, yes: true }), { ic: 'check' })) : null)) : empty('check', 'Дел на столе нет', 'Новые появятся, когда в городе что-то случится, и каждое утро.')];
   }
   _cmd(d) { this.ui.send('mayor', d); }
   _city(d) { this.ui.send('city', d); }

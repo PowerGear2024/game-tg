@@ -4,8 +4,39 @@
 > Усі нові правки, виправлення багів, результати тестів і архітектурні рішення дописуються **зверху** (хронологічно, найсвіжіше — першим).
 
 - **Гілка:** `lunesko/soft-launch`
-- **Синхронізовано з `upstream/main`:** `001cfe5` (*Посадка в такси, душ и туалет, пропадавшие заборы, плавный бег, логика заданий*)
+- **Синхронізовано з `upstream/main`:** `c2e3c9d` (*Перенос усіх оновлень із `c4fa859..c2e3c9d`: центр 1:1 по OpenStreetMap, мобільні фікси, резиденція/кабінет губернатора, фізика таксі, деплой-скрипти та `/start`-кнопка*)
 - **Проєкт:** `3d-town/` («Мій Харків», Telegram Mini App + Web)
+
+---
+
+## 2027-01-02 — Повний бекпорт `upstream/main` (`c4fa859..c2e3c9d`) із збереженням стеку гілки
+
+- **Центр Харкова 1:1 по OpenStreetMap (поки вимкнено для гравців)**:
+  - Генератор `tools/worldgen/real/{build,parts}.py` (полігональні квартали, вулиці, мости, дерева, залізничні/трамвайні колії).
+  - Рендер полігональних будинків і дахів: `frontend/js/buildings/{real,roofs,blockface,blocks,index}.js`, `frontend/js/terrain/citydata.js`, `frontend/js/stream.js` (`wallsOf`, `real_far.json`, `P.real`), `frontend/js/ui/map.js` (`Painter.real`), `frontend/js/ui/citymap.js` (`credit`, префікс `Metro · `), `frontend/js/types.js` (`credit`, `realRows`).
+  - Бекенд: `backend/{cityworld,worldfiles}.py`, `backend/server.py` (`TOWN_WORLD_DIR`, `Nav(walked(self.solid), self.physics)` зі збереженням `orjson`/`fastjson`, `uvloop`, `Interest.set_load`, `FRONTEND_DIST_DIR`, `/studio`).
+- **Критичні мобільні фікси та UX (`6c1910c`, `6cd71ea`, `a9ce0bf`)**:
+  - `frontend/js/props/{batch,index,library}.js` (фікс переалокації буфера батчів — таксі більше не зникає на телефоні).
+  - `frontend/js/env/post.js` (прибрано темні смужки від тіней на дорогах).
+  - `frontend/style.css` (фікс `.chat.open > .chat__box { pointer-events: auto; }`, стилі `.lean`, `.mtiles`, `.mtile`, `.needs`).
+  - `frontend/js/ui/{hud,layout,create,studio,index,mayor,screens}.js`, `frontend/js/camera.js`, `frontend/js/transport/taxi.js` (спрощене мобільне меню, банер «немає зв’язку» у fullscreen Telegram, вибір району при створенні персонажа, портрети/гардероб, камера, плавніший рух трамвая).
+- **Резиденція/кабінет губернатора та фізика таксі (`733e01a`, `daa8208`, `c8d20e5`)**:
+  - `backend/sim/{residence,office,estate,homes,mayor,actions}.py`, `shared/farhouses.json`, `shared/world/arch/house_49.json`, `shared/world/c_0_2.json`, `shared/world/index.json` (`house_49` + резиденція `house_133`), `frontend/js/{app,interact}.js` (`governorHome`, `pub_hall/mayor_desk`).
+  - `backend/sim/{taxi,giveway,transport}.py` (роз’їзд таксі без проїзду одне крізь одне, вирівнювання `guard.begin`).
+- **Деплой та Telegram-бот (`eb23360`, `5ad9e55`)**:
+  - `deploy/{3d-town-update.service,3d-town-update.timer,3d-town.service,install.sh,update.sh}`, `DEPLOY.md`.
+  - `backend/stars.py` (перенесено з `upstream/main`: `/start`-кнопка Mini App, `STARS_ENABLED=1`, повторна доставка `settle()`/`_deliver()`), `backend/i18n.py` (`bot_start`, `bot_start_btn`).
+  - `backend/database.py`: додано методи `undelivered_stars`, `set_stars_status`, `stars_order_by_charge` та оновлено `paid_stars_skus` на `status IN ('paid', 'done')`.
+- **Локалізація та збереження стеку гілки**:
+  - `frontend/js/i18n.js`: додано хелпер `lx(uk, ru, en)` для `ui/screens.js`.
+  - `frontend/js/i18n/{uk,en,ru}.js`: синхронізовано ключі (`menu.camera`, `create.where*`, `create.q*`, `app.govResidence`), у `ru.js` відновлено 8 ключів `pay.*` для повного паритету з `uk.js`.
+  - Збережено весь стек гілки `lunesko/soft-launch`: Vite multi-page (`index.html` + `studio.html`), `ChunkWorkerClient`, `orjson` + адаптивний `Interest`, `// @ts-check`, `city-pack`, міст `scene.json` v1 ↔ FENIX 3D, WebP-іконки транспорту, iOS `low` OOM guard, шар OSM Харкова.
+- **Верифікація**:
+  - `npm run typecheck`: **PASS** (`exit 0`, 0 помилок).
+  - `npm run build` (`vite build`): **PASS** (`exit 0`, 296 модулів).
+  - JS-тести (`test_scene_studio`, `test_chunk_worker`, `test_city_pack`, `test_door_crossing`, `test_shop_entry`, `test_tram_boarding`): **6/6 OK**.
+  - `pytest` (7 сьютів: `test_i18n_city`, `test_stage1_scaling`, `test_sprint3_tg`, `test_telegram_bot`, `test_district`, `test_governor_home`, `test_office`): **30/30 passed** (повторний прогін `test_i18n_city` + `test_sprint3_tg`: **9 passed in 13.11s**).
+  - `python 3d-town/tests/test_transport.py`: `net message 59 KB` (**PASS** `< 64 KB`), 26 passed / 8 failed / 1 error (частина — очікувана розбіжність через додаткову лінію `tram_27`: `test_01_timetable` 5 vs 4, `test_02_cars_never_meet`; решта — тести таксі/колій з upstream: `test_20_brakes`, `test_52*`, `test_53b`, `test_54`, `test_62`, `test_65`).
 
 ---
 

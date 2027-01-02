@@ -343,6 +343,17 @@ SYS_MSG: Dict[str, Dict[str, str]] = {
         "ru": "Ваш дом",
         "en": "Your home",
     },
+    # Telegram bot /start (private chat)
+    "bot_start": {
+        "uk": "Вітаємо у «{city}»! 🏙 Натисніть кнопку нижче, щоб відкрити 3D-місто прямо в Telegram.",
+        "ru": "Добро пожаловать в «{city}»! 🏙 Нажмите кнопку ниже, чтобы открыть 3D-город прямо в Telegram.",
+        "en": "Welcome to “{city}”! 🏙 Tap the button below to open the 3D city right in Telegram.",
+    },
+    "bot_start_btn": {
+        "uk": "🏙 Відкрити «{city}»",
+        "ru": "🏙 Открыть «{city}»",
+        "en": "🏙 Open “{city}”",
+    },
     "map_address": {
         "uk": "адреса на мапі",
         "ru": "адрес на карте",

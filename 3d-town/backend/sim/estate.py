@@ -34,7 +34,7 @@ class Estate:
 
     def __init__(self, eco: Any) -> None:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
-        self.s = Store(eco, "estate", ("props", "held", "bills", "deals", "storage", "starter"))
+        self.s = Store(eco, "estate", ("props", "held", "bills", "deals", "storage", "starter", "gov"))
         self.units: dict[str, dict] = {}
         self.at: dict[str, list[str]] = {}               # building -> units inside
         world = getattr(self.sim, "world", None) or {}
@@ -46,12 +46,14 @@ class Estate:
         area: dict[str, Optional[str]] = {}
         for b in world.get("buildings", ()):
             area[b["id"]] = types.get(b.get("district") or where.get(b["id"]))
-            if b.get("playerHome") or b.get("free"):     # `free`: the empty houses of the private sector
+            if b.get("playerHome") or b.get("free") or b.get("governorHome"):     # `free`: the empty houses of the private sector
                 floors = int(b.get("floors_count") or 2)
                 self.register({"id": b["id"], "kind": "house", "building": b["id"], "district": area[b["id"]] or (b.get("district") if b.get("district") in P["districts"] else self._district(b["id"])),
                                "m2": round(float(b.get("w", 11)) * float(b.get("d", 9)) * floors), "floors": floors, "rooms": int(b.get("rooms_count") or 6),
                                "address": b.get("address", ""), "lot": round(lots.get(b["id"], 300))})
         self.tenants: dict[str, str] = {}                # starter flat -> player, from the rows of `starter`
+        self.wish: dict[str, str] = {}                   # newcomer -> district he wants to live in, until he gets his flat
+        self._quarter: dict[str, str] = {}
         self._pool: list[str] = []                       # starter flats in the order they are given out
         for b in world.get("blocks", ()):
             self.register_block({**b, "district": area.get(b["id"]) or b["district"]})
@@ -106,6 +108,38 @@ class Estate:
                        "lot": round(p["lot"]), "address": p.get("address", "")})
 
     # -- starter flats (§19, §22) --------------------------------------------------
+    def quarter_of(self, building: str) -> str:
+        """Name of the city district a building stands in (shared/world/index.json), "" = none."""
+        if building not in self._quarter:
+            b, name = (getattr(self.sim, "buildings", None) or {}).get(building) or {}, ""
+            if b.get("x") is not None:
+                x, z = float(b["x"]), float(b["z"])
+                for d in (getattr(self.sim, "world", None) or {}).get("districts") or ():
+                    p, odd = d.get("poly") or (), False
+                    for (x1, z1), (x2, z2) in zip(p, p[-1:] + p[:-1]):
+                        if (z1 > z) != (z2 > z) and x < (x2 - x1) * (z - z1) / (z2 - z1) + x1:
+                            odd = not odd
+                    if odd:
+                        name = d["name"]
+                        break
+            self._quarter[building] = name
+        return self._quarter[building]
+
+    def start_quarters(self) -> list[dict]:
+        """Districts where a newcomer can settle: {id, free, x, z}; the id is the name of the district on the map."""
+        out: dict[str, list] = {}
+        blds = getattr(self.sim, "buildings", None) or {}
+        for u in self._pool:
+            if u in self.tenants or self.s.get("props", u) or self.s.get("held", u):
+                continue
+            b = self.units[u]["building"]
+            if q := self.quarter_of(b):
+                row = out.setdefault(q, [0, 0.0, 0.0])
+                row[0] += 1
+                row[1] += float(blds[b]["x"])
+                row[2] += float(blds[b]["z"])
+        return [{"id": q, "free": n, "x": round(x / n), "z": round(z / n)} for q, (n, x, z) in sorted(out.items(), key=lambda i: -i[1][0])]
+
     def starter_unit(self, who: Any, near_building: Optional[str] = None) -> Optional[dict]:
         w = norm(who)
         r = self.s.get("starter", w)
@@ -113,8 +147,9 @@ class Estate:
             free = [u for u in self._pool if u not in self.tenants and not self.s.get("props", u) and not self.s.get("held", u)]
             if not free:
                 return None
-            uid = None
-            if near_building:
+            want = self.wish.pop(w, None)                     # the district he has chosen goes before the house of the friend who invited him
+            uid = next((u for u in free if self.quarter_of(self.units[u]["building"]) == want), None) if want else None
+            if uid is None and near_building:
                 uid = next((u for u in free if self.units[u]["building"] == near_building), None)
                 if uid is None:
                     blds = getattr(self.sim, "buildings", None) or {}
@@ -181,6 +216,9 @@ class Estate:
         u, r = self.units[uid], self.s.get("props", uid)
         if self.s.get("held", uid):
             return "held"
+        from .residence import reserved
+        if reserved(self.sim, uid) and not r:
+            return "home"
         if r:
             return "listed" if r.get("listing") else "owned"
         if self._state(u["building"]) not in ("built", "plot"):
@@ -237,6 +275,9 @@ class Estate:
             st, r = self.status(uid), self.s.get("props", uid)
             if r and r["owner"] == w:
                 return fail("Это уже ваше")
+            from .residence import reserved
+            if reserved(self.sim, uid):
+                return fail("Это резиденция губернатора, она не продаётся")
             if st == "held":
                 return fail("На этот дом уже подана заявка")
             if st not in ("free", "listed"):
@@ -274,6 +315,9 @@ class Estate:
 
     def _not_sellable(self, w: str, uid: Any) -> str:
         r = self.s.get("props", uid) if isinstance(uid, str) else None
+        from .residence import reserved
+        if reserved(self.sim, uid):
+            return "Резиденцию губернатора нельзя продать"
         if not r or r["owner"] != w:
             return "Продать можно только свой купленный дом"
         if self.s.get("held", uid):
@@ -413,6 +457,10 @@ class Estate:
         r = self.s.get("props", uid) if isinstance(uid, str) else None
         if not r or r["owner"] != w or self.kind(uid) == "plot":
             return fail("Жить можно только в своём построенном доме")
+        from .residence import reserved, governor_no
+        gov = governor_no(self.sim)
+        if gov and norm(who) == f"p:{gov}" and not reserved(self.sim, uid):
+            return fail("Губернатор живёт в резиденции")
 
         def go() -> Result:
             for x in self.mine(w):
@@ -434,6 +482,8 @@ class Estate:
         h = self.homes
         if h is None:
             return
+        from .residence import ensure
+        ensure(self.sim)
         taken = {self.units[r["id"]]["building"] for r in self.s.rows("props") + self.s.rows("held") if r["id"] in self.units and self.units[r["id"]]["kind"] != "flat"}
         if any(b in taken for b in h.player_houses):
             h.player_houses[:] = [b for b in h.player_houses if b not in taken]

@@ -34,7 +34,7 @@ export class Layout {
     const W = root.clientWidth, Hh = root.clientHeight; if (!W || !Hh) return;
     const cs = getComputedStyle(hud), pad = (k) => parseFloat(cs[k]) || 0, m = clamp(Math.min(W, Hh) * 0.026, 8, 16), g = this.g = W < 420 || Hh < 420 ? 7 : 9;
     const B = this.B = { l: pad('paddingLeft') + m, t: pad('paddingTop') + m, r: W - pad('paddingRight') - m, b: Hh - pad('paddingBottom') - m }, w = B.r - B.l, hh = B.b - B.t, touch = !ui.fine, P = this.P = [];
-    const small = ui.small(), fold = small && H.well === true && !H.vitBar.hidden; H.placePill.hidden = !H.place.textContent || (small && !H.placeNew); H.vitBar.classList.toggle('fold', fold);
+    const small = ui.small(), lean = small && touch, fold = small && !lean && H.well === true && !H.vitBar.hidden; hud.classList.toggle('lean', lean); H.placePill.hidden = !H.place.textContent || (small && !H.placeNew); H.vitBar.classList.toggle('fold', fold);
     const V = (k, v) => { if (this['$' + k] !== v) { this['$' + k] = v; hud.style.setProperty('--' + k, `${v}px`); } };
     const mini = Math.round(clamp(Math.min(w * 0.25, hh * 0.18), 72, 132)), act = Math.round(clamp(Math.min(w * 0.21, hh * 0.24), 62, 80)), act2 = Math.round(clamp(act * 0.68, 46, 56));
     V('mini', mini); V('joy', Math.round(clamp(Math.min(w * 0.33, hh * 0.36), 96, 126))); V('act', act); V('act2', act2);
@@ -81,12 +81,13 @@ export class Layout {
       if (!S) S = low ? place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) : place(H.sky, 'sky', [{ v: '' }], row1) || place(H.sky, 'sky', [{ v: '' }, { v: 'short' }, { v: 'day' }], left) || place(H.sky, 'sky', [{ v: 'short' }], row1) || place(H.sky, 'sky', [{ v: 'day' }], left, { scan: { x: 0, y: 0 } });
     }
     // 5. how I feel
-    U ||= place(H.vitBar, 'vit', [{ v: '' }, { v: 'tight' }, { v: 'two' }], (ww, h) => [[B.l, under()], ...(S && S.y > A.y ? [[S.x + S.w + g, S.y]] : []), [B.l + (J ? J.w + g : 0), B.b - h]], { scan: { x: 0, y: 0 } });
+    if (lean && !H.few && !H.card) H.vitBar.classList.add('off'); // a phone: nothing is low, nothing to show; all the needs are in the menu and behind the portrait
+    else U ||= place(H.vitBar, 'vit', [{ v: '' }, { v: 'tight' }, { v: 'two' }], (ww, h) => [[B.l, under()], ...(S && S.y > A.y ? [[S.x + S.w + g, S.y]] : []), [B.l + (J ? J.w + g : 0), B.b - h]], { scan: { x: 0, y: 0 } });
     // the hint above the hand needs its place before anything else is spread around
     const ph = 52, pw = Math.min(210, w * 0.6), ps = touch ? [[B.r - pw, X.y - g - ph], [X.x - g - pw, B.b - ph], [clamp(W / 2 - pw / 2, B.l, B.r - pw), B.b - ph]] : [[clamp(W / 2 - pw / 2, B.l, B.r - pw), B.b - ph - Math.min(60, hh * 0.08)], [B.r - pw, B.b - ph]], hold = ps.map(([x, y]) => ({ x, y, w: pw, h: ph })).find((r) => fits(r));
     if (hold) P.push(Object.assign(hold, { key: 'hold' }));
     // 6. bag, journal, houses (and the crest)
-    place(H.tools, 'tools', [{ v: '' }, { v: 'row' }, { v: 'grid' }], (ww, h) => { const v = H.tools.dataset.v; return v === '' ? [[B.r - ww, M.y + M.h + g]] : [[M.x - g - ww, M.y], [B.r - ww, M.y + M.h + g], [M.x - g - ww, M.y + M.h - h]]; }, { scan: { x: 1, y: 0.3 } });
+    if (lean) H.tools.classList.add('off'); else place(H.tools, 'tools', [{ v: '' }, { v: 'row' }, { v: 'grid' }], (ww, h) => { const v = H.tools.dataset.v; return v === '' ? [[B.r - ww, M.y + M.h + g]] : [[M.x - g - ww, M.y], [B.r - ww, M.y + M.h + g], [M.x - g - ww, M.y + M.h - h]]; }, { scan: { x: 1, y: 0.3 } });
     hud.classList.toggle('notools', H.tools.classList.contains('off'));   // no room: one menu button in the corner, same size as the one it replaces
     // 7. where to go now
     const T = H.track;
@@ -171,7 +172,7 @@ export class Layout {
     const { B } = this, P = this.P, el = d.el, board = el.classList.contains('tram--stop'), kids = el === this.ui.hud.toasts ? [...el.children] : board ? [...el.querySelectorAll('li')] : [], wide = Math.min(d.want, B.r - B.l), most = board ? 9 : this.ui.small() ? 1 : 3, yields = d.panel ? ['', 'place'] : ['', 'place', 'strip', 'track', 'chat', 'tools', 'vit', 'prompt', 'sky', 'mini', 'joy', 'acts', 'corner', 'me'];
     const was = el._spot, first = el.firstChild, key = d.key || 'dock', keep = (rect) => { this.P = [...P, { ...rect, el, key }]; kids.forEach((k, i) => { if (i < was.n) k.start?.(); }); return true; };
     if (was && was.first === first && was.W === this.W && !el.classList.contains('off')) { // still there and still free: nothing jumps while it is read
-      kids.forEach((k, i) => { k.style.display = i < was.n ? '' : 'none'; }); const q = { x: was.x, y: was.y, w: el.offsetWidth, h: el.offsetHeight }; if (Math.abs(q.w - was.w) < 2 && Math.abs(q.h - was.h) < 2 && !P.some((p) => hit(q, p, 1))) return keep(q);
+      kids.forEach((k, i) => { k.style.display = i < was.n ? '' : 'none'; }); const q = { x: was.x, y: was.y, w: el.offsetWidth, h: el.offsetHeight }; if (Math.abs(q.w - was.w) < 2 && Math.abs(q.h - was.h) < 2 && q.x >= B.l - 1 && q.y >= B.t - 1 && q.x + q.w <= B.r + 1 && q.y + q.h <= B.b + 1 && !P.some((p) => hit(q, p, 1))) return keep(q); // inside of the screen as it is now: Telegram may have gone full screen
     }
     for (let y = 0; y < yields.length; y++) {
       const skip = yields.slice(1, y + 1); if (y && !P.some((q) => q.key === yields[y])) continue; if (d.must !== true && y > (d.deep || 6)) break; if (yields[y] === 'track' && el.classList.contains('event') && this._task && performance.now() - this._task < 8000) break;
