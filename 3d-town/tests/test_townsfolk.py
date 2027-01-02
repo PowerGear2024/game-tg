@@ -83,6 +83,23 @@ def test_data():
         out.unlink(missing_ok=True)
 
 
+def test_nobody_inside_another():
+    print("people of one place stand beside each other")
+    s = town(13.0, holiday=True)
+    s.observers = [(p["x"], p["z"]) for p in s.places.pois.values() if str(p["id"]).startswith("poi_sq")][:6]
+    long, seen = Counter(), 0
+
+    def each(k):
+        nonlocal seen
+        if k % 10 or k < 100:
+            return
+        L = [b for b in s.folk.active.values() if not b.seated and getattr(b, "tramcar", None) is None]
+        seen = max(seen, len(L))
+        long.update((a.eid, b.eid) for i, a in enumerate(L) for b in L[i + 1:] if abs(a.y - b.y) < 1 and math.hypot(a.x - b.x, a.z - b.z) < 0.4)
+    run(s, 50, each)
+    check("nobody stands in another person", seen > 15 and max(long.values(), default=0) <= 5, f"{seen} people, longest {max(long.values(), default=0)} s")
+
+
 def test_street():
     print("people around a player")
     s, still = town(16.8, holiday=True), town(16.8, holiday=True)
@@ -98,8 +115,8 @@ def test_street():
         most = max([most] + [sum(1 for n in F.active.values() if n.near_pid == i) for i in (1, 2)])
         now = {}
         for i, n in F.active.items():
-            now[i] = (n.x, n.z, n.acc + 0.1)           # + the time its next step covers: a body far away saves up several
-            if i in last and math.hypot(n.x - last[i][0], n.z - last[i][1]) > 6.0 * last[i][2] + 0.1 and not n._exit:
+            now[i] = (n.x, n.z, n.acc + 0.1, getattr(n, "tramcar", None) is not None)           # + the time its next step covers: a body far away saves up several
+            if i in last and math.hypot(n.x - last[i][0], n.z - last[i][1]) > 6.0 * last[i][2] + 0.1 and not n._exit and not now[i][3] and not last[i][3]:          # a passenger goes as fast as his tram
                 jumps.append((i, n.act_name, k, round(math.hypot(n.x - last[i][0], n.z - last[i][1]), 2), round(last[i][2], 1)))
             if n.near_player and not n.seated and not n._exit and not PH.can_stand(n.x, n.z, n.y, 0.1) and all(math.hypot(n.x - a, n.z - b) > 1.2 for a, b in DOORS):   # a leaf that swings
                 walls.append((i, n.act_name, round(n.x, 1), round(n.z, 1)))
@@ -276,6 +293,7 @@ def test_feast():
 if __name__ == "__main__":
     T = time.time()
     test_data()
+    test_nobody_inside_another()
     test_talk(test_street())
     test_work()
     test_seller()

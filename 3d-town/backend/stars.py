@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -201,6 +202,31 @@ class StarsService:
         except Exception as exc:
             logger.warning("answerPreCheckoutQuery error: %s", type(exc).__name__)
 
+    async def _send_start_webapp(self, chat_id: int, start_arg: str = "") -> None:
+        url = os.environ.get("TELEGRAM_WEBAPP_URL", "").strip()
+        if not auth.BOT_TOKEN or not url.startswith("https://"):
+            return
+        if re.fullmatch(r"inv_\d{1,9}", start_arg or ""):
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}startapp={start_arg}"
+        body: Dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": "Вітаємо у «Мій Харків»! 🏙\nНатисніть кнопку нижче, щоб відкрити 3D-місто прямо в Telegram.",
+            "reply_markup": {
+                "inline_keyboard": [[{
+                    "text": "🏙 Відкрити «Мій Харків»",
+                    "web_app": {"url": url},
+                }]]
+            },
+        }
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=8)) as http:
+                async with http.post(f"https://api.telegram.org/bot{auth.BOT_TOKEN}/sendMessage", json=body) as r:
+                    if r.status != 200:
+                        logger.warning("sendMessage /start failed: %s", r.status)
+        except Exception as exc:
+            logger.warning("sendMessage /start error: %s", type(exc).__name__)
+
     async def handle_webhook(self, request: web.Request) -> web.Response:
         if not self._check_webhook_secret(request):
             return web.json_response({"error": "Forbidden"}, status=403)
@@ -248,5 +274,15 @@ class StarsService:
                 return web.json_response({"ok": False, "error": "Payment mismatch"}, status=400)
             fulfilled, _ = self.fulfill_order(order_id, charge_id)
             return web.json_response({"ok": True, "fulfilled": fulfilled})
+
+        if isinstance(msg, dict) and isinstance(msg.get("text"), str):
+            text = msg["text"].strip()
+            if text.startswith("/start"):
+                parts = text.split(maxsplit=1)
+                start_arg = parts[1].strip() if len(parts) > 1 else ""
+                chat_id = (msg.get("chat") or {}).get("id")
+                if isinstance(chat_id, int) and not isinstance(chat_id, bool):
+                    await self._send_start_webapp(chat_id, start_arg)
+                    return web.json_response({"ok": True, "started": True})
 
         return web.json_response({"ok": True})

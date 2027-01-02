@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The metro on the client: solids of the stations, trains by the clock of the server, what is drawn below the street and its light. Owner: TRANSPORT.
  * Server: backend/sim/metro.py. Pictures: hall.js. The cars are cars like the trams (index.js), numbers from 100; `ride` and everything aboard is done there.
@@ -36,7 +37,7 @@ function expandPlan(p) {
   }
   box(-2.1, 2.1, -3.5, -3.2, -0.12, 3.1);
   const cols = [];
-  const halls = [[0, true], ...(twin ? [[ASIDE, false]] : [])];
+  const halls = /** @type {Array<[number, boolean]>} */ ([[0, true], ...(twin ? [[ASIDE, false]] : [])]);
   for (const [hx, street] of halls) {
     cols.push([]);
     const za = street ? z1 : gate - 0.4;
@@ -98,12 +99,14 @@ export class Metro {
   constructor(T, net, Car) {
     if (Array.isArray(net?.plans)) net.plans = net.plans.map(expandPlan);
     this.T = T; this.app = T.app; this.net = net; this.fare = net.fare; this.below = false; this.k = 0; this.cars = []; this.views = new Map(); this.halls = new Map(); this.said = '';
+    /** @type {THREE.Vector3 | undefined} */ this._fv = undefined;
+    /** @type {Record<string, any> | undefined} */ this._b = undefined;
     this.app.rig.roof = (p, f) => this._roof(p, f); this.stations = net.stations.map((s, i) => ({ ...s, i, c: Math.cos(s.rot), s: Math.sin(s.rot), plan: net.plans[s.plan] })); this.ways = net.ways.map((d) => new Way(d, net));
     for (const w of this.ways) for (let j = 0; j < w.count; j++) for (let i = 0; i < net.cars; i++) { const c = new Car(net.no + this.cars.length, w); Object.assign(c, { M: this, metro: true, got: true, phase: w.phase + j * net.headway, off: ((net.cars - 1) / 2 - i) * net.pitch, nth: i, run: j, row: (w.n - 1) * 2 + w.way, dir: 0 }); c.move = Metro.move; this.cars.push(c); }
     for (const s of this.stations) this.app.physics.addArea(this._part(s));
     this.group = new THREE.Group(); this.group.name = 'metro'; this.group.visible = false; this.app.scene.add(this.group); this.mats = materials();
   }
-  /** A car, this way and run, at a moment of the server's clock. */
+  /** A car, this way and run, at a moment of the server's clock. @this {any} */
   static move(now, dt) {
     const w = this.line, tau = now / 1000 + this.phase, s = w.sAt(tau) + this.off, [c, here] = w.callAt(tau), t = w.wrap(tau); this.active = t < w.end; this.show = tau; this.call = c;
     const v = Math.abs(s - this.s) / Math.max(dt, 1e-3); this.v = v > 40 ? 0 : this.v + (v - this.v) * (1 - Math.exp(-8 * dt)); this.s = s; this.last = here && c[2] === w.stops.length - 1; this.side = here && t >= c[0] + 0.5 && t <= (this.last && !this.M.full(this) ? c[0] + 7 : c[1] - 1.3) ? -1 : 0; this.lead = this.nth === 0 ? 1 : 0; this.open[0] = this._slide(this.open[0], this.side < 0, dt); this.pose();
@@ -173,7 +176,7 @@ export class Metro {
   /** A hall is built in parts beforehand, near its entrance or on the way to it: undefined until it is there. */
   _hall(i) {
     const g = this.halls.get(i); if (g || this.halls.has(i)) return g; this.halls.set(i, null);
-    this.app.perf.jobs.add(hall(this.net, i, this.mats), { prio: 0, name: `hall ${i}`, owner: 'metro' }).done.then((h) => { if (!h) { this.halls.delete(i); return; } const q = new THREE.Group(); q.add(h); q.boards = h.boards; this._place(q, this.stations[this.net.halls[i].st]); this.halls.set(i, q); q.visible = false; });
+    this.app.perf.jobs.add(hall(this.net, i, this.mats), { prio: 0, name: `hall ${i}`, owner: 'metro' }).done.then((h) => { if (!h) { this.halls.delete(i); return; } const q = /** @type {any} */ (new THREE.Group()); q.add(h); q.boards = h.boards; this._place(q, this.stations[this.net.halls[i].st]); this.halls.set(i, q); q.visible = false; });
     return undefined;
   }
   _place(g, s) { g.position.set(s.x, s.y, s.z); g.rotation.y = s.rot; g.updateMatrixWorld(true); this.group.add(g); }
@@ -195,7 +198,7 @@ export class Metro {
     if (seg.length && !this.tube) { this.tube = tunnel(this.mats); this.group.add(this.tube); } if (this.tube) { const t = this.tube, n = Math.min(seg.length, 90); for (let i = 0; i < n; i++) { const [w, s] = seg[i]; w.point(0, s - 3, _q); w.point(0, s + 3, _r); const ux = _r[0] - _q[0], uy = _r[1] - _q[1], uz = _r[2] - _q[2], l = Math.hypot(ux, uz) || 1, k = uy / l; _m.set(uz / l, 0, ux / l, (_q[0] + _r[0]) / 2, 0, 1, k, (_q[1] + _r[1]) / 2, -ux / l, 0, uz / l, (_q[2] + _r[2]) / 2, 0, 0, 0, 1); t.setMatrixAt(i, _m); } t.count = n; t.visible = n > 0; t.instanceMatrix.needsUpdate = true; }
     // trains
     const list = []; if (this.below) for (const c of this.cars) { if (!c.active) continue; const mine = r && c.line === r.car.line && c.run === r.car.run; if (!mine && !(shown.size && c.line.stops.some((q) => shown.has(q.hall) && Math.abs(q.s - c.s) < 66))) continue; if (Math.hypot(c.x - cam.x, c.z - cam.z) > 95) continue; list.push(c); if (!mine) c.cut = this._cut(c); else if (c !== r.car) { c.cut = null; this.T.cutaway(c); } }
-    if (list.length && !this.trains) { const lines = []; for (const w of this.ways) if (!w.way) lines[w.n - 1] = { n: w.n, color: COLORS[w.n], stops: w.stops }; this.trains = new Trams(app.ctx, { cars: { length: 20 } }, lines, 'metro'); this.trains.nearM = 200; this.group.add(this.trains.group); } this.list = list.slice(0, 18); this.trains?.draw(this.list);
+    if (list.length && !this.trains) { const lines = []; for (const w of this.ways) if (!w.way) lines[w.n - 1] = { n: w.n, color: COLORS[w.n], stops: w.stops }; const tr = /** @type {any} */ (new Trams(app.ctx, { cars: { length: 20 } }, lines, 'metro')); tr.nearM = 200; this.trains = tr; this.group.add(this.trains.group); } this.list = list.slice(0, 18); this.trains?.draw(this.list);
   }
   /** Where the hero and the name over his head are on the screen: down here the camera is lower than in the street, and the HUD lays its boards past him. */
   figure() {
@@ -214,7 +217,7 @@ export class Metro {
     if (this.deep) { const mine = this._keepers(); for (const o of scene.children) if (!mine.has(o) && o !== env.group) vis(o); for (const o of env.group.children) if (o !== env.sun && o !== env.sun.target && o !== env.hemi && o !== env.lights.group) vis(o); for (const o of env.lights.group.children) if (!o.isLight) vis(o); }
     if (this.k > 0.12 && !this.deep) for (const o of scene.children) if (o.name === 'env-weather') vis(o); // no snow under the ceiling
     for (const l of env.lights.pool) { const o = l.light || l.l || l; if (o.isLight) mix(o, 'intensity', 0); }
-    const sc = env.sun.color.clone(), hc = env.hemi.color.clone(), hg = env.hemi.groundColor.clone(), D = env.lightDir.clone(), fogC = env.fog.color.clone(), U = [E.lampRect, E.cloudSh, E.fogSun, E.fogGlow, E.skyZ, E.skyS].map((u) => [u, u.w]), sky = [E.skyZ, E.skyH, E.skyB].map((u) => [u, u.x, u.y, u.z]), g = [G.wet, G.snow, G.lamps, G.night].map((u) => [u, u.value]), p = env.post.final.uniforms, P = ['expo', 'sat', 'con', 'vig'].filter((q) => p[q]).map((q) => [p[q], p[q].value]);
+    const sc = env.sun.color.clone(), hc = env.hemi.color.clone(), hg = env.hemi.groundColor.clone(), D = env.lightDir.clone(), fogC = env.fog.color.clone(), U = /** @type {Array<[any, number]>} */ ([E.lampRect, E.cloudSh, E.fogSun, E.fogGlow, E.skyZ, E.skyS].map((u) => [u, u.w])), sky = /** @type {Array<[any, number, number, number]>} */ ([E.skyZ, E.skyH, E.skyB].map((u) => [u, u.x, u.y, u.z])), g = /** @type {Array<[any, number]>} */ ([G.wet, G.snow, G.lamps, G.night].map((u) => [u, u.value])), p = env.post.final.uniforms, P = ['expo', 'sat', 'con', 'vig'].filter((q) => p[q]).map((q) => [p[q], p[q].value]);
     env.sun.color.lerp(_w.set('#fff1d8'), k); env.hemi.color.lerp(_w.set('#fff6e6'), k); env.hemi.groundColor.lerp(_w.set('#b9a78f'), k); mix(env.sun, 'intensity', 1.25 * this.tun); mix(env.hemi, 'intensity', 1.35 * this.tun); env.lightDir.lerp(_v.set(0.16, 0.97, 0.1), k).normalize(); mix(env.fog, 'density', 0.0005); env.fog.color.lerp(_w.set('#1a1a1c'), k);
     for (const [u, v] of U) u.w = v * (1 - k * (u === E.skyZ ? 0.7 : 1)); for (const [u, x, y, z] of sky) { const a = 0.5; u.x = x + (a - x) * k; u.y = y + (a * 0.96 - y) * k; u.z = z + (a * 0.88 - z) * k; } G.wet.value *= 1 - k; G.snow.value *= 1 - k; G.lamps.value += (1 - G.lamps.value) * k; G.night.value *= 1 - k;
     mix(renderer, 'toneMappingExposure', 1); mix(scene, 'environmentIntensity', 0.3); for (const [u, v] of P) { const to = u === p.expo ? 1 : u === p.vig ? 0.16 : 1; u.value = v + (to - v) * k; }
@@ -248,7 +251,7 @@ export class Metro {
     const a = this.gate(), to = a && a[2] < a[0].plan.gate ? 1 : -1;
     if (a && to * Math.cos(me.rot - a[0].rot) > -0.35) { const inside = to > 0, q = this.world(a[0], a[1], 0, a[0].plan.gate); return p(`gate${inside ? 1 : 0}`, 'door', inside ? 'Выйти через турникет' : 'Пройти через турникет', inside ? 'Выход бесплатно' : `Проезд ${coins(this.fare)}, пересадки бесплатно`, { cmd: 'metro', do: 'gate' }, { x: q[0], z: q[2] }); }
     const h = this.hallOf(); if (!h) return undefined;
-    const hall = this.net.halls.indexOf(h), T = this.terminus(hall); if (T && T[0]) {
+    const hall = this.net.halls.indexOf(h), T = this.terminus(hall); if (T && T[0] && this.here) {
       const dx = this.here[1] - h.hx, arr = this.edge(T[1], hall); if (Math.abs(dx) > 2.3 && (dx < 0 ? 'слева' : 'справа') === arr) {
         const go = this.edge(T[0], hall), q = this.arrivals(h.id, 1)[0], sec = q ? Math.ceil(q.sec / 10) * 10 : 0, when = !q ? '' : sec < 5 ? ', поезд уже стоит' : sec < 60 ? `, поезд через ${sec} с` : `, поезд через ${Math.round(sec / 60)} мин`, stands = (this.list || []).some((c) => c.last && Math.abs(c.x - me.x) < 20 && Math.abs(c.z - me.z) < 20), why = `Посадка на другой стороне платформы, ${go} от входа`;
         return { ...p(`end${hall}`, 'metro', stands ? `Дальше не идёт, посадка ${go}` : `Посадка ${go} от входа`, `${go === 'слева' ? 'Слева' : 'Справа'} от входа${when}`, {}), allowed: false, why };
@@ -266,7 +269,8 @@ export class Metro {
   }
   /** Screen-space hit test for metro pavilions, turnstiles, and trains. */
   pick(px, py, w, h, cam, v, me, radius = 44) {
-    let best = null, bs = Infinity;
+    /** @type {any} */ let best = null;
+    let bs = Infinity;
     const hit = (obj, wx, wy, wz, rad) => {
       v.set(wx, wy, wz).project(cam);
       if (v.z > 1) return;

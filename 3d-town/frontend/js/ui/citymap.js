@@ -465,7 +465,15 @@ export class CityMap {
     const taxi = T?.to && !T.state && (!v || Math.hypot(p.x - v.x, p.z - v.z) > 60) ? T : null;
     const set = () => { this.flag = { x: p.x, z: p.z }; ui.way(go); };
     const marked = mark && navigable; if (marked) set();
-    clear(this.tip, h('div.map__tip', h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))),
+    const isSurfaceRide = (p.cat === 'ride' && !p.metro) || (p.khRoute && (p.kind === 'tram' || p.kind === 'trolley'));
+    const isTrolley = p.kind === 'trolley' || /троллейб|тролейб/i.test(p.name || c.title || '');
+    const rideThumb = isSurfaceRide
+      ? h('img.map__ride-ic', { src: isTrolley ? '/assets/ui/transport/trolley_pts12.webp' : '/assets/ui/transport/tram_tatra.webp', alt: '', 'aria-hidden': 'true' })
+      : null;
+    clear(this.tip, h('div.map__tip',
+      rideThumb
+        ? h('div.map__who.map__who--ic', rideThumb, h('div', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))))
+        : h('div.map__who', h('h4', c.title), h('p', [c.text, d].filter(Boolean).join(', '))),
       h('button.x', { 'aria-label': ml('Закрити', 'Закрыть', 'Close'), click: () => marked ? this.clear() : clear(this.tip) }, icon('close')), rides?.length ? h('div.map__rides', rides) : null,
       h('div.map__do', { cls: taxi && c.more ? 'map__do--3' : '' },
         c.more ? btn(c.more[0], c.more[1], { kind: 'quiet', cls: 'btn--sm' }) : null,
@@ -529,7 +537,7 @@ export class CityMap {
       for (const st of this.khTransit.allMetro) put(st, ml(st.name, st.nameRu || st.name, st.name), ml(st.lineName, st.lineNameRu || st.lineName, st.lineName), 'map', 0.4, 'metro', `${st.name} ${st.nameRu || ''} ${st.transfer || ''}`);
       for (const r of this.catalogue.routes) {
         const k = r.kind === 'metro' ? ml('Метро', 'Метро', 'Metro') : r.kind === 'tram' ? ml('Трамвай', 'Трамвай', 'Tram') : r.kind === 'trolley' ? ml('Тролейбус', 'Троллейбус', 'Trolleybus') : r.kind === 'marshrutka' ? ml('Маршрутка', 'Маршрутка', 'Marshrutka') : ml('Автобус', 'Автобус', 'Bus');
-        put(r, `${k} №${r.n}`, r.to, 'it-tram', r.sim3d ? 0.6 : 1.4, r.kind, `${r.n} ${r.name} ${r.to}`);
+        put(r, `${k} №${r.n}`, r.to, r.kind === 'trolley' ? 'it-trolley' : 'it-tram', r.sim3d ? 0.6 : 1.4, r.kind, `${r.n} ${r.name} ${r.to}`);
       }
     }
     for (const z of this.adminZones || []) put({ adminDistrict: z, x: z.x, z: z.z }, ml(z.name[0], z.name[1], z.name[2]), ml(z.sub[0], z.sub[1], z.sub[2]), 'map', 0.8, '', `${z.name.join(' ')} ${z.sub.join(' ')}`);

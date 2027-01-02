@@ -23,6 +23,7 @@ import mimetypes
 import os
 import re
 import signal
+import sys
 import time
 from collections import deque
 from typing import Any, Deque, Dict, Iterable, List, Optional, Set, Tuple
@@ -33,6 +34,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 import auth
 import backup
 import clientfiles
+import fastjson
 from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
 from database import TIDY, TownDatabase
@@ -88,7 +90,10 @@ LIVE_PARTS = ("objects",) + tuple(k for k in SYSTEMS if k not in PLAYER_PARTS + 
 
 
 def dumps(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return fastjson.dumps(obj)
+
+
+UVLOOP_ACTIVE = False
 
 
 def load_optional(name: str) -> Any:
@@ -557,6 +562,7 @@ class TownServer:
         """Five times a second to everybody: one half of the clients in the even ticks, the other in the odd ones. The full look
         around is done once a second per client, at different moments for different clients."""
         if half == 0:
+            self.interest.set_load(len(self.sessions), self.stats["avg_ms"])
             self.look_at_bodies()
             self._pass += 1
         head = '{"type":"snap","t":%d,"e":[' % int(time.monotonic() * 1000)
@@ -600,6 +606,8 @@ class TownServer:
             if appeared:
                 hub.meet(view, s.who, body.x, body.z, appeared, enter)
             if slow:
+                return
+            if hub.near_skip > 1 and (self._pass + s.turn) % hub.near_skip != 0:
                 return
             out = hub.news(view)
         if out:
@@ -806,7 +814,8 @@ class TownServer:
                "cityId": self.city_id, "city": self.city}
         if DEV_MODE:
             t = sorted(self.recent) or [0.0]
-            out.update(pid=os.getpid(), weather=self.actions.weather_msg(), clock=self.actions.clock_msg(), parts=self.last_parts, errors=dict(self.sim.guard.errors),
+            out.update(pid=os.getpid(), orjson=fastjson.HAS_ORJSON, uvloop=UVLOOP_ACTIVE, interest=self.interest.status(),
+                       weather=self.actions.weather_msg(), clock=self.actions.clock_msg(), parts=self.last_parts, errors=dict(self.sim.guard.errors),
                        tick={**{k: round(v, 2) for k, v in self.stats.items()}, "p50": round(t[len(t) // 2], 1), "p95": round(t[int(len(t) * 0.95)], 1)})
         return web.json_response(out)
 
@@ -1277,10 +1286,18 @@ def full_speed() -> None:
 
 if __name__ == "__main__":
     full_speed()
+    if sys.platform != "win32" and os.environ.get("USE_UVLOOP", "1").strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            import uvloop  # type: ignore[import-not-found]
+            uvloop.install()
+            UVLOOP_ACTIVE = True
+        except ImportError:
+            pass
     host = os.environ.get("HOST", "").strip() or "127.0.0.1"      # nginx on the same machine is the way in; another address only on purpose
     auth.check_environment(host)
     port = int(os.environ.get("PORT", "8080"))
     if hasattr(signal, "SIGBREAK"):          # Windows: Ctrl+Break / service managers -> the same graceful stop as Ctrl+C
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
-    logger.info("Starting 3D-Городок on http://%s:%d (DEV_MODE=%s)", host, port, DEV_MODE)
+    logger.info("Starting 3D-Городок on http://%s:%d (DEV_MODE=%s, orjson=%s, uvloop=%s)",
+                host, port, DEV_MODE, fastjson.HAS_ORJSON, UVLOOP_ACTIVE)
     web.run_app(create_app(), host=host, port=port, shutdown_timeout=5, access_log=None)

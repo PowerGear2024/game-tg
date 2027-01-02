@@ -48,7 +48,7 @@ export class QualityManager {
   /** A phone that chooses by itself. */
   get phone() { return this.mobile && this.setting === 'auto'; }
   cap() { return this.phone ? Math.min(window.devicePixelRatio || 1, PHONE) : Math.min(window.devicePixelRatio || 1, this.ios ? 1.1 : { low: 1.1, medium: 1.5, high: 2 }[this.level]); }
-  floor() { return this.phone ? this.cap() : { low: 0.6, medium: 0.75, high: 0.85 }[this.level] * Math.min(1.25, window.devicePixelRatio || 1); }
+  floor() { return this.phone ? this.cap() : { low: 0.7, medium: 0.8, high: 0.9 }[this.level] * Math.min(1.25, window.devicePixelRatio || 1); }
   set(setting) {
     this.setting = LEVELS.includes(setting) ? setting : 'auto'; store.set(QKEY, this.setting);
     this.dead = this.slow = this.calm = 0; this.wait = 8; this.eco = 0; this.lastUp = null;

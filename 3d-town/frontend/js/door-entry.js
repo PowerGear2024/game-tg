@@ -1,3 +1,4 @@
+// @ts-check
 /** Walk through a public doorway only after the server and its animation agree it is open. */
 export class DoorEntry {
   constructor(door, me, now) {

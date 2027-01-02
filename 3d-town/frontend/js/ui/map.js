@@ -1,3 +1,4 @@
+// @ts-check
 /** Painted town: the painter of ground and roofs, the mini-map disc, drawn houses for cards. The full-screen map is citymap.js. */
 import { h, clamp } from './dom.js';
 import { KHARKIV_EXTRA_RIVERS, KHARKIV_RAILWAYS } from './citymap-kharkiv.js';
@@ -194,7 +195,7 @@ class Painter {
     const f = this.w.feast?.(); if (!f) return;
     for (const q of f.plan?.props || []) { if (!/stall|kiosk|booth/.test(q.kind || '')) continue; g.save(); rot(g, { x: q.x, z: q.z, rotY: q.rotY }); g.fillStyle = '#c8402f'; g.fillRect(-1.7, -1.3, 3.4, 2.6); g.fillStyle = '#fff3dc'; g.fillRect(-0.85, -1.3, 0.85, 2.6); g.fillRect(0.85, -1.3, 0.85, 2.6); g.strokeStyle = '#6b2a1c'; g.lineWidth = 0.35; g.strokeRect(-1.7, -1.3, 3.4, 2.6); g.restore(); }
     const R = 3.2 * (f.tree.scale || 1); g.save(); g.translate(f.tree.x, f.tree.z); disc(g, R * 1.25, 'rgba(255,214,120,.55)');
-    for (const [k, col] of [[1, '#2f6b46'], [0.72, '#3b8457'], [0.42, '#4f9d6a']]) { g.beginPath(); for (let i = 0; i < 20; i++) { const a = i * Math.PI / 10, q = R * k * (i % 2 ? 0.74 : 1); g.lineTo(Math.cos(a) * q, Math.sin(a) * q); } g.closePath(); g.fillStyle = col; g.fill(); }
+    for (const [k, col] of /** @type {Array<[number, string]>} */ ([[1, '#2f6b46'], [0.72, '#3b8457'], [0.42, '#4f9d6a']])) { g.beginPath(); for (let i = 0; i < 20; i++) { const a = i * Math.PI / 10, q = R * k * (i % 2 ? 0.74 : 1); g.lineTo(Math.cos(a) * q, Math.sin(a) * q); } g.closePath(); g.fillStyle = col; g.fill(); }
     for (let i = 0; i < 9; i++) disc(g, 0.42, ['#ff5a4a', '#ffd24a', '#5ab4ff'][i % 3], null, 0, Math.cos(i * 2.4) * R * (0.35 + i * 0.06), Math.sin(i * 2.4) * R * (0.35 + i * 0.06)); star(g, 0, 0, R * 0.36); g.fillStyle = '#ffd24a'; g.fill(); g.strokeStyle = '#8a5a10'; g.lineWidth = 0.3; g.stroke(); g.restore();
   }
   /** Trees, beds and fences of the loaded pieces of the big city (world.parts). */
@@ -211,7 +212,7 @@ class Painter {
       for (const t of p.trees || []) { const r = 1.7 * (t.scale || 1), pine = /pine|spruce/.test(t.species); g.fillStyle = 'rgba(42,28,16,.15)'; g.beginPath(); g.arc(t.x + 0.5, t.z + 0.8, r, 0, 7); g.fill(); g.fillStyle = pine ? COL.pine : COL.tree; g.beginPath(); g.arc(t.x, t.z, r, 0, 7); g.fill(); g.fillStyle = pine ? '#4b8660' : COL.tree2; g.globalAlpha = pine ? 0.52 : 0.82; g.beginPath(); g.arc(t.x - r * 0.25, t.z - r * 0.3, r * 0.55, 0, 7); g.fill(); g.globalAlpha = 1; }
     }
   }
-  /** cut: [x, z, r] = only what reaches into the square of half side r around this point; Госпром is 200 m long. */
+  /** @param {CanvasRenderingContext2D} g @param {string} homeId @param {[number, number, number] | null} [cut] */
   roofs(g, homeId, cut = null) {
     if (this.osmBuildings) {
       g.save(); g.translate(0.7, 1.0); g.fillStyle = 'rgba(42,28,16,.20)'; g.fill(this.osmBuildings); g.restore();
@@ -254,20 +255,21 @@ export class TownMap {
   setWorld(w) {
     this.P = new Painter(w); const b = this.P.box, S = this.S = Math.min(4, 1700 / Math.max(b.x1 - b.x0, b.z1 - b.z0)), M = 40; this.M = M;
     const c = this.base = document.createElement('canvas'); c.width = (b.x1 - b.x0 + M * 2) * S; c.height = (b.z1 - b.z0 + M * 2) * S;
-    const g = c.getContext('2d'); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, c.width, c.height); g.setTransform(S, 0, 0, S, (M - b.x0) * S, (M - b.z0) * S); this.P.land(g); this.P.roofs(g, this.ui.homeId); this.drawMini(true);
+    const g = c.getContext('2d'); if (!g) return; g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, c.width, c.height); g.setTransform(S, 0, 0, S, (M - b.x0) * S, (M - b.z0) * S); this.P.land(g); this.P.roofs(g, this.ui.homeId); this.drawMini(true);
   }
   setHome() { if (this.P) this.setWorld(this.P.w); }
   /** The picture of the whole city is too coarse for the little map: a sharp square of 150 m around the player, drawn anew every 35 m. */
   _around(v) {
-    let c = this.near; if (c && c.P === this.P && c.home === this.ui.homeId && Math.hypot(v.x - c.x - 75, v.z - c.z - 75) < 35 && (c.n === this.P.w.version?.() || performance.now() - c.t < 4000)) return c;
+    let c = /** @type {any} */ (this.near); if (c && c.P === this.P && c.home === this.ui.homeId && Math.hypot(v.x - c.x - 75, v.z - c.z - 75) < 35 && (c.n === this.P?.w.version?.() || performance.now() - c.t < 4000)) return c;
     if (!c) { c = this.near = document.createElement('canvas'); c.width = c.height = 480; }
-    const k = 480 / 150, g = c.getContext('2d'); Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); const cut = [v.x, v.z, 76]; if (this.P.w.parts) this.P.paving(g, cut); this.P.roofs(g, c.home, cut); this.P.green(g); this.P.feast(g); return c;
+    if (!this.P) return null;
+    const k = 480 / 150, g = c.getContext('2d'); if (!g) return null; Object.assign(c, { x: v.x - 75, z: v.z - 75, P: this.P, home: this.ui.homeId, n: this.P.w.version?.(), t: performance.now() }); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, 480, 480); g.setTransform(k, 0, 0, k, -c.x * k, -c.z * k); this.P.land(g); const cut = /** @type {[number, number, number]} */ ([v.x, v.z, 76]); if (this.P.w.parts) this.P.paving(g, cut); this.P.roofs(g, c.home, cut); this.P.green(g); this.P.feast(g); return c;
   }
   drawMini(force) {
-    if (!this.P) return; const v = this.ui.view(), el = this.mini; if (!v) return;
+    const P = this.P, base = this.base; if (!P || !base) return; const v = this.ui.view(), el = this.mini; if (!v) return;
     if (!this.mw || force) { this.mw = this.ui.hud.miniBtn.clientWidth || 92; const d = Math.min(2, devicePixelRatio || 1); el.width = el.height = this.mw * d; this.md = d; }
-    const n = this.mw, sc = n / 62, g = el.getContext('2d'), k = sc / this.S; g.setTransform(this.md, 0, 0, this.md, 0, 0); g.fillStyle = this.P.inland ? COL.region : COL.sea; g.fillRect(0, 0, n, n);
-    const b = this.P.box, near = this.S < 2.5 && this._around(v); if (near) g.drawImage(near, n / 2 + (near.x - v.x) * sc, n / 2 + (near.z - v.z) * sc, 150 * sc, 150 * sc); else g.drawImage(this.base, n / 2 - (v.x - b.x0 + this.M) * sc, n / 2 - (v.z - b.z0 + this.M) * sc, this.base.width * k, this.base.height * k);
+    const n = this.mw, sc = n / 62, g = el.getContext('2d'); if (!g) return; const k = sc / (this.S || 1); g.setTransform(this.md || 1, 0, 0, this.md || 1, 0, 0); g.fillStyle = P.inland ? COL.region : COL.sea; g.fillRect(0, 0, n, n);
+    const b = P.box, near = (this.S || 1) < 2.5 && this._around(v); if (near) g.drawImage(near, n / 2 + (near.x - v.x) * sc, n / 2 + (near.z - v.z) * sc, 150 * sc, 150 * sc); else g.drawImage(base, n / 2 - (v.x - b.x0 + (this.M || 0)) * sc, n / 2 - (v.z - b.z0 + (this.M || 0)) * sc, base.width * k, base.height * k);
     const put = (x, z, f, edge) => { let dx = (x - v.x) * sc, dy = (z - v.z) * sc; const d = Math.hypot(dx, dy), R = n / 2 - 11; if (d > R) { if (!edge) return; dx *= R / d; dy *= R / d; } f(n / 2 + dx, n / 2 + dy); };
     for (const e of this.ui.ents()) { if (e.self || e.kind === 'pet' || e.kind === 'car') continue; if (e.kind === 'npc') put(e.x, e.z, (x, y) => MK.npc(g, x, y, 0.55)); else if (e.kind === 'player') put(e.x, e.z, (x, y) => MK.player(g, x, y, 0.65)); }
     const hb = this.ui.houseOf(this.ui.homeId); if (hb) put(hb.x, hb.z, (x, y) => MK.home(g, x, y, 0.62), true);

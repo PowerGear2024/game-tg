@@ -16,6 +16,7 @@ from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import database
+import fastjson
 from auth import DEV_MODE
 from accounts import nick_key, tidy
 from friends import Friends
@@ -81,6 +82,10 @@ SWIM = {**BARE, "top": "swim", "topColor": "#2f6f9e", "topColor2": "#f4efe4", "p
 OUTER = {"coat": "sweater", "jacket": "sweater", "mayor_coat": "mayor_suit"}                       # what stays on when the coat is hung up
 GROW_H = 20.0                  # own garden bed: seeds -> vegetables, watered at least once
 FISH_SEC = (6.0, 13.0)
+
+
+# shelves with goods in the hall of a shop: a customer buys from them, whoever is on a shift there fills them (the same list: GOODS in frontend/js/interact.js)
+GOODS = frozenset(("Раскладывать товар", "Пополнить холодильник", "Раскладывать хлеб", "Расставлять букеты", "Менять воду"))
 
 
 def classify(it: Optional[dict]) -> str:
@@ -822,15 +827,15 @@ class Actions:
             e = self.public(b.pid)
             del e["avatar"]                      # the same as `look`
             e.update(flags=self._flags(b), lookAt=None, prop=b.prop or ("umbrella" if b.carry == "umbrella" else None))
-            text = json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+            text = fastjson.dumps(e)
             self._texts[eid] = (now, b.online, text)
             return text
-        return json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+        return fastjson.dumps(e)
 
     def row(self, e: dict) -> Tuple[str, float, float]:
         x, y, z = e["pos"]
         row = [e["id"], round(x, 2), round(y, 2), round(z, 2), round(e["rot"], 2), e["anim"], e["emo"], e.get("flags", 0), e.get("prop"), e.get("lookAt")]
-        return json.dumps(row, ensure_ascii=False, separators=(",", ":")), x, z
+        return fastjson.dumps(row), x, z
 
     # ------------------------------------------------------------------ tick
     def tick(self, dt: float) -> None:
@@ -1086,6 +1091,9 @@ class Actions:
             return self.toast(s.pid, why, "warn")
         if self.fun is not None and it["kind"] == "work" and s.who not in getattr(self.careers, "runs", ()) and self.fun.use(s.pid, it):       # the poster with the timetable
             return self._emit_used(s.who, it, "read")
+        if it.get("label") in GOODS and s.who not in getattr(self.careers, "runs", ()) and self.sells(it):
+            b.rot = math.atan2(it["x"] - b.x, it["z"] - b.z) if not b.slot else b.rot
+            return self.use_shop(s, ctl, b, it, 0)
         if self.careers is not None and self.careers.use(s.pid, iid):
             return
         if slot is None or self.slots.holder(iid, slot) not in (None, s.who):
@@ -1489,6 +1497,10 @@ class Actions:
         self.start(s.pid, ctl, b, "pet", "pet", 2.5, done, label=f"Гладим: {pet.name}")
 
     # -- shops and work
+    def sells(self, it: dict) -> bool:
+        """This thing stands in a shop, of the city or of a player."""
+        return it["b"] in self.economy.shops or self.economy.business.counter(it) is not None or self.economy.branch(it["b"], it["id"]) is not None
+
     def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
         if self.fun is not None and self.fun.use(s.pid, it):       # tickets and haircuts; the goods of such a shop are one tap further
             return self._emit_used(s.who, it, "shop")

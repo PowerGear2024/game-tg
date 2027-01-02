@@ -29,7 +29,19 @@ export function add(el, kids) {
   return el;
 }
 const NS = 'http://www.w3.org/2000/svg';
+const IMG_ICONS = {
+  'it-tram': '/assets/ui/transport/tram_tatra.webp',
+  'it-trolley': '/assets/ui/transport/trolley_pts12.webp',
+};
 export function icon(name, cls = '') {
+  if (IMG_ICONS[name]) {
+    const img = document.createElement('img');
+    img.className = cls ? `ic ic--img ${cls}` : 'ic ic--img';
+    img.src = IMG_ICONS[name];
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    return img;
+  }
   const s = document.createElementNS(NS, 'svg'), u = document.createElementNS(NS, 'use');
   s.setAttribute('class', `ic ${cls}`); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
   u.setAttribute('href', `#i-${glyph(name)}`); s.append(u);

@@ -61,6 +61,9 @@ const _kLbl = (v) => (Array.isArray(v) ? _il(v[0], v[1], v[2]) : v);
 const style = (kind) => KINDS.find((k) => k[0].test(kind)) || [null, 'hand', null, 'open'];
 const isLight = (k) => /^(light|lamp|switch|light_switch)$/.test(k);
 
+/** shelves with goods: who is not on a shift buys from them (the same list: GOODS in backend/sim/actions.py) */
+const GOODS = { 'Раскладывать товар': 'Купить', 'Пополнить холодильник': 'Купить из холодильника', 'Раскладывать хлеб': 'Купить хлеб', 'Расставлять букеты': 'Купить цветы', 'Менять воду': 'Купить цветы' };
+
 const OWN_WHY = [
   [/bed|sleep|bunk/, ['Спати можна лише у власному домі', 'Спать можно только в своём доме', 'You can only sleep at home']],
   [/shower|bath/, ['Митися можна лише у власному домі', 'Мыться можно только в своём доме', 'You can only wash at home']],
@@ -324,6 +327,7 @@ export class Interactions {
     const [, icon, rawLabel, sound] = style(o.act), label = _kLbl(rawLabel), isBuy = Array.isArray(rawLabel) && rawLabel[1] === 'Купить', st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
     r.icon = icon; r.label = (bed ? label : _loc(o.label) || label) || _il('Використати', 'Использовать', 'Use'); r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
     if (o.quest) { r.hint = _il('Завдання', 'Задание', 'Quest'); return r; }
+    if (GOODS[o.label] && o.building && !this.working?.()) { r.icon = 'bag'; r.label = _loc(GOODS[o.label]); r.sound = 'open'; return r; }
     if (o.kind === 'well') r.label = _il('Попити води', 'Попить воды', 'Drink water'); else if (o.kind === 'busstop' && !/tram/.test(o.id)) r.label = _il('Посидіти на зупинці', 'Посидеть на остановке', 'Sit at stop'); else if (o.kind === 'stall' && (o.label === 'Торговый прилавок' || r.label === 'Торговый прилавок')) r.label = _il('Подивитися прилавок', 'Посмотреть прилавок', 'Browse stall'); // what the button really does
     if (o.kind === 'pick' && this.season?.() === 'winter') { r.allowed = false; r.icon = 'lock'; r.hint = _il('Узимку тут порожньо', 'Зимой здесь пусто', 'Empty in winter'); r.why = _il('Узимку тут нічого не росте. Приходьте навесні', 'Зимой здесь ничего не растёт. Приходите весной', 'Nothing grows here in winter. Come back in spring'); return r; }
     if (isBuy && /^pub_inn/.test(o.building || '')) { r.icon = 'eye'; r.label = _il('Оглянути', 'Осмотреть', 'Inspect'); } // a desk, nothing is sold here

@@ -9,6 +9,44 @@
 
 ---
 
+## 2027-01-02 — Вибіркове перенесення фіксів із `upstream/main` (`046fb4d`, `c4fa859`)
+
+Збережено наш стек (Vite, TypeScript `typecheck`, `fastjson`/`orjson` + адаптивний `Interest`, іконки транспорту, `/start` для `@myKharkiv_bot`, OSM-шар Харкова, iOS `low` у `quality.js`), і перенесено перевірені фікси з `upstream/main`:
+
+- **Персонажі не стоять один в одному (`backend/sim/townsfolk.py`)**: додано `_tight`, `_standing()`, `inside()`, `room()`, `beside()` для ялинки/`_again()`, та захист водія трамвая в `_home()`.
+- **Якісніший LOD персонажів і чіткість (`frontend/js/characters/build.js`, `index.js`, `meshkit.js`, `perf/quality.js`)**: розділення кінцівок і шарів одягу (`parts`, `thin`) при спрощенні, збереження країв під шапкою; нижня межа чіткості на ПК піднята `0.6 → 0.7`, `0.75 → 0.8`, `0.85 → 0.9` (захисти iOS `low` / `cap 1.1` збережено).
+- **Покупка прямо з полиць (`backend/sim/actions.py`, `frontend/js/interact.js`, `frontend/js/i18n/{uk,en}.js`)**: `GOODS` + `sells()` дозволяють купувати з полиць, холодильників, хлібних і квіткових стійок поза зміною; додано `uk`/`en` переклади.
+- **Душ і туалет у квартирах (`tools/worldgen/city/sections.py`, `shared/world/templates.json`)**: персонаж миється всередині кабіни й сідає на унітаз.
+- **Чистка 14 чанків + `DEPLOY.md` + тести**: оновлено 14 чанків `shared/world/c_*.json` (прибрані дерева/ліхтарі з рейок і доріг, без змін `c_12_7.json` і `shared/world/index.json`), додано `3d-town/DEPLOY.md`, `tests/test_transit_data.py`, а також перевірки в `tests/test_hints.py` і `tests/test_townsfolk.py`.
+
+---
+
+## 2027-01-02 — Іконки транспорту Харкова (`tram_tatra.webp` / `trolley_pts12.webp`) у UI
+
+- **`frontend/js/transport/panel.js`**: додано `.tram__ic` і `.tram__head`; на табло зупинки (24×24) та на пульті водія (34×34) показується `trolley_pts12.webp` для тролейбусів і `tram_tatra.webp` для трамваїв.
+- **`frontend/js/ui/citymap.js`**: у картці зупинки / наземного маршруту (`say()`) додано мініатюру 32×32 (`map__ride-ic`), у пошуку (`index`) тролейбусні маршрути використовують `it-trolley`. Canvas-піни на мапі залишено легкими SVG.
+- **`frontend/js/ui/dom.js` і `frontend/style.css`**: у `icon()` додано мапінг `IMG_ICONS` (`it-tram`, `it-trolley`) на WebP з `alt=""` та `aria-hidden="true"` (`setIcon()` для SVG не змінювався); додано стилі `img.ic`, `.map__who--ic`, `.map__ride-ic`.
+
+---
+
+## 2027-01-02 — Коміт QA-фіксів (`0d09f52`), Етап 1 масштабування бекенду (`orjson` + `uvloop` + адаптивний `Interest`) та TypeScript `typecheck` (0 помилок)
+
+- **Git (`lunesko/soft-launch`)**: створено чистий коміт `0d09f52` (*Fix QA-001..QA-005, metro/OSM coordinates, door/shop/tram access, and QA Swarm report*, 34 файли). У `.gitignore` додано `3d-town/tools/worldgen/cache/`, `qa_screenshots/`, `3d-town/Microsoft/`, `3d-town/frontend/Microsoft/`.
+- **Етап 1 масштабування бекенду**:
+  - **`backend/fastjson.py` (`orjson` + fallback на `json`)**: підключено у гарячих шляхах `backend/server.py`, `backend/sim/actions.py` (`full_text`, `row`) і `backend/database.py` (`_text`). Опція `OPT_NON_STR_KEYS` + fallback на `TypeError` (для великих int / нестандартних типів). У `backend/requirements.txt` додано `orjson>=3.10.0` та `uvloop>=0.20.0; sys_platform != "win32"`.
+  - **Linux `uvloop` (`backend/server.py`)**: опціонально вмикається лише поза Windows (`USE_UVLOOP!=0`); у `/api/health` (`DEV_MODE`) додано поля `orjson`, `uvloop`, `interest`.
+  - **Адаптивний `Interest` (`backend/interest.py`, `backend/server.py`)**: 3 рівні навантаження за `online` та `avg_ms` тика:
+    - Tier 0 (норма): `seenMax=150, nearMax=60, crowdAt=160, farMod=3, nearSkip=1` (5 Hz).
+    - Tier 1 (`online >= 80` або `avg_ms >= 14`): `seenMax=90, nearMax=40, crowdAt=90, farMod=4, nearSkip=1`.
+    - Tier 2 (`online > 180` або `avg_ms >= 17`): `seenMax=55, nearMax=35, crowdAt=60, farMod=5, nearSkip=2` (2.5 Hz).
+    - `Thing.turn` переведено на `% 60` (рівномірно ділиться на 3/4/5), `View.far_at` розширено до 5 слотів.
+  - **Тести**: додано `tests/test_stage1_scaling.py` (перевірка UTF-8/fallback `fastjson` і всіх 3 рівнів адаптивного `Interest`).
+- **Поступовий TypeScript (`npm run typecheck` — 0 помилок)**:
+  - `// @ts-check` увімкнено і доведено до **0 помилок** у: `frontend/js/types.js`, `frontend/js/stream.js`, `frontend/js/kharkiv-3d.js`, `frontend/js/transport/metro.js`, `frontend/js/ui/map.js`, `frontend/js/door-entry.js` (+ JSDoc-аннотація `localizeKharkiv` у `frontend/js/ui/citymap-kharkiv.js`).
+  - `npm run build` (`vite build`, 282 модулі) пройшов успішно за 10.49 с.
+
+---
+
 ## 2027-01-02 — Виправлення 5 підтверджених багів QA Swarm (`QA-001..QA-005`) + Top-5 звіту `QA_REPORT_2027-01-01.md`
 
 - **QA-001 (`frontend/js/stream.js`, `frontend/js/app.js`)**: `index.quarter` замінено з `null` на `[]`, додано null-safe перевірку в `inPoly()` (`app.js:51`) і ранній вихід у `CityStream.quarterWorld()` (`stream.js:279`). Помилки `broken.slow` і `broken.later` знижено з `6/6` і `5/6` ботів до **0/6**.

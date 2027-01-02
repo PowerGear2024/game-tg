@@ -427,6 +427,12 @@ function fixStopLabel(raw, coords, lang) {
 /**
  * Localizes a Kharkiv district, metro station, landmark, park, street, or transit stop.
  */
+/**
+ * @param {string | null | undefined} id
+ * @param {string | null | undefined} fallback
+ * @param {string} [lang]
+ * @param {[number, number] | number[] | null} [coords]
+ */
 export function localizeKharkiv(id, fallback, lang = getLang(), coords = null) {
   const fixedStop = fixStopLabel(fallback, coords, lang);
   if (fixedStop) return fixedStop;

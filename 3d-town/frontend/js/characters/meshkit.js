@@ -225,13 +225,15 @@ export class Geo {
   /**
    * Fewer triangles by merging vertices that share a cell. size(i) = cell in metres for vertex i.
    * Position and bones are per cell (no cracks), colour, normal and pattern per cell and look (edges stay sharp).
+   * part(i): vertices of different parts never share a cell (left and right leg, a coat and the trousers under it).
    */
-  *simplify(size, hid) {
+  *simplify(size, hid, part) {
     const o = new Geo(), n = this.n0, cells = new Map(), verts = new Map(), cl = new Int32Array(n), vt = new Int32Array(n), P = this.p, C = this.c, N = this.n, M = this.m;
     const sum = [], cp = [], cn = [];
+    if (hid) { const I = this.i, h = Uint8Array.from(hid); for (let t = 0; t < I.length; t += 3) { const a = I[t], b = I[t + 1], c = I[t + 2]; if (!(hid[a] && hid[b] && hid[c])) h[a] = h[b] = h[c] = 0; } hid = h; yield; } // the edge of a covered area stays: else there is a hole beside the hat
     for (let i = 0; i < n; i++) {
       if (i % 700 === 699) yield; if (hid && hid[i]) { cl[i] = -1; continue; }
-      const a = i * 3, s = size(i), q = Math.round(s * 1000), k = ((Math.round(P[a] / s) + 256) * 512 + Math.round(P[a + 1] / s) + 128) * 512 + Math.round(P[a + 2] / s) + 256 + q * 134217728 * 2;
+      const a = i * 3, s = size(i), q = Math.round(s * 1000), k = ((Math.round(P[a] / s) + 256) * 512 + Math.round(P[a + 1] / s) + 128) * 512 + Math.round(P[a + 2] / s) + 256 + (q + (part ? part(i) : 0) * 256) * 134217728 * 2;
       let c = cells.get(k); if (c === undefined) { cells.set(k, (c = cn.length)); cn.push(0); cp.push(0, 0, 0); } cn[c]++; cp[c * 3] += P[a]; cp[c * 3 + 1] += P[a + 1]; cp[c * 3 + 2] += P[a + 2]; cl[i] = c;
       const oc = (N[a] > 0 ? 1 : 0) + (N[a + 1] > 0.3 ? 2 : N[a + 1] < -0.3 ? 4 : 0) + (N[a + 2] > 0 ? 8 : 0), bk = Math.min(3, C[a] * 4 | 0) + 4 * Math.min(3, C[a + 1] * 4 | 0) + 16 * Math.min(3, C[a + 2] * 4 | 0), kk = ((c * 16 + oc) * 64 + bk) * 16 + M[i * 4 + 2];
       let v = verts.get(kk); if (v === undefined) { verts.set(kk, (v = o.uv.length / 2)); o.uv.push(this.uv[i * 2], this.uv[i * 2 + 1]); o.n.push(0, 0, 0); o.c.push(0, 0, 0); o.c2.push(this.c2[a], this.c2[a + 1], this.c2[a + 2]); o.m.push(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], 0); sum.push([0, c, i]); }

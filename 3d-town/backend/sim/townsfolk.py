@@ -103,6 +103,7 @@ class Folk(Npc):
         self.bed = person.data["bed"]
         self.near_d, self.near_pid = 0.0, None
         self.task: Optional[dict] = None                  # an order of a quest or a job
+        self._tight = 0                                   # s until he looks again whether he stands in somebody
         self.label = "Идёт по делам"
         self.kind_out = "walk"
 
@@ -169,6 +170,13 @@ class Folk(Npc):
         self.umbrella = self.building is None and w.kind in ("rain", "storm") and w.intensity > 0.25 and not self.seated and not self.child and self.kind_out != "jog"
         for k in self.needs:
             self.needs[k] = 70.0
+        if self._tight > 0:
+            self._tight -= 1
+        elif self.person.dep is None and self.act_name not in ("home", "walk", "aside") and not self.moving and not self.seated and self.dialog_pid is None and self.task is None and self.building is None:
+            o = self.sim.folk.inside(self)
+            if o is not None and (not getattr(o, "folk", False) or o.dialog_pid is not None or self.eid > o.eid):       # one of the two makes room
+                self._tight = 4
+                self._drop()
 
     # -- the day -------------------------------------------------------------------
     def _live(self) -> Act:
@@ -244,6 +252,12 @@ class Folk(Npc):
         """Stands about, talks with whoever stands next to him."""
         act = act or s.act
         anims, rng = STAND.get(act, STAND["chat"]), self.rng
+        q = self.sim.folk.room(self, self.x, self.y, self.z)
+        if q is not None:                                     # somebody stands here already: next to him, not in him
+            try:
+                yield from self.goto(*q, WALK * 0.8, 0.15)
+            except ActFail:
+                pass
         while not self._due(s):
             o = self.sim.folk.mate(self) if act in ("chat", "wait", "study", "feed", "tree") else None
             if o is not None and rng.random() < 0.8:
@@ -608,6 +622,7 @@ class Townsfolk:
                 act = "cafe" if "cafe" in str(self._use(place)) else "shop"
             if act == "tree":
                 q = self._ring(self._tree[m.id][0], *TREE)
+                q = q and self.beside(q)                       # the trolleybus passes the square
                 q = q and (q, None)
             else:
                 q = self._spot(r2, act, place)
@@ -777,6 +792,8 @@ class Townsfolk:
             q = self.rest_of(s.path, p)
             if q:
                 n.rot = math.atan2(q[0][0] - n.x, q[0][2] - n.z)
+        if p[3] is None and not n.seated:
+            n.x, n.y, n.z = self.room(n, n.x, n.y, n.z) or (n.x, n.y, n.z)
         n.act_name, n.act_place = s.act, s.place
         n.label, n.kind_out = LABEL.get(s.act, "Идёт по делам"), KIND.get(s.act, "walk")
         n.locate()
@@ -816,7 +833,7 @@ class Townsfolk:
 
     def _home(self, n: Folk) -> bool:
         m = n.person
-        return n.task is None and m.dep is None and m.stays[m.i].act == "home" and n.dialog_pid is None
+        return n.task is None and m.dep is None and m.stays[m.i].act == "home" and n.dialog_pid is None and getattr(n, "tramcar", None) is None      # the driver of a tram is at work
 
     def tick(self, dt: float) -> None:
         sim = self.sim
@@ -895,6 +912,37 @@ class Townsfolk:
             m.body.near_pid = near[1]
             self.crowd[near[1]] += 1
             new += 1
+
+    def _standing(self, n: Any, x: float, y: float, z: float, r: float) -> list[tuple[float, Any]]:
+        """(metres, body) of everybody on his feet within r. Those who got a body in this very tick are not in the hash yet."""
+        out = []
+        for o in {id(o): o for o in (*self.sim.bodies_near(x, z), *self.active.values())}.values():
+            if o is not n and abs(o.x - x) < r and abs(o.z - z) < r and hasattr(o, "anim") and abs(o.y - y) < 1.2 and not getattr(o, "seated", None) and not getattr(o, "slot", None) and getattr(o, "tramcar", None) is None:
+                d = math.hypot(o.x - x, o.z - z)
+                if d < r:
+                    out.append((d, o))
+        return out
+
+    def inside(self, n: Folk) -> Optional[Any]:
+        """Who stands where n stands."""
+        return next((o for d, o in self._standing(n, n.x, n.y, n.z, 0.45) if getattr(o, "speed", 0.0) < 0.1), None)
+
+    def room(self, n: Any, x: float, y: float, z: float) -> Optional[tuple]:
+        """The closest place for one more person, None = this one is free (or there is no better one). Many go to the same few points of a square."""
+        near = self._standing(n, x, y, z, 3.4)
+        if not any(d < 0.6 for d, _ in near):
+            return None
+        at, turn = self.sim.where(x, y, z)[0], n.rng.random() * 6.283
+        for d in (0.85, 1.15, 1.6, 2.2):
+            for k in range(10):
+                a = turn + k * 0.6283
+                px, pz = x + d * math.sin(a), z + d * math.cos(a)
+                if any(math.hypot(o.x - px, o.z - pz) < 0.75 for _, o in near):
+                    continue
+                q = self.sim.nav.nearest_free(px, y, pz, 0.3)
+                if q is not None and abs(q[1] - y) < 0.6 and not self.on_rails(q[0], q[2]) and not self.sim.on_road(q[0], q[2]) and self.sim.where(*q[:3])[0] == at and not any(math.hypot(o.x - q[0], o.z - q[2]) < 0.7 for _, o in near):
+                    return tuple(q[:3])
+        return None
 
     def mate(self, n: Folk) -> Optional[Folk]:
         """Somebody standing next to n who also has time."""
@@ -991,7 +1039,7 @@ class Townsfolk:
         p = (body.x, body.y, body.z) if body is not None else (self._follow(m) or (*m.home, None))[:3]
         at_home = body is None and math.hypot(p[0] - m.home[0], p[2] - m.home[2]) < 0.5
         self.plan(m, int((t - DAWN) // 24))
-        here = Stay(t, t, "home" if at_home else "phone", m.data["house"], tuple(p))
+        here = Stay(t, t, "home" if at_home else "phone", m.data["house"], tuple(p) if at_home else self.beside(tuple(p[:3])))
         rest = list(first or ())                             # extra stops before the others
         busy = rest[-1].end if rest else 0.0
         for s in m.stays[1:]:

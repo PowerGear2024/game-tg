@@ -24,6 +24,7 @@ import time
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import backup
+import fastjson
 from accounts import HOLD_SECONDS, NICK_MAX, Names, nick_key, tidy
 
 log = logging.getLogger("db")
@@ -857,7 +858,7 @@ _PUT_CHAR = """INSERT INTO characters (no, state_json, rev, updated_at) VALUES (
 
 
 def _text(v: Any) -> str:
-    return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    return fastjson.dumps(v)
 
 
 def rekey(v: Any, ids: Dict[int, int]) -> Any:

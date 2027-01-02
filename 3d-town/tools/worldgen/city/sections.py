@@ -108,6 +108,10 @@ class Part:
                 if side:
                     ax, az = x + side * math.cos(rot) * (w / 2 + .32), z - side * math.sin(rot) * (w / 2 + .32)
                     face = math.atan2(x - ax, z - az)
+            if kind == 'shower':                              # under the water, not in front of the cabin
+                slots = [dict(x=R(x), y=.06, z=R(z), rotY=R(rot), pose='stand')]
+            if kind == 'toilet':
+                slots = [dict(x=R(x + fx * .03), y=.42, z=R(z + fz * .03), rotY=R(rot), pose='sit')]
             if act == 'lie':
                 lx, lz, off = math.cos(rot), -math.sin(rot), w / 2 + .3
                 ax, az = x + lx * off * (side or 1), z + lz * off * (side or 1)

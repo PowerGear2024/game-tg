@@ -34,6 +34,15 @@ function cells(raw, body, fine, eyes) { // finer cells on the face and hands
   const si = raw.si, sw = raw.sw, H = B.head, h1 = B.handL, h2 = B.handR, eye = raw.m;
   return (i) => { let b = 0, w = -1; for (let k = 0; k < 4; k++) if (sw[i * 4 + k] > w) { w = sw[i * 4 + k]; b = si[i * 4 + k]; } const kd = eye[i * 4 + 2]; return kd === 3 || LIDS.has(b) || (eyes < 0.01 && (kd === 5 || eye[i * 4 + 1] === LAYER.logo)) ? eyes : eyes < 0.01 && raw.tg[i] === 5 && b !== H ? 0.014 : FACE.has(b) || (b === H && raw.p[i * 3 + 2] > 0.11 && raw.n[i * 3 + 2] > 0.5) ? fine : HAND.has(b) || b === h1 || b === h2 ? fine * 1.15 : body; };
 }
+/** limb (left and right apart) and layer of clothes of a vertex: what may melt together in the far models */
+function parts(raw) {
+  const si = raw.si, sw = raw.sw, tg = raw.tg;
+  return (i) => { let b = 0, w = -1; for (let k = 0; k < 4; k++) if (sw[i * 4 + k] > w) { w = sw[i * 4 + k]; b = si[i * 4 + k]; } return LIMB[b] * 8 + tg[i]; };
+}
+const LIMB = BONES.map((n) => { const k = /^(thigh|shin|foot|toe)/.test(n) ? 1 : /^(arm|elb|fore|twi|hand|fing|thumb)/.test(n) ? 3 : 0; return k ? k + (n.endsWith('L') ? 0 : 1) : 0; });
+const LEG = new Set([1, 2]), ARM = new Set([3, 4]);
+/** thin parts need smaller cells than the trunk */
+const thin = (raw, size, leg, arm) => { const p = parts(raw); return (i) => { const l = p(i) >> 3, s = size(i); return LEG.has(l) ? Math.min(s, leg) : ARM.has(l) ? Math.min(s, arm) : s; }; };
 const LIDS = new Set(['lidUL', 'lidUR', 'lidLL', 'lidLR'].map((n) => B[n])), FACE = new Set(BONES.map((n, i) => [n, i]).filter(([n]) => /eye|lid|brow|mouth|lip|jaw|cheek/.test(n)).map((x) => x[1])), HAND = new Set(BONES.map((n, i) => [n, i]).filter(([n]) => /^(hand|th|fin|in|mid)/i.test(n) && !/thigh/.test(n)).map((x) => x[1]));
 const TORSO = new Set(['hips', 'spine', 'chest', 'neck', 'clavL', 'clavR', 'shrL', 'shrR', 'skirt'].map((n) => B[n])), THIGH = new Set([B.thighL, B.thighR]), SKULL = new Set([B.head, B.hairB, B.hairL, B.hairR]);
 /** Marks vertices that always lie under a whole layer with a higher tag: skull under hair, hair under a hat, shirt under a coat. low = the hips too (far levels). */
@@ -65,10 +74,10 @@ function* finish(e, g) { const n = g.i.length; if (g !== e.far) g.append(e.far);
 /** Build split into steps so that the game can spread it over frames. */
 export function* bodySteps(e, lod) {
   if (e.geo[lod]) return;
-  if (!e.far) { const raw = yield* rawSteps(e, 2), hid = covered(raw, e.D, true); yield; const far = yield* raw.simplify(cells(raw, 0.078, 0.05, 0.026), hid); yield; const tiny = yield* raw.simplify(cells(raw, 0.13, 0.1, 0.055), hid.map((h, i) => (raw.tg[i] === 1 ? 0 : h))); yield; if (!e.far) { far.compact(); e.far = far; const a = yield* finish(e, far), b = yield* tiny.buildSteps(); if (e.refs > 0) { e.geo[2] ||= a; e.geo[3] ||= b; } } }
+  if (!e.far) { const raw = yield* rawSteps(e, 2), hid = covered(raw, e.D, true); yield; const far = yield* raw.simplify(thin(raw, cells(raw, 0.06, 0.034, 0.014), 0.046, 0.04), hid, parts(raw)); yield; const tiny = yield* raw.simplify(thin(raw, cells(raw, 0.085, 0.06, 0.03), 0.062, 0.055), hid.map((h, i) => (raw.tg[i] === 1 ? 0 : h)), parts(raw)); yield; if (!e.far) { far.compact(); e.far = far; const a = yield* finish(e, far), b = yield* tiny.buildSteps(); if (e.refs > 0) { e.geo[2] ||= a; e.geo[3] ||= b; } } }
   if (e.geo[lod]) return;
   let g = yield* rawSteps(e, FROM[lod]); const hid = covered(g, e.D, false); yield;
-  if (lod === 1) g = yield* g.simplify(cells(g, 0.046, 0.023, 0.005), hid); else g.i = keep(g.i, hid); yield;
+  if (lod === 1) g = yield* g.simplify(thin(g, cells(g, 0.04, 0.021, 0.005), 0.034, 0.03), hid, parts(g)); else g.i = keep(g.i, hid); yield;
   const r = yield* finish(e, g); if (!e.geo[lod] && e.refs > 0) e.geo[lod] = r;
 }
 export function bodyGeometry(e, lod) { if (!e.geo[lod]) for (const _ of bodySteps(e, lod)); return e.geo[lod]; }
