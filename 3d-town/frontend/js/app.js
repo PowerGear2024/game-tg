@@ -429,6 +429,7 @@ export class TownApp {
       if (!this.o.modules) for (const w of [['nature/atlas.js', 'foliageAtlas', [low ? 1024 : 2048]], ...(this.city ? [['nature/library.js', 'shapes', [], true]] : []), ['buildings/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['furniture/textures.js', 'buildTextures', [low ? 256 : 512, an]], ['characters/material.js', 'layers'], ['terrain/waves.js', 'waveTexture'], ['props/detail.js', 'detail']]) want(...w); }
     this.ctx = { THREE, scene: this.scene, camera: this.camera, renderer: this.renderer, world, catalog: this.catalog, physics: this.physics, quality: this.quality.level, env: null, focus: this.rig.focus, jobs: this.perf.jobs, perf: this.perf };
     this.inter = new Interactions({
+      boss: () => Boolean(this.uiReal?.self?.mayor),
       world, physics: this.physics, residents: this.residents, home: () => this.home, keys: () => this.keys, guests: () => this.guests, hour: () => { const c = this.clock; return c ? (c.hour + (performance.now() - (c.at || performance.now())) / 1000 / (c.hourSeconds || 120)) % 24 : null; }, hours: () => this.hours,
       doorState: (id) => this.doorSt.get(id) || CLOSED, object: (id) => this.objects.get(id), entities: () => this.ents, selfId: () => this.selfId,
       season: () => this._clockView(this.clock)?.season, working: () => typeof this.uiReal?.duty === 'string',
@@ -1240,7 +1241,7 @@ export class TownApp {
     return undefined;
   }
   /** In the first days far events stay quiet: a newcomer can not get there yet, and the banner would hide his task. */
-  _news(e) { const p = e?.pos || e, x = Array.isArray(p) ? p[0] : p?.x, z = Array.isArray(p) ? p[p.length - 1] : p?.z; if (this.stream && this.campaign?.day < 5 && x != null && Math.hypot(x - this.me.x, z - this.me.z) > 250) return; this.ui.event(e); }
+  _news(e) { if (this.uiReal?.self?.mayor && /breakdown|lost_|rain_help|shop_shortage|sick_day|visitor|quarrel/.test(e?.kind || '')) return; /* small troubles are for residents; the governor finds them on his desk */ const p = e?.pos || e, x = Array.isArray(p) ? p[0] : p?.x, z = Array.isArray(p) ? p[p.length - 1] : p?.z; if (this.stream && this.campaign?.day < 5 && x != null && Math.hypot(x - this.me.x, z - this.me.z) > 250) return; this.ui.event(e); }
   setWaypoint(goal) { this.goals.way = goal; this._lead(); }
   /** The arrow and the light lead to the next door or round the house; a person who walks on is followed. */
   _step(t) { const e = t?.who && this.ents.get(t.who), q = e ? { ...t, x: e.x, y: e.y, z: e.z } : t; const is = (g) => g && t && (g === t || (g.who || '') === (t.who || '') && Math.abs(g.x - t.x) < 0.1 && Math.abs(g.z - t.z) < 0.1), W = this.ways ||= { quest: this._wayOut(), way: this._wayOut(), work: this._wayOut(), tap: this._wayOut() }; // each goal has its own search, or they would spoil each other's path

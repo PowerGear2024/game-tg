@@ -34,6 +34,23 @@ PER_100 = 3
 RANKS = ("Стажёр за рулём", "Таксист", "Знаток улиц", "Водитель первого класса", "Легенда таксопарка")
 
 
+AIR = 0.12                         # m two cars keep between their hulls, whatever happens
+
+
+def overlap(a: Any, b: Any, air: float = AIR) -> float:
+    """How deep the hulls of two cars are in each other, metres; 0 = apart."""
+    dx, dz = b.x - a.x, b.z - a.z
+    if dx * dx + dz * dz > (math.hypot(a.w, a.d) / 2 + math.hypot(b.w, b.d) / 2 + air) ** 2:
+        return 0.0
+    deep, t = 9.0, a.rot - b.rot
+    c, s = abs(math.cos(t)), abs(math.sin(t))
+    for rot, l, w, l2, w2 in ((a.rot, a.d, a.w, b.d, b.w), (b.rot, b.d, b.w, a.d, a.w)):
+        sn, cs = math.sin(rot), math.cos(rot)
+        f, o = abs(dx * sn + dz * cs), abs(dx * cs - dz * sn)
+        deep = min(deep, l / 2 + (l2 * c + w2 * s) / 2 - f, w / 2 + (l2 * s + w2 * c) / 2 - o)
+    return max(0.0, deep + air)
+
+
 class Hull:
     """One circle of a car for the walkers."""
     __slots__ = ("x", "y", "z", "r", "rot", "speed", "car")
@@ -103,6 +120,10 @@ class Taxi:
         self.past: tuple = (None, 0.0)                     # a tram that waits for this car, until when the car may drive by
         self.told: list = []
         self.told_at = 0.0
+        self.back = 0.0                                    # m it still drives backwards to get room for going round
+        self.round: tuple = (None, 0.0)                    # the car it goes round, until when
+        self.tries = 0
+        self.begin = 0.0                                   # s of the first point of the way that belongs to the street net
         self.side = self._kerb()
         self.place()
 
@@ -150,7 +171,7 @@ class Taxi:
     # -- driving
     def go(self, goals: list, state: str) -> bool:
         net = self.t.net
-        e, k = net.where(self.route, self.s) if self.route is not None else (self.edge, self.k)
+        e, k = net.where(self.route, max(self.s, self.begin)) if self.route is not None else (self.edge, self.k)
         r = net.route(e, k, goals)
         if r is None:
             return False
@@ -170,8 +191,34 @@ class Taxi:
             r.lights = [(q + add, rot) for q, rot in r.lights]
             r.names = [(q + add if q else 0.0, n) for q, n in r.names]
             r.edges = [(p + len(pre), e_, a) for p, e_, a in r.edges]
-        self.route, self.s, self.state, self.since, self.blocked = r, 0.0, state, time.monotonic(), 0.0
+        s = self._from_here(r)
+        self.route, self.s, self.state, self.since, self.blocked = r, s, state, time.monotonic(), 0.0
         return True
+
+    def _from_here(self, r: Any) -> float:
+        """The way begins exactly where the car stands now, not at the nearest point of the street: no jump into a neighbour. Returns s of the car."""
+        h, ux, uz = self.d * 0.32, math.sin(self.rot), math.cos(self.rot)
+        x, z = self.x + uz * self.side, self.z - ux * self.side      # on the line of the lane
+        n, self.begin = 0, 0.0
+        while n < len(r.pts) - 2 and r.s[n] < 6.0 and (r.pts[n][0] - x) * ux + (r.pts[n][1] - z) * uz < h + 0.4:
+            n += 1
+        q = (r.pts[n][0] - x) * ux + (r.pts[n][1] - z) * uz
+        if q < h + 0.1:                                    # the way begins beside or behind the car: as it was
+            return 0.0
+        old = r.s[n]
+        r.pts = [(x - ux * (h + 0.1), z - uz * (h + 0.1)), (x, z), (x + ux * h, z + uz * h)] + r.pts[n:]
+        r.v = [r.v[n]] * 3 + r.v[n:]
+        s = [0.0]
+        for a, b in zip(r.pts, r.pts[1:]):
+            s.append(s[-1] + math.dist(a, b))
+        add = s[3] - old
+        r.s, r.len = s, s[-1]
+        r.lights = [(v + add, rot) for v, rot in r.lights]
+        r.names = [(v + add if i else 0.0, name) for i, (v, name) in enumerate(r.names)]
+        first = max(i for i, e in enumerate(r.edges) if not i or e[0] <= n)
+        r.edges = [(p - n + 3, e, a) for p, e, a in r.edges[first:]]      # the first may lie behind the car
+        self.begin = s[3]
+        return s[1]
 
     @property
     def left(self) -> float:
@@ -267,12 +314,24 @@ class Taxi:
         if gap <= 0.02:
             self.v = 0.0
         self.blocked = self.blocked + dt if self.v < 0.05 and self.free < 4 else 0.0
+        if self.v > 3.0:
+            self.tries = 0
         if self.blocked > 3.0:
             self._clear()
+            if self.route is None:                         # taken out of the jam
+                return
         other = getattr(self.hit, "car", None) if self.free < 14 else None
         near = self.left < 14 or self.s < 5 and self.state != "back"
-        if other is not None and other.v < 0.1 and other.state in ("idle", "here", "out"):
-            self._slide(-1.25 + min(0.0, other.side - 1.0), dt)       # round a car that stands at the kerb
+        now, was = time.monotonic(), (self.s, self.side, self.x, self.z, self.y, self.rot)
+        if self.round[0] is not None and (now > self.round[1] or not self._beside(self.round[0])):
+            self.round = (None, 0.0)
+        if other is not None and other.v < 0.1 and other.state in ("idle", "here", "out") and self.round[0] is None:
+            self.round = (other, now + 12.0)
+        if self.back > 0:
+            self._backwards(dt)
+            return
+        if self.round[0] is not None:
+            self._slide(self._way_round(self.round[0]), dt)
         elif near:
             self._slide(self._kerb_ahead(), dt)
         elif self.free > 12 or self.side > 0:
@@ -281,6 +340,9 @@ class Taxi:
             self.v = min(self.v, self.t.tr.guard.before(self.x, self.y, self.z, self.rot, FRONT, 0.86, self.v, dt) / dt)
         self.s = min(r.len, self.s + self.v * dt)
         self.place()
+        if (self.x, self.z) != was[2:4] and self._into(was):
+            self.v = 0.0
+            self.blocked = max(self.blocked, 0.1) + dt
         if self.left < (0.35 if d is None else 2.6) and self.v < 0.5 or self.left < 5 and self.free < 1.6 and self.v < 0.3:      # there, or as near as people let it
             self.v = 0.0
             self.edge, self.k = self.t.net.where(r, self.s)
@@ -295,8 +357,81 @@ class Taxi:
         e = self.t.net.edges[self.route.edges[-1][1] if self.left < 14 else self.edge]
         return max(0.0, e.w / 2 - 1.05 - e.off)
 
+    # -- other cars: never into one another
+    def _into(self, was: tuple) -> bool:
+        """The last step has brought the hull into another car: undo it, or keep only the part of it that is free. True = the car stands."""
+        cars = [c for c in self.sim.vehicles.values() if c is not self and abs(c.x - self.x) + abs(c.z - self.z) < 12]
+        if not cars:
+            return False
+        s, side = self.s, self.side
+        old = type("Was", (), {"x": was[2], "z": was[3], "rot": was[5], "w": self.w, "d": self.d})
+        room = [overlap(old, c) for c in cars]
+        for s1, side1 in ((s, side), (s, was[1]), (was[0], side), was[:2]):
+            self.s, self.side = s1, side1
+            self.place()
+            deep = [overlap(self, c) for c in cars]
+            if all(d <= 0 or d < o - 1e-6 for d, o in zip(deep, room)):
+                return s1 == was[0] and s != was[0]
+            self.hit = next(c for c, d, o in zip(cars, deep, room) if d > 0 and d >= o - 1e-6)
+            self.hit = getattr(self.hit, "parts")[0]
+        return True
+
+    def _beside(self, o: Any) -> bool:
+        """It is still in front of the car or next to it."""
+        f = (o.x - self.x) * math.sin(self.rot) + (o.z - self.z) * math.cos(self.rot)
+        return -4.6 < f < 18 and math.hypot(o.x - self.x, o.z - self.z) < 20
+
+    def _way_round(self, o: Any) -> float:
+        """Where in the lane (m to the right) the car gets past the other one: on the left if the street is wide enough, else on the right."""
+        e = self.t.net.edges[self.t.net.where(self.route, self.s)[0]]
+        i = min(range(0, 20), key=lambda k: math.dist(self.at(min(self.s + k, self.route.len)), (o.x, o.z)))
+        q, a = self.at(min(self.s + i, self.route.len)), self.at(min(self.s + i + 1.0, self.route.len))
+        b = self.at(max(0.0, min(self.s + i, self.route.len) - 1.0))
+        rot = math.atan2(a[0] - b[0], a[1] - b[1])
+        lat = (o.z - q[1]) * math.sin(rot) - (o.x - q[0]) * math.cos(rot)
+        t = abs(math.sin(rot - o.rot))
+        need = self.w / 2 + (o.w * (1 - t) + o.d * t) / 2 + AIR + 0.25
+        left, right = lat - need, lat + need
+        lo, hi = -(e.off + e.w / 2 - 1.0), max(0.0, e.w / 2 - 1.0 - e.off)
+        if left >= lo - 0.3 or right > hi + 0.3:
+            return min(0.0, max(lo - 0.3, left))
+        return max(0.0, right)
+
+    def _backwards(self, dt: float) -> None:
+        was = (self.s, self.side, self.x, self.z, self.y, self.rot)
+        k = min(self.back, 1.5 * dt, self.s)
+        self.s -= k
+        self.back -= k
+        self.v = 0.0
+        ux, uz = math.sin(self.rot), math.cos(self.rot)
+        behind = any(-FRONT - 1.0 < (b.x - self.x) * ux + (b.z - self.z) * uz < -1.0 and abs((b.x - self.x) * uz - (b.z - self.z) * ux) < 1.2
+                     for b in self.t.tr.guard.people({(int((self.x - ux * o) // 2) + i, int((self.z - uz * o) // 2) + j) for o in (1.5, 3.0) for i in (-1, 0, 1) for j in (-1, 0, 1)}))
+        if k > 0 and not behind:
+            self.place()
+            if not self._into(was):
+                return
+        self.s, self.side = was[:2]
+        self.place()
+        self.back = 0.0
+
+    def _home_unseen(self) -> bool:
+        """The last way out of a jam: an empty car nobody looks at stands at its stand again."""
+        if self.riders or self.driver is not None or self.order is not None or any(math.hypot(b.x - self.x, b.z - self.z) < 70 for b in self.sim.players.values() if b.online):
+            return False
+        keep = (self.route, self.s, self.edge, self.k, self.side)
+        for e, k in [self.home] + [c.home for c in self.t.cars.values()]:
+            self.route, self.s, self.edge, self.k = None, 0.0, e, k
+            self.side = self._kerb()
+            self.place()
+            if not any(overlap(self, c, 1.0) for c in self.sim.vehicles.values() if c is not self):
+                self.state, self.v, self.blocked, self.back, self.tries, self.round = "idle", 0.0, 0.0, 0.0, 0, (None, 0.0)
+                return True
+        self.route, self.s, self.edge, self.k, self.side = keep
+        self.place()
+        return False
+
     def _slide(self, want: float, dt: float) -> None:
-        k = max(0.12, min(1.1, self.v * 0.22)) * dt if self.v > 0.2 else 0.0
+        k = max(0.12, min(1.1, self.v * (0.5 if self.round[0] is not None else 0.22))) * dt if self.v > 0.2 else 0.0
         self.side += max(-k, min(k, want - self.side))
 
     def let_go(self, tram: Any) -> None:
@@ -318,9 +453,19 @@ class Taxi:
             self.past = (tram, now + 12.0)                 # it waits for another tram, and that one for this car: drive out of the ring
             return
         o = getattr(b, "car", None)
-        if o is not None and self.blocked > 6 and (o.no > self.no or o.blocked < 1):
-            if o.v < 0.1:
-                self.v = 1.6                               # slowly past it
+        if o is not None:
+            if o.v > 0.1 or o.back > 0:
+                return
+            jam = o.route is not None and o.state in ("to", "ride", "back") and o.blocked > 1      # both wait for each other: the higher number gives way
+            if jam and self.no < o.no and self.blocked < 9 + 6 * (self.tries + 1):
+                if self.blocked > 5:
+                    self.v = max(self.v, 1.2)              # on, as far as there is room
+                return
+            self.tries += 1
+            if self.tries > 4 and (self._home_unseen() or o._home_unseen()):
+                return
+            self.back, self.round = 3.0 + 2.0 * (self.tries % 4), (o, now + 16.0)
+            self.blocked = 1.0
             return
         if b is not None and o is None and not getattr(b, "tram", False) and self.blocked > 12 and (hasattr(b, "pid") or hasattr(b, "stop")):
             self.t.aside(self, b)

@@ -337,6 +337,7 @@ export class Interactions {
     if (o.kind === 'tv' && o.tags.includes('cinema')) { r.icon = 'it-ticket'; r.label = _il('Афіша', 'Афиша', 'Showtimes'); r.hint = _il('Що й коли показують', 'Что и когда показывают', 'What is showing'); return r; }
     if (o.kind === 'site') { r.icon = st.work ? 'hammer' : 'scroll'; const own = st.work ? null : this.plotOf?.(String(o.id).slice(5)); r.label = own?.label || _loc(o.label) || _il('Ділянка', 'Участок', 'Plot'); r.hint = own?.hint || _loc(o.hint) || _il('Ділянка під будинок', 'Участок под дом', 'Building plot'); return r; }
     if (o.kind === 'board' || /^board_hall/.test(o.ref || '')) { r.icon = 'scroll'; r.label = _il('Дошка оголошень', 'Доска объявлений', 'Notice board'); r.hint = _il('Прочитати', 'Прочитать', 'Read'); return r; }
+    if (o.id === 'pub_hall/mayor_desk' && this.boss?.()) { r.icon = 'crest'; r.label = _il('Прийом громадян', 'Приём граждан', 'Governor\'s office'); r.hint = _il('Ваша робота', 'Ваша работа', 'Your work'); return r; }
     if (/^(apply|application|permit|townhall)/.test(o.kind) || o.id === 'pub_hall/reception_desk_1' || o.id === 'pub_hall/mayor_desk' || o.tags.includes('apply') || o.tags.includes('application')) { r.icon = 'scroll'; r.label = _il('Заяви до мерії', 'Заявления в мэрию', 'City hall applications'); r.hint = _il('Будівництво, знесення, фарбування', 'Стройка, снос, покраска', 'Build, demolish, paint'); return r; }
     const place = o.building ? this.placeOf(o.building, o.id) : null;
     if (place && o.indoor && this.isFree(place)) {
