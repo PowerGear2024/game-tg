@@ -622,6 +622,11 @@ export default {
 
   'map.title': 'Map: {city}',
   'map.search': 'Street, cafe, pharmacy, park…',
+  'map.real1to1': 'Kharkiv 1:1',
+  'map.real1to1Title': 'Kharkiv 1:1 (OpenStreetMap)',
+  'map.real1to1Sub': 'True scale: 2,584 buildings, 2,454 streets, 183 rivers, 30 metro stations and 9 landmarks',
+  'map.real1to1Back': 'Back to city',
+  'map.real1to1Go': 'Travel',
   'map.close': 'Close map',
   'map.chip.all': 'All',
   'map.chip.food': 'Food',

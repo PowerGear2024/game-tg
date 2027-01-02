@@ -275,6 +275,7 @@ class Physics:
         self._parts = {}         # building id or '@area' -> [(cell table, item, keys)], everything that goes with it
         self._land_of = {}       # building id or '@area' -> [(test, keys)]
         self.relief = _relief(world.get('relief'))
+        self.real_zone = _real_zone(world.get('realZone'))
         self._polys = {}         # id(polygon) -> (rim cells, edges by rows)
         self._add_marks(world, None)
         if world.get('edge'):
@@ -986,6 +987,9 @@ class Physics:
         v = min(max(v - j, 0.0), 1.0)
         return ((a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v) * 0.01
 
+    def set_real_zone(self, rz):
+        self.real_zone = _real_zone(rz)
+
     def terrain(self, x, z):
         """Height of walkable terrain, None in water, under houses and outside of the island."""
         ix = floor(x)
@@ -994,6 +998,9 @@ class Physics:
         if t is None:
             t = self.tiles.get((ix >> 6) * _KEY + (iz >> 6))
             if t is None or not t[(ix & 63) << 6 | iz & 63]:
+                rz = self.real_zone
+                if rz is not None and rz[0] <= x <= rz[2] and rz[1] <= z <= rz[3]:
+                    return rz[4]
                 return None
             return self.height(x, z) if self.relief else 0.0
         for q in t[0]:
@@ -1446,6 +1453,19 @@ def _within(q, poly, pad):
     hd += pad
     return all(point_in_poly(q['x'] + a * hw * c + b * hd * s, q['z'] - a * hw * s + b * hd * c, poly)
                for a in (-1, 0, 1) for b in (-1, 0, 1))
+
+
+def _real_zone(rz):
+    if not rz:
+        return None
+    if isinstance(rz, dict):
+        b = rz.get('bounds')
+        if not b or len(b) < 4:
+            return None
+        return (float(b[0]), float(b[1]), float(b[2]), float(b[3]), float(rz.get('y', 0.0)))
+    if len(rz) >= 5:
+        return (float(rz[0]), float(rz[1]), float(rz[2]), float(rz[3]), float(rz[4]))
+    return None
 
 
 def _relief(r):

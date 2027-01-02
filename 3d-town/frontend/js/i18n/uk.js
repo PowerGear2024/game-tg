@@ -640,6 +640,11 @@ export default {
   // City Map
   'map.title': 'Мапа: {city}',
   'map.search': 'Вулиця, кафе, аптека, парк…',
+  'map.real1to1': 'Харків 1:1',
+  'map.real1to1Title': 'Харків 1:1 (OpenStreetMap)',
+  'map.real1to1Sub': 'Повний масштаб: 2 584 будівлі, 2 454 вулиці, 183 річки, 30 станцій метро та 9 орієнтирів',
+  'map.real1to1Back': 'Назад у місто',
+  'map.real1to1Go': 'Перейти',
   'map.close': 'Закрити мапу',
   'map.chip.all': 'Усе',
   'map.chip.food': 'Поїсти',

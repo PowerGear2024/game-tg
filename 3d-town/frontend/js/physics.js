@@ -321,6 +321,13 @@ export class Jump {
   get airborne() { return this.h > 0 || this.v > 0; }
 }
 
+function _realZone(rz) {
+  if (!rz) return null;
+  if (Array.isArray(rz)) return rz.length >= 5 ? [Number(rz[0]), Number(rz[1]), Number(rz[2]), Number(rz[3]), Number(rz[4])] : null;
+  const b = rz.bounds;
+  return Array.isArray(b) && b.length >= 4 ? [Number(b[0]), Number(b[1]), Number(b[2]), Number(b[3]), Number(rz.y || 0)] : null;
+}
+
 export class Physics {
   constructor(world) {
     this.world = world;
@@ -347,6 +354,7 @@ export class Physics {
     this._inner = new Map();                          // building -> areas with its storeys
     this._adding = new Set();                         // areas that addAreaSteps() is working on
     this._dropping = new Set();
+    this.realZone = _realZone(world.realZone);
     // a town in chunks (index.json of shared/world) gets its ground with the chunks
     if (world.edge && world.edge.length && !world.chunks) run(this._layLand(null, world.hills || NONE, new Set()));
     run(this._addThings(world, null));
@@ -718,11 +726,19 @@ export class Physics {
     return ((a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v) * 0.01;
   }
 
+  setRealZone(rz) {
+    this.realZone = _realZone(rz);
+  }
+
   terrain(x, z) {
     const ix = floor(x), iz = floor(z), t = this.land.get(ix * KEY + iz);
     if (t === undefined) {
       const tile = this.tiles.get((ix >> 6) * KEY + (iz >> 6));
-      if (tile === undefined || !tile[(ix & 63) << 6 | iz & 63]) return null;
+      if (tile === undefined || !tile[(ix & 63) << 6 | iz & 63]) {
+        const rz = this.realZone;
+        if (rz !== null && x >= rz[0] && x <= rz[2] && z >= rz[1] && z <= rz[3]) return rz[4];
+        return null;
+      }
       return this.relief ? this.height(x, z) : 0;
     }
     const tests = t[0], hills = t[1];

@@ -9,6 +9,26 @@
 
 ---
 
+## 2027-01-02 — Район «Харків 1:1» поруч із живим містом + оновлені 3D-фасади OSM
+
+- **Новий район «Харків 1:1» (OpenStreetMap, окремо від живого міста, без зламу квартир/NPC/збережень)**:
+  - `3d-town/tools/worldgen/build_real_1to1.py` → згенеровано `3d-town/shared/kharkiv_real_1to1.json` (**356 685 Б**, масштаб `3.5×` навколо Майдану Свободи, `bounds=[1885, -1099, 5266, 2259]`, `spawn=(3693, 0, -35)`): **2 584** будівлі, **9** багатокомпонентних 3D-орієнтирів (`landmarks3d`), **2 454** ділянки доріг, **183** ділянки річок, **64** водойми, **155** парків, **3** площі, **1 185** залізничних ліній, **30** пілонів метро, **980** дерев, **11** точок швидкого переходу (`meta.landmarks`).
+  - **Дзеркало фізики**: у `3d-town/backend/world/physics.py` (`_real_zone`, `set_real_zone`, перевірка в `terrain()`) та `3d-town/frontend/js/physics.js` (`_realZone`, `setRealZone`, перевірка в `terrain()`, відновлено `export class Physics`) додано підтримку зони `real_zone` / `realZone`.
+  - **Бекенд і швидкий перехід**: `3d-town/backend/server.py` (`_load_real_zone()` читає в RAM лише `meta`, ~3 КБ, без завантаження геометрії), `3d-town/backend/sim/actions.py` (обробник `travel` у `LIMITS`/`handlers`, `realZone` у `welcome`, `on_travel()` для `"city"`, `"home"`, `"real_center"` та будь-якої точки `meta.landmarks`).
+  - **Ледачий 3D-рендер і UI**: новий модуль `3d-town/frontend/js/kharkiv-real.js` (`KharkivReal1to1`, стрімер комірок 128 м з `VIEW_R=560` / `SOLID_R=200`, віконний шейдер, сезонні парки й дерева, колайдери `addArea`/`dropArea`, `visible=false` у старому місті `x < 1500`); підключення в `3d-town/frontend/js/app.js` (`MOD_LOADERS`, `UPDATE_ORDER`, `onTravel`, `_syncRealZone`, підпис локації в HUD); кнопка **`Харків 1:1`** і модалка переходу на 2D-карті `3d-town/frontend/js/ui/citymap.js`.
+  - **i18n**: додано 5 ключів `map.real1to1*` у `3d-town/frontend/js/i18n/{uk,ru,en}.js` із повним паритетом.
+- **Оновлені 3D-фасади OSM у поточному місті (`3d-town/frontend/js/kharkiv-3d.js`)**:
+  - У `_buildOsmKharkivBlocks()` додано атрибут інстанса `aSize` та процедурний `onBeforeCompile`-шейдер сітки вікон (`bay=2.8 м`, `floor=3.0 м`), нічне підсвічування (`G.lamps`) і засніжені дахи (`G.snow`).
+- **Тести та збірка**:
+  - `pytest test_real_1to1.py`: **3 passed** (`0.35s`).
+  - `pytest test_i18n_city.py`: **6 passed** (`4.90s`).
+  - `python tests/test_physics.py`: **ALL OK** (`36s`, повний паритет Python/JS на 5000+2000+5000 переміщеннях, 43 міських чанках, 69 поверхах і `lazy storeys`).
+  - `npm run typecheck`: **PASS** (`exit 0`).
+  - `npm run build` (`vite build`): **PASS** (`297` модулів, `27.59s`, ледачий чанк `kharkiv-real` `5.33 kB gzip`).
+  - JS-тести (6 `.mjs`): **6/6 OK**.
+
+---
+
 ## 2027-01-02 — Фікс `tools/worldgen/real/build.py:767` + тест-прогін для `@fenix3d/osm-city`
 
 - **Фікс `3d-town/tools/worldgen/real/build.py` (рядок 767)**: у `counters()` при `i == 0` і `0 not in edges` змінна `first` дорівнювала `-1`, тож `s + first * 4` давало від’ємний індекс (`-4..-1`), проходило перевірку `< len(o['use'])` і падало з `IndexError`. Додано перевірку `0 <= idx < len(o['use'])`.

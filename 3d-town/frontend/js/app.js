@@ -37,6 +37,7 @@ const MOD_LOADERS = {
     const loader = getCityPack().loadSceneLayer;
     return loader ? loader() : Promise.resolve({});
   },
+  kharkivReal: () => import('./kharkiv-real.js'),
 };
 
 const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
@@ -387,6 +388,7 @@ export class TownApp {
       onChase: (on) => this.setChase(on === undefined ? !this.rig.chase : on),
       getToponymsVisible: () => this.mod.toponyms?.visible ?? true,
       onToggleToponyms: () => { const m = this.mod.toponyms; if (!m) return true; m.setVisible(!m.visible); return m.visible; },
+      onTravel: (to) => this.net.send('travel', { to }),
       fetchDmConversations: () => this.net.fetchDmConversations(),
       fetchDmHistory: (id) => this.net.fetchDmHistory(id),
       fetchProfile: (id) => this.net.fetchProfile(plain(id)),
@@ -684,6 +686,30 @@ export class TownApp {
     this._wireModules();
   }
   /** Optional extras some modules offer. */
+  _syncRealZone() {
+    const rz = this.realZone;
+    if (!rz || !Array.isArray(rz.bounds)) return;
+    const inReal = this.me.x >= rz.bounds[0] - 160;
+    const mod = this.mod.kharkivReal;
+    if (inReal) {
+      if (!mod && !this._realLoading) {
+        this._realLoading = true;
+        this._load('kharkivReal', './kharkiv-real.js', 'KharkivReal1to1', null, true).then((inst) => {
+          this._realLoading = false;
+          if (!inst) return;
+          inst.group.visible = true;
+          inst.setClock?.(this._clockView(this.clock));
+          inst.ensureLoaded?.().then(() => { inst.update?.(0); });
+        });
+      } else if (mod && !mod.group.visible) {
+        mod.group.visible = true;
+        mod.setClock?.(this._clockView(this.clock));
+        mod.update?.(0);
+      }
+    } else if (mod && mod.group.visible && this.me.x < 1500) {
+      mod.group.visible = false;
+    }
+  }
   _wireModules() {
     this._safe('holiday', (m) => { m.onSound = (k) => this.audio.play(k); }); // heard all over the town
     this._safe('env', (m) => { m.onThunder = (k) => this.audio.play('thunder', { x: this.rig.focus.x + (1 - k) * 14, z: this.rig.focus.z }); });
@@ -857,6 +883,7 @@ export class TownApp {
   _welcome(m) {
     if (m.city) { this.cityMeta = m.city; this.ui.city = m.city; document.title = cityName(m.city); }
     if (m.cityId) { this.cityId = m.cityId; setActiveCity(this.cityId); this.ui.cityId = m.cityId; }
+    if (m.realZone) { this.realZone = m.realZone; this.physics?.setRealZone?.(m.realZone); this.ui.realZone = m.realZone; }
     const s = m.self || {}; if (Number.isFinite(m.wall)) signalClock.now = () => (this.net.synced ? (this.net.serverNow() + m.wall) / 1000 : Date.now() / 1000); // the town's clock, not the phone's
     if (this.creating) this._setCreating(false);
     this.ui.back?.();
@@ -1719,6 +1746,17 @@ export class TownApp {
     return 'grass';
   }
   _place() {
+    const rz = this.realZone, me0 = this.me;
+    if (rz && Array.isArray(rz.bounds) && me0.x >= rz.bounds[0] && me0.x <= rz.bounds[2] && me0.z >= rz.bounds[1] && me0.z <= rz.bounds[3]) {
+      let best = null, bd = 1e9;
+      for (const lm of rz.landmarks || []) {
+        const d = Math.hypot(me0.x - lm.x, me0.z - lm.z);
+        if (d < bd) { bd = d; best = lm; }
+      }
+      const lang = getLang();
+      const name = best?.name?.[lang] || best?.name?.uk || best?.name?.ru || '';
+      return name ? `Харків 1:1 · ${name}` : 'Харків 1:1';
+    }
     const tram = this.transport?.place(); if (tram) return tram;
     const me = this.me, b = me.building && this.inter.buildings.get(me.building);
     if (b) {
@@ -1787,6 +1825,7 @@ export class TownApp {
     const inB = this.rig.place?.buildingId ?? null;
     if (inB !== this._inB) { this._inB = inB; this._safe('env', (m) => m.setIndoor?.(inB ?? false)); }
     if (this.transport) try { this.transport.draw(dt); } catch (e) { this._complain('transport', e); }
+    this._syncRealZone();
     for (const k of UPDATE_ORDER) this._safe(k, (m) => m.update?.(dt));
     for (const b of this.things.values()) b.update(this.time);
     this.beacons.quest.update(this.time); this.beacons.way.update(this.time + 1);
@@ -1834,7 +1873,7 @@ export class TownApp {
 }
 
 const CLOSED = Object.freeze({ open: false, locked: false });
-const UPDATE_ORDER = ['env', 'terrain', 'landmarks', 'nature', 'props', 'buildings', 'holiday', 'board', 'creatures', 'characters', 'toponyms', 'kharkiv3d'];
+const UPDATE_ORDER = ['env', 'terrain', 'landmarks', 'nature', 'props', 'buildings', 'holiday', 'board', 'creatures', 'characters', 'toponyms', 'kharkiv3d', 'kharkivReal'];
 
 if (!window.__TOWN_MANUAL__) {
   const boot = () => {

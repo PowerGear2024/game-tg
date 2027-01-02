@@ -374,9 +374,26 @@ class TownServer:
         return isinstance(tg, int) and (tg == getattr(mayor, "MAYOR_TG_ID", -1) and tg > 0 or self._dev_mayor is not None and tg == self._dev_mayor)
 
     # -- world -------------------------------------------------------------
+    def _load_real_zone(self) -> Optional[Dict[str, Any]]:
+        path = os.path.join(SHARED_DIR, "kharkiv_real_1to1.json")
+        if not os.path.isfile(path):
+            return None
+        try:
+            with open(path, encoding="utf-8") as f:
+                meta = json.load(f).get("meta")
+            if isinstance(meta, dict) and isinstance(meta.get("bounds"), list) and len(meta["bounds"]) >= 4:
+                return meta
+        except Exception as e:
+            logger.warning("Could not read kharkiv_real_1to1.json meta: %s", e)
+        return None
+
     def _build_world(self) -> None:
         saved = self.saved = self.db.load_world()
         t0 = time.perf_counter()
+        self.real_zone = self._load_real_zone()
+        if self.real_zone:
+            self.solid["realZone"] = self.real_zone
+            self.world["realZone"] = self.real_zone
         self.physics = Physics(self.solid)
         self.nav = Nav(walked(self.solid), self.physics)
         state = saved["sim"]

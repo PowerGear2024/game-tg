@@ -175,7 +175,7 @@ export class CityMap {
   open(focus) {
     const ui = this.ui, P = this._world(), cv = this.cv = h('canvas', { tabindex: '0', 'aria-label': t('map.title', { city: cityName(ui.city) }) }), tip = this.tip = h('div'), wrap = h('div.map', cv, h('div.map__z', round('plus', ml('Ближче', 'Ближе', 'Zoom in'), () => this.zoom(1.8)), round('minus', ml('Далі', 'Дальше', 'Zoom out'), () => this.zoom(1 / 1.8)), round('target', ml('Де я', 'Где я', 'Where am I'), () => this.center())), this.find = h('div.map__find', { hidden: true }), tip);
     this.bar = h('div.map__f', { role: 'toolbar', 'aria-label': ml('Що показати', 'Что показать', 'Filter places') });
-    const w = ui.win.open('map', (win) => { win.fill({ title: t('map.title', { city: cityName(ui.city) }), extra: [this.catalogue?.places.length ? h('button.round', { 'aria-label': ml('Довідник міста', 'Справочник города', 'City directory'), title: ml('Довідник міста', 'Справочник города', 'City directory'), click: () => this.directory() }, icon('book')) : null, h('button.round.map__s', { 'aria-label': t('map.search'), click: () => this._search() }, icon('search'))], flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
+    const w = ui.win.open('map', (win) => { win.fill({ title: t('map.title', { city: cityName(ui.city) }), extra: [ui.realZone && ui.h.onTravel ? h('button.chip', { style: { minHeight: '36px', padding: '0 10px', fontSize: '12px', fontWeight: '800', background: 'rgba(242,183,73,.22)', borderColor: '#d99e32' }, click: () => this.openReal1to1() }, icon('compass'), t('map.real1to1')) : null, this.catalogue?.places.length ? h('button.round', { 'aria-label': ml('Довідник міста', 'Справочник города', 'City directory'), title: ml('Довідник міста', 'Справочник города', 'City directory'), click: () => this.directory() }, icon('book')) : null, h('button.round.map__s', { 'aria-label': t('map.search'), click: () => this._search() }, icon('search'))], flush: true }); if (!win.done) { win.done = true; win.frame.append(wrap, this.bar); } }, null, { wide: true, onClose: () => { this.ro.disconnect(); clearInterval(this.timer); this.cv = null; } });
     w.el.classList.add('mapwin'); w.frozen = true; this.ro = { disconnect() {} };
     if (!P) { clear(wrap, h('div.empty', icon('map'), h('h3', ml('Мапа ще малюється', 'Карта ещё рисуется', 'Map is loading')), h('p', ml('Відкрийте її за пару секунд.', 'Откройте её через пару секунд.', 'Open it again in a moment.')))); return; }
     if (!this.asked) { this.asked = true; ui.send('biz', { cmd: 'map' }); } if (Date.now() - (this.plotsAt || 0) > 20000) { this.plotsAt = Date.now(); ui.send('home_build', { cmd: 'plots' }); }
@@ -558,5 +558,27 @@ export class CityMap {
     const go = [is('work') ? [ml('Уся робота поруч', 'Вся работа рядом', 'All work nearby'), ml('Показати на мапі', 'Показать на карте', 'Show on map'), 'briefcase', () => this.pick('work')] : null, is('taxi') && X?.open ? [ml('Викликати таксі', 'Вызвать такси', 'Call a taxi'), ml('Приїде до вас', 'Приедет к вам', 'Picks you up'), 'it-taxi', () => { this.ui.win.close(); X.open(); }] : null].filter(Boolean);
     L.sort((a, b) => a[0] - b[0]); out.scrollTop = 0;
     clear(out, go.map(([tx, sub, ic, f]) => h('button', { role: 'option', click: () => { this._hideFind(); f(); } }, icon(ic), h('span.grow', h('b', tx), h('small', sub)))), L.length || go.length ? L.slice(0, 24).map(([, o]) => h('button', { role: 'option', click: () => { this._hideFind(); if (o.p.khRoute || o.p.khMetro || o.p.catalogPlace) { this.selectCatalogue(o.p); } else { this.only = o.p.svc && CAT[o.p.svc] ? o.p.svc : null; this.activeRoute = null; this._chips(); this.fly(o.p.x, o.p.z, 3.4); this.say(o.p); } } }, icon(o.ic), h('span.grow', h('b', o.t), o.sub ? h('small', o.sub) : null), hasMapPosition(o.p) && v ? h('small', distText(far(o.p))) : null)) : h('p', ml('Нічого не знайшлося. Спробуйте коротше: лише вулицю або назву.', 'Ничего не нашлось. Попробуйте короче: только улицу или название.', 'Nothing found. Try a shorter query: just the street or place name.')));
+  }
+  openReal1to1() {
+    const ui = this.ui, rz = ui.realZone;
+    if (!rz || !ui.h.onTravel) return;
+    const lang = getLang();
+    const labelOf = (lm) => lm?.name?.[lang] || lm?.name?.uk || lm?.name?.ru || lm?.id || '';
+    const list = (rz.landmarks || []).map((lm) =>
+      h('button.row', { style: { width: '100%', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: '12px', background: 'rgba(255,250,238,.78)', boxShadow: '0 0 0 1px rgba(124,78,38,.25)', cursor: 'pointer', color: 'var(--ink)' }, click: () => { ui.win.close(); ui.h.onTravel(lm.id); } },
+        h('span', { style: { fontWeight: '700' } }, labelOf(lm)),
+        h('small', { style: { color: '#8a5a2c', fontWeight: '800' } }, t('map.real1to1Go')),
+      ),
+    );
+    ui.win.open('real1to1', (w) => {
+      w.fill({
+        title: t('map.real1to1Title'),
+        body: [
+          h('p.small.muted', { style: { marginBottom: '10px' } }, t('map.real1to1Sub')),
+          h('div', { style: { display: 'grid', gap: '8px', marginBottom: '12px' } }, list),
+          btn(t('map.real1to1Back'), () => { ui.win.close(); ui.h.onTravel('city'); }, { kind: 'quiet', ic: 'home' }),
+        ],
+      });
+    });
   }
 }

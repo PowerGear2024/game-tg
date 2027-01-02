@@ -127,7 +127,7 @@ class Bucket:
 
 LIMITS = {"move": (18.0, 30.0), "chat": (0.8, 3.0), "dm": (1.2, 4.0), "emote": (0.7, 3.0), "update_avatar": (0.5, 3.0),
           "knock": (0.4, 2.0), "light": (3.0, 6.0), "door": (3.0, 6.0), "family_invite": (0.3, 3.0), "family_create": (0.1, 2.0),
-          "rename": (0.2, 3.0), "active": (0.5, 5.0), "jump": (1 / (2 * JUMP_V / JUMP_G + JUMP_REST) * 1.15, 2.0), "job": (6.0, 15.0), "ask": (4.0, 12.0), "dev": (100.0, 300.0)}
+          "rename": (0.2, 3.0), "active": (0.5, 5.0), "jump": (1 / (2 * JUMP_V / JUMP_G + JUMP_REST) * 1.15, 2.0), "job": (6.0, 15.0), "ask": (4.0, 12.0), "travel": (0.6, 2.0), "dev": (100.0, 300.0)}
 LIMITS.update(Friends.LIMITS)
 DEFAULT_LIMIT = (5.0, 12.0)
 # A client also sends these by itself (a page asks for fresh numbers, a door opens in front of the player); `active` tells of the click behind them
@@ -212,7 +212,7 @@ class Actions:
             "family_create": self.on_family_create, "family_invite": self.on_family_invite, "family_respond": self.on_family_respond,
             "family_leave": self.on_family_leave, "family_upgrade": self.on_family_upgrade, "dev": self.on_dev,
             "apply": self.on_mayor, "mayor": self.on_mayor, "rename": self.on_rename, "jump": self.on_jump,
-            "logout": lambda *_: None, "job": self.on_job, **{m.MSG: self.on_economy for m in getattr(self.economy, "modules", ())},
+            "logout": lambda *_: None, "job": self.on_job, "travel": self.on_travel, **{m.MSG: self.on_economy for m in getattr(self.economy, "modules", ())},
         }
         self.friends = Friends(self)
         self.handlers.update(self.friends.handlers)
@@ -541,6 +541,7 @@ class Actions:
                 "vitals": self.vitals.payload(pid), "home": self.homes.payload(pid), "keys": keys[0], "guest": keys[1], "hours": {"places": OPENING_HOURS, "uses": PREMISE_HOURS, "view": VIEW_HOURS},
                 "campaign": self.campaign.payload(pid, lang=getattr(s, "lang", "ru")),
                 "cityId": self.server.city_id, "city": self.server.city, "lang": getattr(s, "lang", "ru"),
+                "realZone": getattr(self.server, "real_zone", None),
                 **self.town_state(), "resumed": resumed, "devMode": DEV_MODE}
 
     def arrival(self, pid: int, name: str, lang: Optional[str] = None) -> Optional[dict]:
@@ -2108,6 +2109,50 @@ class Actions:
         if cmd in ("time", "speed", "weather", "season", "real"):
             self.server.broadcast(self.clock_msg())
             self.server.broadcast(self.weather_msg())
+
+    def on_travel(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
+        """Fast travel between the playable city and the adjacent 1:1 OSM Kharkiv district."""
+        to = str(d.get("to") or "").strip()
+        lang = getattr(s, "lang", "uk")
+        rz = getattr(self.server, "real_zone", None)
+        x = y = z = None
+        label = ""
+        if to == "city":
+            x, z = 470.0, -72.0
+            y = self.physics.ground(x, z, 99.0) or 6.0
+            label = {"uk": "Майдан Свободи", "ru": "Площадь Свободы", "en": "Freedom Square"}.get(lang, "Freedom Square")
+        elif to == "home":
+            home = self.homes.home_of(s.pid)
+            if home and home.get("x") is not None:
+                x, y, z = float(home["x"]), float(home.get("y") or 0.0), float(home["z"])
+                label = {"uk": "Мій дім", "ru": "Мой дом", "en": "My home"}.get(lang, "My home")
+            else:
+                x, z = 470.0, -72.0
+                y = self.physics.ground(x, z, 99.0) or 6.0
+                label = {"uk": "Центр міста", "ru": "Центр города", "en": "City center"}.get(lang, "City center")
+        elif rz and isinstance(rz.get("landmarks"), list):
+            lm = next((q for q in rz["landmarks"] if q.get("id") == to), None)
+            if lm is None and to == "real_center":
+                lm = rz["landmarks"][0] if rz["landmarks"] else None
+            if lm is not None:
+                x = float(lm.get("sx", lm["x"]))
+                z = float(lm.get("sz", lm["z"]))
+                y = float(rz.get("y", 0.0))
+                nm = lm.get("name") or {}
+                label = nm.get(lang) or nm.get("uk") or nm.get("ru") or "Kharkiv 1:1"
+        if x is None or y is None or z is None:
+            self.toast(s.pid, {"uk": "Точку переходу не знайдено", "ru": "Точка перехода не найдена", "en": "Destination not found"}.get(lang, "Destination not found"), "warn")
+            return
+        if b.slot:
+            self.stand_up(s.pid, ctl, b)
+        b.x, b.y, b.z = x, y, z
+        b.location = self._loc(b)
+        ctl.budget = 0.0
+        ctl.budget_t = time.monotonic()
+        ctl.settle = time.monotonic() + 0.25
+        self.correct(s.pid, b)
+        msg = {"uk": f"Переміщено: {label}", "ru": f"Перемещено: {label}", "en": f"Traveled to {label}"}.get(lang, f"Traveled to {label}")
+        self.toast(s.pid, msg, "good")
 
     def _dev_tp(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         target = d.get("id")

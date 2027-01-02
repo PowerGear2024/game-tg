@@ -597,6 +597,11 @@ export default {
 
   'map.title': 'Карта: {city}',
   'map.search': 'Улица, кафе, аптека, парк…',
+  'map.real1to1': 'Харьков 1:1',
+  'map.real1to1Title': 'Харьков 1:1 (OpenStreetMap)',
+  'map.real1to1Sub': 'Полный масштаб: 2 584 здания, 2 454 улицы, 183 реки, 30 станций метро и 9 ориентиров',
+  'map.real1to1Back': 'Назад в город',
+  'map.real1to1Go': 'Перейти',
   'map.close': 'Закрыть карту',
   'map.chip.all': 'Всё',
   'map.chip.food': 'Поесть',

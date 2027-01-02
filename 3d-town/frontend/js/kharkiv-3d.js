@@ -9,7 +9,7 @@
  *  5. 3D Ring Road (Окружна дорога) perimeter ribbon, 8 highway portal signs (М-03 / М-27 / Е-40 / Е-105) & district steles
  */
 import * as THREE from 'three';
-import { terrainHeight } from './lib/shared.js';
+import { G, terrainHeight } from './lib/shared.js';
 import { KHARKIV_TRANSIT } from './ui/kharkiv-transit.js';
 import { KHARKIV_OSM } from './ui/kharkiv-osm.js';
 import {
@@ -935,8 +935,84 @@ export class Kharkiv3D {
 
     const wallGeo = t(new THREE.BoxGeometry(1, 1, 1));
     const roofGeo = t(new THREE.BoxGeometry(1.04, 0.45, 1.04));
+    const sizeAttr = new THREE.InstancedBufferAttribute(new Float32Array(keep.length * 3), 3);
+    wallGeo.setAttribute('aSize', sizeAttr);
+
     const wallMat = t(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86 }));
-    const roofMat = t(new THREE.MeshStandardMaterial({ color: '#6b5b4f', roughness: 0.82 }));
+    wallMat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, { gSnow: G.snow, gLamps: G.lamps });
+      sh.vertexShader = sh.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute vec3 aSize;\nvarying vec3 vLp;\nvarying vec3 vLn;\nvarying vec3 vSz;\nvarying float vWs;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvLp = position;\nvLn = normal;\nvSz = aSize;\n#ifdef USE_INSTANCING\nvWs = fract(instanceMatrix[3][0] * 0.137 + instanceMatrix[3][2] * 0.091);\n#else\nvWs = 0.37;\n#endif',
+        );
+      sh.fragmentShader = sh.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float gSnow;
+uniform float gLamps;
+varying vec3 vLp;
+varying vec3 vLn;
+varying vec3 vSz;
+varying float vWs;
+float khH21(vec2 p) {
+  p = fract(p * vec2(0.1031, 0.1030) + vWs);
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x * 7.3);
+}
+vec3 khGlow;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+khGlow = vec3(0.0);
+if (vLn.y > 0.5) {
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.89, 0.96), smoothstep(0.08, 0.6, gSnow) * 0.92);
+} else if (abs(vLn.y) < 0.5) {
+  float span = abs(vLn.x) > 0.5 ? vSz.z : vSz.x;
+  float u = ((abs(vLn.x) > 0.5 ? vLp.z : vLp.x) + 0.5) * span;
+  float v = (vLp.y + 0.5) * vSz.y;
+  float bays = max(1.0, floor((span - 0.6) / 2.8));
+  float stepW = span / bays;
+  vec2 q = vec2(u / stepW, v / 3.0);
+  vec2 id = floor(q);
+  vec2 f = fract(q);
+  vec2 aa = clamp(fwidth(q) * 0.75, vec2(0.002), vec2(0.45));
+  float w = 0.24;
+  vec2 e = smoothstep(vec2(0.5 - w, 0.28) - aa, vec2(0.5 - w, 0.28) + aa, f)
+         * (1.0 - smoothstep(vec2(0.5 + w, 0.78) - aa, vec2(0.5 + w, 0.78) + aa, f));
+  float k = mix(e.x * e.y, w * 2.0 * 0.5, smoothstep(0.35, 0.9, max(aa.x, aa.y) * 2.0));
+  if (v < 0.9 || v > vSz.y - 0.5) k = 0.0;
+  float lit = step(0.54, khH21(id + 0.5)) * gLamps;
+  diffuseColor.rgb *= 0.94 + 0.06 * step(0.12, f.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.09, 0.13, 0.19), k * 0.88);
+  khGlow = vec3(1.0, 0.64, 0.28) * k * lit * 0.82;
+}`,
+        )
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += khGlow;');
+    };
+    wallMat.customProgramCacheKey = () => 'kharkiv-osm-wall-v1';
+
+    const roofMat = t(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 }));
+    roofMat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, { gSnow: G.snow });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRn;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRn = normal;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float gSnow;\nvarying vec3 vRn;')
+        .replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\nif (vRn.y > 0.4) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.91, 0.97), smoothstep(0.08, 0.6, gSnow) * 0.94);',
+        );
+    };
+    roofMat.customProgramCacheKey = () => 'kharkiv-osm-roof-v1';
+
     const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, keep.length);
     const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, keep.length);
     wallMesh.receiveShadow = true;
@@ -949,10 +1025,18 @@ export class Kharkiv3D {
       new THREE.Color('#c99d84'), // terracotta brick
       new THREE.Color('#d8d4ca'), // Derzhprom constructivist concrete
     ];
+    const roofPalette = [
+      new THREE.Color('#6b4c3e'),
+      new THREE.Color('#4e5d56'),
+      new THREE.Color('#5a6169'),
+      new THREE.Color('#765647'),
+      new THREE.Color('#4d535c'),
+    ];
     const dummy = new THREE.Object3D();
     keep.forEach((b, i) => {
       const y = terrainHeight(this.world, b.x, b.z);
       const h = clamp(b.h || 10, 6, 36);
+      sizeAttr.setXYZ(i, b.w, h, b.d);
       dummy.position.set(b.x, y + h * 0.5, b.z);
       dummy.scale.set(b.w, h, b.d);
       dummy.rotation.set(0, 0, 0);
@@ -965,10 +1049,13 @@ export class Kharkiv3D {
       dummy.scale.set(b.w, 1, b.d);
       dummy.updateMatrix();
       roofMesh.setMatrixAt(i, dummy.matrix);
+      roofMesh.setColorAt(i, roofPalette[(cid + i) % roofPalette.length]);
     });
+    sizeAttr.needsUpdate = true;
     wallMesh.instanceMatrix.needsUpdate = true;
     if (wallMesh.instanceColor) wallMesh.instanceColor.needsUpdate = true;
     roofMesh.instanceMatrix.needsUpdate = true;
+    if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
     this.group.add(wallMesh, roofMesh);
   }
 
