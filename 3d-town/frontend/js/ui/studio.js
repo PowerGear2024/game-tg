@@ -10,8 +10,6 @@ const FRAMES = {
 };
 let builderP = null, builderFn = null, calm = null, sharedRenderer = null;
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const SRGB_LUT = new Uint8Array(256);
-for (let i = 0; i < 256; i++) SRGB_LUT[i] = Math.min(255, Math.round(Math.pow(i / 255, 1 / 2.2) * 255));
 /** Reuse the game's WebGLRenderer for portrait stills so iOS WKWebView does not create a second WebGL context. */
 export const setRenderer = (r) => { sharedRenderer = r || null; };
 /** While the game loads, faces stay drawings: a second renderer and two more bodies cost seconds on a phone. p = promise of the first step. */
@@ -87,19 +85,16 @@ class Stills {
       const r = this.r;
       if (!this.rt || this.w !== w || this.hh !== hgt) {
         this._dropRT();
-        this.rt = new THREE.WebGLRenderTarget(w, hgt, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+        this.rt = new THREE.WebGLRenderTarget(w, hgt, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, colorSpace: THREE.SRGBColorSpace, samples: 4 });
         this.pixels = new Uint8Array(w * hgt * 4);
         this.w = w; this.hh = hgt;
       }
       const prevRT = r.getRenderTarget();
       const prevColor = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
       const prevAuto = r.autoClear, prevShEn = r.shadowMap.enabled, prevShAuto = r.shadowMap.autoUpdate;
-      const prevScissor = r.getScissorTest(), prevVP = r.getViewport(new THREE.Vector4());
       const prevTM = r.toneMapping, prevExp = r.toneMappingExposure;
       try {
-        r.setRenderTarget(this.rt);
-        r.setScissorTest(false);
-        r.setViewport(0, 0, w, hgt);
+        r.setRenderTarget(this.rt); // brings its own viewport; r.setViewport would multiply it by the pixel ratio of the screen: the face too big and cut, or small in a corner
         r.autoClear = true;
         r.shadowMap.enabled = false;
         r.shadowMap.autoUpdate = false;
@@ -117,19 +112,9 @@ class Stills {
         r.shadowMap.autoUpdate = prevShAuto;
         r.toneMapping = prevTM;
         r.toneMappingExposure = prevExp;
-        r.setScissorTest(prevScissor);
-        r.setViewport(prevVP);
       }
       const img = c.createImageData(w, hgt), dst = img.data, src = this.pixels;
-      for (let y = 0; y < hgt; y++) {
-        const sRow = (hgt - 1 - y) * w * 4, dRow = y * w * 4;
-        for (let x = 0; x < w * 4; x += 4) {
-          dst[dRow + x] = SRGB_LUT[src[sRow + x]];
-          dst[dRow + x + 1] = SRGB_LUT[src[sRow + x + 1]];
-          dst[dRow + x + 2] = SRGB_LUT[src[sRow + x + 2]];
-          dst[dRow + x + 3] = src[sRow + x + 3];
-        }
-      }
+      for (let y = 0; y < hgt; y++) dst.set(src.subarray((hgt - 1 - y) * w * 4, (hgt - y) * w * 4), y * w * 4); // the graphics card counts rows from below
       c.putImageData(img, 0, 0);
       return;
     }
