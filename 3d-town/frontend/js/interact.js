@@ -251,6 +251,7 @@ export class Interactions {
     if (!b) return '';
     if (this.home()?.buildingId === bid) return _il('Ваш дім', 'Ваш дом', 'Your home');
     if (b.access === 'public') return _loc(b.name || b.address || '');
+    if (b.governorHome) return _il('Резиденція губернатора', 'Резиденция губернатора', 'Governor\'s residence');
     const n = this.ownerNames(bid).map(guestName);
     return n.length ? `${_il('Господарі', 'Хозяева', 'Owners')}: ${n.join(', ')}` : _loc(b.address || b.name || '');
   }

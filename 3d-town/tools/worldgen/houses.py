@@ -220,6 +220,17 @@ house(47, tpl='central', W=11.4, D=9.4, mir=1, style=st('country', 'siding', 'br
       inter='pastel', prof=dict(round=1, plants=2), comfort=3)
 house(48, tpl='wide', W=11.6, D=9.6, mir=1, style=st('family', 'plaster', 'stone', '#8fae7c', '#f6ead0', 'hip', 'z', 38, 'tile', '#c8683a', '#7a3f2a', 'grid', '#f6ead0'),
       ext=[tower('living', 'left', 'bedroom_main', 2.8, 1.2, 'cone', 1.5)], porch=P(w=2.6, d=1.6, roof='gable', rails=1), chim=('roof', -1.4, -2.2), dorm=1, inter='marine', prof=dict(put=dict(living=['aquarium'])), comfort=3)
+# Governor's residence: a detached villa for the city, not a house of the old quarter.
+house(49, tpl='wide', W=15.2, D=12.0, name='Резиденция губернатора',
+      style=st('european', 'stone', 'stone', '#e6d3a4', '#f7f1e4', 'hip', 'x', 30, 'slate', '#3f4c58', '#3a281c', 'arched', '#3d4a38', over=.55),
+      ext=[wing('living', 'left', .08, .92, 2.4, roof='gable')],
+      porch=P(w=5.4, d=2.2, roof='gable', mat='stone', rails=1, np=4),
+      balc=[dict(room='bedroom_main', w=4.0, d=1.35, mat='iron', flowers=True)],
+      chim=('wall', 'living', 'left'), flowers=2,
+      inter='classic',
+      prof=dict(fireplace=1, chandelier=1, grandclock=1, winerack=1, island=True, plants=2,
+                put=dict(study=['bookshelf', 'bookshelf'], living=['piano'], dining=['wine_rack'])),
+      comfort=5)
 
 OPP = dict(left='right', right='left', front='front', back='back')
 
@@ -474,14 +485,17 @@ def build_house(n, attempts=14):
         if f['kind'] == 'chimney' and f['mode'] == 'roof' and fp:      # the flue goes straight up
             f['x'], f['z'] = fp['x'], fp['z']
     rng = random.Random(f'{B["id"]}/meta')
-    player = n > 30
+    player = 30 < n < 49
     ex = ctx.entries[0]
     exterior_lights(ctx)
     meta = dict(id=B['id'], number=n, address=f'Дом {n}', name=c.get('name', f'Дом {n}'), kind='house', access='private', owners=[], x=0, z=0, rotY=0, w=B['w'], d=B['d'], comfort=c.get('comfort', 3),
                 rooms_count=sum(len(l['rooms']) for l in B['levels']), floors_count=2, condition=rng.randrange(74, 100), style=c['style'])
     if player:
         meta['playerHome'] = True
-    meta['initial'] = 'plot' if n > 42 else 'built'
+    if n == 49:
+        meta['governorHome'] = True
+        meta['condition'] = 98
+    meta['initial'] = 'plot' if 42 < n < 49 else 'built'
     if c.get('jetty'):
         meta['style']['jetty'] = c['jetty']
     out = dict(meta, **{k: B[k] for k in ('levels', 'doors', 'stairs', 'features', 'furniture', 'lights', 'supports', 'colliders', 'interact')})
@@ -503,8 +517,9 @@ def exterior_lights(ctx):
 _cache = {}
 
 HOUSE_IDS = [f'house_{i:02d}' for i in range(1, 49)]
+GOV_HOUSE_ID = 'house_49'
 PUB_IDS = ['pub_shop', 'pub_cafe', 'pub_bakery', 'pub_clinic', 'pub_school', 'pub_garage', 'pub_police', 'pub_post', 'pub_farm', 'pub_flowers', 'pub_hall', 'pub_inn']
-ALL_IDS = HOUSE_IDS + PUB_IDS
+ALL_IDS = HOUSE_IDS + [GOV_HOUSE_ID] + PUB_IDS
 
 
 def _full(bid):

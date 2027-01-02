@@ -1086,7 +1086,7 @@ export class TownApp {
     if (this.inter.absent.has(d.building)) { this._plates.delete(id); this.labels?.set(id, null); return; }
     const names = flats ? [] : this.inter.ownerNames(d.building), nr = flats && /~e(\d+)/.exec(d.id), no = flats && +(this.home?.unit || '').split('/')[1], own = this.home?.buildingId === d.building && (!flats || Boolean(nr && no) && Math.ceil(no / (d.b.type === 'A' ? 1 : 2) / d.b.floors) === +nr[1]), shop = flats && !nr && this.inter.placeTitle(d, { zone: 'shop' });
     this._plates.set(id, d);
-    try { this.labels?.set(id, { name: own ? t('hud.myHome') : shop || (flats ? `${d.b.address}${nr && d.b.entrances > 1 ? `, ${t('app.entrance', { n: nr[1] })}` : ''}` : d.b.access === 'public' ? d.b.name : names.length ? names.join(', ') : t('app.freeHouse')), house: true }); } catch (e) { this._complain('labels', e); }
+    try { this.labels?.set(id, { name: own ? t('hud.myHome') : shop || (flats ? `${d.b.address}${nr && d.b.entrances > 1 ? `, ${t('app.entrance', { n: nr[1] })}` : ''}` : d.b.access === 'public' ? d.b.name : d.b.governorHome ? t('app.govResidence') : names.length ? names.join(', ') : t('app.freeHouse')), house: true }); } catch (e) { this._complain('labels', e); }
   }
   /** A piece of the big city can be walked now: give its houses and doors the state the server has told so far. */
   _partIn(P) {
