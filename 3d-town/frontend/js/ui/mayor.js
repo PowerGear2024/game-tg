@@ -105,7 +105,7 @@ export class MayorPanel {
     if (!this.boss) return null; this._crewP ||= import('./crew.js').then((x) => { document.head.append(h('style', { id: 'crew-css' }, x.CREW_CSS)); this.crewView = x.crewPage; this._soft('mayor'); }).catch((e) => { this._crewP = null; console.warn('crew', e.message); });
     return this.crewView ? this.crewView(this, w) : empty('clock', 'Открываем книгу', 'Секунду.');
   }
-  _dot() { const n = this._waiting(), d = this.ui.hud?.cdot; if (d) { setText(d, n); d.hidden = !n; } }
+  _dot() { const n = this._waiting(), d = this.ui.hud?.cdot; if (d) { setText(d, n); d.hidden = !n; this.ui.hud.dots?.(); } }
   _waiting() { return this.apps.filter((a) => a.status === 'pending').length + (this.buys || []).filter((a) => a.status === 'wait').length + (this.ui.fines?.cases.length || 0); }
   /** New data must not take the field away from somebody who is typing. */
   _soft(name) { const w = this.ui.win.cur; if (!w || w.name !== name) return; const a = document.activeElement; if (w.body?.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'range') { w.stale = true; return; } this.ui.win.refresh(name); }

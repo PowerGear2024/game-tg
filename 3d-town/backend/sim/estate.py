@@ -52,6 +52,8 @@ class Estate:
                                "m2": round(float(b.get("w", 11)) * float(b.get("d", 9)) * floors), "floors": floors, "rooms": int(b.get("rooms_count") or 6),
                                "address": b.get("address", ""), "lot": round(lots.get(b["id"], 300))})
         self.tenants: dict[str, str] = {}                # starter flat -> player, from the rows of `starter`
+        self.wish: dict[str, str] = {}                   # newcomer -> district he wants to live in, until he gets his flat
+        self._quarter: dict[str, str] = {}
         self._pool: list[str] = []                       # starter flats in the order they are given out
         for b in world.get("blocks", ()):
             self.register_block({**b, "district": area.get(b["id"]) or b["district"]})
@@ -106,6 +108,38 @@ class Estate:
                        "lot": round(p["lot"]), "address": p.get("address", "")})
 
     # -- starter flats (§19, §22) --------------------------------------------------
+    def quarter_of(self, building: str) -> str:
+        """Name of the city district a building stands in (shared/world/index.json), "" = none."""
+        if building not in self._quarter:
+            b, name = (getattr(self.sim, "buildings", None) or {}).get(building) or {}, ""
+            if b.get("x") is not None:
+                x, z = float(b["x"]), float(b["z"])
+                for d in (getattr(self.sim, "world", None) or {}).get("districts") or ():
+                    p, odd = d.get("poly") or (), False
+                    for (x1, z1), (x2, z2) in zip(p, p[-1:] + p[:-1]):
+                        if (z1 > z) != (z2 > z) and x < (x2 - x1) * (z - z1) / (z2 - z1) + x1:
+                            odd = not odd
+                    if odd:
+                        name = d["name"]
+                        break
+            self._quarter[building] = name
+        return self._quarter[building]
+
+    def start_quarters(self) -> list[dict]:
+        """Districts where a newcomer can settle: {id, free, x, z}; the id is the name of the district on the map."""
+        out: dict[str, list] = {}
+        blds = getattr(self.sim, "buildings", None) or {}
+        for u in self._pool:
+            if u in self.tenants or self.s.get("props", u) or self.s.get("held", u):
+                continue
+            b = self.units[u]["building"]
+            if q := self.quarter_of(b):
+                row = out.setdefault(q, [0, 0.0, 0.0])
+                row[0] += 1
+                row[1] += float(blds[b]["x"])
+                row[2] += float(blds[b]["z"])
+        return [{"id": q, "free": n, "x": round(x / n), "z": round(z / n)} for q, (n, x, z) in sorted(out.items(), key=lambda i: -i[1][0])]
+
     def starter_unit(self, who: Any, near_building: Optional[str] = None) -> Optional[dict]:
         w = norm(who)
         r = self.s.get("starter", w)
@@ -113,8 +147,9 @@ class Estate:
             free = [u for u in self._pool if u not in self.tenants and not self.s.get("props", u) and not self.s.get("held", u)]
             if not free:
                 return None
-            uid = None
-            if near_building:
+            want = self.wish.pop(w, None)                     # the district he has chosen goes before the house of the friend who invited him
+            uid = next((u for u in free if self.quarter_of(self.units[u]["building"]) == want), None) if want else None
+            if uid is None and near_building:
                 uid = next((u for u in free if self.units[u]["building"] == near_building), None)
                 if uid is None:
                     blds = getattr(self.sim, "buildings", None) or {}

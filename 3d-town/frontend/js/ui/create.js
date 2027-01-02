@@ -63,6 +63,8 @@ function ensureStyles() {
 @keyframes cr-chip { from { opacity: 0; transform: translateY(4px) scale(.94); } to { opacity: 1; transform: none; } }
 .create .nick__sug button:hover { background: linear-gradient(180deg, #fffdf6, #fae9c3); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #b3813d, 0 2px 0 #946628; }
 .create .nick__sug button:active { transform: translateY(1.5px); box-shadow: inset 0 1px 0 #fff, 0 0 0 1.5px #b3813d, 0 0 0 #946628; }
+.where { display: grid; gap: 8px; } .where__i { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 9px 13px; border-radius: 14px; text-align: left; color: var(--ink); background: rgba(255, 250, 238, .75); box-shadow: 0 0 0 1.5px rgba(124, 78, 38, .3); } .where__i.on { background: #ffe7a6; box-shadow: 0 0 0 2.5px #b3762a; }
+.where__i .ic { width: 22px; height: 22px; flex: none; color: #8a5a2c; } .where__i b { display: block; font-size: 16.5px; } .where__i span span, .where__i .grow > span { display: block; font-size: 13.5px; line-height: 1.3; color: var(--ink-2); } .where__i small { font-size: 12.5px; font-weight: 700; color: #5d7a2b; }
 .create .create__foot { padding: 11px 15px 13px; box-shadow: inset 0 1px 0 rgba(255, 224, 168, .22); }
 .create .create__foot .btn { transition: transform .1s, filter .15s, opacity .15s; }
 .create .create__foot .btn:disabled { opacity: .68; filter: saturate(.75); }
@@ -93,6 +95,7 @@ export class Creation {
     if (m.done || m.step === 'done') { try { sessionStorage.removeItem('town.first'); } catch { /* private mode */ } return this.enter(m); }
     if (m.mayor !== undefined) this.ui.self.mayor = Boolean(m.mayor);
     if (m.cmd === 'check') return this.answer(m);
+    if (m.quarters) { this.quarters = m.quarters; if (this.where) this._places(); }
     if (m.cmd === 'look') return; // our own draft, saved
     if (m.step === 'look') { this.name = m.name; return this.studio(); }
     if (m.ok === false) { if (!this.plate) this.nick(m.name, m.suggest); const clean = /^(Гость|Гість|Guest)\b/i.test(m.name || '') ? '' : m.name; this.input.value = clean || this.input.value; return this.answer(m); }
@@ -158,9 +161,23 @@ export class Creation {
   studio() {
     const ui = this.ui; if (ui.studio?.first) return; this._screen(null, 'studio');
     ui.studio = new Wardrobe(ui, this.look || ui.look, undefined, { name: this.name,
-      start: (look) => ui.send('create', { cmd: 'finish', look }), back: (look) => { ui.send('create', { cmd: 'look', look }); ui.send('create', { cmd: 'back' }); },
+      start: (look) => { if (this.quarters?.length > 1) this.district(look); else ui.send('create', { cmd: 'finish', look }); }, back: (look) => { ui.send('create', { cmd: 'look', look }); ui.send('create', { cmd: 'back' }); },
       draft: (look) => ui.send('create', { cmd: 'look', look }) });
     ui.syncOpen();
+  }
+
+  // ── the district of the first flat ──
+  district(look) {
+    ensureStyles(); this.look = look; this.ui.send('create', { cmd: 'look', look }); // the numbers of free flats come back with the answer
+    const go = btn(t('create.whereGo'), () => { go.disabled = true; setTimeout(() => { go.disabled = false; }, 4000); this.ui.send('create', { cmd: 'finish', look, quarter: this.pick }); }, { ic: 'home' });
+    this.pick = this.quarters[0].id; this.where = h('div.where', { role: 'radiogroup', 'aria-label': t('create.whereAria') });
+    const el = h('section.create', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('create.whereAria') }, h('div.create__card', h('div.win__eave'), h('div.create__in', h('div.create__body.scroll', h('div.create__hi', faceEl(this.ui, normalizeLook(look || {}), { pane: true, emo: 'happy' }), h('div.grow', h('h2', t('create.where')), h('p', t('create.whereSub')))), this.where),
+      h('div.create__foot', h('div.row', btn(t('create.whereBack'), () => { this.where = null; this._screen(null); this.ui.studio = null; this.studio(); }, { kind: 'quiet' }), go)))));
+    const where = this.where; this._screen(el, 'where'); this.ui.studio = null; this.where = where; this._places();
+  }
+  _places() {
+    const say = (k, d) => { const s = t(k); return s === k ? d : s; };
+    clear(this.where, this.quarters.map((q) => h('button.where__i', { type: 'button', role: 'radio', 'aria-checked': String(q.id === this.pick), cls: q.id === this.pick ? 'on' : '', click: () => { this.pick = q.id; this._places(); } }, icon(q.id === this.pick ? 'check' : 'home'), h('span.grow', h('b', say(`create.q.${q.id}`, q.id)), h('span', say(`create.qs.${q.id}`, '')), h('small', t('create.flats', { n: q.free }))))));
   }
 
   // ── a short way to the town: until the first picture is ready ──

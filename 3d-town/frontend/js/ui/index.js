@@ -59,7 +59,7 @@ export class UI {
   create(m) { this.first.message(m); }
 
   // ── town hall: windows live in ./mayor.js (MAYOR), loaded on first use ──
-  mayor(m) { this.hud.cdot.textContent = String((m.applications || []).filter((a) => a.status === 'pending').length); this.hud.cdot.hidden = this.hud.cdot.textContent === '0'; this._office('mayor', m); }
+  mayor(m) { this.hud.cdot.textContent = String((m.applications || []).filter((a) => a.status === 'pending').length); this.hud.cdot.hidden = this.hud.cdot.textContent === '0'; this.hud.dots(); this._office('mayor', m); }
   application(m) { this.prop.permit(m); this._office('application', m); }
   board(m) { this._office('board', m); }
   buildingState(m) { this.prop.site(m); this.officeUI?.buildingState?.(m); }
@@ -163,7 +163,7 @@ export class UI {
   quests(q) {
     const was = this.q; this.q = { active: q.active || [], available: q.available || [], done: q.done ?? was.done, stories: q.stories || was.stories, pay: 'pay' in q ? q.pay : was.pay };
     if (this.pinned && !this.q.active.some((x) => x.id === this.pinned)) this.pinned = null;
-    const n = this.q.active.length; this.hud.qdot.hidden = !n; setText(this.hud.qdot, n); this._track(); this.win.refresh('journal'); if (q.open) this.open('journal', 'offers');
+    const n = this.q.active.length; this.hud.qdot.hidden = !n; setText(this.hud.qdot, n); this.hud.dots(); this._track(); this.win.refresh('journal'); if (q.open) this.open('journal', 'offers');
   }
   campaign(c) {
     const prev = this.camp; this.camp = c; if (c.nextDayIn != null && this.abs) c.nextAt = c.nextDayIn - this.hoursTo(0); this.hud.setDay(c.day, c.total);

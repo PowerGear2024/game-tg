@@ -220,11 +220,12 @@ function family(ui, w) {
 /** Small screens: everything that has no room of its own on the HUD. */
 function menu(ui, w) {
   ui.shopG.ensure();
-  const row = (ic, tx, p, go) => h('button.li', { click: go }, h('span.pic.wood', icon(ic)), h('span.grow', h('h4', tx), h('p', p)), icon('chevron'));
-  w.fill({ title: t('menu.title'), body: [
-    row('bag', t('hud.bag'), t('menu.bagSub'), () => ui.open('bag')), row('book', t('hud.journal'), t('menu.journalSub'), () => ui.open('journal')), row('briefcase', t('hud.work'), t('menu.workSub'), () => ui.open('living')), ui.h.transport?.()?.taxi?.open ? row('it-taxi', t('menu.taxi'), t('menu.taxiSub'), () => { w.close(); ui.h.transport().taxi.open(); }) : null, row('home', t('hud.houses'), t('menu.housesSub'), () => ui.open('houses')), row('coin', t('menu.money'), t('menu.moneySub'), () => ui.open('money')), row('goldhome', t('menu.estate'), t('menu.estateSub'), () => ui.open('estate')), row('key', t('menu.biz'), t('menu.bizSub'), () => ui.open('biz')), ui.shopG.groups().length ? row('it-armchair', t('menu.goods'), t('menu.goodsSub'), () => ui.open('goods')) : null, row('star3', t('stars.title'), t('stars.menuSub'), () => ui.open('stars')),
-    ui.self.mayor ? row('crest', t('menu.mayor'), t('menu.mayorSub'), () => { w.close(); ui.openMayor(); }) : null, row('users', t('hud.online'), t('menu.onlineSub'), () => ui.open('online')), row('gear', t('hud.settings'), t('menu.settingsSub'), () => ui.open('settings')),
-  ] });
+  const H = ui.hud, v = H.vals, dot = (d) => (d && !d.hidden ? h('span.dot', d.textContent) : null);
+  const row = (ic, tx, p, go, d) => h('button.mtile', { click: go, title: p }, h('span.pic.wood', icon(ic), dot(d)), h('b', tx));
+  w.fill({ title: t('menu.title'), body: [v.food == null && v.energy == null ? null : h('div.needs', { role: 'group', 'aria-label': t('hud.vitals') }, H.needs()), h('div.mtiles', [
+    row('bag', t('hud.bag'), t('menu.bagSub'), () => ui.open('bag')), row('book', t('hud.journal'), t('menu.journalSub'), () => ui.open('journal'), H.qdot), row('briefcase', t('hud.work'), t('menu.workSub'), () => ui.open('living')), ui.h.transport?.()?.taxi?.open ? row('it-taxi', t('menu.taxi'), t('menu.taxiSub'), () => { w.close(); ui.h.transport().taxi.open(); }) : null, row('home', t('hud.houses'), t('menu.housesSub'), () => ui.open('houses')), row('coin', t('menu.money'), t('menu.moneySub'), () => ui.open('money')), row('goldhome', t('menu.estate'), t('menu.estateSub'), () => ui.open('estate')), row('key', t('menu.biz'), t('menu.bizSub'), () => ui.open('biz')), ui.shopG.groups().length ? row('it-armchair', t('menu.goods'), t('menu.goodsSub'), () => ui.open('goods')) : null, row('star3', t('stars.title'), t('stars.menuSub'), () => ui.open('stars')),
+    ui.self.mayor ? row('crest', t('menu.mayor'), t('menu.mayorSub'), () => { w.close(); ui.openMayor(); }, H.cdot) : null, row('users', t('hud.online'), t('menu.onlineSub'), () => ui.open('online')), ui.h.onToggleCamera ? row('camera', t('menu.camera'), t('hud.camera'), () => { w.close(); ui.h.onToggleCamera(); }) : null, row('gear', t('hud.settings'), t('menu.settingsSub'), () => ui.open('settings')),
+  ])] });
 }
 
 function settings(ui, w) {

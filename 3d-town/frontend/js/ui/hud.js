@@ -31,7 +31,7 @@ export class Hud {
     this.online = h('span', { hidden: true });
     this.onlineBtn = h('button.pill', { click: () => ui.open('online'), 'aria-label': t('hud.online') }, icon('users'), this.online);
     this.gearBtn = round('gear', t('hud.settings'), () => ui.open('settings'), 'round--gear');
-    this.menuBtn = round('menu', t('hud.menu'), () => ui.open('menu'), 'round--menu');
+    this.menuBtn = round('menu', t('hud.menu'), () => ui.open('menu'), 'round--menu'); this.mdot = h('span.dot', { hidden: true }); this.menuBtn.append(this.mdot);
     this.corner = h('div.corner', this.onlineBtn, this.cam = round('camera', t('hud.camera'), () => H.onToggleCamera?.(), 'round--cam'), this.gearBtn, this.menuBtn);
     this.qdot = h('span.dot', { hidden: true });
     this.miniBtn = h('button.mini', { click: () => ui.open('map'), 'aria-label': t('hud.map') });
@@ -116,6 +116,8 @@ export class Hud {
     this.compass();
   }
   setDay(d, total) { this._dayNum = d; this._dayTotal = total; this.dayBox.hidden = this.daySep.hidden = !d; setText(this.day, d ? t('hud.day', { n: d }) : ''); setText(this.dayOf, d && total ? `/${total}` : ''); }
+  /** On a phone all the buttons live behind one: what waits in the journal and in the office is counted on it. */
+  dots() { const n = [this.qdot, this.crest.hidden ? null : this.cdot].reduce((a, d) => a + (d && !d.hidden ? Number(d.textContent) || 0 : 0), 0); setText(this.mdot, n); this.mdot.hidden = !n; }
   setOnline(n) { this.online.hidden = n == null; setText(this.online, n ?? ''); }
 
   setVitals(v) {
@@ -124,8 +126,11 @@ export class Hud {
     this.weak = this.vals.energy != null && this.vals.energy <= 0; this.jump.classList.toggle('weak', this.weak && !this.sitting);
     // all is well: a phone shows the needs as one narrow row. Two limits, so that it does not flicker at the border
     const low = Math.min(...VITALS.map(([k]) => this.vals[k] ?? 100)), well = low >= (this.well ? 40 : 46) && this.vals.canRun !== false; if (well !== this.well) { this.well = well; this.ui.lay?.request(); }
+    const few = VITALS.some(([k]) => (this.vals[k] ?? 100) <= 30); if (few !== this.few) { this.few = few; this.vitBar.classList.toggle('few', few); this.ui.lay?.request(); } // a phone shows only what is running low
     if (this.card) this._card();
   }
+  /** All the needs with numbers, for the menu of a phone. */
+  needs() { return VITALS.filter(([k]) => this.vals[k] != null).map(([k, name, c]) => { const n = Math.round(this.vals[k]); return h('span.needs__i', { cls: n <= 12 ? 'crit' : n <= 30 ? 'low' : '', title: name }, icon(k), bar(n / 100, n <= 12 ? '#d5342b' : c), h('small', name)); }); }
   toggleVit(on = !this.card) { if (!on) { if (this.card) { this.card.remove(); this.card = null; this.ui.lay?.request(); } return; } if (this.card) return; this.card = h('div.vitcard.scroll'); this._card(); this.el.append(this.card); this.ui.lay?.run(); }
   _card() {
     const v = this.vals, worst = VITALS.filter(([k]) => (v[k] ?? 100) <= 30).sort((a, b) => v[a[0]] - v[b[0]])[0];
