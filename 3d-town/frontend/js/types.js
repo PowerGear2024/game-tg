@@ -225,4 +225,37 @@
  * @property {string | null} [sceneLayerExport]
  */
 
+/**
+ * @typedef {Object} ChunkFilter
+ * @property {boolean} useOsm
+ * @property {boolean} hideFences
+ * @property {number[] | null} legacyExcludeBox
+ * @property {string | null} homeId
+ */
+
+/**
+ * @typedef {Object} ChunkWorkerRequest
+ * @property {number} [id]
+ * @property {string} key
+ * @property {number} ix
+ * @property {number} iz
+ * @property {string | number} rev
+ * @property {ChunkFilter} filter
+ * @property {string[]} skipIds
+ */
+
+/**
+ * @typedef {Object} ChunkWorkerResponse
+ * @property {number} id
+ * @property {boolean} ok
+ * @property {string} [error]
+ * @property {any} [raw]
+ * @property {any} [part]
+ * @property {any} [big]
+ * @property {Array<[string, any]>} [compacts]
+ * @property {string[]} [keptIds]
+ * @property {Record<string, any>} [newArch]
+ * @property {any | null} [templates]
+ */
+
 export {};

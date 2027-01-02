@@ -9,6 +9,8 @@ import { addPlots } from './builder/lots.js';
 import { expand, expandSteps, unitAt } from './buildings/expand.js';
 import { Blanks } from './blanks.js';
 import { getCityPack, hasCityOsm, inLegacyExclude, polyInLegacyExclude } from './engine/city-pack.js';
+import { assembleChunkPart, rehydrateBuilding, shouldKeepBuilding } from './engine/chunk-prepare.js';
+import { ChunkWorkerClient } from './engine/chunk-worker.js';
 
 export const TILE = 64;
 /** Metres from the player to the edge of a piece; most = pieces with everything in them at once. */
@@ -89,7 +91,9 @@ export class CityStream {
     /** @type {{ id: string, c: ChunkRecord, b: any } | null} */ this.inner = null;
     /** @type {Set<string> | null} */ this.pinned = null;
     /** @type {number[] | null} */ this.box = null;
-    this.stat = { in: 0, out: 0, ms: 0, worst: 0, name: '', steps: 0 }; this.hillN = new Map();
+    this.stat = { in: 0, out: 0, ms: 0, worst: 0, name: '', steps: 0, workerHits: 0, fallbackHits: 0 }; this.hillN = new Map();
+    this.worker = new ChunkWorkerClient();
+    /** @type {boolean} */ this._workerWarned = false;
     // Modules made for one world find empty lists here; the pieces fill the ones that are asked live.
     for (const k of LISTS) index[k] = []; this.archO = {}; mend(index);
     this.templates = this._json('templates.json').then((t) => { this.tpl = t; });
@@ -102,14 +106,75 @@ export class CityStream {
     let c = this.chunks.get(key); if (c || !this.all.has(key)) return c || null;
     const [ix, iz] = key.split(':').map(Number); c = { key, ix, iz, raw: null, part: null, view: 0, solid: 0, dv: 1e9, ds: 1e9, want: false, wantS: false }; this.chunks.set(key, c); return c;
   }
+  _chunkFilter() {
+    const pack = getCityPack();
+    const useOsm = hasCityOsm(this.index, pack);
+    return {
+      useOsm,
+      hideFences: useOsm && Boolean(pack.manifest?.world?.hideLegacyFences),
+      legacyExcludeBox: pack.manifest?.world?.legacyExcludeBox || null,
+      homeId: this.app.home?.buildingId || null,
+    };
+  }
   /** Raw record of a piece together with the models its houses are copies of. */
   fetch(c) {
     return (c.get ||= (async () => {
       this.busy++;
       try {
+        if (this.worker?.available) {
+          try {
+            const res = await this.worker.prepare({
+              key: c.key,
+              ix: c.ix,
+              iz: c.iz,
+              rev: this.index.rev || '',
+              filter: this._chunkFilter(),
+              skipIds: [...this.house.keys()],
+            });
+            if (res.templates && !this.tpl) this.tpl = res.templates;
+            for (const [k, val] of Object.entries(res.newArch || {})) {
+              if (!this.arch.has(k)) this.arch.set(k, val);
+              this.archO[k] = val;
+            }
+            const parts = { templates: this.tpl, arch: this.arch };
+            const compactsMap = new Map(res.compacts || []);
+            const expandedById = new Map();
+            for (const h of res.part?.buildings || []) {
+              rehydrateBuilding(h, compactsMap.get(h.id), parts);
+              expandedById.set(h.id, h);
+              if (!this.house.has(h.id)) {
+                this.house.set(h.id, h);
+                this.brief(h);
+              }
+            }
+            const keptIds = res.keptIds || [];
+            /** @type {any[]} */ const orderedBuildings = [];
+            let allFound = true;
+            for (const bid of keptIds) {
+              const b = this.house.get(bid) || expandedById.get(bid);
+              if (!b) { allFound = false; break; }
+              orderedBuildings.push(b);
+            }
+            c.raw = res.raw;
+            if (allFound && res.part && res.big) {
+              res.part.buildings = orderedBuildings;
+              res.part.relief = this.index.relief;
+              c.part = res.part;
+              c.big = res.big;
+            }
+            this.stat.workerHits++;
+            this.t = 0;
+            return;
+          } catch (we) {
+            if (!this._workerWarned && this.worker?.available) {
+              this._workerWarned = true;
+              console.warn('[stream] chunk worker fallback:', we instanceof Error ? we.message : we);
+            }
+          }
+        }
         const raw = await this._json(`c_${c.ix}_${c.iz}.json`); await addPlots(raw, this.arch); const need = new Set((raw.buildings || []).map((b) => b.arch).filter((a) => a && a !== 'block'));
         await Promise.all([this.templates, ...[...need].map((a) => this._arch(a))]);
-        c.raw = raw; this.t = 0;
+        c.raw = raw; this.stat.fallbackHits++; this.t = 0;
       } catch (e) { console.error('[stream]', c.key, e.message); c.get = null; c.pause = performance.now() + 5000; } finally { this.busy--; }
     })());
   }
@@ -117,42 +182,19 @@ export class CityStream {
   /** Step by step: the houses of a piece as ordinary records. */
   *prepare(c) {
     if (c.part) return;
-    const pack = getCityPack();
-    const useOsm = hasCityOsm(this.index, pack);
-    const hideFences = useOsm && Boolean(pack.manifest?.world?.hideLegacyFences);
-    const homeId = this.app.home?.buildingId || null;
+    const filter = this._chunkFilter();
     const { raw } = c, list = [];
-    const removedIds = new Set();
+    /** @type {Set<string>} */ const removedIds = new Set();
     for (const b of raw.buildings || []) {
-      // In city-pack OSM mode, keep landmarks, player homes (incl. server-assigned homeId), apartment blocks & public buildings outside legacyExcludeBox
-      const isLandmark = b.kind === 'landmark' || /^(lm|shed)_/.test(String(b.id));
-      const isPlayerHome = Boolean(b.playerHome) || (homeId && b.id === homeId);
-      const isCityPlayable = (b.access === 'flats' || b.access === 'public' || /^(b|pub)_/.test(String(b.id))) && !inLegacyExclude(pack, b.x, b.z);
-      const keepBld = !useOsm || isLandmark || isPlayerHome || isCityPlayable;
-      if (!keepBld) {
+      if (!shouldKeepBuilding(b, filter)) {
         removedIds.add(b.id);
         continue;
       }
       let h = this.house.get(b.id); if (!h) { h = yield* expandSteps(b, { templates: this.tpl, arch: this.arch }); this.house.set(b.id, h); this.brief(h); yield; } list.push(h);
     }
-    // A landmark reaches far beyond the piece of its centre, so its walls come with the view ring.
-    const lm = new Set((raw.landmarks || []).map((l) => l.id)), big = (o) => lm.has(o.ref) || lm.has(o.b);
-    const keepProp = (p) => !useOsm || p.kind === 'metro_entrance' || !removedIds.has(p.b);
-    const keepCol = (o) => !useOsm || (!removedIds.has(o.ref) && !removedIds.has(o.b));
-    c.part = {
-      ...raw,
-      id: c.key,
-      buildings: list,
-      props: (raw.props || []).filter(keepProp),
-      interact: (raw.interact || []).filter((it) => !useOsm || !removedIds.has(it.b)),
-      fences: hideFences ? [] : (raw.fences || []),
-      gates: hideFences ? [] : (raw.gates || []),
-      beds: hideFences ? [] : (raw.beds || []),
-      hills: raw.hills || [],
-      relief: this.index.relief,
-      colliders: (raw.colliders || []).filter((o) => !big(o) && keepCol(o)),
-    };
-    c.big = { id: `big ${c.key}`, colliders: (raw.colliders || []).filter(big) };
+    const built = assembleChunkPart(c.key, raw, list, removedIds, filter, this.index.relief);
+    c.part = built.part;
+    c.big = built.big;
   }
   brief(b) { if (b.access !== 'flats' && !this.known.has(b.id)) { this.known.set(b.id, { id: b.id, name: b.name, address: b.address, number: b.number, kind: b.kind, access: b.access, x: b.x, z: b.z, comfort: b.comfort, playerHome: Boolean(b.playerHome) }); this.newNames = true; } }
 
@@ -329,5 +371,6 @@ export class CityStream {
     }
     return out;
   }
+  dispose() { this.worker?.dispose(); }
   stats() { const n = (f) => [...this.live].filter(f).length; return { view: n((c) => c.view === 2), solid: n((c) => c.solid === 2), wanted: this.want.length, loading: this.busy, ...this.stat, ms: Math.round(this.stat.ms), worst: +this.stat.worst.toFixed(1), slow: this.slow }; }
 }

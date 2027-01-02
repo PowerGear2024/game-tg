@@ -9,6 +9,23 @@
 
 ---
 
+## 2027-01-02 — Чекпоїнт `b27d352` і Chunk Web Worker для `CityStream`
+
+- **Git (`lunesko/soft-launch`)**: створено чистий локальний коміт **`b27d352`** (23 файли: типізація `network.js`/`interact.js`, реєстр City-as-Data `city-pack`, маніфест `shared/cities/kharkiv/city.json`, тести; `.env` не закомічено, без `git push`).
+- **Chunk Web Worker (`frontend/js/engine/`)**: винесено завантаження `/world/c_X_Z.json`, `addPlots()`, фільтрацію за `city-pack` і `expand()` будівель із головного потоку в окремий модульний воркер (бандл Vite: `dist/bundle/chunk.worker-CSaQHlrI.js`, **9.31 kB**):
+  - `frontend/js/engine/chunk-prepare.js` (`// @ts-check`): чисті спільні хелпери `inBox`, `shouldKeepBuilding`, `rehydrateBuilding`, `assembleChunkPart`, `prepareChunkSync` (0 залежностей від DOM/Three.js).
+  - `frontend/js/engine/chunk.worker.js` (`// @ts-check`): кеш `templates.json`/`arch/*.json` у воркері, повторні спроби fetch із backoff, повернення компактних записів `compacts` і дельти `newArch`/`templates`.
+  - `frontend/js/engine/chunk-worker.js` (`// @ts-check`): `ChunkWorkerClient` з автовимкненням (`available = false`) без `Worker` або при фатальній помилці.
+  - `frontend/js/types.js`: додано `ChunkFilter`, `ChunkWorkerRequest`, `ChunkWorkerResponse`.
+  - `frontend/js/stream.js`: підключено `ChunkWorkerClient` у `fetch(c)`, регідратацію неперелічуваних `compact`/`parts` після `postMessage` (`structuredClone`), автоматичний fallback на головний потік, лічильники `workerHits`/`fallbackHits` у `stats()` та `dispose()`.
+- **Верифікація**:
+  - `npm run typecheck`: `exit 0`, 0 помилок (13 `@ts-check` модулів).
+  - `npm run build` (`vite build`): `exit 0`, 287 модулів, `10.64s`, воркер `9.31 kB`.
+  - JS-тести (`test_chunk_worker.mjs`, `test_city_pack.mjs`, `test_door_crossing.mjs`, `test_shop_entry.mjs`, `test_tram_boarding.mjs`): **5/5 OK**.
+  - `pytest tests/test_i18n_city.py tests/test_stage1_scaling.py tests/test_sprint3_tg.py -q`: **13 passed**.
+
+---
+
 ## 2027-01-02 — Перший крок City-as-Data (`city-pack`): відв’язування ядра від Харкова
 
 - **Маніфест міста**: додано `3d-town/shared/cities/kharkiv/city.json` (назва, `coords`, `spawn`, правила `world.osmOverlay`/`legacyExcludeBox`/`excludeDistrictIds`/`hideLegacyFences`/`hideLegacyFarHouses`, шляхи `assets`, `sceneLayer`).
