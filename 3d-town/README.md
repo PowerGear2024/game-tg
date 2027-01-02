@@ -72,6 +72,8 @@ DEV_MODE=1 PORT=8080 python3 backend/server.py
 
 ## Развёртывание на VPS (Telegram Mini App + HTTPS + Nginx)
 
+**Короткий путь с автообновлением из GitHub: [DEPLOY.md](DEPLOY.md).** Ниже ручная установка и настройка HTTPS.
+
 1. Создайте бота в **@BotFather**, получите `TELEGRAM_BOT_TOKEN` и настройте Web App URL (`https://your-domain.example`).
 2. Установите зависимости на VPS:
    ```bash

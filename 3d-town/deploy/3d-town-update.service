@@ -1,0 +1,8 @@
+[Unit]
+Description=Moy Kharkov, updates from GitHub
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/3d-town/update.sh
+TimeoutStartSec=1800

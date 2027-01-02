@@ -1,0 +1,19 @@
+[Unit]
+Description=Moy Kharkov, the game server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=town
+WorkingDirectory=/opt/3d-town/current
+EnvironmentFile=/etc/3d-town.env
+ExecStart=/opt/3d-town/venv/bin/python backend/server.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=8192
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
