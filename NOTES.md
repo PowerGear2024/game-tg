@@ -23,6 +23,8 @@ Webhook бота `@myKharkiv_bot` указывает на игровой сер�
 
 Проверка: `python tests/test_governor_home.py`.
 
+После слияния обновлён вид дома издалека (`shared/farhouses.json`): его надо пересобирать при каждом изменении домов, `python -X utf8 tools/worldgen/farhouses.py`, иначе `tests/test_farhouses.py` падает.
+
 ---
 
 ## Развёртывание на сервере (2 января 2027): начинать отсюда
