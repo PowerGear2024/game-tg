@@ -28,6 +28,9 @@ import geo  # noqa: E402
 
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 MAPS = [a for i, a in enumerate(sys.argv[1:], 1) if a.endswith('.json') and not sys.argv[i - 1].startswith('--')]
+# the red line of the metro goes on from the small city: name here, entrances of the map that may become its pavilion
+METRO = [('vokzal', 'Южный вокзал', 'Вокзальн'), ('bazar', 'Благовещенский базар', 'Центральный рынок'), ('maidan', 'Майдан Конституции', 'Площадь Конституции|Майдан Конституц'),
+         ('beketov', 'Архитектора Бекетова', 'Архитектора Бекетова|Архітектора Бекетова'), ('sad', 'Сад Шевченко', 'Университет')]      # backend/sim/metro.py LINES knows the names
 SHIFT = (3700.0, 0.0)                # the fixed point (Sumska near Poetry Square) in the game
 LIFT = 2.6                           # the relief of the small city was flattened: 7 m there are 18 m in reality
 T = 64
@@ -688,7 +691,7 @@ class Real:
                 if c.get('ref'):
                     cols[c['ref']].append(c)
             for p in d.get('props', ()):
-                if p['kind'] in ('lamp_street', 'bench', 'kiosk_city', 'bin', 'tram_stop') and p['id'] in cols and p['kind'] not in sample and not p.get('b'):
+                if p['kind'] in ('lamp_street', 'bench', 'kiosk_city', 'bin', 'tram_stop', 'metro_entrance') and p['id'] in cols and p['kind'] not in sample and not p.get('b'):
                     sample[p['kind']] = (p, cols[p['id']])
                     use[p['kind']] = acts.get(p['id'])
         road = np.asarray(self.solid, dtype=bool)
@@ -943,6 +946,54 @@ class Real:
                 i = j + 1
         self.n['bridges'] = n
 
+    def metro(self):
+        """One pavilion per station beside a street, where nothing else stands and the ground is level. The halls below are made by backend/sim/metro.py."""
+        road, path = np.asarray(self.solid, dtype=bool), []
+        around = sorted(((i, j) for i in range(-60, 61, 2) for j in range(-60, 61, 2)), key=lambda q: math.hypot(*q))
+        for i, name, pat in METRO:
+            doors = [(x, z) for x, z, t in self.nodes.values() if t.get('railway') == 'subway_entrance' and re.search(pat, self.ru(t) or t.get('name') or '')]
+            best, mid = None, [sum(q) / len(doors) for q in zip(*doors)]
+            for x0, z0 in doors:
+                for dx, dz in around:
+                    x, z = x0 + dx, z0 + dz
+                    if best and math.hypot(dx, dz) * .3 > best[0]:
+                        break                                  # nothing better farther away
+                    if road[min(max(int(z - self.box[1]), 0), self.size[1] - 1), min(max(int(x - self.box[0]), 0), self.size[0] - 1)] or not self.clear(x, z, 2) or not self.into((x, z), -12):
+                        continue
+                    d, q, st, a = self.near(x, z, False, 70)
+                    if not q or any(inside(w, x, z) for w in self.boxed((x, z))):
+                        continue
+                    for turn in (math.atan2(q[0] - x, q[1] - z), a + math.pi / 2, a - math.pi / 2, a, a + math.pi):
+                        C, D = math.cos(turn), math.sin(turn)
+                        at = lambda u, v: (x + u * C + v * D, z - u * D + v * C)
+                        foot = [at(u, v) for u in (-2.9, -1, 1, 2.9) for v in (-4.2, -2, 0, 2, 4, 6.2)]
+                        if any(road[int(c - self.box[1]), int(b - self.box[0])] or not self.clear(b, c, .5) for b, c in foot):
+                            continue
+                        H = [self.at(*f) for f in foot]
+                        k = f'{int(x // T)}:{int(z // T)}'
+                        near = [o for u in (-1, 0, 1) for v in (-1, 0, 1) for kind in ('trees', 'props') for o in self.out.get(f'{int(x // T) + u}:{int(z // T) + v}', {}).get(kind, ()) if abs(o['x'] - x) + abs(o['z'] - z) < 12]
+                        hit = sum(1 for o in near if abs((o['x'] - x) * C - (o['z'] - z) * D) < 3.0 and -4.4 < (o['x'] - x) * D + (o['z'] - z) * C < 6.5)
+                        score = math.hypot(dx, dz) * .3 + (max(H) - min(H)) * 12 + hit * 15 + d * .2 + math.dist((x, z), mid) * .12
+                        if max(H) - min(H) < .6 and (best is None or score < best[0]):
+                            best = (score, x, z, turn, hit, max(H) - min(H))
+            if not best:
+                print('  metro', name, 'no place at', len(doors), 'doors')
+                continue
+            _, x, z, turn, hit, slope = best
+            C, D = math.cos(turn), math.sin(turn)
+            for d in self.out.values():                                # a tree or a lamp in the way goes
+                off = {o['id'] for kind in ('trees', 'props', 'bushes') for o in d.get(kind, ()) if isinstance(o, dict) and 'x' in o and o.get('id') and abs((o['x'] - x) * C - (o['z'] - z) * D) < 3.0 and -4.4 < (o['x'] - x) * D + (o['z'] - z) * C < 6.5}
+                for kind in ('trees', 'props', 'bushes', 'colliders', 'interact') if off else ():
+                    d[kind] = [o for o in d.get(kind, ()) if o.get('id') not in off and o.get('ref') not in off]
+            o = self.prop('metro_entrance', x, z, turn, dict(text=name, line=1))
+            print('  metro', name, (round(x), round(z)), 'slope', round(slope, 2), 'cleared', hit, 'ok' if o else 'NOT PLACED')
+            if o:
+                fx, fz = R2(x + 4.6 * D), R2(z + 4.6 * C)
+                path.append([fx, fz])
+                self.w['pois'].append(dict(id=f'poi_mr_{i}', kind='metro', name=f'Метро «{name}»', x=fx, z=fz, r=3.0, capacity=10, ref=o['id']))
+        old = next(p for p in self.w['pois'] if p['id'] == 'poi_m_sport')
+        self.w['transit'].append(dict(id='metro_centre', kind='subway', real=True, name='Метро', color='#c8402f', stops=[], path=[[old['x'], old['z']], *path]))      # only for the map
+
     def counters(self):
         """Shops of the ground floors sell at their street door. The doors stand where buildings/real.js `bays` draws them."""
         bay = dict(center=2.55, center2=2.5, stalin=2.9, khru=2.9, panel=3.1, works=3)
@@ -1043,7 +1094,7 @@ if __name__ == '__main__':
     import time
     t0 = time.time()
     c = Real()
-    for step in ('rivers', 'ground', 'streets', 'houses', 'trim', 'green', 'things', 'trams', 'links', 'bridges'):
+    for step in ('rivers', 'ground', 'streets', 'houses', 'trim', 'green', 'things', 'trams', 'links', 'metro', 'bridges'):
         t = time.time()
         getattr(c, step)()
         print(step, round(time.time() - t, 1), 's')

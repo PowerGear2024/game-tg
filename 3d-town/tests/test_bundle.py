@@ -160,8 +160,9 @@ async def serving() -> None:
             check(r.headers.get("Content-Encoding") == "zstd" and await r.read() == b"small", "zstd for those who ask")
         for p in ("/build/manifest.json", "/build/index-1.html", "/build/js/app-1.js.zst", "/build/..%2findex.html", "/build/js/none.js"):
             check((await c.get(p)).status == 404, f"{p} -> 404")
+        # the two contents differ in length: within one tick of the clock a file of the same length looks untouched
         for name, change, back in [
-            ("a source changed", lambda: (front / "js" / "app.js").write_text("two"), lambda: (front / "js" / "app.js").write_text("one")),
+            ("a source changed", lambda: (front / "js" / "app.js").write_text("another"), lambda: (front / "js" / "app.js").write_text("one")),
             ("a source is new", lambda: (front / "js" / "new.js").write_text("x"), lambda: (front / "js" / "new.js").unlink()),
             ("index.html changed", lambda: (front / "index.html").write_text("<p>single!</p>"), lambda: (front / "index.html").write_text("<p>single</p>")),
             ("a joined file is damaged", lambda: (build / "js" / "app-1.js").write_bytes(b"joi"), make),

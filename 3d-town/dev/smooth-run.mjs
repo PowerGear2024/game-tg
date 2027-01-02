@@ -33,10 +33,11 @@ function parts() {
   return Boolean(C);
 }
 const WP = JSON.parse(opt('route', '0')) || [[8, 2], [13, -48], [22, -56], [22, -74], [27, -81], [66, -83], [99, -77], [121, -93], [131, -105]];
+const START = opt('start', '0,12').split(',').map(Number); // --start x,z
 const b = await launch({ size: opt('size', '393x851'), mobile: true, dpr: +opt('dpr', 2.75) }), out = { url, rate };
 try {
   await makeAccount(url, key); await b.send('Emulation.setCPUThrottlingRate', { rate }); out.load = await enter(b, url, key, '');
-  await b.ev(`(()=>{ const T=window.__town; T.setTime(13); T.setWeather("sunny"); T.tp(0, 12, 0); return 1 })()`); 
+  await b.ev(`(()=>{ const T=window.__town; T.setTime(13); T.setWeather("sunny"); const [X,Z]=${JSON.stringify(START)}; T.tp(X, Z, X||Z!==12 ? T.app.mod.terrain.heightAt(X,Z)+.1 : 0); return 1 })()`); 
   // the first day's sheet would lie over the picture at a random moment: wait for it and close it, in every run alike
   await b.until('__town.app.ready && !document.getElementById("boot-splash")', 60000).catch(() => {}); 
   await b.ev('(setInterval(() => { const u = __town.app.uiReal; if (u?.win?.cur) u.win.close(); if (u?.talk) u.closeDialog(); }, 300), 1)'); await sleep(6000); // the veil of the jump is gone

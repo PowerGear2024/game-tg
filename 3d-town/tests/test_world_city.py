@@ -16,6 +16,9 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
+import center  # noqa: E402
+
+FOLDER = Path(center.folder(str(ROOT / "shared"), str(ROOT / "backend" / ".cache" / "center")))        # where the server plays: TOWN_CENTER=1 adds the real centre
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf8")
 
@@ -162,7 +165,7 @@ async def files(http, health):
         index = await r.json()
         check(r.status == 200 and index["rev"] == health["worldHash"] and r.headers["Cache-Control"].endswith("no-cache"), "index with the hash of the city")
     name = "c_" + index["chunks"][len(index["chunks"]) // 2].replace(":", "_") + ".json"
-    raw = (ROOT / "shared" / "world" / name).read_bytes()
+    raw = (FOLDER / name).read_bytes()
     async with aiohttp.ClientSession(auto_decompress=False) as plain:
         async with plain.get(f"{BASE}/world/{name}?v={index['rev']}", headers={"Accept-Encoding": "gzip"}) as r:
             tag = r.headers["ETag"]
@@ -248,7 +251,7 @@ async def city(http, db):
 
 async def main():
     guard_tests()
-    if (ROOT / "shared" / "world" / "index.json").exists():
+    if (FOLDER / "index.json").exists():
         with tempfile.TemporaryDirectory(prefix="city_", ignore_cleanup_errors=True) as tmp:
             async with aiohttp.ClientSession() as http:
                 await city(http, Path(tmp) / "town.db")

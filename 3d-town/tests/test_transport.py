@@ -639,6 +639,37 @@ class Trams(unittest.TestCase):
             c.side = c._kerb()
             c.place()
 
+    def test_53c_a_parked_taxi_makes_way(self) -> None:
+        """A street too narrow to pass: the free taxi that stands there leaves for the stand of the other one, and the other one gets through."""
+        X = self.T.taxis
+        a, b = X.cars["v:taxi1"], X.cars["v:taxi2"]
+        homes, width = (a.home, b.home), {}
+        i = b.home[0]
+        e = X.net.edges[i]
+        for j in (i, e.back):
+            if j is not None and j >= 0:
+                width[j] = X.net.edges[j].w, X.net.edges[j].off
+                X.net.edges[j].w, X.net.edges[j].off = 3.2, 0.7     # as in the lane by the station
+        try:
+            for c, k in ((a, b.home[1] - 14), (b, b.home[1])):
+                c.edge, c.k, c.route, c.state, c.side = i, k, None, "idle", 0.0
+                c.place()
+            goal = a.home
+            self.assertTrue(a.go([(0.0, *goal)], "back"))
+            at = (b.x, b.z)
+            self.cabs(240, lambda: a.state == "idle" or math.dist((a.x, a.z), at) > 60)
+            self.assertGreater(math.dist((b.x, b.z), at), 5, "the parked car has left")
+            self.assertEqual(b.home, homes[0])
+            self.assertEqual(a.home, homes[1], "and nobody has lost a stand")
+        finally:
+            for j, wo in width.items():
+                X.net.edges[j].w, X.net.edges[j].off = wo
+            for c, h in zip((a, b), homes):
+                c.home = h
+                c.route, c.state, (c.edge, c.k), c.s, c.v, c.back, c.round = None, "idle", h, 0.0, 0.0, 0.0, (None, 0.0)
+                c.side = c._kerb()
+                c.place()
+
     def test_54_taxi_shift(self) -> None:
         """A player at the wheel gets a player's call, drives by gas and brake, and is paid by the rules of a shift."""
         X, w = self.T.taxis, f"p:{BOB}"

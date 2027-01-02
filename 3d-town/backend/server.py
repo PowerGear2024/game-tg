@@ -31,6 +31,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import auth
 import backup
+import center
 import clientfiles
 from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
@@ -55,11 +56,11 @@ FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 SHARED_DIR = os.path.join(BASE_DIR, "shared")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 DEV_DIR = os.path.join(BASE_DIR, "dev")
-WORLD_DIR = os.environ.get("TOWN_WORLD_DIR") or os.path.join(SHARED_DIR, "world")      # another folder: trial of the real-scale city
 SERVER_ONLY = {"townspeople.json"}             # of shared/, read by the simulation, never sent to a client
 TOWN_WORLD = os.environ.get("TOWN_WORLD", "city").strip().lower()      # city = shared/world/, quarter = shared/world.json, the small one for tests (CONTRACT §24)
 if TOWN_WORLD not in ("quarter", "city"):
     raise SystemExit(f"TOWN_WORLD={TOWN_WORLD!r}: only city or quarter")
+WORLD_DIR = os.environ.get("TOWN_WORLD_DIR") or (center.folder(SHARED_DIR, os.path.join(BASE_DIR, "backend", ".cache", "center")) if TOWN_WORLD == "city" else os.path.join(SHARED_DIR, "world"))      # TOWN_CENTER=1: with the real centre; another folder: a trial
 
 TICK = 0.1
 TICK_BUDGET = 0.020

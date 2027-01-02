@@ -365,6 +365,9 @@ class Business:
             if b["id"].startswith("pub_"):
                 q = self.eco.entrance(b["id"])
                 out.append([b["id"], b.get("kind") or "public", b.get("name") or "", round(q["x"]), round(q["z"]), 0])
+        for i in (getattr(self.sim, "world", None) or {}).get("interact", ()):          # the doors in the streets of the real centre
+            if i["id"].startswith("w/shop_r"):
+                out.append([i["id"], i.get("trade") or i.get("serve") or "shop", i["label"], round(i["x"]), round(i["z"]), 0])
         return {"type": "biz_map", "places": out, "services": self._services()}
 
     def _services(self) -> list:

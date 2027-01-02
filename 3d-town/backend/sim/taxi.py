@@ -105,6 +105,7 @@ class Taxi:
         self.served: dict = {}
         self.next = None
         self.home = (edge, k)
+        self.met: tuple = (None, 0)                     # a parked car in the way, and how often it has been tried to pass it
         self.edge, self.k = edge, k
         self.route: Optional[Route] = None
         self.s = self.v = self.wait = self.blocked = 0.0
@@ -458,6 +459,16 @@ class Taxi:
         if o is not None:
             if o.v > 0.1 or o.back > 0:
                 return
+            if o.state == "idle" and o.order is None and o.driver is None and not o.riders and self.t.cars.get(o.id) is o and self.t.cars.get(self.id) is self:
+                self.met = (o, self.met[1] + 1 if self.met[0] is o else 1)
+                if self.met[1] > 2:                        # a parked car in a street too narrow to pass: it leaves for the stand of this one, which is free
+                    self.met = (None, 0)
+                    was = o.home
+                    o.home = self.home
+                    if o.go([(0.0, *o.home)], "back"):
+                        self.home = was
+                        return
+                    o.home = was
             jam = o.route is not None and o.state in ("to", "ride", "back") and o.blocked > 1      # both wait for each other: the higher number gives way
             if jam and self.no < o.no and self.blocked < 9 + 6 * (self.tries + 1):
                 if self.blocked > 5:

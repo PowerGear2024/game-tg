@@ -21,7 +21,7 @@ const CATS = [
   ['sight', 'Что посмотреть', 'star', '#8a4fb5', []], ['cafe', 'Кафе', 'it-coffee', '#a5502a', ['cafe']], ['food', 'Продукты', 'basket', '#2f7fb8', ['grocery', 'shop', 'kiosk']], ['bakery', 'Выпечка', 'it-bread', '#c07a1e', ['bakery']],
   ['clothes', 'Одежда', 'hanger', '#c2437a', ['clothes']], ['flowers', 'Цветы', 'it-flowers', '#5c8a2c', ['flowers']], ['furniture', 'Мебель', 'it-armchair', '#8d5c36', ['furniture']],
   ['market', 'Рынки', 'basket', '#7b792b', ['market']], ['mall', 'ТРЦ', 'basket', '#71519a', ['mall']],
-  ['workshop', 'Мастерские', 'hammer', '#6b6f78', ['workshop', 'garage']], ['city', 'Службы', 'health', '#c0392b', ['clinic', 'school', 'hall', 'inn', 'post', 'police', 'farm', 'depot']],
+  ['workshop', 'Мастерские', 'hammer', '#6b6f78', ['workshop', 'garage']], ['city', 'Службы', 'health', '#c0392b', ['clinic', 'pharmacy', 'bank', 'school', 'hall', 'inn', 'post', 'police', 'farm', 'depot']],
   ['ride', 'Транспорт', 'it-tram', '#b8322a', []], ['work', 'Работа рядом', 'briefcase', '#7a4a10', []], ['plots', 'Участки', 'home', '#4d8b2f', []], ['free', 'Помещения', 'key', '#936012', []], ['people', 'Игроки', 'users', '#1f6fc4', []],
 ];
 const CAT_L = {
@@ -47,7 +47,7 @@ const CAT_L = {
 const catLabel = (id, fallback) => { const row = CAT_L[id]; return row ? ml(row[0], row[1], row[2]) : fallback; };
 const CAT = Object.fromEntries(CATS.map((c) => [c[0], c])), OF = {}; for (const c of CATS) for (const k of c[4]) OF[k] = c[0];
 const SIGN = { clinic: 'health', school: 'book', hall: 'crest', inn: 'bed', post: 'mail', police: 'star', farm: 'leaf', depot: 'it-tram', garage: 'it-tool', metro: 'metro' };
-const PLACE = { ...KIND, grocery: 'Продукты', clothes: 'Одежда', hairdresser: 'Парикмахерская', salon: 'Парикмахерская', flowers: 'Цветы', furniture: 'Мебель', workshop: 'Мастерская', cinema: 'Кинотеатр', kiosk: 'Киоск', depot: 'Депо', bakery: 'Пекарня', cafe: 'Кафе' };
+const PLACE = { ...KIND, grocery: 'Продукты', clothes: 'Одежда', hairdresser: 'Парикмахерская', salon: 'Парикмахерская', flowers: 'Цветы', furniture: 'Мебель', workshop: 'Мастерская', cinema: 'Кинотеатр', kiosk: 'Киоск', depot: 'Депо', bakery: 'Пекарня', cafe: 'Кафе', pharmacy: 'Аптека', bank: 'Банк' };
 const PLOT = { free: 'Свободный участок', sale: 'Участок продаёт житель', mine: 'Ваш участок', building: 'Идёт стройка', taken: 'Участок занят', built: 'Дом построен' };
 /** What people type → what the town has. The whole beginning of a word is enough: «столов», «больниц», «трамва». */
 const WORDS = {
@@ -61,6 +61,8 @@ const WORDS = {
   shop: 'еда еду продукты магазин гастроном продукти крамниця супермаркет рост восторг сільпо сильпо класс клас таврія ринок базар трц тц нікольський дафі shop store market mall',
   kiosk: 'еда еду киоск ларек кіоск ятка kiosk',
   clinic: 'больница больничка госпиталь поликлиника клиника врач доктор лечиться скорая аптека лекарства таблетки лікарня клініка лікар лікуватися швидка аптека ліки hospital clinic doctor pharmacy medicine',
+  pharmacy: 'аптека лекарства таблетки витамины ліки вітаміни pharmacy drugstore medicine',
+  bank: 'банк вклад деньги гроші внесок bank money deposit',
   post: 'почта письмо посылка пошта лист посилка post mail parcel',
   hall: 'ратуша мэрия губернатор администрация библиотека мерія адміністрація бібліотека town hall mayor library',
   police: 'полиция милиция поліція police',

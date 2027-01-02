@@ -22,6 +22,12 @@ export const LOOKS = {
   'Салтовская': { vault: 'arch', col: 'none', wall: '#d9cdb8', wt: T.flute, stone: '#c9793a', floor: '#9c9389', floor2: '#c9793a', ceil: '#efe7d8', lamp: 'line', warm: '#ffedcf', trim: '#c9793a', art: 'houses', ink: '#a85a24' },
   'Ботанический сад': { vault: 'arch', col: 'none', wall: '#cfe0bf', wt: T.tile, stone: '#4e8a4c', floor: '#97a08d', floor2: '#4e8a4c', ceil: '#f0f6e8', lamp: 'globe', warm: '#f6ffdf', trim: '#8a6a3a', art: 'leaves', ink: '#3b7a3f' },
   'Госпром': { vault: 'flat', col: 'square', wall: '#c9cccd', wt: T.concrete, stone: '#9aa2a6', floor: '#838a8d', floor2: '#4a5257', ceil: '#e8ebec', lamp: 'square', warm: '#f4f8ff', trim: '#3f8f4f', art: 'grid', ink: '#46525a' },
+  // the real centre
+  'Южный вокзал': { vault: 'arch', col: 'none', wall: '#d8c7a2', wt: T.marble, stone: '#8a5a3a', floor: '#8f8479', floor2: '#5f3e2c', ceil: '#f5eddb', lamp: 'ring', warm: '#ffe6bb', trim: '#b08a45', art: 'rails', ink: '#7c4a2c' },
+  'Благовещенский базар': { vault: 'triple', col: 'round', wall: '#c9665a', wt: T.brick, stone: '#f0e3cf', floor: '#a08f7e', floor2: '#7d3a33', ceil: '#f6ecdc', lamp: 'globe', warm: '#ffe3b4', trim: '#c19a4b', art: 'baskets', ink: '#f6e6cc' },
+  'Майдан Конституции': { vault: 'flat', col: 'eight', wall: '#e4dccd', wt: T.marble, stone: '#6a7a86', floor: '#a9a49c', floor2: '#4c5b66', ceil: '#f7f4ec', lamp: 'square', warm: '#fff1d6', trim: '#c19a4b', art: 'ribbon', ink: '#4c5b66' },
+  'Архитектора Бекетова': { vault: 'triple', col: 'pylon', wall: '#dfe3df', wt: T.marble, stone: '#a7b7ac', floor: '#8b938d', floor2: '#3f5a4e', ceil: '#f6f6f0', lamp: 'globe', warm: '#fff2d8', trim: '#b58f4c', art: 'towers', ink: '#3f5a4e' },
+  'Сад Шевченко': { vault: 'flat', col: 'fan', wall: '#cfe2cc', wt: T.tile, stone: '#f0f2ea', floor: '#8f9c8a', floor2: '#3d7a4a', ceil: '#f2f8ec', lamp: 'line', warm: '#f8ffe6', trim: '#3d7a4a', art: 'leaves', ink: '#2f6a3c' },
   'Метростроителей': { vault: 'triple', col: 'round', wall: '#cdd6df', wt: T.marble, stone: '#54708c', floor: '#8b929a', floor2: '#34495e', ceil: '#eef2f6', lamp: 'ring', warm: '#f3f6ff', trim: '#b58f4c', art: 'rings', ink: '#3b5876' },
 };
 
