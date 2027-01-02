@@ -610,6 +610,7 @@ export default {
   'app.apt': 'apt. {n}',
   'app.houseOf': 'Home: {names}',
   'app.freeHouse': 'Free house',
+  'app.govResidence': 'Governor\'s residence',
   'app.tramStop': 'Your stop, step out',
   'app.tramArrivedToast': 'Your tram arrived, board through the open door',
   'app.tramArrived': 'Tram arrived, board now',
@@ -700,5 +701,6 @@ export default {
     'Подать заявку на дом': 'Apply for a house',
     'Мой дом': 'My home',
     'Свободный дом': 'Vacant house',
+    'Резиденция губернатора': 'Governor\'s residence',
   },
 };

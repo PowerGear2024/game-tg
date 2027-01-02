@@ -24,6 +24,7 @@ import { buildShell, buildFar, buildFrame, FRAME } from './shell.js';
 import { buildInterior, doorPose } from './interior.js';
 import { tiles } from './roof.js';
 import { Signs } from './signs.js';
+import { tText } from '../i18n.js';
 import { Blocks } from './blocks.js';
 import { expand } from './expand.js';
 import { FarHouses } from './farhouses.js';
@@ -49,8 +50,8 @@ export class Buildings {
     try { const m = await import('../furniture/index.js'); const c = m.Furniture || m.default; if (!c) return; this.furniture = new c(this.ctx); if (this.furniture.group && !this.furniture.group.parent) this.group.add(this.furniture.group); for (const [id, st] of this.pending) this.furniture.setObject?.(id, st); this.pending.length = 0; for (const [id, r] of this.rooms) if (r.set !== undefined) this.furniture.setLight?.(id, r.set); for (const h of this.list) if (h.inner) this.queueFurniture(h); } catch (e) { console.warn('buildings: furniture is not available', e.message); }
   }
   /** Door plates: residents' houses carry their own name, player homes stay free until setOwners(). */
-  loadNames(list) { const o = {}; for (const b of list) if (b.access !== 'public' && this.signs.names?.[b.id] === undefined) o[b.id] = b.playerHome ? 'Свободен' : b.name; this.signs.setNames(o); }
-  setOwners(map) { const o = {}; for (const id in map) { const n = Array.isArray(map[id]) ? map[id].join(', ') : map[id], h = this.houses.get(id); o[id] = n ? `Дом: ${n}` : h?.b.playerHome ? 'Свободен' : h?.b.name; } this.signs.setNames(o); }
+  loadNames(list) { const o = {}; for (const b of list) if (b.access !== 'public' && this.signs.names?.[b.id] === undefined) o[b.id] = b.governorHome ? tText(b.name || 'Резиденция губернатора') : b.playerHome ? 'Свободен' : b.name; this.signs.setNames(o); }
+  setOwners(map) { const o = {}; for (const id in map) { const n = Array.isArray(map[id]) ? map[id].join(', ') : map[id], h = this.houses.get(id); o[id] = h?.b.governorHome ? tText(h.b.name || 'Резиденция губернатора') : n ? `Дом: ${n}` : h?.b.playerHome ? 'Свободен' : h?.b.name; } this.signs.setNames(o); }
 
   addHouse(b, own = false, pre = null) {
     const h = this.makeHouse(b, pre); this.houses.set(b.id, h); this.list.push(h); this.bind(h); if (this.list.length < 110) this.job({ b, d: 900 }, 'plate', (function* (S) { if (!this.houses.has(b.id)) return; S.reserve(b); }).call(this, this.signs)); this.joinCell(h);

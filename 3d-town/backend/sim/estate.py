@@ -34,7 +34,7 @@ class Estate:
 
     def __init__(self, eco: Any) -> None:
         self.eco, self.sim, self.bus = eco, eco.sim, eco.bus
-        self.s = Store(eco, "estate", ("props", "held", "bills", "deals", "storage", "starter"))
+        self.s = Store(eco, "estate", ("props", "held", "bills", "deals", "storage", "starter", "gov"))
         self.units: dict[str, dict] = {}
         self.at: dict[str, list[str]] = {}               # building -> units inside
         world = getattr(self.sim, "world", None) or {}
@@ -46,7 +46,7 @@ class Estate:
         area: dict[str, Optional[str]] = {}
         for b in world.get("buildings", ()):
             area[b["id"]] = types.get(b.get("district") or where.get(b["id"]))
-            if b.get("playerHome") or b.get("free"):     # `free`: the empty houses of the private sector
+            if b.get("playerHome") or b.get("free") or b.get("governorHome"):     # `free`: the empty houses of the private sector
                 floors = int(b.get("floors_count") or 2)
                 self.register({"id": b["id"], "kind": "house", "building": b["id"], "district": area[b["id"]] or (b.get("district") if b.get("district") in P["districts"] else self._district(b["id"])),
                                "m2": round(float(b.get("w", 11)) * float(b.get("d", 9)) * floors), "floors": floors, "rooms": int(b.get("rooms_count") or 6),
@@ -181,6 +181,9 @@ class Estate:
         u, r = self.units[uid], self.s.get("props", uid)
         if self.s.get("held", uid):
             return "held"
+        from .residence import reserved
+        if reserved(self.sim, uid) and not r:
+            return "home"
         if r:
             return "listed" if r.get("listing") else "owned"
         if self._state(u["building"]) not in ("built", "plot"):
@@ -237,6 +240,9 @@ class Estate:
             st, r = self.status(uid), self.s.get("props", uid)
             if r and r["owner"] == w:
                 return fail("Это уже ваше")
+            from .residence import reserved
+            if reserved(self.sim, uid):
+                return fail("Это резиденция губернатора, она не продаётся")
             if st == "held":
                 return fail("На этот дом уже подана заявка")
             if st not in ("free", "listed"):
@@ -274,6 +280,9 @@ class Estate:
 
     def _not_sellable(self, w: str, uid: Any) -> str:
         r = self.s.get("props", uid) if isinstance(uid, str) else None
+        from .residence import reserved
+        if reserved(self.sim, uid):
+            return "Резиденцию губернатора нельзя продать"
         if not r or r["owner"] != w:
             return "Продать можно только свой купленный дом"
         if self.s.get("held", uid):
@@ -413,6 +422,10 @@ class Estate:
         r = self.s.get("props", uid) if isinstance(uid, str) else None
         if not r or r["owner"] != w or self.kind(uid) == "plot":
             return fail("Жить можно только в своём построенном доме")
+        from .residence import reserved, governor_no
+        gov = governor_no(self.sim)
+        if gov and norm(who) == f"p:{gov}" and not reserved(self.sim, uid):
+            return fail("Губернатор живёт в резиденции")
 
         def go() -> Result:
             for x in self.mine(w):
@@ -434,6 +447,8 @@ class Estate:
         h = self.homes
         if h is None:
             return
+        from .residence import ensure
+        ensure(self.sim)
         taken = {self.units[r["id"]]["building"] for r in self.s.rows("props") + self.s.rows("held") if r["id"] in self.units and self.units[r["id"]]["kind"] != "flat"}
         if any(b in taken for b in h.player_houses):
             h.player_houses[:] = [b for b in h.player_houses if b not in taken]

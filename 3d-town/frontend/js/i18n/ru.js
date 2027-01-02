@@ -585,6 +585,7 @@ export default {
   'app.apt': 'кв. {n}',
   'app.houseOf': 'Дом: {names}',
   'app.freeHouse': 'Свободный дом',
+  'app.govResidence': 'Резиденция губернатора',
   'app.tramStop': 'Ваша остановка, выходите',
   'app.tramArrivedToast': 'Ваш трамвай подошёл, входите в открытую дверь',
   'app.tramArrived': 'Трамвай подошёл, входите',
