@@ -5,15 +5,17 @@
  * - Normalizes outdated pre-2024 street names and fixes duplicate/misplaced transit stop labels
  */
 import { getLang } from '../i18n.js';
-import { DEFAULT_ICON_ATLAS, KHARKIV_UK } from './toponyms.js';
+import { DEFAULT_ICON_ATLAS, KHARKIV_UK } from './toponyms-data.js';
 
 const ATLAS_URL = '/assets/ui/toponyms-icons.webp';
 
 // Disambiguate duplicate district IDs in shared/world/index.json
 const DISTRICT_OVERRIDES_UK = {
+  old: 'Сортувальня',
   nauky_s: 'Нагірний (пр. Науки)',
   saltivka2: 'Північна Салтівка',
   podil: 'Поділ',
+  bazhanov: 'Бекетова',
   nemyshlia2: 'Східна Немишля',
   centre: 'Сумська та Нагірний',
   const: 'Майдан Конституції',
@@ -21,9 +23,11 @@ const DISTRICT_OVERRIDES_UK = {
 };
 
 const DISTRICT_OVERRIDES_RU = {
+  old: 'Сортировка',
   nauky_s: 'Нагорный (пр. Науки)',
   saltivka2: 'Северная Салтовка',
   podil: 'Подол',
+  bazhanov: 'Бекетова',
   nemyshlia2: 'Восточная Немышля',
 };
 
@@ -78,6 +82,21 @@ export const KHARKIV_MAP_UK = {
   'Сокольники': 'Сокільники',
   'Лесопарк': 'Лісопарк',
   'Частный сектор': 'Приватний сектор',
+  'Новожаново': 'Новожанове',
+  'Холодная Гора': 'Холодна Гора',
+  'Левада': 'Левада',
+  'Ярослава Мудрого': 'Ярослава Мудрого',
+  'Научная': 'Наукова',
+  'Метро «Холодная Гора»': 'Метро «Холодна Гора»',
+  'Метро «Левада»': 'Метро «Левада»',
+  'Метро «Ярослава Мудрого»': 'Метро «Ярослава Мудрого»',
+  'Метро «Научная»': 'Метро «Наукова»',
+  'Метро «Спортивная»': 'Метро «Спортивна»',
+  'Метро «Защитников Украины»': 'Метро «Захисників України»',
+  'Метро «Академика Павлова»': 'Метро «Академіка Павлова»',
+  'Метро «Студенческая»': 'Метро «Студентська»',
+  'Метро «Салтовская»': 'Метро «Салтівська»',
+  'Остановка «Метро Салтовская»': 'Зупинка «Метро Салтівська»',
 
   // Remaining POIs, parks, squares (Russian fallback -> Ukrainian)
   'Оранжерея ботанического сада': 'Оранжерея ботанічного саду',
@@ -438,6 +457,101 @@ export function localizeKharkiv(id, fallback, lang = getLang(), coords = null) {
 export const hasAtlasPin = (poi) => Boolean(DEFAULT_ICON_ATLAS.icons[poi?.id] || (poi?.ref && DEFAULT_ICON_ATLAS.icons[poi.ref]));
 
 /** The little building itself stands on the map, with a soft shadow under it. false = no picture (yet), the caller draws its usual sign. */
+/** Exact line colors for 3D Kharkiv metro POIs (red / blue / green lines). */
+export const KHARKIV_METRO_COLOR = {
+  poi_m_kholodna: '#d93829',
+  poi_m_vokzal: '#d93829',
+  poi_m_rynok: '#d93829',
+  poi_m_konst: '#d93829',
+  poi_m_levada: '#d93829',
+  poi_m_sport: '#d93829',
+  poi_m_univer: '#1f6fc4',
+  poi_m_yarmud: '#1f6fc4',
+  poi_m_barab: '#1f6fc4',
+  poi_m_salt: '#1f6fc4',
+  poi_m_botsad: '#1f8a4c',
+  poi_m_naukova: '#1f8a4c',
+};
+
+/** 9 real administrative districts of Kharkiv mapped onto the game world coordinates. */
+export const KHARKIV_ADMIN_DISTRICTS = [
+  {
+    id: 'adm_shevchenkivskyi', color: '#78c257', stroke: '#3c7a26', x: 320, z: -360,
+    name: ['Шевченківський р-н', 'Шевченковский р-н', 'Shevchenkivskyi District'],
+    sub: ['Олексіївка, Павлове Поле, Шатилівка, Наукова, Майдан Свободи', 'Алексеевка, Павлово Поле, Шатиловка, Научная, пл. Свободы', 'Oleksiivka, Pavlove Pole, Shatylivka, Naukova, Freedom Sq.'],
+    poly: [[-20, -618], [560, -618], [560, -40], [450, 260], [290, 210], [160, -140], [-90, -340]],
+  },
+  {
+    id: 'adm_kyivskyi', color: '#5fa4e6', stroke: '#256099', x: 830, z: -270,
+    name: ['Київський р-н', 'Киевский р-н', 'Kyivskyi District'],
+    sub: ['Сумська, Журавлівка, Шишківка, Велика Данилівка, Сокільники', 'Сумская, Журавлёвка, Шишковка, Большая Даниловка, Сокольники', 'Sumska, Zhuravlivka, Shyshkivka, Velyka Danylivka'],
+    poly: [[560, -618], [1205, -618], [1205, -240], [970, -140], [740, 180], [450, 260], [560, -40]],
+  },
+  {
+    id: 'adm_saltivskyi', color: '#4dc4a8', stroke: '#1f7d68', x: 1090, z: -60,
+    name: ['Салтівський р-н', 'Салтовский р-н', 'Saltivskyi District'],
+    sub: ['Салтівка, Північна Салтівка, Барабашово, Академіка Павлова', 'Салтовка, Северная Салтовка, Барабашово, Академика Павлова', 'Saltivka, Pivnichna Saltivka, Barabashovo'],
+    poly: [[970, -140], [1205, -240], [1205, 160], [870, 160], [740, 180]],
+  },
+  {
+    id: 'adm_nemyshlianskyi', color: '#f0a65b', stroke: '#a85f1a', x: 1055, z: 265,
+    name: ['Немишлянський р-н', 'Немышлянский р-н', 'Nemyshlianskyi District'],
+    sub: ['Немишля, Салтівське шосе, північні Нові Будинки', 'Немышля, Салтовское шоссе, северные Новые Дома', 'Nemyshlia, Saltivske Hwy, North Novi Budynky'],
+    poly: [[870, 160], [1205, 160], [1205, 430], [920, 400], [840, 260]],
+  },
+  {
+    id: 'adm_industrialnyi', color: '#e8cc54', stroke: '#9c8219', x: 1095, z: 530,
+    name: ['Індустріальний р-н', 'Индустриальный р-н', 'Industrialnyi District'],
+    sub: ['ХТЗ, Індустріальна, Обрій, пр. Героїв Харкова (схід)', 'ХТЗ, Индустриальная, Горизонт, пр. Героев Харькова (восток)', 'KhTZ, Industrialna, East Heroiv Kharkova Ave'],
+    poly: [[920, 400], [1205, 430], [1205, 620], [930, 620]],
+  },
+  {
+    id: 'adm_slobidskyi', color: '#8da2e8', stroke: '#3d5299', x: 830, z: 455,
+    name: ['Слобідський р-н', 'Слободской р-н', 'Slobidskyi District'],
+    sub: ['Металіст, Спортивна, Кінний ринок, Нові Будинки', 'Металлист, Спортивная, Конный рынок, Новые Дома', 'Metalist, Sportyvna, Kinnyi Market, Novi Budynky'],
+    poly: [[740, 180], [870, 160], [840, 260], [920, 400], [930, 620], [720, 620], [670, 350]],
+  },
+  {
+    id: 'adm_osnovianskyi', color: '#e68c8c', stroke: '#9e3e3e', x: 545, z: 475,
+    name: ['Основ’янський р-н', 'Основянский р-н', 'Osnovianskyi District'],
+    sub: ['Майдан Конституції, Поділ, Левада, Цирк, Москалівка, Основа', 'пл. Конституции, Подол, Левада, Цирк, Москалёвка, Основа', 'Constitution Sq., Podil, Levada, Circus, Osnova'],
+    poly: [[450, 260], [740, 180], [670, 350], [720, 620], [340, 620], [340, 320]],
+  },
+  {
+    id: 'adm_novobavarskyi', color: '#78cfa0', stroke: '#2c8254', x: 115, z: 505,
+    name: ['Новобаварський р-н', 'Новобаварский р-н', 'Novobavarskyi District'],
+    sub: ['Гончарівка, Нова Баварія, Новожанове, Заїківка', 'Гончаровка, Новая Бавария, Новожаново, Заиковка', 'Honcharivka, Nova Bavaria, Novozhanove'],
+    poly: [[-322, 410], [340, 360], [340, 620], [-322, 620]],
+  },
+  {
+    id: 'adm_kholodnohirskyi', color: '#c48ce0', stroke: '#743d91', x: -75, z: 95,
+    name: ['Холодногірський р-н', 'Холодногорский р-н', 'Kholodnohirskyi District'],
+    sub: ['Холодна Гора, Вокзальна, Залопань, Панасівка, Іванівка, Залютине', 'Холодная Гора, Вокзальная, Залопань, Панасовка, Ивановка', 'Kholodna Hora, Vokzalna, Zalopan, Panasivka, Ivanivka'],
+    poly: [[-322, -618], [-20, -618], [-90, -340], [160, -140], [290, 210], [450, 260], [340, 360], [-322, 410]],
+  },
+];
+
+/** Three central transfer hubs of the Kharkiv Metro (double-ring markers on 2D map). */
+export const KHARKIV_METRO_HUBS = {
+  poi_m_konst: {
+    colors: ['#d93829', '#1f6fc4'],
+    pair: ['Майдан Конституції ↔ Історичний музей', 'пл. Конституции ↔ Исторический музей', 'Maidan Konstytutsii ↔ Istorychnyi Muzei'],
+  },
+  poi_m_univer: {
+    colors: ['#1f6fc4', '#1f8a4c'],
+    pair: ['Університет ↔ Держпром', 'Университет ↔ Госпром', 'Universytet ↔ Derzhprom'],
+  },
+  poi_m_sport: {
+    colors: ['#d93829', '#1f8a4c'],
+    pair: ['Спортивна ↔ Метробудівників', 'Спортивная ↔ Метростроителей', 'Sportyvna ↔ Metrobudivnykiv'],
+  },
+};
+
+
+/**
+ * Draws a circular WebP medallion from toponyms-icons.webp if the POI has an icon slot.
+ * Returns true if drawn, false if caller should fall back to standard SVG sign().
+ */
 export function drawAtlasPin(g, poi, px, py, size, rimColor, redraw) {
   const slot = DEFAULT_ICON_ATLAS.icons[poi?.id] || (poi?.ref && DEFAULT_ICON_ATLAS.icons[poi.ref]);
   const img = slot && ensureAtlas(redraw); if (!img) return false;

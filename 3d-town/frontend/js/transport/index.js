@@ -233,7 +233,7 @@ export class Transport {
     if (this.metro) { const q = this.metro.prompt(me, p); if (q || this.below) return q; }
     let fallback = undefined;
     for (const c of this.cars) {
-      if (Math.abs(c.x - me.x) > 11 || Math.abs(c.z - me.z) > 11) continue;
+      if (Math.abs(c.x - me.x) > 11 || Math.abs(c.z - me.z) > 11 || Math.abs(c.y - me.y) >= 1.6) continue;
       const q = c.local(me.x, me.z, this._b);
       if (Math.abs(q.z) > 6.2) continue;
       const i = DOORS.reduce((b, d, k) => (Math.abs(d - q.z) < Math.abs(DOORS[b] - q.z) ? k : b), 0);

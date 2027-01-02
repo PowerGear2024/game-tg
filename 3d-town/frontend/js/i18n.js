@@ -114,14 +114,42 @@ export function cityName(meta, lang = getLang()) {
   return t('app.title');
 }
 
+const _SRV_EXACT = {
+  'Подъезд открыт. Стучите в дверь квартиры': ['Під’їзд відчинено. Стукайте у двері квартири', 'The entrance is open. Knock on the flat door'],
+  'Никто не открывает. Похоже, никого нет дома': ['Ніхто не відчиняє. Схоже, нікого немає вдома', 'No one answers. Looks like nobody is home'],
+  'Вы у себя дома, дверь открыта': ['Ви вдома, двері відчинені', 'You are at home, the door is open'],
+  'Здесь не заперто, входите': ['Тут не замкнено, заходьте', 'It is unlocked, come in'],
+  'Квартира свободна, дверь открыта. Заходите осмотреться': ['Квартира вільна, двері відчинені. Заходьте оглянути', 'The flat is free and open. Come in to look around'],
+  'Дом свободен, дверь открыта. Заходите осмотреться': ['Будинок вільний, двері відчинені. Заходьте оглянути', 'The house is free and open. Come in to look around'],
+  'В доме спят. Лучше зайти днём': ['У домі сплять. Краще зайти вдень', 'Everyone is asleep. Better come back during the day'],
+  'Гость уже ушёл': ['Гість уже пішов', 'The guest has already left'],
+  'Вы не открыли': ['Ви не відчинили', 'You did not open the door'],
+};
+const _SRV_PATTERNS = [
+  [/^(.+?) спит и не слышит стука\. Загляните позже$/, (n) => `${n} спить і не чує стуку. Зазирніть пізніше`, (n) => `${n} is asleep and doesn’t hear the knock. Try again later`],
+  [/^(.+?) слышит стук\. Подождите ответа$/, (n) => `${n} чує стук. Зачекайте на відповідь`, (n) => `${n} hears your knock. Please wait`],
+  [/^(.+?): «Нам не о чем говорить»\. Сначала помиритесь$/, (n) => `${n}: «Нам нема про що говорити». Спочатку помиріться`, (n) => `${n}: “We have nothing to talk about.” Make peace first`],
+  [/^(.+?) открывает: «Проходите!»$/, (n) => `${n} відчиняє: «Проходьте!»`, (n) => `${n} opens the door: “Come in!”`],
+  [/^(.+?) сейчас не принимает гостей$/, (n) => `${n} зараз не приймає гостей`, (n) => `${n} is not receiving guests right now`],
+  [/^(.+?) открывает дверь\. Проходите!$/, (n) => `${n} відчиняє двері. Проходьте!`, (n) => `${n} opens the door. Come in!`],
+  [/^(.+?) теперь ваш гость$/, (n) => `${n} тепер ваш гість`, (n) => `${n} is now your guest`],
+];
+
 /** Translate occasional Russian dynamic strings coming from server/world JSON. */
 export function tText(str) {
   if (typeof str !== 'string' || !str) return str || '';
   const lang = getLang();
   if (lang === 'ru') return str;
+  const idx = lang === 'en' ? 1 : 0;
+  const locGuests = (s) => s.replace(/\bГость(\s+[0-9A-F]{4})\b/g, lang === 'en' ? 'Guest$1' : 'Гість$1');
   const map = (DICTS[lang] && DICTS[lang]._phrases) || null;
-  if (map && Object.prototype.hasOwnProperty.call(map, str)) return map[str];
-  return str;
+  if (map && Object.prototype.hasOwnProperty.call(map, str)) return locGuests(map[str]);
+  if (Object.prototype.hasOwnProperty.call(_SRV_EXACT, str)) return _SRV_EXACT[str][idx];
+  for (const [re, ukFn, enFn] of _SRV_PATTERNS) {
+    const m = str.match(re);
+    if (m) return (lang === 'en' ? enFn : ukFn)(locGuests(m[1]));
+  }
+  return locGuests(str);
 }
 
 /** Build a live Proxy object whose keys resolve through `t(prefix + key)` on each read. */

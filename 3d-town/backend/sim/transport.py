@@ -279,6 +279,7 @@ class Transport:
         if not self.cars or dt <= 0 or dt >= 1.0:              # big steps = hours skipped after a pause of the server (sim.advance)
             return
         self._n += 1
+        self.guard.begin(self._n)
         dt *= 1.0 + max(-0.015, min(0.015, 0.05 * math.remainder(time.time() - self.now, 24.0)))      # keeps pace with the clock of the traffic lights
         now = self.now = self.now + dt
         pl = self.sim._pl
@@ -1298,7 +1299,7 @@ class Transport:
                 "id": ln.id, "kind": ln.kind, "n": ln.number, "name": ln.name, "color": ln.color, "period": ln.period, "turn": round(ln.turn, 2), "a0": round(ln.a0, 3), "b1": round(ln.b1, 3),
                 "stops": [{"id": q["id"], "name": q["name"], "s": round(q["s"], 2), "x": q["x"], "z": q["z"]} for q in ln.stops],
                 "calls": [[round(c.arr, 2), round(c.dep, 2), c.stop, c.dir, c.side] for c in ln.calls],
-                "y": [round(v * 100) for v in ln.track.y[::2]],
+                "y": _deltas([round(v * 100) for v in ln.track.y[::2]]),
                 "run": _deltas([round(v * 100) for v in ln.run])} for ln in self.lines],
                 "cars": [[c.no, next(i for i, ln in enumerate(self.lines) if ln is c.line)] for c in self.cars]}
         return self._net

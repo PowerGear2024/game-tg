@@ -228,6 +228,8 @@ export default {
   'hud.stand': 'Встать',
   'hud.emotes': 'Эмоции',
   'hud.offline': 'Связь пропала, подключаемся',
+  'hud.storyDay': 'История {n}',
+  'hud.gameClock': 'Игра',
   'hud.day': 'День {n}',
   'hud.goingHere': 'Идём сюда',
   'hud.sleeping': 'Вы спите, скоро утро',

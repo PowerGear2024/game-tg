@@ -11,7 +11,7 @@ export function* build(P) {
   // pilaster strips and the entrance under a canopy
   for (const x of [-24 + 0.3, -17, -12.3, -7.7, -3, 3.7]) c.box(x, e + 0.1, 0.5, 0.24, 4.2, y(8), L, { glow: [0, 0.9] }); c.box(-10, e + 1.7, 9.5, 3.4, 3.45, 3.85, L, { bot: true, top: '#6d6a66' }); for (const x of [-14.2, -10.4, -9.6, -5.8]) column(k, x, e + 3, 0.27, 0.35, 3.45, L, { n: 8, glow: [1, 0.6] }); k.box(-10, e + 1.8, 10.5, 3.6, 0, 0.35, '#a59d97', { s: 'granite', topS: 'granite' }); steps(k, -10, e + 3.6, 10.5, 2, 0.35); for (const x of [-12, -8]) door(P, x, e + 0.02, 2, 2.6, 0.35, L, { lamps: false }); for (const x of [-12, -10, -8]) c.disc(x, e + 1.9, 0.2, 3.43, 8, '#ffe9c4', { s: 'lampW', down: true });
   // sign on the roof edge in light letters: a plain word, no brand
-  sign(k, -10, H + 0.15, e + 0.55, 'ХАРЬКОВ', 1.8, 'lampW'); yield;
+  sign(k, -10, H + 0.15, e + 0.55, 'ХАРКІВ', 1.8, 'lampW'); yield;
   // lower wings
   const h2 = block(P, 9, z + 0.6, 10, d - 1, { ...base, fl: 7, nf: 4, hide: 'l', cor: 0.7, down: true }); roofBits(P, 9, z, 7, 9, h2 - 0.5, 5); yield; const h3 = block(P, 19, z, 10, d - 2, { ...base, col: '#cbb081', fl: 6, nf: 4, hide: 'l', cor: 0.6, down: true }); roofBits(P, 19, z, 7, 9, h3 - 0.5, 6); for (const x of [5.2, 7.9, 10.1, 12.8]) for (const i of [3, 5]) balcony(P, x, z + 0.6 + (d - 1) / 2, 1.8, 0.5, y(i) + 0.1, L); for (let i = 0; i < 4; i++) lantern(P, 5.5 + i * 5.2, 3, e - (i > 1 ? 1 : 0.4) + 0.3, 1.2);
 }

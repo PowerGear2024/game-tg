@@ -320,7 +320,7 @@ async def movement(a: Client, b: Client) -> None:
     d = free_dir(a.pos)
     p0 = list(a.pos)
     ok = await a.walk(d[0] * 2, d[1] * 2)
-    seen = await b.until(lambda: dist(b.ent[a.id]["pos"], a.pos) < 0.15)
+    seen = await b.until(lambda: a.id in b.ent and dist(b.ent[a.id]["pos"], a.pos) < 0.15)
     check(ok and dist(p0, a.pos) > 1.0 and seen, "valid walk accepted and seen by the other client", (ok, p0, a.pos, b.ent[a.id]["pos"]))
     n = len(a.msgs)
     far = [a.pos[0] + 25, 0, a.pos[2]]

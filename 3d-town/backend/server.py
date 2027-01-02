@@ -39,6 +39,7 @@ from cityworld import load as load_city
 from i18n import get_city_config, normalize_lang, t_sys
 from interest import Interest, View
 from sim.actions import Actions, Bucket
+from sim.realweather import LiveWeatherService, city_now
 from sim.sim import SYSTEMS, Sim
 from stars import StarsService
 from world.nav import Nav
@@ -293,7 +294,10 @@ class TownServer:
         self.logins: Dict[str, Bucket] = {}
         self.complaints = Bucket(0.2, 20)
         self.speed = 1.0
+        self.real_sync = (os.environ.get("REAL_WORLD_SYNC") or ("0" if auth.DEV_MODE else "1")).strip().lower() not in ("0", "false", "no", "off")
+        self.live_weather = LiveWeatherService(self.city, enabled=self.real_sync)
         self._task: Optional[asyncio.Task] = None
+        self._weather_task: Optional[asyncio.Task] = None
         self._save_task: Optional[asyncio.Task] = None
         self._backup_task: Optional[asyncio.Task] = None
         self._letters: Set[asyncio.Future] = set()
@@ -370,6 +374,9 @@ class TownServer:
         gc.collect()
         gc.disable()                                             # from now on only run_loop collects, in the pause after a tick (a collection in the middle of one took up to 117 ms)
         gc.freeze()                                              # the world lives as long as the process: the collector need not walk it again
+        from sim import mayor
+        if getattr(mayor, "MAYOR_TG_ID", -1) <= 0:
+            logger.warning("THE TOWN HAS NO GOVERNOR: set the environment variable MAYOR_TG_ID=<Telegram id> (or write the number into backend/mayor_id.txt) and start again")
         logger.info("World ready in %.1f s (%s; navigation %.1f s, cached %s; gc %.2f s, %d objects frozen)", time.perf_counter() - t0, "continued" if state else "new",
                     self.nav.build_time, self.nav.from_cache or self.nav.reused, time.perf_counter() - t1, gc.get_freeze_count())
         self.away_seconds = max(0.0, time.time() - saved["savedAt"]) if state else 0.0
@@ -728,6 +735,14 @@ class TownServer:
         await self.save()
         self._backup_task = asyncio.create_task(self.backups())
         self._task = asyncio.create_task(self.run_loop())
+        if self.real_sync:
+            self._weather_task = asyncio.create_task(self._run_live_weather())
+
+    async def _run_live_weather(self) -> None:
+        def _on_weather(snap: Dict[str, Any]) -> None:
+            if self.sim.weather.apply_live({**snap, "season": city_now(self.city["timeZone"])["realSeason"]}):
+                self.broadcast(self.actions.weather_msg())
+        await self.live_weather.run(_on_weather)
 
     async def shutdown(self, app: web.Application) -> None:
         for s in list(self.sessions.values()) + list(self.creating.values()) + list(self.passive):
@@ -735,6 +750,9 @@ class TownServer:
         await asyncio.sleep(0)
 
     async def stop(self, app: web.Application) -> None:
+        if self._weather_task:
+            self._weather_task.cancel()
+            await asyncio.gather(self._weather_task, return_exceptions=True)
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)

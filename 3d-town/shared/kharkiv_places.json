@@ -1,0 +1,187 @@
+{
+  "cityId": "kharkiv",
+  "checkedOn": "2027-01-01",
+  "coverage": "markets-11",
+  "places": [
+    {
+      "id": "khv_central_market",
+      "name": "Центральний Ринок",
+      "kind": "market",
+      "address": "Харків, Харківська область, 61000",
+      "lat": 49.9940455,
+      "lon": 36.2237699,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0fba6979a15%3A0xf677df1ef6d4d812",
+      "checkedOn": "2027-01-01",
+      "website": "http://centralrinok.kh.ua/",
+      "map": {
+        "x": 301.9,
+        "z": 238.4,
+        "approximate": true
+      },
+      "game": {
+        "landmark": "lm_market",
+        "x": 244.0,
+        "z": 300.0
+      },
+      "poi": "poi_market"
+    },
+    {
+      "id": "khv_sumsky_market",
+      "name": "Сумський ринок",
+      "kind": "market",
+      "address": "вулиця Культури, 8, Харків, Харківська область, 61000",
+      "lat": 50.011558099999995,
+      "lon": 36.2385622,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0d88d1109d9%3A0x665db5a63a08b288",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 589.3,
+        "z": -263.9,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_osnoviansky_market",
+      "name": "Основ´янський ринок",
+      "kind": "market",
+      "address": "Харків, Харківська область, 61000",
+      "lat": 49.9365938,
+      "lon": 36.2426117,
+      "source": "https://maps.firecrawl.dev/place/0x41270ab3fb507b5d%3A0xef94874fe0c22635",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 556.3,
+        "z": 923.4,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_komunalny_market",
+      "name": "Комунальний ринок",
+      "kind": "market",
+      "address": "просп. Байрона, 161, Харків, Харківська область, 61000",
+      "lat": 49.943489,
+      "lon": 36.3036119,
+      "source": "https://maps.firecrawl.dev/place/0x41270ae2d8c635a9%3A0x7e41a2359b9bff4b",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 989.7,
+        "z": 764.5,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_kinny_market",
+      "name": "Кінний ринок",
+      "kind": "market",
+      "address": "майдан Захисників України, 1, Харків, Харківська область, 61000",
+      "lat": 49.9859242,
+      "lon": 36.2632912,
+      "source": "https://maps.firecrawl.dev/place/0x4127a09a7f33c5d3%3A0x798c4c7177503088",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 894.0,
+        "z": 386.4,
+        "approximate": true
+      },
+      "sourceNote": "Адреса адміністрації ринку"
+    },
+    {
+      "id": "khv_heroiv_market",
+      "name": "Ринок Героїв праці",
+      "kind": "market",
+      "address": "вул. Нескорених, Харків, Харківська область, 61000",
+      "lat": 50.0258537,
+      "lon": 36.3354555,
+      "source": "https://maps.firecrawl.dev/place/0x4127a763698e4ec3%3A0x8a48ee1cf7762ebb",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1138.7,
+        "z": -127.9,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_market_256",
+      "name": "Ринок на проспекті Героїв Харкова, 256",
+      "kind": "market",
+      "address": "проспект Героїв Харкова, 256, Харків, Харківська область, 61000",
+      "lat": 49.9564944,
+      "lon": 36.3608817,
+      "source": "https://maps.firecrawl.dev/place/0x41270bbf2b9c70d9%3A0x692f4e002a342355",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1178.0,
+        "z": 509.0,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_htz_market",
+      "name": "Ринок ХТЗ",
+      "kind": "market",
+      "address": "вулиця Бекетова, 21, Харків, Харківська область, 61000",
+      "lat": 49.9419225,
+      "lon": 36.3747621,
+      "source": "https://maps.firecrawl.dev/place/0x41270b857d2dac6f%3A0xbeb0c0c8d77ba3d4",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 1186.8,
+        "z": 593.5,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_malyshev_market",
+      "name": "Малишевський ринок",
+      "kind": "market",
+      "address": "вулиця Георгія Тарасенка, 121, Харків, Харківська область, 61000",
+      "lat": 49.976049,
+      "lon": 36.2811346,
+      "source": "https://maps.firecrawl.dev/place/0x41270b00195307dd%3A0x7541cf2d484e6e6",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 975.7,
+        "z": 492.3,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_flea_market",
+      "name": "Ринок старих речей",
+      "kind": "market",
+      "address": "Рогатинський провулок, 19, Харків, Харківська область, 61000",
+      "lat": 49.997164899999994,
+      "lon": 36.2198745,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0fcddb5cb11%3A0x9839d7264f6164d7",
+      "checkedOn": "2027-01-01",
+      "map": {
+        "x": 222.4,
+        "z": 139.4,
+        "approximate": true
+      }
+    },
+    {
+      "id": "khv_barabashovo",
+      "name": "Барабашово",
+      "kind": "market",
+      "address": "вулиця Академіка Павлова, 165, Харків, Харківська область, 61000",
+      "lat": 50.0026935,
+      "lon": 36.2995839,
+      "source": "https://maps.firecrawl.dev/place/0x4127a0de6da556e3%3A0x9ef00b69907b366e",
+      "checkedOn": "2027-01-01",
+      "website": "https://barabashovo.ua/",
+      "map": {
+        "x": 1044.2,
+        "z": 84.3,
+        "approximate": true
+      },
+      "game": {
+        "landmark": "lm_foma",
+        "x": 1094.0,
+        "z": 124.0
+      },
+      "poi": "poi_foma"
+    }
+  ]
+}

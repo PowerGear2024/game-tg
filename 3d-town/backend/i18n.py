@@ -15,11 +15,11 @@ DEFAULT_CLIENT_LANG = "ru"
 DEFAULT_BACKEND_LANG = "ru"
 
 CITY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
-CITY_DEFAULTS: Dict[str, Dict[str, str]] = {
-    "kharkiv": {"uk": "Мій Харків", "ru": "Мой Харьков", "en": "My Kharkiv"},
-    "kyiv": {"uk": "Мій Київ", "ru": "Мой Киев", "en": "My Kyiv"},
-    "lviv": {"uk": "Мій Львів", "ru": "Мой Львов", "en": "My Lviv"},
-    "odesa": {"uk": "Моя Одеса", "ru": "Моя Одесса", "en": "My Odesa"},
+CITY_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "kharkiv": {"uk": "Мій Харків", "ru": "Мой Харьков", "en": "My Kharkiv", "timeZone": "Europe/Kyiv", "lat": 49.9935, "lon": 36.2304},
+    "kyiv": {"uk": "Мій Київ", "ru": "Мой Киев", "en": "My Kyiv", "timeZone": "Europe/Kyiv", "lat": 50.4501, "lon": 30.5234},
+    "lviv": {"uk": "Мій Львів", "ru": "Мой Львов", "en": "My Lviv", "timeZone": "Europe/Kyiv", "lat": 49.8397, "lon": 24.0297},
+    "odesa": {"uk": "Моя Одеса", "ru": "Моя Одесса", "en": "My Odesa", "timeZone": "Europe/Kyiv", "lat": 46.4825, "lon": 30.7233},
 }
 
 
@@ -28,6 +28,16 @@ def normalize_lang(val: Any, default: str = DEFAULT_BACKEND_LANG) -> str:
         return default
     code = val.strip().lower().replace("_", "-").split("-", 1)[0]
     return code if code in SUPPORTED_LANGS else default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
 
 
 def get_city_config() -> Dict[str, Any]:
@@ -43,6 +53,9 @@ def get_city_config() -> Dict[str, Any]:
             "ru": (os.environ.get("CITY_NAME_RU") or (base["ru"] if base else fallback_title)).strip(),
             "en": (os.environ.get("CITY_NAME_EN") or (base["en"] if base else fallback_title)).strip(),
         },
+        "timeZone": (os.environ.get("CITY_TIMEZONE") or (base["timeZone"] if base else "Europe/Kyiv")).strip(),
+        "lat": _env_float("CITY_LAT", float(base["lat"]) if base else 49.9935),
+        "lon": _env_float("CITY_LON", float(base["lon"]) if base else 36.2304),
     }
 
 

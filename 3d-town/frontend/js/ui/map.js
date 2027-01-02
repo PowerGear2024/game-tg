@@ -93,7 +93,7 @@ const dome = (g, W, D) => {
 
 class Painter {
   constructor(world) {
-    this.w = world; const E = world.edge?.length ? world.edge : [[-60, -60], [60, -60], [60, 60], [-60, 60]], xs = E.map((p) => p[0]), zs = E.map((p) => p[1]);
+    this.w = world; this.inland = (world.transit || []).some((r) => r.id === 'metro'); const E = world.edge?.length ? world.edge : [[-60, -60], [60, -60], [60, 60], [-60, 60]], xs = E.map((p) => p[0]), zs = E.map((p) => p[1]);
     this.box = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
     this.edge = poly(new Path2D(), E);
     this.zones = (world.zones || []).filter((z) => z.poly).map((z) => [{ forest: '#6ea04c', farm: '#c9be64', park: '#94c868', garden: '#9fd071', beach: '#f2e0ad', site: '#ccb286', playground: '#edd092', parking: '#aba79f' }[z.type], poly(new Path2D(), z.poly)]).filter((z) => z[0]);

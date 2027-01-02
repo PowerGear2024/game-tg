@@ -17,7 +17,7 @@ export function bh1(x, y) { const q = [fract(x * 0.1031), fract(y * 0.1031), fra
 export const seedOf = (id) => Math.floor(rng(id + '/lit')() * 97);
 const tileRank = (side, k) => 0.06 + fract(k * 0.381 + side * 0.17) * 0.92;
 
-const SHOP = { grocery: ['Продукты', '#2f6b3c', '#fff3d6'], clothes: ['Одежда', '#5b2f45', '#f7e3d8'], cafe: ['Кофейня', '#5a3a26', '#f6dfb4'], salon: ['Парикмахерская', '#8a3f5e', '#fdeef2'], bakery: ['Пекарня', '#a2622a', '#fff1d2'], flowers: ['Цветы', '#3f6b58', '#fbe9ef'], furniture: ['Мебель', '#3c4654', '#f1e7d2'], workshop: ['Ремонт обуви', '#4a4238', '#f4dfb0'], cinema: ['Кинотеатр', '#6e2230', '#ffe9b8'] };
+const SHOP = { grocery: ['Продукти', '#2f6b3c', '#fff3d6'], clothes: ['Одяг', '#5b2f45', '#f7e3d8'], cafe: ['Кав’ярня', '#5a3a26', '#f6dfb4'], salon: ['Перукарня', '#8a3f5e', '#fdeef2'], bakery: ['Пекарня', '#a2622a', '#fff1d2'], flowers: ['Квіти', '#3f6b58', '#fbe9ef'], furniture: ['Меблі', '#3c4654', '#f1e7d2'], workshop: ['Ремонт взуття', '#4a4238', '#f4dfb0'], cinema: ['Кінотеатр', '#6e2230', '#ffe9b8'] };
 const reddish = (c) => { const n = parseInt(c.slice(1), 16); return (n >> 16) > (n & 255) * 1.42 && (n >> 8 & 255) < 160; };
 
 /** Everything the painters need to know about one house. bake = draw the house wall white (colour comes from the instance). */

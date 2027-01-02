@@ -2,6 +2,7 @@
 import { def } from '../registry.js';
 import { wood, stone, iron, paint, cloth, plain, glow, glass, mat } from '../kit.js';
 import { T, FLOWERS, lantern, planks, tyre } from '../parts.js';
+import { localizeKharkiv } from '../../ui/citymap-kharkiv.js';
 
 const PI = Math.PI;
 function lampPost(k, h, p, park) {
@@ -53,7 +54,8 @@ def('bin', (k, p) => {
 
 const SIGN = { bg: '#7d5130', fg: '#ffe9bd', style: 'board' };
 def('signpost', (k, p) => {
-  const names = (p.arms || p.labels || (p.text ? String(p.text).split(/[\n|;]/) : null) || ['Площадь', 'Парк', 'Озеро', 'Рынок']).slice(0, 4);
+  const rawNames = p.arms || p.labels || (p.text ? String(p.text).split(/[\n|;]/) : null);
+  const names = (rawNames ? rawNames.map((n) => localizeKharkiv(null, n, 'uk') || n) : ['Майдан', 'Парк', 'Озеро', 'Ринок']).slice(0, 4);
   k.lathe([[0, 0], [0.12, 0], [0.13, 0.04], [0.1, 0.1], [0, 0.12]], T.stone, { seg: 9 }).box(0.09, 2.08, 0.09, T.oakD, { at: [0, 0.05, 0], irr: 0.01, tx: 0.86, tz: 0.86, keep: true }).box(0.14, 0.1, 0.14, T.oakD, { at: [0, 2.1, 0], tx: 0.2, tz: 0.2 });
   names.forEach((n, i) => { const y = 1.86 - i * 0.235, s = i % 2 ? -1 : 1, a = [0.12, -0.2, 0.28, -0.1][i] * s, w = 0.62, W = [T.honey, T.oak, T.oakL, T.oak][i];
     k.g([s * 0.07, y, 0.055], [0, a, (k.R() - 0.5) * 0.06], () => { const q = [[-w / 2, -0.085], [w / 2 - 0.09, -0.085], [w / 2, 0], [w / 2 - 0.09, 0.085], [-w / 2, 0.085], [-w / 2 + 0.03, 0]].map(([x, yy]) => [x * s, yy]); k.slab(q, 0.03, W, { b: 0.006, keep: true }); if (k.lod < 2) k.text(n, w - 0.17, 0.12, { at: [-s * 0.025, 0, 0.018], ...SIGN, bg: '#7d5130', res: 64 }); if (!k.lod) k.sphere(0.011, T.iron, { at: [-s * 0.07, 0, 0.018], seg: 6, rings: 3 }); });
@@ -61,7 +63,8 @@ def('signpost', (k, p) => {
 });
 def('street_sign', (k, p) => {
   k.cyl(0.06, 0.05, 0.08, T.iron, { seg: 8 }).cyl(0.022, 0.02, 2.3, T.iron, { seg: 8, keep: true }).sphere(0.035, T.iron, { at: [0, 2.33, 0], seg: 8 });
-  for (const s of [1, -1]) k.g([0, 2.02, 0], [0, s > 0 ? 0 : PI, 0], () => { if (s > 0) k.box(0.5, 0.17, 0.022, paint('#23497f'), { at: [0, -0.085, 0], keep: true }); k.text(p.text || p.name || 'Цветочная ул.', 0.48, 0.15, { at: [0, 0, 0.0125], bg: '#23497f', fg: '#ffffff', border: '#ffffff', style: 'flat', res: 72 }); });
+  const sName = p.text || p.name;
+  for (const s of [1, -1]) k.g([0, 2.02, 0], [0, s > 0 ? 0 : PI, 0], () => { if (s > 0) k.box(0.5, 0.17, 0.022, paint('#23497f'), { at: [0, -0.085, 0], keep: true }); k.text((sName && (localizeKharkiv(null, sName, 'uk') || sName)) || 'Квіткова вул.', 0.48, 0.15, { at: [0, 0, 0.0125], bg: '#23497f', fg: '#ffffff', border: '#ffffff', style: 'flat', res: 72 }); });
   if (!k.lod) for (const s of [-1, 1]) k.tube([[0, 1.84, 0], [s * 0.1, 1.87, 0], [s * 0.17, 1.93, 0]], 0.008, T.iron, { curve: 3, seg: 5 });
 });
 const ROAD = { crossing: 'roadCross', cross: 'roadCross', pedestrian: 'roadCross', limit: 'roadLimit', speed: 'roadLimit', parking: 'roadParking', stop: 'roadStop', kids: 'roadKids', children: 'roadKids', school: 'roadKids', yield: 'roadGive', give: 'roadGive', bus: 'bus' }, ROADS = ['roadCross', 'roadLimit', 'roadKids', 'roadParking', 'roadGive', 'roadStop'];
@@ -71,7 +74,7 @@ def('road_sign', (k, p) => {
   const w = 0.46, poly = st === 'roadKids' ? TRI : st === 'roadGive' ? GIV : st === 'roadStop' ? OCT : null, disc = st === 'roadLimit';
   if (disc) k.cyl(w / 2, w / 2, 0.018, T.steel, { at: [0, y, -0.012], rot: [PI / 2, 0, 0], seg: 24, b: 0, keep: true }); else k.slab((poly || [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]).map(([a, b]) => [a * w, b * w]), 0.018, T.steel, { at: [0, y, 0], keep: true });
   k.text(st === 'roadLimit' ? String(p.limit || 30) : '', w * 0.985, w * 0.985, { at: [0, y, 0.0105], style: st, poly, disc, res: 128 });
-  if (stop && p.text) k.box(0.78, 0.2, 0.02, paint('#1c5fb8'), { at: [0, y - 0.52, 0], keep: true }).text(p.text, 0.75, 0.17, { at: [0, y - 0.42, 0.0115], bg: '#1c5fb8', fg: '#ffffff', style: 'flat', res: 72 });
+  if (stop && p.text) k.box(0.78, 0.2, 0.02, paint('#1c5fb8'), { at: [0, y - 0.52, 0], keep: true }).text(localizeKharkiv(null, p.text, 'uk') || p.text, 0.75, 0.17, { at: [0, y - 0.42, 0.0115], bg: '#1c5fb8', fg: '#ffffff', style: 'flat', res: 72 });
 }, { variants: 6 });
 
 def('mailbox', (k, p) => {
@@ -94,9 +97,9 @@ def('bus_stop', (k, p) => {
   planks(k, 3.02, 0.62, 4, 0.03, T.oak, { at: [0, 0.1, -0.62] }); k.box(3.0, 1.2, 0.02, T.windowG, { at: [0, 0.8, -0.62], b: 0 }).box(3.05, 0.05, 0.05, T.oakD, { at: [0, 0.74, -0.62] }).box(3.05, 0.09, 0.08, T.oakD, { at: [0, 2.05, -0.62] }).box(3.05, 0.09, 0.08, T.oakD, { at: [0, 2.12, 0.36] });
   k.g([0, 2.36, 0], [-0.115, 0, 0], () => { k.box(W, 0.05, D + 0.0, T.oakD, { at: [0, 0, 0], keep: true }); const n = [6, 4, 1][k.lod]; for (let j = 0; j < n; j++) { const m = k.lod === 2 ? 1 : 12; for (let i = 0; i < m; i++) k.box(W / m - 0.006, 0.035, D / n + 0.05, paint(['#b2452f', '#a83f2b', '#bd5036'][Math.floor(k.R() * 3)], { r: 0.7 }), { at: [-W / 2 + (W / m) * (i + 0.5), 0.05, -D / 2 + (D / n) * (j + 0.5)], rot: [-0.06, 0, 0], b: 0, keep: true }); } });
   for (let i = 0; i < 3; i++) k.box(2.5, 0.03, 0.115, T.honey, { at: [0, 0.42, -0.22 - i * 0.125] }); for (const x of [-1.1, 0, 1.1]) { k.box(0.05, 0.34, 0.05, T.iron, { at: [x, 0.05, -0.2] }).box(0.05, 0.34, 0.05, T.iron, { at: [x, 0.05, -0.5] }).box(0.05, 0.035, 0.4, T.iron, { at: [x, 0.385, -0.34] }); }
-  k.text(p.name || p.text || 'Остановка', 1.9, 0.27, { at: [0, 2.22, 0.735], bg: '#1c5fb8', fg: '#ffffff', style: 'flat', res: 96 }); k.box(1.96, 0.32, 0.04, paint('#1c5fb8'), { at: [0, 2.06, 0.71], b: 0.01 });
-  k.box(0.6, 0.86, 0.03, T.oakD, { at: [1.12, 1.02, -0.59] }); k.text('Расписание', 0.54, 0.8, { at: [1.12, 1.45, -0.572], style: 'timetable', res: 200 });
-  k.text('Ярмарка\n🎪', 0.44, 0.6, { at: [-1.05, 1.4, -0.605], style: 'poster', bg: '#ffd56b', fg: '#7a2b1c', res: 160 });
+  const bName = p.name || p.text; k.text((bName && (localizeKharkiv(null, bName, 'uk') || bName)) || 'Зупинка', 1.9, 0.27, { at: [0, 2.22, 0.735], bg: '#1c5fb8', fg: '#ffffff', style: 'flat', res: 96 }); k.box(1.96, 0.32, 0.04, paint('#1c5fb8'), { at: [0, 2.06, 0.71], b: 0.01 });
+  k.box(0.6, 0.86, 0.03, T.oakD, { at: [1.12, 1.02, -0.59] }); k.text('Розклад', 0.54, 0.8, { at: [1.12, 1.45, -0.572], style: 'timetable', res: 200 });
+  k.text('Ярмарок\n🎪', 0.44, 0.6, { at: [-1.05, 1.4, -0.605], style: 'poster', bg: '#ffd56b', fg: '#7a2b1c', res: 160 });
   k.box(0.5, 0.06, 0.12, T.lamp, { at: [0, 2.14, -0.2] }); k.light([0, 2.0, 0.2], { range: 7, intensity: 0.6, halo: 0.5 });
 });
 
@@ -128,17 +131,17 @@ def('post_box', (k) => {
   const C = paint('#2f62ad'); k.box(0.36, 0.06, 0.3, T.iron).box(0.1, 0.4, 0.1, T.iron, { at: [0, 0.05, 0] });
   const pr = [[-0.24, 0.42], [0.24, 0.42], [0.24, 1.1]]; for (let i = 1; i < 10; i++) { const a = (i / 10) * PI; pr.push([Math.cos(a) * 0.24, 1.1 + Math.sin(a) * 0.17]); } pr.push([-0.24, 1.1]);
   k.slab(pr, 0.4, C, { smooth: 0.6, b: 0.015, keep: true }); k.box(0.3, 0.035, 0.02, T.black, { at: [0, 1.04, 0.195], b: 0 }).box(0.36, 0.03, 0.09, C, { at: [0, 1.085, 0.21], rot: [0.35, 0, 0] });
-  k.text('ПОЧТА', 0.38, 0.13, { at: [0, 0.93, 0.202], bg: '#2f62ad', fg: '#fff', style: 'flat', res: 72 }).box(0.3, 0.34, 0.012, paint('#3a70bf'), { at: [0, 0.48, 0.2] }).text('Выемка писем\n9:00  14:00  18:00', 0.2, 0.12, { at: [0, 0.73, 0.2075], bg: '#fff', fg: '#234', style: 'flat', res: 72 }); if (!k.lod) k.cyl(0.018, 0.018, 0.02, T.brass, { at: [0.11, 0.62, 0.2], rot: [PI / 2, 0, 0], seg: 8 });
+  k.text('ПОШТА', 0.38, 0.13, { at: [0, 0.93, 0.202], bg: '#2f62ad', fg: '#fff', style: 'flat', res: 72 }).box(0.3, 0.34, 0.012, paint('#3a70bf'), { at: [0, 0.48, 0.2] }).text('Виїмка листів\n9:00  14:00  18:00', 0.2, 0.12, { at: [0, 0.73, 0.2075], bg: '#fff', fg: '#234', style: 'flat', res: 72 }); if (!k.lod) k.cyl(0.018, 0.018, 0.02, T.brass, { at: [0.11, 0.62, 0.2], rot: [PI / 2, 0, 0], seg: 8 });
 });
 def('notice_board_out', (k, p) => {
   for (const s of [-1, 1]) k.box(0.1, 1.86, 0.1, T.oakD, { at: [s * 0.72, 0, 0], irr: 0.012, keep: true });
   k.box(1.36, 0.95, 0.04, wood('#b98f5e'), { at: [0, 0.72, 0], keep: true }).box(1.42, 0.07, 0.09, T.oak, { at: [0, 0.67, 0] }).box(1.42, 0.07, 0.09, T.oak, { at: [0, 1.64, 0] });
   for (const s of [-1, 1]) k.g([0, 1.8, s * 0.072], [s * 0.72, 0, 0], () => { planks(k, 1.6, 0.2, 2, 0.03, wood('#a8482f'), { at: [0, -0.1, 0] }); });
   k.box(1.6, 0.05, 0.05, T.oakD, { at: [0, 1.88, 0] });
-  k.text(p.text || 'Доска объявлений', 0.9, 0.13, { at: [0, 1.555, 0.0225], bg: '#7d5130', fg: '#ffe9bd', style: 'board', res: 80 });
-  const P = [['Праздник\n🎉', '#ffd56b', '#7a2b1c', -0.46, 1.22, 0.05], ['Пропал кот\n🐈', '#fff8e8', '#333', -0.13, 1.25, -0.06], ['Работа\n🔨', '#cfe6f5', '#1d3f63', 0.18, 1.2, 0.03], ['Рыбалка\n🎣', '#d6efc4', '#24552a', 0.48, 1.24, -0.04]];
+  k.text((p.text && (localizeKharkiv(null, p.text, 'uk') || p.text)) || 'Дошка оголошень', 0.9, 0.13, { at: [0, 1.555, 0.0225], bg: '#7d5130', fg: '#ffe9bd', style: 'board', res: 80 });
+  const P = [['Свято\n🎉', '#ffd56b', '#7a2b1c', -0.46, 1.22, 0.05], ['Зник кіт\n🐈', '#fff8e8', '#333', -0.13, 1.25, -0.06], ['Робота\n🔨', '#cfe6f5', '#1d3f63', 0.18, 1.2, 0.03], ['Риболовля\n🎣', '#d6efc4', '#24552a', 0.48, 1.24, -0.04]];
   for (const [t, bg, fg, x, y, a] of P) { k.text(t, 0.26, 0.36, { at: [x, y, 0.024], rot: [0, 0, a], bg, fg, style: 'poster', res: 128 }); if (!k.lod) k.sphere(0.014, paint(['#d33', '#36c', '#2a4'][Math.abs((x * 10) | 0) % 3]), { at: [x, y + 0.16, 0.03], seg: 6, rings: 3 }); }
-  k.text('План городка', 0.5, 0.3, { at: [-0.38, 0.89, 0.024], style: 'townmap', res: 192 }).text('Куплю яблоки', 0.24, 0.16, { at: [0.06, 0.88, 0.024], rot: [0, 0, 0.05], bg: '#fff6da', fg: '#533', style: 'flat', res: 64 }).text('Уроки гитары', 0.26, 0.16, { at: [0.44, 0.9, 0.024], rot: [0, 0, -0.05], bg: '#f7dbe6', fg: '#634', style: 'flat', res: 64 });
+  k.text('План міста', 0.5, 0.3, { at: [-0.38, 0.89, 0.024], style: 'townmap', res: 192 }).text('Куплю яблука', 0.24, 0.16, { at: [0.06, 0.88, 0.024], rot: [0, 0, 0.05], bg: '#fff6da', fg: '#533', style: 'flat', res: 64 }).text('Уроки гітари', 0.26, 0.16, { at: [0.44, 0.9, 0.024], rot: [0, 0, -0.05], bg: '#f7dbe6', fg: '#634', style: 'flat', res: 64 });
 });
 def('phone_booth', (k) => {
   const C = paint('#c02f2a'); k.box(1, 0.1, 1, T.stoneD, { b: 0.02 });
@@ -165,7 +168,7 @@ def('flag_pole', (k, p) => {
 def('viewpoint_scope', (k) => {
   k.lathe([[0, 0], [0.2, 0], [0.2, 0.05], [0.1, 0.09], [0.06, 0.14], [0.05, 1.0], [0.09, 1.03], [0.09, 1.08], [0, 1.08]], T.verdigris, { seg: 12, keep: true }).tube([[-0.13, 1.08, 0], [-0.13, 1.24, 0]], 0.018, T.brass, {}).tube([[0.13, 1.08, 0], [0.13, 1.24, 0]], 0.018, T.brass, {}).box(0.3, 0.03, 0.08, T.brass, { at: [0, 1.06, 0] });
   k.g([0, 1.27, 0], [PI / 2 - 0.12, 0, 0], () => { for (const s of [-1, 1]) k.lathe([[0, -0.2], [0.04, -0.2], [0.045, -0.12], [0.06, -0.1], [0.065, 0.12], [0.085, 0.16], [0.085, 0.24], [0.07, 0.24], [0.065, 0.2], [0, 0.2]], s > 0 ? T.verdigris : T.verdigris, { at: [s * 0.075, 0, 0], seg: 12 }); k.box(0.08, 0.2, 0.05, T.brass, { at: [0, -0.1, 0] }); });
-  k.text('Обзор\n1 монета', 0.16, 0.12, { at: [0, 0.8, 0.056], bg: '#e9d9a8', fg: '#333', style: 'flat', res: 64 });
+  k.text('Огляд\n1 монета', 0.16, 0.12, { at: [0, 0.8, 0.056], bg: '#e9d9a8', fg: '#333', style: 'flat', res: 64 });
 });
 def('traffic_cone', (k) => { const O = paint('#ef6a24', { r: 0.6 }); k.box(0.35, 0.035, 0.35, O, { b: 0.01 }); k.lathe([[0.13, 0.03], [0.1, 0.18]], O, { seg: 14, keep: true }).lathe([[0.1, 0.18], [0.078, 0.28]], T.white, { seg: 14, keep: true }).lathe([[0.078, 0.28], [0.052, 0.4]], O, { seg: 14, keep: true }).lathe([[0.052, 0.4], [0.038, 0.46]], T.white, { seg: 14 }).lathe([[0.038, 0.46], [0.02, 0.54], [0, 0.55]], O, { seg: 14 }); });
 
@@ -177,7 +180,7 @@ export function awning(k, w, y0, z0, y1, z1, c1, c2, n = 8, o = {}) {
 }
 def('kiosk', (k, p) => {
   if (p.goods) p.v = p.goods === 'news' ? 0 : 1; const drinks = p.goods === 'drinks', light = p.color || ['#4a917c', '#c45a48'][p.v];
-  const C = paint(p.color || ['#3f7f6b', '#b2493a'][p.v]), W = 2.2, D = 1.9, tt = p.text || p.name || (drinks ? 'НАПИТКИ' : ['ГАЗЕТЫ', 'МОРОЖЕНОЕ'][p.v]);
+  const C = paint(p.color || ['#3f7f6b', '#b2493a'][p.v]), W = 2.2, D = 1.9, rawTt = p.text || p.name, tt = (rawTt && (localizeKharkiv(null, rawTt, 'uk') || rawTt)) || (drinks ? 'НАПОЇ' : ['ГАЗЕТИ', 'МОРОЗИВО'][p.v]);
   k.box(2.3, 0.12, 2.0, T.stoneD, { b: 0.02 }).box(W, 0.85, D, C, { at: [0, 0.12, 0], keep: true }).box(W, 0.4, D, C, { at: [0, 1.92, 0], keep: true }).box(W, 1.0, 0.08, C, { at: [0, 0.95, -D / 2 + 0.04] });
   for (const x of [-1, 1]) { for (const z of [-1, 1]) k.box(0.1, 1.2, 0.1, T.cream, { at: [x * (W / 2 - 0.05), 0.95, z * (D / 2 - 0.05)], keep: true }); k.box(0.02, 0.96, D - 0.2, T.windowG, { at: [x * (W / 2 - 0.06), 0.96, 0], b: 0 }); for (let i = -1; i < 2; i++) k.box(0.05, 0.62, 0.52, paint(light, { r: 0.5 }), { at: [x * W / 2, 0.24, i * 0.6], b: 0.012 }); }
   for (let i = -1; i < 2; i++) k.box(0.6, 0.62, 0.05, paint(light, { r: 0.5 }), { at: [i * 0.68, 0.24, D / 2], b: 0.012 });
@@ -196,5 +199,5 @@ def('sale_sign', (k, p) => {
   const W = T.white, x0 = -0.42; k.box(0.1, 1.86, 0.1, W, { at: [x0, 0, 0], b: 0.01, keep: true }).box(0.14, 0.05, 0.14, T.oakD, { at: [x0, 1.86, 0], b: 0.01 }).box(0.1, 0.07, 0.1, T.oakD, { at: [x0, 1.91, 0], tx: 0.2, tz: 0.2, b: 0 }).box(0.17, 0.12, 0.17, T.stone, { at: [x0, -0.02, 0], irr: 0.02 });
   k.box(1.02, 0.07, 0.06, W, { at: [0.06, 1.66, 0], b: 0.008, keep: true }).bar([x0 + 0.03, 1.4, 0], [x0 + 0.26, 1.67, 0], 0.035, 0.045, W);
   for (const x of [-0.2, 0.42]) k.rod([x, 1.67, 0], [x, 1.55, 0], 0.007, T.iron);
-  k.box(0.84, 0.56, 0.036, T.oakD, { at: [0.11, 1.0, 0], b: 0.008, keep: true }); for (const s of [1, -1]) k.text(p.label || 'Продаётся', 0.8, 0.52, { at: [0.11, 1.28, s * 0.0195], rot: s < 0 ? [0, PI, 0] : null, style: 'sale', res: 150, r: 0.55 });
+  k.box(0.84, 0.56, 0.036, T.oakD, { at: [0.11, 1.0, 0], b: 0.008, keep: true }); for (const s of [1, -1]) k.text((p.label && (localizeKharkiv(null, p.label, 'uk') || p.label)) || 'Продається', 0.8, 0.52, { at: [0.11, 1.28, s * 0.0195], rot: s < 0 ? [0, PI, 0] : null, style: 'sale', res: 150, r: 0.55 });
 });

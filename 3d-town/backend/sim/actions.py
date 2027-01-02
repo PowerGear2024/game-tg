@@ -2024,7 +2024,7 @@ class Actions:
         elif cmd == "speed":
             self.server.speed = max(0.0, min(60.0, float(d.get("x", d.get("value", 1)))))
         elif cmd == "weather":
-            sim.weather.set(str(d.get("kind") or d.get("value")))
+            sim.weather.set(str(d.get("kind") or d.get("value")), manual=True)
         elif cmd == "season":
             sim.clock.set_season(str(d.get("season") or d.get("value")))
         elif cmd == "tp":

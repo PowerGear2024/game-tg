@@ -228,6 +228,8 @@ export default {
   'hud.stand': 'Stand up',
   'hud.emotes': 'Emotes',
   'hud.offline': 'Connection lost, reconnecting',
+  'hud.storyDay': 'Story {n}',
+  'hud.gameClock': 'Game',
   'hud.day': 'Day {n}',
   'hud.goingHere': 'Heading here',
   'hud.sleeping': 'You are sleeping, morning soon',
