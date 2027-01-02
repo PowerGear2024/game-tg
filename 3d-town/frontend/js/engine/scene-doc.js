@@ -402,7 +402,119 @@ export function serializeScene(doc) {
 }
 
 /**
- * Parse and validate a `scene.json` string.
+ * Convert a `game-tg` SceneDocument into a strict FENIX 3D v1 `scene.json` document.
+ * @param {SceneDocument} doc
+ * @returns {{ schemaVersion: 1, engine: 'fenix-3d', name: string, backgroundColor: string, gridVisible: boolean, nodes: Array<Record<string, any>> }}
+ */
+export function toFenixScene(doc) {
+  /** @param {string} kind */
+  const mapKind = (kind) => {
+    if (kind === 'spawn' || kind === 'trigger' || kind === 'beacon' || kind === 'box' || kind === 'sphere' || kind === 'cylinder') {
+      return kind;
+    }
+    if (kind === 'landmark' || kind === 'light') return 'beacon';
+    return 'box';
+  };
+  return {
+    schemaVersion: 1,
+    engine: 'fenix-3d',
+    name: doc.meta?.name || 'Kharkiv Scene',
+    backgroundColor: '#0b1220',
+    gridVisible: doc.environment?.grid !== false,
+    nodes: (doc.nodes || []).map((n) => {
+      /** @type {Record<string, any>} */
+      const out = {
+        id: n.id,
+        name: n.name,
+        kind: mapKind(n.kind),
+        position: cloneVec3(n.pos),
+        rotation: cloneVec3(n.rot),
+        scale: cloneVec3(n.scale),
+        color: n.color || '#d1d5db',
+      };
+      if (n.interact?.enabled) {
+        out.trigger = {
+          event: n.kind === 'trigger' ? 'onEnter' : 'onInteract',
+          action: n.interact.action === 'haptic' || n.interact.action === 'emit' || n.interact.action === 'teleport'
+            ? n.interact.action
+            : 'toast',
+          value: n.interact.label || n.name,
+        };
+      }
+      return out;
+    }),
+  };
+}
+
+/**
+ * Convert a FENIX 3D v1 `scene.json` document into a valid `game-tg` SceneDocument.
+ * @param {any} fenixDoc
+ * @returns {SceneDocument}
+ */
+export function fromFenixScene(fenixDoc) {
+  if (!fenixDoc || typeof fenixDoc !== 'object' || fenixDoc.schemaVersion !== 1) {
+    throw new Error('Invalid FENIX 3D scene document');
+  }
+  const idBase = String(fenixDoc.name || 'fenix_scene').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'fenix_scene';
+  /** @type {SceneDocument} */
+  let doc = {
+    schemaVersion: SCENE_SCHEMA_VERSION,
+    meta: {
+      id: idBase,
+      name: String(fenixDoc.name || 'FENIX Scene'),
+      cityId: 'generic',
+      updatedAt: nowIso(),
+    },
+    environment: {
+      skyHour: 16,
+      fogDensity: 0.002,
+      groundSize: 180,
+      groundColor: '#3f5242',
+      grid: fenixDoc.gridVisible !== false,
+    },
+    spawn: { x: 0, y: 0, z: 12, rotY: 0 },
+    nodes: [],
+  };
+
+  /** @param {string} kind */
+  const mapPrefab = (kind) => {
+    switch (kind) {
+      case 'spawn': return { kind: /** @type {SceneNodeKind} */ ('spawn'), prefab: 'spawn_point' };
+      case 'trigger': return { kind: /** @type {SceneNodeKind} */ ('trigger'), prefab: 'trigger_zone' };
+      case 'beacon': return { kind: /** @type {SceneNodeKind} */ ('light'), prefab: 'point_light' };
+      case 'cylinder': return { kind: /** @type {SceneNodeKind} */ ('prop'), prefab: 'lamp_street' };
+      case 'sphere': return { kind: /** @type {SceneNodeKind} */ ('prop'), prefab: 'tree_oak' };
+      default: return { kind: /** @type {SceneNodeKind} */ ('building'), prefab: 'house_cottage' };
+    }
+  };
+
+  for (const n of Array.isArray(fenixDoc.nodes) ? fenixDoc.nodes : []) {
+    const mapped = mapPrefab(String(n?.kind || 'box'));
+    /** @type {Partial<SceneNode> & { prefab: string }} */
+    const spec = {
+      id: typeof n?.id === 'string' && n.id.trim() ? n.id : undefined,
+      name: typeof n?.name === 'string' && n.name.trim() ? n.name : mapped.prefab,
+      kind: mapped.kind,
+      prefab: mapped.prefab,
+      pos: isVec3(n?.position) ? n.position : isVec3(n?.pos) ? n.pos : [0, 0, 0],
+      rot: isVec3(n?.rotation) ? n.rotation : isVec3(n?.rot) ? n.rot : [0, 0, 0],
+      scale: isVec3(n?.scale) ? n.scale : [1, 1, 1],
+      color: typeof n?.color === 'string' && n.color.trim() ? n.color : '#d1d5db',
+    };
+    if (n?.trigger && typeof n.trigger === 'object') {
+      spec.interact = {
+        enabled: true,
+        label: String(n.trigger.value ?? ''),
+        action: String(n.trigger.action ?? 'toast'),
+      };
+    }
+    doc = addNode(doc, spec).doc;
+  }
+  return doc;
+}
+
+/**
+ * Parse and validate a `scene.json` string (auto-converts `engine: "fenix-3d"` scenes).
  * @param {string} text
  * @returns {SceneDocument}
  */
@@ -412,6 +524,12 @@ export function parseScene(text) {
     raw = JSON.parse(text);
   } catch (err) {
     throw new Error(`Invalid scene JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (raw && typeof raw === 'object' && raw.engine === 'fenix-3d') {
+    const converted = fromFenixScene(raw);
+    const check = validateSceneDoc(converted);
+    if (!check.ok) throw new Error(`Invalid converted FENIX scene: ${check.errors.join('; ')}`);
+    return converted;
   }
   const res = validateSceneDoc(raw);
   if (!res.ok) {

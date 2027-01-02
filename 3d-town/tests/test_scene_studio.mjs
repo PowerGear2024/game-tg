@@ -11,9 +11,11 @@ import {
   createKharkivPresetScene,
   duplicateNode,
   exportCityManifestPatch,
+  fromFenixScene,
   parseScene,
   removeNode,
   serializeScene,
+  toFenixScene,
   updateNode,
   validateSceneDoc,
 } from '../frontend/js/engine/scene-doc.js';
@@ -82,10 +84,41 @@ assert.equal(typeof patch.spawn.z, 'number');
 assert.ok(patch.pois.some((p) => p.id === 'lm_mirror'));
 assert.ok(patch.pois.some((p) => p.kind === 'trigger'));
 
-// 6. Pure engine layer guard & studio.html entry check
+// 6. Bidirectional FENIX 3D scene.json bridge
+const fenixExport = toFenixScene(kh);
+assert.equal(fenixExport.schemaVersion, 1);
+assert.equal(fenixExport.engine, 'fenix-3d');
+assert.ok(Array.isArray(fenixExport.nodes) && fenixExport.nodes.length === kh.nodes.length);
+const fenixKinds = new Set(['box', 'sphere', 'cylinder', 'beacon', 'spawn', 'trigger']);
+for (const n of fenixExport.nodes) {
+  assert.ok(fenixKinds.has(n.kind), `Unexpected FENIX kind: ${n.kind}`);
+  assert.equal(n.position.length, 3);
+  assert.equal(n.rotation.length, 3);
+  assert.equal(n.scale.length, 3);
+}
+const reimported = parseScene(JSON.stringify(fenixExport));
+assert.deepEqual(validateSceneDoc(reimported), { ok: true, errors: [] });
+assert.equal(reimported.nodes.length, fenixExport.nodes.length);
+assert.ok(reimported.nodes.some((n) => n.kind === 'trigger' && n.interact?.enabled));
+const directFrom = fromFenixScene({
+  schemaVersion: 1,
+  engine: 'fenix-3d',
+  name: 'Portal Room',
+  backgroundColor: '#0b1220',
+  gridVisible: true,
+  nodes: [
+    { id: 'sp-1', name: 'Start', kind: 'spawn', position: [3, 0, 5], rotation: [0, 0.5, 0], scale: [1, 1, 1], color: '#22c55e' },
+    { id: 'tr-1', name: 'Door', kind: 'trigger', position: [0, 1, 0], rotation: [0, 0, 0], scale: [2, 2, 2], color: '#38bdf8', trigger: { event: 'onEnter', action: 'toast', value: 'Hello FENIX!' } },
+  ],
+});
+assert.deepEqual(directFrom.spawn, { x: 3, y: 0, z: 5, rotY: 0.5 });
+assert.equal(directFrom.nodes[1].interact?.label, 'Hello FENIX!');
+
+// 7. Pure engine layer guard & studio.html entry check
 const sceneDocSrc = fs.readFileSync(path.join(ROOT, 'frontend', 'js', 'engine', 'scene-doc.js'), 'utf8');
-assert.ok(!/from\s+['"]three/.test(sceneDocSrc), 'scene-doc.js must not import three');
-assert.ok(!/\b(document|window|localStorage)\s*\./.test(sceneDocSrc), 'scene-doc.js must not access DOM');
+const sceneDocCode = sceneDocSrc.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+assert.ok(!/from\s+['"]three/.test(sceneDocCode), 'scene-doc.js must not import three');
+assert.ok(!/\b(document|window|localStorage)\s*\./.test(sceneDocCode), 'scene-doc.js must not access DOM');
 
 const studioHtml = fs.readFileSync(path.join(ROOT, 'frontend', 'studio.html'), 'utf8');
 assert.ok(studioHtml.includes('./js/studio/main.js'), 'studio.html must load ./js/studio/main.js');

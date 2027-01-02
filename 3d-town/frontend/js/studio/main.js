@@ -17,6 +17,7 @@ import {
   parseScene,
   removeNode,
   serializeScene,
+  toFenixScene,
   updateNode,
 } from '../engine/scene-doc.js';
 import { StudioLandmarkHost, buildPrefabMesh, disposeObject3D } from './prefabs.js';
@@ -112,7 +113,7 @@ let toolMode = 'translate';
 let playing = false;
 /** @type {SceneDocument | null} */
 let dragBeforeDoc = null;
-/** @type {'scene' | 'city'} */
+/** @type {'scene' | 'fenix' | 'city'} */
 let exportTab = 'scene';
 let toastTimer = 0;
 
@@ -775,14 +776,16 @@ function updatePlay(dt) {
 // Export / Import Modal
 // ---------------------------------------------------------------------------
 function getExportContent() {
+  if (exportTab === 'fenix') return JSON.stringify(toFenixScene(doc), null, 2);
   return exportTab === 'scene'
     ? serializeScene(doc)
     : JSON.stringify(exportCityManifestPatch(doc), null, 2);
 }
 
-function openExportModal(tab = /** @type {'scene' | 'city'} */ ('scene')) {
+function openExportModal(tab = /** @type {'scene' | 'fenix' | 'city'} */ ('scene')) {
   exportTab = tab;
   $('tab-scene-json').classList.toggle('active', tab === 'scene');
+  $('tab-fenix-json').classList.toggle('active', tab === 'fenix');
   $('tab-city-patch').classList.toggle('active', tab === 'city');
   /** @type {HTMLTextAreaElement} */ ($('export-text')).value = getExportContent();
   $('export-modal').classList.remove('hidden');
@@ -819,6 +822,7 @@ $('btn-play').onclick = togglePlay;
 $('btn-export').onclick = () => openExportModal('scene');
 $('btn-modal-close').onclick = () => $('export-modal').classList.add('hidden');
 $('tab-scene-json').onclick = () => openExportModal('scene');
+$('tab-fenix-json').onclick = () => openExportModal('fenix');
 $('tab-city-patch').onclick = () => openExportModal('city');
 $('btn-copy-export').onclick = async () => {
   try {
@@ -829,7 +833,11 @@ $('btn-copy-export').onclick = async () => {
   }
 };
 $('btn-download-export').onclick = () => {
-  const name = exportTab === 'scene' ? `${doc.meta.id || 'scene'}.scene.json` : `${doc.meta.cityId || 'city'}.patch.json`;
+  const name = exportTab === 'fenix'
+    ? `${doc.meta.id || 'scene'}.fenix.scene.json`
+    : exportTab === 'scene'
+      ? `${doc.meta.id || 'scene'}.scene.json`
+      : `${doc.meta.cityId || 'city'}.patch.json`;
   downloadText(name, getExportContent());
 };
 $('btn-download-scene').onclick = () => downloadText(`${doc.meta.id || 'scene'}.scene.json`, serializeScene(doc));

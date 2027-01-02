@@ -9,6 +9,18 @@
 
 ---
 
+## 2027-01-02 — Чекпоїнт `d348a7f`, міст `FENIX 3D scene.json` і чек-лист Soft Launch
+
+- **Git (`lunesko/soft-launch`)**: створено чистий коміт **`d348a7f`** (13 файлів: `scene.json` v1, 3D Scene Studio, DEV-роути `/studio`, фікси дверей/пошуку шляху у `app.js`/`interact.js`/`ways.js`).
+- **Міст `scene.json` ↔ FENIX 3D**:
+  - `frontend/js/engine/scene-doc.js`: додано `toFenixScene(doc)` і `fromFenixScene(fenixDoc)`; `parseScene()` автоматично розпізнає та імпортує `engine: "fenix-3d"`.
+  - `frontend/studio.html` і `frontend/js/studio/main.js`: додано третю вкладку експорту **`FENIX 3D scene.json`** (для прямого відкриття у `@fenix3d/editor` і `loadSceneFromUrl()`).
+  - `frontend/js/types.js`: узгоджено `SceneNodeKind` (`box`, `sphere`, `cylinder`, `beacon`).
+  - `tests/test_scene_studio.mjs`: додано перевірки двосторонньої конвертації `toFenixScene` / `fromFenixScene` / `parseScene`.
+- **Чек-лист Soft Launch**: створено [`3d-town/docs/SOFT_LAUNCH_CHECKLIST.md`](3d-town/docs/SOFT_LAUNCH_CHECKLIST.md) (VPS + HTTPS, `setWebhook` для `@myKharkiv_bot`, протокол тесту на iPhone WKWebView/Android, живий тест 1 Star у Telegram Stars, хвиля 30–50 гравців).
+
+---
+
 ## 2027-01-02 — Чекпоїнт `4438aab`, формат `scene.json` v1 і браузерна 3D Scene Studio
 
 - **Git (`lunesko/soft-launch`)**: створено локальний коміт **`4438aab`** (7 файлів: Chunk Web Worker `chunk-prepare.js`, `chunk.worker.js`, `chunk-worker.js`, інтеграція в `stream.js`, `test_chunk_worker.mjs`; `.env` не закомічено, без `git push`).
