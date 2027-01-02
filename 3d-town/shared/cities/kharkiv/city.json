@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "kharkiv",
+  "name": {
+    "uk": "Мій Харків",
+    "ru": "Мой Харьков",
+    "en": "My Kharkiv"
+  },
+  "timeZone": "Europe/Kyiv",
+  "coords": { "lat": 49.9935, "lon": 36.2304 },
+  "spawn": { "x": 470, "z": -72 },
+  "world": {
+    "inland": true,
+    "osmOverlay": true,
+    "legacyExcludeBox": [-136, -116, 150, 134],
+    "excludeDistrictIds": ["old"],
+    "keepBuildingPrefixes": ["lm_", "shed_", "pub_", "b_"],
+    "hideLegacyFences": true,
+    "hideLegacyFarHouses": true
+  },
+  "assets": {
+    "osmMap": "/shared/kharkiv_osm_map.json",
+    "transit": "/shared/kharkiv_transit.json",
+    "places": "/shared/kharkiv_places.json",
+    "toponymsAtlas": "/assets/ui/toponyms-icons.webp",
+    "toponymsMeta": "/assets/ui/toponyms-icons.json"
+  },
+  "sceneLayer": "Kharkiv3D"
+}

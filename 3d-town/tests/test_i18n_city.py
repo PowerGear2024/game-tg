@@ -39,6 +39,15 @@ class TestCityAndI18n(unittest.TestCase):
             self.assertEqual(cfg["name"]["uk"], "Мій Харків")
             self.assertEqual(cfg["name"]["ru"], "Мой Харьков")
             self.assertEqual(cfg["name"]["en"], "My Kharkiv")
+            self.assertEqual(cfg["spawn"], {"x": 470, "z": -72})
+            self.assertTrue(cfg["world"]["osmOverlay"])
+            self.assertEqual(cfg["assets"]["transit"], "/shared/kharkiv_transit.json")
+
+            os.environ["CITY_ID"] = "kyiv"
+            cfg_kyiv = i18n.get_city_config()
+            self.assertEqual(cfg_kyiv["id"], "kyiv")
+            self.assertEqual(cfg_kyiv["name"]["uk"], "Мій Київ")
+            self.assertNotIn("world", cfg_kyiv)
 
             os.environ["CITY_ID"] = "lviv"
             cfg2 = i18n.get_city_config()

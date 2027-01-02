@@ -11,9 +11,9 @@ import { Sound } from './sound.js';
 import { Taxi } from './taxi.js';
 import { Metro } from './metro.js';
 import { Guard } from './guard.js';
-import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
+import { localizePlace } from '../engine/city-pack.js';
 
-const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
+const uk = (s) => (s ? (localizePlace(null, s, 'uk') || s) : '');
 
 const WALK = 2.2, RUN = 3.3, FLOOR = 0.36, W = 1.2, DOORS = [-4.35, 0, 4.35], AISLE = 0.42, BAY = 0.85, END = 5.2, OPEN_IN = 0.5, SHUT_IN = 1.3, SEND = 90;
 const CUSHION = 0.47, SEATS = []; for (const z of [-3.3, -2.65, -1.55, -0.95, 0.95, 1.55, 2.65, 3.3]) for (const x of [-1, 1]) SEATS.push([x * 0.82, z, x < 0 ? 0 : Math.PI]);

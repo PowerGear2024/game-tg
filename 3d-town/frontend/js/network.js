@@ -1,35 +1,57 @@
+// @ts-check
 /** WebSocket client (reconnect with backoff, queue, clock offset), REST helpers and the snapshot interpolation buffer. */
+
+/** @typedef {import('./types.js').AuthCredentials} AuthCredentials */
+/** @typedef {import('./types.js').AuthSessionResponse} AuthSessionResponse */
+/** @typedef {import('./types.js').NetMessage} NetMessage */
+/** @typedef {import('./types.js').NetHandler} NetHandler */
+/** @typedef {import('./types.js').QueuedMessage} QueuedMessage */
+/** @typedef {import('./types.js').InterpSample} InterpSample */
 
 const QUEUE_TTL_MS = 8000;
 const QUEUE_MAX = 40;
 const NEVER_QUEUE = new Set(['move', 'ping']);
 
 export class NetworkClient {
+  /** @param {{ WebSocketImpl?: typeof WebSocket }} [opts] */
   constructor({ WebSocketImpl } = {}) {
     this.WS = WebSocketImpl || window.WebSocket;
-    this.token = null;
-    this.ws = null;
-    this.handlers = new Map();
-    this.queue = [];
+    /** @type {string | null} */ this.token = null;
+    /** @type {WebSocket | null} */ this.ws = null;
+    /** @type {Map<string, NetHandler[]>} */ this.handlers = new Map();
+    /** @type {QueuedMessage[]} */ this.queue = [];
     this.attempts = 0;
     this.connected = false;
     this.wanted = false;
     this.rtt = 0;
-    this._cred = null;
-    this._offset = null;      // localNow - serverT, smallest recent value = least delayed packet
+    /** @type {AuthCredentials | null} */ this._cred = null;
+    /** @type {number | null} */ this._offset = null;      // localNow - serverT, smallest recent value = least delayed packet
     this._winMin = Infinity;
     this._winAt = 0;
     this._lastRx = 0;
+    /** @type {string | undefined} */ this.lang = undefined;
+    /** @type {ReturnType<typeof setTimeout> | null} */ this._retry = null;
+    /** @type {ReturnType<typeof setInterval> | undefined} */ this._ping = undefined;
+    this._saidOffline = false;
     window.addEventListener('online', () => this._wake());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this._wake(); });
   }
 
+  /**
+   * @param {string} type
+   * @param {NetHandler} fn
+   */
   on(type, fn) {
-    if (!this.handlers.has(type)) this.handlers.set(type, []);
-    this.handlers.get(type).push(fn);
+    let list = this.handlers.get(type);
+    if (!list) this.handlers.set(type, (list = []));
+    list.push(fn);
     return this;
   }
 
+  /**
+   * @param {string} type
+   * @param {any} msg
+   */
   emit(type, msg) {
     const list = this.handlers.get(type);
     if (!list) return false;
@@ -40,6 +62,13 @@ export class NetworkClient {
   }
 
   // ---- REST ----
+  /**
+   * @param {string} [initData]
+   * @param {string | null} [devKey]
+   * @param {string} [lang]
+   * @param {string} [startParam]
+   * @returns {Promise<AuthSessionResponse>}
+   */
   async authenticate(initData, devKey, lang, startParam) {
     this._cred = { initData, devKey };
     if (lang) { this.lang = lang; this._cred.lang = lang; }
@@ -47,21 +76,25 @@ export class NetworkClient {
     const res = await fetch('/api/auth/session', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this._cred),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = /** @type {AuthSessionResponse} */ (await res.json().catch(() => ({})));
     if (!res.ok || !data.token) {
-      const err = new Error(data.error || `HTTP ${res.status}`);
-      err.status = res.status;
-      throw err;
+      throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
     }
     this.token = data.token;
     return data;
   }
 
+  /** @param {string} lang */
   setLang(lang) {
     this.lang = lang;
     if (this._cred) this._cred.lang = lang;
   }
 
+  /**
+   * @param {string} url
+   * @param {any} [fallback]
+   * @returns {Promise<any>}
+   */
   async _get(url, fallback) {
     try {
       const res = await fetch(url, { headers: this.token ? { Authorization: `Bearer ${this.token}` } : {} });
@@ -73,10 +106,17 @@ export class NetworkClient {
     }
   }
 
+  /** @param {string | number} tgId */
   fetchProfile(tgId) { const q = this.lang ? `?lang=${encodeURIComponent(this.lang)}` : ''; return this._get(`/api/profile/${encodeURIComponent(tgId)}${q}`); }
   async fetchDmConversations() { return (await this._get('/api/dm', {})).conversations || []; }
+  /** @param {string | number} peerId */
   async fetchDmHistory(peerId) { return (await this._get(`/api/dm/${encodeURIComponent(peerId)}`, {})).messages || []; }
   fetchStarsCatalog() { const q = this.lang ? `?lang=${encodeURIComponent(this.lang)}` : ''; return this._get(`/api/stars/catalog${q}`); }
+  /**
+   * @param {string} url
+   * @param {Record<string, any>} [body]
+   * @returns {Promise<any>}
+   */
   async _post(url, body = {}) {
     const res = await fetch(url, {
       method: 'POST',
@@ -84,19 +124,21 @@ export class NetworkClient {
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) { const err = new Error(data.error || `HTTP ${res.status}`); err.status = res.status; throw err; }
+    if (!res.ok) { throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status }); }
     return data;
   }
+  /** @param {string} sku */
   createStarsInvoice(sku) { return this._post('/api/stars/invoice', { sku, lang: this.lang || 'uk' }); }
+  /** @param {string} orderId */
   devCompleteStars(orderId) { return this._post('/api/stars/dev-complete', { orderId }); }
 
   // ---- socket ----
   connect() {
     this.wanted = true;
-    clearTimeout(this._retry); this._retry = null;
+    if (this._retry != null) clearTimeout(this._retry); this._retry = null;
     if (!this.token || (this.ws && this.ws.readyState <= 1)) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    let ws;
+    /** @type {WebSocket} */ let ws;
     const langQ = this.lang ? `&lang=${encodeURIComponent(this.lang)}` : '';
     try { ws = new this.WS(`${proto}://${location.host}/ws?token=${encodeURIComponent(this.token)}${langQ}`); } catch { return this._schedule(); }
     this.ws = ws;
@@ -125,7 +167,7 @@ export class NetworkClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
-      clearInterval(this._ping);
+      if (this._ping != null) clearInterval(this._ping);
       const was = this.connected;
       this.connected = false;
       if (was || !this._saidOffline) { this._saidOffline = true; this.emit('connection', { connected: false }); }
@@ -136,11 +178,11 @@ export class NetworkClient {
 
   _startPing() {
     this._saidOffline = false;
-    clearInterval(this._ping);
+    if (this._ping != null) clearInterval(this._ping);
     this.send('ping', { t: Date.now() });
     this._ping = setInterval(() => {
       // A dead mobile connection often never fires "close".
-      if (performance.now() - this._lastRx > 25000) { const w = this.ws; try { w?.close(); } catch { /* already gone */ } w?.onclose?.(); return; }
+      if (performance.now() - this._lastRx > 25000) { const w = this.ws; try { w?.close(); } catch { /* already gone */ } w?.onclose?.(/** @type {any} */ ({})); return; }
       this.send('ping', { t: Date.now() });
     }, 7000);
   }
@@ -161,7 +203,11 @@ export class NetworkClient {
     if (this.wanted && !this.connected && this._retry) { this.attempts = 0; this.connect(); }
   }
 
-  /** send('move', {...}) or send({type:'move', ...}) */
+  /**
+   * send('move', {...}) or send({type:'move', ...})
+   * @param {string | NetMessage} type
+   * @param {Record<string, any>} [payload]
+   */
   send(type, payload) {
     const msg = typeof type === 'string' ? { ...payload, type } : type;
     if (this.ws && this.ws.readyState === 1) { this.ws.send(JSON.stringify(msg)); return true; }
@@ -178,6 +224,7 @@ export class NetworkClient {
     for (const { msg, at } of q) if (now - at < QUEUE_TTL_MS) this.send(msg);
   }
 
+  /** @param {number} t */
   _syncClock(t) {
     if (!Number.isFinite(t)) return;
     const now = performance.now(), d = now - t;
@@ -193,26 +240,33 @@ export class NetworkClient {
 
   disconnect() {
     this.wanted = false;
-    clearTimeout(this._retry); this._retry = null;
-    clearInterval(this._ping);
+    if (this._retry != null) clearTimeout(this._retry); this._retry = null;
+    if (this._ping != null) clearInterval(this._ping);
     const w = this.ws; this.ws = null; this.connected = false;
     try { w?.close(); } catch { /* already closed */ }
   }
 }
 
 const RING = 8;
+/** @param {number} d */
 const wrapPi = (d) => { d %= Math.PI * 2; return d > Math.PI ? d - Math.PI * 2 : d < -Math.PI ? d + Math.PI * 2 : d; };
 
 /** Position history of one remote entity: interpolates ~250 ms in the past, extrapolates briefly when packets are late. */
 export class InterpBuffer {
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {number} z
+   * @param {number} rot
+   */
   constructor(x, y, z, rot) {
-    this.buf = Array.from({ length: RING }, () => ({ t: 0, x: 0, y: 0, z: 0, r: 0 }));
+    /** @type {InterpSample[]} */ this.buf = Array.from({ length: RING }, () => ({ t: 0, x: 0, y: 0, z: 0, r: 0 }));
     this.n = 0;           // samples stored
     this.head = -1;       // newest
     this.interval = 200;  // measured packet spacing
     this.delay = 250;
     this.moving = false;
-    this.going = undefined; // the last message showed it walking or driving (undefined: not told)
+    /** @type {boolean | undefined} */ this.going = undefined; // the last message showed it walking or driving (undefined: not told)
     this.v = 0;           // m/s between the two newest samples
     this.x = x; this.y = y; this.z = z; this.rot = rot;
   }

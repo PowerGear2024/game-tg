@@ -1,7 +1,7 @@
 /** Small panels: the next trams at a stop, the line on the way, the desk of the driver. Owner: TRANSPORT. */
 import { getLang } from '../i18n.js';
-import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
-const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
+import { localizePlace } from '../engine/city-pack.js';
+const uk = (s) => (s ? (localizePlace(null, s, 'uk') || s) : '');
 const trl = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 const CSS = `.tram{position:fixed;left:50%;bottom:calc(var(--b) + 118px);transform:translateX(-50%);z-index:4;display:flex;flex-direction:column;gap:7px;min-width:230px;max-width:min(92vw,380px);padding:10px 13px;border-radius:16px;background:var(--night-2);box-shadow:inset 0 0 0 1px var(--night-line);font:600 14px/1.25 var(--text);color:#fff;pointer-events:none}
 .tram--stop{bottom:auto;top:calc(var(--t) + 54px);min-width:0;width:max-content;max-width:min(70vw,290px);padding:9px 12px}

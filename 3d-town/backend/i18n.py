@@ -6,9 +6,10 @@ their active language in /api/auth/session, /ws?lang=..., and {"type":"lang"}.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 SUPPORTED_LANGS: Tuple[str, ...] = ("uk", "ru", "en")
 DEFAULT_CLIENT_LANG = "uk"
@@ -40,23 +41,46 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+_SHARED_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shared")
+
+
+def _load_city_manifest(city_id: str) -> Optional[Dict[str, Any]]:
+    path = os.path.join(_SHARED_DIR, "cities", city_id, "city.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def get_city_config() -> Dict[str, Any]:
     raw = (os.environ.get("CITY_ID") or "kharkiv").strip().lower()
     if not CITY_ID_RE.match(raw):
         raise SystemExit(f"CITY_ID={raw!r}: must match ^[a-z0-9][a-z0-9_-]{{1,31}}$")
     base = CITY_DEFAULTS.get(raw)
+    manifest = _load_city_manifest(raw)
+    m_name = manifest.get("name") if manifest and isinstance(manifest.get("name"), dict) else {}
+    m_coords = manifest.get("coords") if manifest and isinstance(manifest.get("coords"), dict) else {}
     fallback_title = raw.replace("_", " ").replace("-", " ").title()
-    return {
+    out: Dict[str, Any] = {
         "id": raw,
         "name": {
-            "uk": (os.environ.get("CITY_NAME_UK") or (base["uk"] if base else fallback_title)).strip(),
-            "ru": (os.environ.get("CITY_NAME_RU") or (base["ru"] if base else fallback_title)).strip(),
-            "en": (os.environ.get("CITY_NAME_EN") or (base["en"] if base else fallback_title)).strip(),
+            "uk": (os.environ.get("CITY_NAME_UK") or m_name.get("uk") or (base["uk"] if base else fallback_title)).strip(),
+            "ru": (os.environ.get("CITY_NAME_RU") or m_name.get("ru") or (base["ru"] if base else fallback_title)).strip(),
+            "en": (os.environ.get("CITY_NAME_EN") or m_name.get("en") or (base["en"] if base else fallback_title)).strip(),
         },
-        "timeZone": (os.environ.get("CITY_TIMEZONE") or (base["timeZone"] if base else "Europe/Kyiv")).strip(),
-        "lat": _env_float("CITY_LAT", float(base["lat"]) if base else 49.9935),
-        "lon": _env_float("CITY_LON", float(base["lon"]) if base else 36.2304),
+        "timeZone": (os.environ.get("CITY_TIMEZONE") or (manifest.get("timeZone") if manifest else None) or (base["timeZone"] if base else "Europe/Kyiv")).strip(),
+        "lat": _env_float("CITY_LAT", float(m_coords.get("lat") if m_coords.get("lat") is not None else (base["lat"] if base else 49.9935))),
+        "lon": _env_float("CITY_LON", float(m_coords.get("lon") if m_coords.get("lon") is not None else (base["lon"] if base else 36.2304))),
     }
+    if manifest:
+        for k in ("spawn", "world", "assets"):
+            if k in manifest:
+                out[k] = manifest[k]
+    return out
 
 
 SYS_MSG: Dict[str, Dict[str, str]] = {

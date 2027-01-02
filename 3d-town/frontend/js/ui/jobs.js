@@ -6,7 +6,7 @@ import { h, icon, btn, coins, bar, clear, fmt, plural, setText, clamp, seg } fro
 import { itemPicture, ITEMS, GLYPHS, PICTURES } from './icons.js';
 import { distText } from './data.js';
 import { getLang, tText } from '../i18n.js';
-import { localizeKharkiv } from './citymap-kharkiv.js';
+import { localizePlace } from '../engine/city-pack.js';
 
 const jl = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
 const JOB_TITLES_UK = {
@@ -62,7 +62,7 @@ const JOB_TITLES_EN = {
   'Садовник': 'Gardener',
 };
 const jobTitle = (s) => { const l = getLang(); return l === 'uk' ? (JOB_TITLES_UK[s] || tText(s)) : l === 'en' ? (JOB_TITLES_EN[s] || tText(s)) : s; };
-const placeLoc = (s) => (s ? localizeKharkiv(null, s) : '');
+const placeLoc = (s) => (s ? localizePlace(null, s) : '');
 
 const CSS = `
 .jobs__top { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; padding: 2px 0 10px; font-size: 14px; color: var(--ink-2); font-weight: 600; }

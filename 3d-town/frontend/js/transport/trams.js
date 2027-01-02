@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { G, clamp } from '../lib/shared.js';
 import { cab, middle, dress, solidMaterial, glassMaterial } from './model.js';
-import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
+import { localizePlace } from '../engine/city-pack.js';
 
 const NEAR = { low: 34, medium: 52, high: 75 }, FAR = { low: 150, medium: 220, high: 300 };
 const _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _f = new THREE.Frustum(), _v = new THREE.Vector3();
@@ -11,7 +11,7 @@ const _m = new THREE.Matrix4(), _s = new THREE.Sphere(), _f = new THREE.Frustum(
 function signs(lines) {
   const rows = lines.length * 2, W = 512, H = 64, c = document.createElement('canvas'); c.width = W; c.height = H * rows; const g = c.getContext('2d');
   lines.forEach((ln, i) => [0, 1].forEach((d) => {
-    const raw = ln.stops[d ? 0 : ln.stops.length - 1].name, y = (i * 2 + d) * H, name = localizeKharkiv(null, raw, 'uk') || raw; g.fillStyle = '#14171b'; g.fillRect(0, y, W, H);
+    const raw = ln.stops[d ? 0 : ln.stops.length - 1].name, y = (i * 2 + d) * H, name = localizePlace(null, raw, 'uk') || raw; g.fillStyle = '#14171b'; g.fillRect(0, y, W, H);
     g.fillStyle = ln.color; g.fillRect(6, y + 6, 86, H - 12); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 44px "Trebuchet MS", sans-serif'; g.fillText(ln.n, 49, y + H / 2 + 2);
     g.fillStyle = '#ffb52e'; g.textAlign = 'left'; let px = 40; do { g.font = `700 ${px}px "Trebuchet MS", sans-serif`; px -= 2; } while (g.measureText(name).width > W - 116 && px > 18); g.fillText(name, 106, y + H / 2 + 2);
   }));

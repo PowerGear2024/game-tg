@@ -10,9 +10,9 @@ import { Way } from './ways.js';
 import { Trams } from './trams.js';
 import { station, hall, tunnel, materials, COLORS } from './hall.js';
 import { cutHole } from './hole.js';
-import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
+import { localizePlace } from '../engine/city-pack.js';
 
-const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
+const uk = (s) => (s ? (localizePlace(null, s, 'uk') || s) : '');
 const LOW = 2.7, UP = 0.9, W_ST = 1.7, HALF_P = 4.3, WALL = 7.1, SEG = 6, SHOW = 34;
 const SLOPE = 0.6, DEEP = 4.6, ROOM = 9.0, GATE = 4.2, HALL_H = 4.6, LEN = 48.0, SHAFT = 3.9, ASIDE = 24.0, W_ROOM = 4.2;
 

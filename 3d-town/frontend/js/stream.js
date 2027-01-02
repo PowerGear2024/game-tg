@@ -8,7 +8,7 @@
 import { addPlots } from './builder/lots.js';
 import { expand, expandSteps, unitAt } from './buildings/expand.js';
 import { Blanks } from './blanks.js';
-import { KHARKIV_OSM } from './ui/kharkiv-osm.js';
+import { getCityPack, hasCityOsm, inLegacyExclude, polyInLegacyExclude } from './engine/city-pack.js';
 
 export const TILE = 64;
 /** Metres from the player to the edge of a piece; most = pieces with everything in them at once. */
@@ -44,15 +44,16 @@ export class CityStream {
    * @param {WorldIndex} index - becomes app.world
    */
   constructor(app, index) {
-    const isKh = (index.transit || []).some((r) => r.id === 'metro');
-    if (isKh && KHARKIV_OSM) {
-      const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
-      const polyInOld = (pts) => Array.isArray(pts) && pts.length && pts.every(([x, z]) => inOld(x, z));
+    const pack = getCityPack();
+    const useOsm = hasCityOsm(index, pack);
+    if (useOsm && pack.osm) {
+      const osm = pack.osm;
+      const excl = new Set(pack.manifest?.world?.excludeDistrictIds || []);
       const W_MAP = { motorway: 10, trunk: 9, primary: 8, secondary: 6.5, tertiary: 5.2, residential: 4.2 };
-      // Replace compressed procedural roads & zones with 100% real OpenStreetMap Kharkiv roads, parks & water
+      // Replace compressed procedural roads & zones with real OpenStreetMap roads, parks & water from active city-pack
       index.quarter = [];
-      index.districts = (index.districts || []).filter((d) => d.id !== 'old');
-      index.roads = (KHARKIV_OSM.roads || []).map((r) => ({
+      index.districts = (index.districts || []).filter((d) => !excl.has(d.id));
+      index.roads = (osm.roads || []).map((r) => ({
         id: r.id,
         name: r.name || '',
         kind: 'road',
@@ -63,18 +64,18 @@ export class CityStream {
         points: r.pts,
         closed: false,
       }));
-      index.zones = (KHARKIV_OSM.parks || []).map((p) => ({
+      index.zones = (osm.parks || []).map((p) => ({
         id: p.id,
         type: p.kind === 'forest' ? 'forest' : 'park',
         name: p.name || '',
         poly: p.poly,
       }));
       if (index.water?.bodies) {
-        const baseWater = index.water.bodies.filter((b) => !polyInOld(b.poly));
-        const osmWater = (KHARKIV_OSM.waterPolys || []).map((w) => ({ id: w.id, kind: 'water', name: w.name || '', poly: w.poly }));
+        const baseWater = index.water.bodies.filter((b) => !polyInLegacyExclude(pack, b.poly));
+        const osmWater = (osm.waterPolys || []).map((w) => ({ id: w.id, kind: 'water', name: w.name || '', poly: w.poly }));
         index.water = { ...index.water, bodies: [...baseWater, ...osmWater] };
       }
-      index.plazas = (index.plazas || []).filter((q) => (q.poly ? !polyInOld(q.poly) : !inOld(q.x, q.z)));
+      index.plazas = (index.plazas || []).filter((q) => (q.poly ? !polyInLegacyExclude(pack, q.poly) : !inLegacyExclude(pack, q.x ?? 0, q.z ?? 0)));
     }
     this.app = app; this.index = index; this.v = index.rev ? `?v=${index.rev}` : ''; this.all = new Set(index.chunks);
     /** @type {Map<string, ChunkRecord>} */ this.chunks = new Map();
@@ -116,17 +117,18 @@ export class CityStream {
   /** Step by step: the houses of a piece as ordinary records. */
   *prepare(c) {
     if (c.part) return;
-    const isKh = (this.index.transit || []).some((r) => r.id === 'metro');
-    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const pack = getCityPack();
+    const useOsm = hasCityOsm(this.index, pack);
+    const hideFences = useOsm && Boolean(pack.manifest?.world?.hideLegacyFences);
     const homeId = this.app.home?.buildingId || null;
     const { raw } = c, list = [];
     const removedIds = new Set();
     for (const b of raw.buildings || []) {
-      // In OSM Kharkiv mode, keep all 55 Kharkiv landmarks, player homes (incl. server-assigned homeId), apartment blocks & public buildings outside old western village
+      // In city-pack OSM mode, keep landmarks, player homes (incl. server-assigned homeId), apartment blocks & public buildings outside legacyExcludeBox
       const isLandmark = b.kind === 'landmark' || /^(lm|shed)_/.test(String(b.id));
       const isPlayerHome = Boolean(b.playerHome) || (homeId && b.id === homeId);
-      const isCityPlayable = (b.access === 'flats' || b.access === 'public' || /^(b|pub)_/.test(String(b.id))) && !inOld(b.x, b.z);
-      const keepBld = !isKh || isLandmark || isPlayerHome || isCityPlayable;
+      const isCityPlayable = (b.access === 'flats' || b.access === 'public' || /^(b|pub)_/.test(String(b.id))) && !inLegacyExclude(pack, b.x, b.z);
+      const keepBld = !useOsm || isLandmark || isPlayerHome || isCityPlayable;
       if (!keepBld) {
         removedIds.add(b.id);
         continue;
@@ -135,17 +137,17 @@ export class CityStream {
     }
     // A landmark reaches far beyond the piece of its centre, so its walls come with the view ring.
     const lm = new Set((raw.landmarks || []).map((l) => l.id)), big = (o) => lm.has(o.ref) || lm.has(o.b);
-    const keepProp = (p) => !isKh || p.kind === 'metro_entrance' || !removedIds.has(p.b);
-    const keepCol = (o) => !isKh || (!removedIds.has(o.ref) && !removedIds.has(o.b));
+    const keepProp = (p) => !useOsm || p.kind === 'metro_entrance' || !removedIds.has(p.b);
+    const keepCol = (o) => !useOsm || (!removedIds.has(o.ref) && !removedIds.has(o.b));
     c.part = {
       ...raw,
       id: c.key,
       buildings: list,
       props: (raw.props || []).filter(keepProp),
-      interact: (raw.interact || []).filter((it) => !isKh || !removedIds.has(it.b)),
-      fences: isKh ? [] : (raw.fences || []),
-      gates: isKh ? [] : (raw.gates || []),
-      beds: isKh ? [] : (raw.beds || []),
+      interact: (raw.interact || []).filter((it) => !useOsm || !removedIds.has(it.b)),
+      fences: hideFences ? [] : (raw.fences || []),
+      gates: hideFences ? [] : (raw.gates || []),
+      beds: hideFences ? [] : (raw.beds || []),
       hills: raw.hills || [],
       relief: this.index.relief,
       colliders: (raw.colliders || []).filter((o) => !big(o) && keepCol(o)),
@@ -186,21 +188,21 @@ export class CityStream {
 
   /** Once, when the modules exist: the parts of compact houses and the far view of the whole city. */
   introduce() {
-    const isKh = (this.index.transit || []).some((r) => r.id === 'metro');
+    const pack = getCityPack();
+    const hideFar = hasCityOsm(this.index, pack) && Boolean(pack.manifest?.world?.hideLegacyFarHouses);
     this.app._safe('buildings', (m) => {
       m.setParts?.({ templates: this.tpl, arch: this.archO });
-      if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.(isKh ? [] : (this.index.blocks || []));
-      m.setFarHouses?.(isKh ? [] : (this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9])));
+      if (this.index.blocks?.[0]?.x !== undefined) m.setFar?.(hideFar ? [] : (this.index.blocks || []));
+      m.setFarHouses?.(hideFar ? [] : (this.index.far || []).filter((r) => !/^(b_|lm_)/.test(r[9])));
     });
   }
 
   /** What the painted map needs: all houses and landmarks of the city, loaded or not. */
   map() {
-    const W = this.index, isKh = (W.transit || []).some((r) => r.id === 'metro');
-    const inOld = (x, z) => x >= -136 && x <= 150 && z >= -116 && z <= 134;
+    const W = this.index, pack = getCityPack(), useOsm = hasCityOsm(W, pack);
     const homeId = this.app.home?.buildingId || '';
-    const poi = new Map(W.pois.map((p) => [p.id, p.name])), at = new Map((W.blocks || []).map((b) => [b.id, b.address])), hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-    const buildings = (W.far || []).filter(([x, z, , , , , , , , id]) => !isKh || /^(lm|shed|pub)_/.test(id) || id === homeId || (/^b_/.test(id) && !inOld(x, z))).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
+    const poi = new Map((W.pois || []).map((p) => [p.id, p.name])), at = new Map((W.blocks || []).map((b) => [b.id, b.address])), hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
+    const buildings = (W.far || []).filter(([x, z, , , , , , , , id]) => !useOsm || /^(lm|shed|pub)_/.test(id) || id === homeId || (/^b_/.test(id) && !inLegacyExclude(pack, x, z))).map(([x, z, rotY, w, d, , , wall, roof, id]) => { const lm = /^(lm|shed)_/.test(id), pub = id.startsWith('pub_'), address = at.get(id) || this.known.get(id)?.address || ''; return { id, x, z, rotY, w, d, kind: lm ? 'landmark' : pub ? 'shop' : 'house', name: lm ? poi.get(`poi_${id}`) || poi.get(`poi_${id.slice(3)}`) || 'Памятное место' : this.known.get(id)?.name || address || 'Дом', address, style: { roofColor: hex(roof), wallColor: hex(wall), roofRidge: 'x' } }; });
     const near = (c) => c.view === 2 && c.part && this.dist(c, this.app.me.x, this.app.me.z) < 80;
     return { ...W, buildings, trees: [], fences: [], beds: [], hills: [], parts: () => [...this.live].filter(near).map((c) => c.part), feast: () => { const h = this.app.holiday; return h?.active && h.tree ? { tree: h.tree, plan: this.app.mod.holiday?.main?.plan } : null; }, version: () => { let n = this.app.holiday?.active ? (this.app.mod.holiday?.main?.plan ? 2 : 1) : 0; for (const c of this.live) if (near(c)) n = (n * 31 + c.ix * 997 + c.iz) | 0; return n; } };
   }

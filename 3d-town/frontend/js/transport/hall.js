@@ -3,9 +3,9 @@
  * All walls look inwards only: from outside (the camera beside a train) one sees through them. The light of the lamps is worked out once per vertex.
  */
 import * as THREE from 'three';
-import { localizeKharkiv } from '../ui/citymap-kharkiv.js';
+import { localizePlace } from '../engine/city-pack.js';
 
-const uk = (s) => (s ? (localizeKharkiv(null, s, 'uk') || s) : '');
+const uk = (s) => (s ? (localizePlace(null, s, 'uk') || s) : '');
 const _c = new THREE.Color(), SLOPE = 0.6, UP = 0.9, W_ST = 1.7, HALL_H = 4.6, HALF_P = 4.3, TRACK = 5.55, WALL = 7.1, W_ROOM = 4.2, LOW = 2.7, BED = 1.25;
 export const T = { plain: 0, granite: 1, marble: 2, tile: 3, concrete: 4, glow: 5, flute: 6, coffer: 7, brick: 8 };
 export const COLORS = { 1: '#c8402f', 2: '#2f6fb0', 3: '#3f8f4f' };

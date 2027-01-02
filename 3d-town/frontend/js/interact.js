@@ -1,11 +1,15 @@
+// @ts-check
 /** Everything the player can do nearby: best target search, Russian prompts, access explanations, tap picking and tap-to-walk paths. */
+
+/** @typedef {import('./types.js').InteractPrompt} InteractPrompt */
+/** @typedef {import('./types.js').PlayerPose} PlayerPose */
 
 import { doorAccess, flatOf, premiseOf } from './access.js';
 import { getLang } from './i18n.js';
-import { localizeKharkiv } from './ui/citymap-kharkiv.js';
+import { localizePlace } from './engine/city-pack.js';
 import { guestName } from './ui/data.js';
 const _il = (uk, ru, en) => { const l = getLang(); return l === 'uk' ? uk : l === 'en' ? en : ru; };
-const _loc = (s) => (s ? localizeKharkiv(null, s) : '');
+const _loc = (s) => (s ? localizePlace(null, s) : '');
 
 const REACH = 1.55;          // client limit; the server allows 1.8 m
 const TALK_REACH = 2.3;
@@ -14,6 +18,7 @@ const key = (cx, cz) => cx * 8192 + cz;
 const key2 = (o) => key(Math.floor(o.x / CELL), Math.floor(o.z / CELL));
 
 /** kind → [icon, label, sound]. The first matching rule wins; Interact.label is the fallback. */
+/** @type {Array<[RegExp, string, [string, string, string], string]>} */
 const KINDS = [
   [/^quest_/, 'hand', ['Взяти', 'Взять', 'Take'], 'open'],
   [/^bed$|^bunk|crib|sleep/, 'bed', ['Лягти спати', 'Лечь спать', 'Sleep'], 'sit'],
@@ -62,8 +67,10 @@ const style = (kind) => KINDS.find((k) => k[0].test(kind)) || [null, 'hand', nul
 const isLight = (k) => /^(light|lamp|switch|light_switch)$/.test(k);
 
 /** shelves with goods: who is not on a shift buys from them (the same list: GOODS in backend/sim/actions.py) */
+/** @type {Record<string, string>} */
 const GOODS = { 'Раскладывать товар': 'Купить', 'Пополнить холодильник': 'Купить из холодильника', 'Раскладывать хлеб': 'Купить хлеб', 'Расставлять букеты': 'Купить цветы', 'Менять воду': 'Купить цветы' };
 
+/** @type {Array<[RegExp, [string, string, string]]>} */
 const OWN_WHY = [
   [/bed|sleep|bunk/, ['Спати можна лише у власному домі', 'Спать можно только в своём доме', 'You can only sleep at home']],
   [/shower|bath/, ['Митися можна лише у власному домі', 'Мыться можно только в своём доме', 'You can only wash at home']],
@@ -74,28 +81,45 @@ const OWN_WHY = [
 
 export class Interactions {
   /**
-   * o: { world, physics, residents: Map id→resident, home(): {buildingId, unit, bed, owners}|null, keys(), guests() → ids, hour(), hours() → welcome.hours, doorState(id)→{open,locked}, object(id)→state,
+   * @param {Record<string, any>} o - { world, physics, residents: Map id→resident, home(): {buildingId, unit, bed, owners}|null, keys(), guests() → ids, hour(), hours() → welcome.hours, doorState(id)→{open,locked}, object(id)→state,
    *      entities(): Map id→entity{x,y,z,kind,name,anim}, selfId() }
    */
   constructor(o) {
+    /** @type {any} */ this.world = undefined;
+    /** @type {any} */ this.physics = undefined;
+    /** @type {Map<string, any>} */ this.residents = new Map();
+    /** @type {() => any} */ this.home = () => null;
+    /** @type {(() => string[]) | undefined} */ this.keys = undefined;
+    /** @type {(() => any) | undefined} */ this.guests = undefined;
+    /** @type {(() => number) | undefined} */ this.hour = undefined;
+    /** @type {(() => any) | undefined} */ this.hours = undefined;
+    /** @type {(id: string) => any} */ this.doorState = () => ({});
+    /** @type {(id: string) => any} */ this.object = () => ({});
+    /** @type {() => Map<string, any>} */ this.entities = () => new Map();
+    /** @type {() => string} */ this.selfId = () => '';
+    /** @type {(() => boolean) | undefined} */ this.working = undefined;
+    /** @type {(() => string) | undefined} */ this.season = undefined;
+    /** @type {((id: string) => any) | undefined} */ this.plotOf = undefined;
     Object.assign(this, o);
-    this.items = [];
-    this.grid = new Map();
-    this.byId = new Map();
-    this.doors = new Map();
-    this.rooms = new Map();
-    this.buildings = new Map();
-    this.taken = new Map();         // 'interactId#slot' → who
-    this.absent = new Set();        // empty plots and unfinished houses: no doors, nothing to use
-    this.hidden = new Set(); this.parts = new Map();
+    /** @type {any[]} */ this.items = [];
+    /** @type {Map<number, any[]>} */ this.grid = new Map();
+    /** @type {Map<string, any>} */ this.byId = new Map();
+    /** @type {Map<string, any>} */ this.doors = new Map();
+    /** @type {Map<string, any>} */ this.rooms = new Map();
+    /** @type {Map<string, any>} */ this.buildings = new Map();
+    /** @type {Map<string, any>} */ this.taken = new Map();         // 'interactId#slot' → who
+    /** @type {Set<string>} */ this.absent = new Set();        // empty plots and unfinished houses: no doors, nothing to use
+    /** @type {Set<string>} */ this.hidden = new Set();
+    /** @type {Map<string, any>} */ this.parts = new Map();
     const all = this.addPart('world', this.world, this.world.buildings || []); while (!all.next().done);
-    this.best = null;
-    this._prompt = {};
+    /** @type {any} */ this.best = null;
+    /** @type {InteractPrompt} */ this._prompt = {};
   }
 
   /** Generator, one building per step: things to use, doors and rooms of one piece of the map. The physics must know the piece already. */
   /** inner: the buildings are only opened storeys of houses that are here already. */
   *addPart(key, part, buildings, inner = false) {
+    /** @type {{ items: any[], doors: any[], rooms: any[], buildings: any[] }} */
     const own = { items: [], doors: [], rooms: [], buildings: inner ? [] : buildings.map((b) => b.id) }; this.parts.set(key, own);
     const take = (n) => { for (let i = n; i < this.items.length; i++) { const o = this.items[i]; own.items.push(o); this._cell(o, o.x, o.z); } };
     if (!inner) for (const b of buildings) this.buildings.set(b.id, b);
@@ -126,7 +150,7 @@ export class Interactions {
   _add(it, b) {
     const c = b ? Math.cos(b.rotY || 0) : 1, s = b ? Math.sin(b.rotY || 0) : 0, X = b ? b.x : 0, Z = b ? b.z : 0, R = b ? b.rotY || 0 : 0;
     const wx = (x, z) => X + x * c + z * s, wz = (x, z) => Z - x * s + z * c;
-    const o = {
+    /** @type {any} */ const o = {
       type: 'use', id: it.id, kind: it.kind || '', label: it.label, ref: it.ref, building: it.b || b?.id || null, level: it.level || 0,
       own: (it.tags || []).includes('own'), tags: it.tags || [], act: (it.tags || []).includes('bed') ? 'bed' : (it.tags || []).includes('patient') ? 'patient' : it.kind || '', x: wx(it.x, it.z), y: it.y || 0, z: wz(it.x, it.z), rotY: (it.rotY || 0) + R, slots: [],
     };
@@ -170,8 +194,9 @@ export class Interactions {
   hideRef(ref, on) { if (on) this.hidden.add(ref); else this.hidden.delete(ref); for (const o of this.items) if (o.ref === ref) o.off = on; }
   _cell(o, x, z) {
     const k = key(Math.floor(x / CELL), Math.floor(z / CELL));
-    if (!this.grid.has(k)) this.grid.set(k, []);
-    this.grid.get(k).push(o);
+    let list = this.grid.get(k);
+    if (!list) this.grid.set(k, (list = []));
+    list.push(o);
   }
 
   // ---- slots ----
@@ -288,7 +313,7 @@ export class Interactions {
       r.icon = 'lock'; r.label = _il('Зачинено', 'Закрыто', 'Closed'); r.allowed = false; r.hint = a.hours ? _il(`Працює з ${a.hours[0]}:00 до ${a.hours[1]}:00`, `Работает с ${a.hours[0]}:00 до ${a.hours[1]}:00`, `Open ${a.hours[0]}:00–${a.hours[1]}:00`) : r.hint;
       r.why = `${this.placeTitle(o, a) || _il('Будівля', 'Здание', 'Building')}: ${_il('зараз зачинено', 'сейчас закрыто', 'closed now')}.${a.hours ? _il(` Відкриється о ${a.hours[0]}:00`, ` Откроется в ${a.hours[0]}:00`, ` Opens at ${a.hours[0]}:00`) : _il(' Приходьте в робочі години', ' Приходите в рабочие часы', ' Come back during open hours')}`;
     } else if (a.why === 'view') {
-      r.icon = 'lock'; r.label = _il('Зачинено', 'Закрыто', 'Closed'); r.allowed = false; r.why = `${flat ? _il('Квартира вільна', 'Квартира свободна', 'Flat is free') : _il('Будинок вільний', 'Дом свободен', 'House is free')}. ${_il(`Огляд з ${a.hours[0]} до ${a.hours[1]} год`, `Осмотр с ${a.hours[0]} до ${a.hours[1]} часов`, `Viewing ${a.hours[0]}:00–${a.hours[1]}:00`)}`;
+      r.icon = 'lock'; r.label = _il('Зачинено', 'Закрыто', 'Closed'); r.allowed = false; r.why = `${flat ? _il('Квартира вільна', 'Квартира свободна', 'Flat is free') : _il('Будинок вільний', 'Дом свободен', 'House is free')}${a.hours ? `. ${_il(`Огляд з ${a.hours[0]} до ${a.hours[1]} год`, `Осмотр с ${a.hours[0]} до ${a.hours[1]} часов`, `Viewing ${a.hours[0]}:00–${a.hours[1]}:00`)}` : ''}`;
     } else if (a.why === 'knock') {
       const names = this.ownerNames(a.place).map(guestName);
       r.icon = 'knock'; r.label = _il('Постукати', 'Постучать', 'Knock'); r.sound = 'knock'; r.send = 'knock'; r.payload = { buildingId: a.place };
@@ -325,7 +350,8 @@ export class Interactions {
 
   _use(o, p, r) {
     const [, icon, rawLabel, sound] = style(o.act), label = _kLbl(rawLabel), isBuy = Array.isArray(rawLabel) && rawLabel[1] === 'Купить', st = this.object(o.ref) || this.object(o.id) || {}, bed = o.act === 'bed';
-    r.icon = icon; r.label = (bed ? label : _loc(o.label) || label) || _il('Використати', 'Использовать', 'Use'); r.sound = sound; r.send = 'use'; r.payload = { id: o.id };
+    /** @type {Record<string, any>} */ const payload = { id: o.id };
+    r.icon = icon; r.label = (bed ? label : _loc(o.label) || label) || _il('Використати', 'Использовать', 'Use'); r.sound = sound; r.send = 'use'; r.payload = payload;
     if (o.quest) { r.hint = _il('Завдання', 'Задание', 'Quest'); return r; }
     if (GOODS[o.label] && o.building && !this.working?.()) { r.icon = 'bag'; r.label = _loc(GOODS[o.label]); r.sound = 'open'; return r; }
     if (o.kind === 'well') r.label = _il('Попити води', 'Попить воды', 'Drink water'); else if (o.kind === 'busstop' && !/tram/.test(o.id)) r.label = _il('Посидіти на зупинці', 'Посидеть на остановке', 'Sit at stop'); else if (o.kind === 'stall' && (o.label === 'Торговый прилавок' || r.label === 'Торговый прилавок')) r.label = _il('Подивитися прилавок', 'Посмотреть прилавок', 'Browse stall'); // what the button really does
@@ -358,9 +384,9 @@ export class Interactions {
     }
     if (o.slots.length) {
       const i = this._nearSlot(o, p.x, p.z);
-      if (i < 0 && isBuy) r.payload.slot = 0; // who works at a till does not shut it
+      if (i < 0 && isBuy) payload.slot = 0; // who works at a till does not shut it
       else if (i < 0) { r.allowed = false; r.why = _il('Тут уже зайнято', 'Здесь уже занято', 'Already occupied'); r.hint = _il('Зайнято', 'Занято', 'Occupied'); }
-      else if (o.slots.length > 1) r.payload.slot = i;
+      else if (o.slots.length > 1) payload.slot = i;
     }
     return r;
   }

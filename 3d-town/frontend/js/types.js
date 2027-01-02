@@ -106,4 +106,123 @@
  * @property {number} total
  */
 
+/**
+ * @typedef {Object} AuthCredentials
+ * @property {string} [initData]
+ * @property {string | null} [devKey]
+ * @property {string} [lang]
+ * @property {string} [startParam]
+ */
+
+/**
+ * @typedef {Object} AuthSessionResponse
+ * @property {string} token
+ * @property {Record<string, any>} [user]
+ * @property {boolean} [creating]
+ * @property {any} [weather]
+ * @property {boolean} [devMode]
+ * @property {string} [cityId]
+ * @property {any} [city]
+ * @property {string} [lang]
+ * @property {string} [error]
+ */
+
+/**
+ * @typedef {{ type: string, [key: string]: any }} NetMessage
+ */
+
+/**
+ * @typedef {(msg: NetMessage) => void} NetHandler
+ */
+
+/**
+ * @typedef {Object} QueuedMessage
+ * @property {NetMessage} msg
+ * @property {number} at
+ */
+
+/**
+ * @typedef {Object} InterpSample
+ * @property {number} t
+ * @property {number} x
+ * @property {number} y
+ * @property {number} z
+ * @property {number} r
+ */
+
+/**
+ * @typedef {Object} PlayerPose
+ * @property {number} x
+ * @property {number} y
+ * @property {number} z
+ * @property {number} rot
+ * @property {string | null} [building]
+ * @property {number} [level]
+ * @property {string | null} [room]
+ */
+
+/**
+ * @typedef {Object} InteractSlot
+ * @property {number} x
+ * @property {number} y
+ * @property {number} z
+ * @property {number} rotY
+ * @property {string} [pose]
+ * @property {number} ax
+ * @property {number} az
+ */
+
+/**
+ * @typedef {Object} InteractPrompt
+ * @property {string} [id]
+ * @property {string} [icon]
+ * @property {string} [label]
+ * @property {string} [hint]
+ * @property {boolean} [allowed]
+ * @property {string} [why]
+ * @property {string | null} [sound]
+ * @property {any} [target]
+ * @property {string | null} [send]
+ * @property {Record<string, any> | null} [payload]
+ * @property {string | null} [local]
+ * @property {boolean} [crossDoor]
+ */
+
+/**
+ * @typedef {Object} CityWorldRules
+ * @property {boolean} [inland]
+ * @property {boolean} [osmOverlay]
+ * @property {number[] | null} [legacyExcludeBox]
+ * @property {string[]} [excludeDistrictIds]
+ * @property {string[]} [keepBuildingPrefixes]
+ * @property {boolean} [hideLegacyFences]
+ * @property {boolean} [hideLegacyFarHouses]
+ */
+
+/**
+ * @typedef {Object} CityManifest
+ * @property {number} schemaVersion
+ * @property {string} id
+ * @property {{ uk: string, ru: string, en: string }} name
+ * @property {string} timeZone
+ * @property {{ lat: number, lon: number }} coords
+ * @property {{ x: number, z: number }} [spawn]
+ * @property {CityWorldRules} [world]
+ * @property {Record<string, string>} [assets]
+ * @property {string} [sceneLayer]
+ */
+
+/**
+ * @typedef {Object} CityPack
+ * @property {string} id
+ * @property {CityManifest} manifest
+ * @property {any | null} [osm]
+ * @property {any | null} [transit]
+ * @property {Array<{ width: number, pts: Point2D[], [key: string]: any }>} [extraRivers]
+ * @property {Point2D[][]} [railways]
+ * @property {((id?: string | null, fallback?: string | null, lang?: string, coords?: Point2D | null) => string) | null} [localize]
+ * @property {(() => Promise<Record<string, any>>) | null} [loadSceneLayer]
+ * @property {string | null} [sceneLayerExport]
+ */
+
 export {};

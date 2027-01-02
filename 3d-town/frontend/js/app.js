@@ -17,6 +17,8 @@ import { Perf } from './perf/index.js';
 import { CityStream } from './stream.js';
 import { Transport } from './transport/index.js';
 import { getLang, onLangChange, t, cityName } from './i18n.js';
+import './cities/kharkiv.js';
+import { getCityPack, setActiveCity } from './engine/city-pack.js';
 import { setSplashCity } from './ui/splash.js';
 
 const MOD_LOADERS = {
@@ -31,7 +33,10 @@ const MOD_LOADERS = {
   holiday: () => import('./holiday/index.js'),
   board: () => import('./board/index.js'),
   toponyms: () => import('./ui/toponyms.js'),
-  kharkiv3d: () => import('./kharkiv-3d.js'),
+  kharkiv3d: () => {
+    const loader = getCityPack().loadSceneLayer;
+    return loader ? loader() : Promise.resolve({});
+  },
 };
 
 const WALK = 3.0, RUN = 5.2, BODY_R = 0.25;
@@ -304,7 +309,7 @@ export class TownApp {
     });
     try {
       ui.setSplash(6, t('splash.opening'));
-      const which = early ? await early.world : null; this.cityMeta = which?.city || this.cityMeta || null; this.cityId = which?.cityId || 'kharkiv'; this.city = which?.world === 'city'; // the server decides which world is played
+      const which = early ? await early.world : null; this.cityMeta = which?.city || this.cityMeta || null; this.cityId = which?.cityId || 'kharkiv'; setActiveCity(this.cityId); this.city = which?.world === 'city'; // the server decides which world is played
       document.title = cityName(this.cityMeta);
       setSplashCity(cityName(this.cityMeta));
       const [world, catalog, residents, auth] = await Promise.all([
@@ -313,7 +318,7 @@ export class TownApp {
         early ? early.auth : this.net.authenticate(this.tg.getInitData(), this.tg.getDevKey(), getLang(), this.tg.getStartParam()),
       ]);
       if (auth.city) this.cityMeta = auth.city;
-      if (auth.cityId) this.cityId = auth.cityId;
+      if (auth.cityId) { this.cityId = auth.cityId; setActiveCity(this.cityId); }
       document.title = cityName(this.cityMeta);
       setSplashCity(cityName(this.cityMeta));
       this.ui.city = this.cityMeta; this.ui.cityId = this.cityId;
@@ -586,7 +591,10 @@ export class TownApp {
     const jobs = [
       [() => true, () => this.mod.landmarks?.setFar?.((this.world.far || []).filter((r) => /^(lm|shed)_/.test(r[9])))],
       [() => true, () => this._load('toponyms', './ui/toponyms.js', 'ToponymSprites', null, true)],
-      [() => true, () => this._load('kharkiv3d', './kharkiv-3d.js', 'Kharkiv3D', null, true)],
+      [() => true, () => {
+        const pack = getCityPack();
+        return pack.loadSceneLayer && pack.sceneLayerExport ? this._load('kharkiv3d', './kharkiv-3d.js', pack.sceneLayerExport, null, true) : Promise.resolve();
+      }],
 
       [(t) => t > 40 || old() < 330 || pets(), async () => { await this._load('creatures', './creatures/index.js', 'Creatures', FallbackBodies, false, await this._oldQuarter()); this._readdBodies('creatures'); this._wireModules(); }],
       [(t) => t > 75 || old() < 330 || tree() < 420, async () => { await this._loadFeast(0); this._applyHoliday(); this._wireModules(); }],
@@ -783,7 +791,7 @@ export class TownApp {
       this._housesUI(); ui.homeOwners(m);
     });
     // Nickname and looks come first: until the server is satisfied nothing reaches the world.
-    on('create', (m) => { if (m.city) { this.cityMeta = m.city; this.ui.city = m.city; } if (m.cityId) { this.cityId = m.cityId; this.ui.cityId = m.cityId; } this._setCreating(!(this.welcomed && (m.done || m.step === 'done'))); this._season().then(() => { ui.create(m); ui.hideSplash(); }); }); // a newcomer signs his door while the town is being built behind
+    on('create', (m) => { if (m.city) { this.cityMeta = m.city; this.ui.city = m.city; } if (m.cityId) { this.cityId = m.cityId; setActiveCity(this.cityId); this.ui.cityId = m.cityId; } this._setCreating(!(this.welcomed && (m.done || m.step === 'done'))); this._season().then(() => { ui.create(m); ui.hideSplash(); }); }); // a newcomer signs his door while the town is being built behind
     on('lang', (m) => { if (m.lang) this.net.setLang(m.lang); });
     on('holiday', (m) => { this.holiday = m; if (m.secondsToMidnight > 0 && !this._midnight()) this._newYear = performance.now() + m.secondsToMidnight * 1000; this._applyHoliday(); this._applyClock(); this._applyWeather(); ui.holiday(m); });
     on('board', (m) => { this.board = m; this._applyBoard(); ui.board(m); });
@@ -843,7 +851,7 @@ export class TownApp {
 
   _welcome(m) {
     if (m.city) { this.cityMeta = m.city; this.ui.city = m.city; document.title = cityName(m.city); }
-    if (m.cityId) { this.cityId = m.cityId; this.ui.cityId = m.cityId; }
+    if (m.cityId) { this.cityId = m.cityId; setActiveCity(this.cityId); this.ui.cityId = m.cityId; }
     const s = m.self || {}; if (Number.isFinite(m.wall)) signalClock.now = () => (this.net.synced ? (this.net.serverNow() + m.wall) / 1000 : Date.now() / 1000); // the town's clock, not the phone's
     if (this.creating) this._setCreating(false);
     this.ui.back?.();

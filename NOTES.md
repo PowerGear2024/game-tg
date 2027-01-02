@@ -9,6 +9,29 @@
 
 ---
 
+## 2027-01-02 — Перший крок City-as-Data (`city-pack`): відв’язування ядра від Харкова
+
+- **Маніфест міста**: додано `3d-town/shared/cities/kharkiv/city.json` (назва, `coords`, `spawn`, правила `world.osmOverlay`/`legacyExcludeBox`/`excludeDistrictIds`/`hideLegacyFences`/`hideLegacyFarHouses`, шляхи `assets`, `sceneLayer`).
+- **Бекенд (`backend/i18n.py`)**: `get_city_config()` тепер підтягує `shared/cities/<city_id>/city.json` (з пріоритетом env-змінних і fallback на `CITY_DEFAULTS`).
+- **Реєстр рушія**:
+  - `frontend/js/types.js`: додано JSDoc-типи `CityWorldRules`, `CityManifest`, `CityPack`.
+  - `frontend/js/engine/city-pack.js` (`// @ts-check`): `GENERIC_CITY_PACK`, `registerCityPack`, `setActiveCity`, `getCityPack`, `hasCityOsm`, `inLegacyExclude`, `polyInLegacyExclude`, `localizePlace`.
+  - `frontend/js/cities/kharkiv.js` (`// @ts-check`): адаптер, який реєструє `kharkiv` у рушії (маніфест, OSM, транспорт, локалізація, лінивий імпорт `Kharkiv3D`).
+- **Очищення ядра**: прибрано прямі імпорти `kharkiv-osm.js`, `kharkiv-transit.js`, `citymap-kharkiv.js` і хардкод `isKh`/`old` із `stream.js`, `ui/map.js`, `app.js`, `interact.js`, `buildings/signs.js`, `transport/{hall,index,metro,panel,trams}.js`, `ui/{hud,jobs}.js`.
+- **Тести**: додано `tests/test_city_pack.mjs` (схема, мультиміська ізоляція, static coupling guard на 13 файлів ядра) і перевірку маніфесту в `tests/test_i18n_city.py`.
+
+---
+
+## 2027-01-02 — Чекпоїнт `4890651` і типізація протоколу `network.js` + `interact.js`
+
+- **Git (`lunesko/soft-launch`)**: створено чистий коміт **`4890651`** (56 файлів: Етап 1 `orjson`/адаптивний `Interest`, TypeScript `typecheck`, іконки транспорту, `/start` для `@myKharkiv_bot`, вибіркові фікси з `upstream/main` `046fb4d`/`c4fa859`; `.env` не закомічено).
+- **Типізація клієнта (`// @ts-check`, 8 модулів, 0 помилок)**:
+  - **`frontend/js/types.js`**: додано JSDoc-типи `AuthCredentials`, `AuthSessionResponse`, `NetMessage`, `NetHandler`, `QueuedMessage`, `InterpSample`, `PlayerPose`, `InteractSlot`, `InteractPrompt`.
+  - **`frontend/js/network.js`** і **`frontend/js/interact.js`**: увімкнено `// @ts-check` і доведено до **0 помилок**; у `interact.js` також додано null-guard для `a.hours` у гілці `why === 'view'`.
+- **Верифікація**: `npm run typecheck` (`exit 0`, 0 помилок), `npm run build` (`vite build`, `exit 0`), `test_door_crossing.mjs` / `test_shop_entry.mjs` / `test_tram_boarding.mjs` — **3/3 OK**. (Раніше `test_washing_inside_the_cabin` пройшов: `222 showers, baths and toilets`; у `test_transit_data.py` прохідність маршрутів OK, `test_streets_and_rails_are_free` фіксує 55 дерев уздовж нашої лінії `tram_27`.)
+
+---
+
 ## 2027-01-02 — Вибіркове перенесення фіксів із `upstream/main` (`046fb4d`, `c4fa859`)
 
 Збережено наш стек (Vite, TypeScript `typecheck`, `fastjson`/`orjson` + адаптивний `Interest`, іконки транспорту, `/start` для `@myKharkiv_bot`, OSM-шар Харкова, iOS `low` у `quality.js`), і перенесено перевірені фікси з `upstream/main`:

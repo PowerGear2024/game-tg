@@ -3,7 +3,7 @@ import { h, icon, setIcon, setText, clear, round, bar, fmt, clamp } from './dom.
 import { glyph } from './icons.js';
 import { SEASON, WEATHER, VITALS, EMOTES, clockText, cityClock, distText, guestName, nick, xpLevel } from './data.js';
 import { t, tText } from '../i18n.js';
-import { localizeKharkiv } from './citymap-kharkiv.js';
+import { localizePlace } from '../engine/city-pack.js';
 import { putFace } from './studio.js';
 import { normalizeLook, outfitOf } from './look.js';
 
@@ -117,7 +117,7 @@ export class Hud {
   }
   _sky(hour) { this.hour = hour; const night = hour < 6 || hour >= 21; this.wIcon.classList.toggle('none', !this.w); if (this.w) setIcon(this.wIcon, night && this.w === 'sunny' ? 'night' : this.w); }
   /** On a phone the name stays for a few seconds after every change; layout.js hides the pill then. */
-  setPlace(n) { this._rawPlace = n || ''; const loc = n ? localizeKharkiv(null, n) : ''; this.placePill.hidden = !loc; if (loc) { this.placeNew = true; clearTimeout(this._pt2); this._pt2 = setTimeout(() => { this.placeNew = false; this.ui.lay?.request(); }, 5000); } let show = loc; if (show && innerWidth < 600) show = show.replace(/^(Площадь|Майдан) /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/^Вулиця /, 'вул. ').replace(/ улица$/, ' ул.').replace(/^(Станция|Станція) метро /, 'м. '); if (this.place.textContent !== (show || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, show || ''); } // free size again → layout.js measures it anew
+  setPlace(n) { this._rawPlace = n || ''; const loc = n ? localizePlace(null, n) : ''; this.placePill.hidden = !loc; if (loc) { this.placeNew = true; clearTimeout(this._pt2); this._pt2 = setTimeout(() => { this.placeNew = false; this.ui.lay?.request(); }, 5000); } let show = loc; if (show && innerWidth < 600) show = show.replace(/^(Площадь|Майдан) /, 'пл. ').replace(/^Проспект /, 'пр-т ').replace(/^Улица /, 'ул. ').replace(/^Вулиця /, 'вул. ').replace(/ улица$/, ' ул.').replace(/^(Станция|Станція) метро /, 'м. '); if (this.place.textContent !== (show || '')) { this.placePill.style.maxWidth = this.place.style.fontSize = ''; } setText(this.place, show || ''); } // free size again → layout.js measures it anew
   relabel() {
     this.me.setAttribute('aria-label', t('hud.me'));
     this.sky.setAttribute('aria-label', t('hud.sky'));
