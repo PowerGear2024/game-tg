@@ -22,6 +22,7 @@ from typing import Any, Iterable, Optional
 from .ledger import Result, Store, fail, money_text, norm, ok, player_body, price_of
 from .metro import Metro
 from .taxi import Taxis
+from .traffic import Traffic
 from .giveway import Guard, meet
 from .tramfolk import Passengers
 from .tramline import HALF, HEADWAY, JOINTS, TERMINUS, VMAX, Call, Line, Zone, lines_of, signal, zones_of
@@ -241,6 +242,7 @@ class Transport:
             sim.transport = self                           # the residents ask it where not to stand
             sim.folk.rails_known()
         self.taxis = Taxis(self)
+        self.traffic = Traffic(self)
         self.metro = Metro(self)
 
     def _cells(self) -> set:
@@ -348,6 +350,7 @@ class Transport:
                     self._tell_riders(c)
         self._tell(now)
         self.sim.guard.run("taxis", self.taxis.tick, dt)
+        self.sim.guard.run("traffic", self.traffic.tick, dt)
 
     def parts(self) -> list[Part]:
         """Hulls of the cars near players, for everybody who walks."""

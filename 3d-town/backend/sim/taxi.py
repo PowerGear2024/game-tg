@@ -94,6 +94,7 @@ class Ride:
 
 class Taxi:
     """Has everything sim.vehicles expects of a vehicle."""
+    PLEASE = "Вы стоите на дороге. Пропустите такси"
 
     def __init__(self, t: "Taxis", no: int, edge: int, k: int) -> None:
         self.t, self.sim, self.no, self.id = t, t.sim, no, f"v:taxi{no}"
@@ -169,10 +170,11 @@ class Taxi:
         return self.x + ux * lz + uz * lx, self.y + FLOOR, self.z + uz * lz - ux * lx
 
     # -- driving
-    def go(self, goals: list, state: str) -> bool:
+    def go(self, goals: list, state: str, way: Any = None) -> bool:
+        """`way(edge, index)` = a route of its own instead of the shortest one to the goals."""
         net = self.t.net
         e, k = net.where(self.route, max(self.s, self.begin)) if self.route is not None else (self.edge, self.k)
-        r = net.route(e, k, goals)
+        r = way(e, k) if way is not None else net.route(e, k, goals)
         if r is None:
             return False
         if self.route is not None and math.dist(r.pts[0], self.route.at(self.s)) > 1.5:    # inside of a turn: finish it first
@@ -447,7 +449,7 @@ class Taxi:
             if getattr(b, "car", None) is None and not getattr(b, "tram", False):
                 self.sim.honk(self)
                 if hasattr(b, "pid"):
-                    self.sim.economy.toast(b.pid, "Вы стоите на дороге. Пропустите такси", "warn")
+                    self.sim.economy.toast(b.pid, self.PLEASE, "warn")
         tram = getattr(b, "of", None)
         if tram is not None and self.blocked > 8 and tram.v < 0.05 and not tram.open_side():
             self.past = (tram, now + 12.0)                 # it waits for another tram, and that one for this car: drive out of the ring
@@ -498,7 +500,7 @@ class Taxis:
             y = ph.ground(x, z, 99.0)
             return all(ph.can_stand(x + a, z + b, (y or 0.0) + 0.1) for a in (-0.7, 0.7) for b in (-0.7, 0.7))
         self.net = RoadNet(w, [q for q in _props(w) if q.get("kind") == "traffic_light"], free)
-        for x, z in FLEET:
+        for x, z in (*FLEET, *(w.get("taxis") or ())):
             g = [q for q in self.net.near(x, z, 12, 90.0) if not any(q[1] == c.edge and abs(q[2] - c.k) < 9 for c in self.cars.values())]
             g = [q for q in g if not self.net.edges[q[1]].rails[q[2]]]
             if g:

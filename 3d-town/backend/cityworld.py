@@ -8,6 +8,8 @@ Houses are full plain records in both, and the same objects: the building bureau
 """
 from __future__ import annotations
 
+import json
+import os
 from typing import Any, Dict, List, Tuple
 
 from world import areas, arch, lots
@@ -69,6 +71,7 @@ def walked(world: Dict[str, Any]) -> Dict[str, Any]:
         pts = o.get("points") or o.get("poly")
         return any(x0 <= p[0] <= x1 and z0 <= p[1] <= z1 for p in pts) if pts else x0 <= o["x"] <= x1 and z0 <= o["z"] <= z1
     lists = {k: [o for o in world[k] if near(o)] for k in ("roads", "plazas", "forbid", "crossings", "colliders", "supports", "hills") if world.get(k)}
+    lists["transit"] = [t for t in world.get("transit") or () if not t.get("real")]
     return {**world, **lists, "edge": part["edge"], "bounds": part["bounds"]}
 
 
@@ -83,5 +86,10 @@ def load(folder: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         full.append(b)
     world["buildings"] = full
     town = {**world, "buildings": [Block(b) if b.get("arch") == "block" else b for b in full]}
+    for key, name in (("streets", "walk.json"), ("settlers", "real_people.json")):      # the ways on foot and the residents of the real-scale districts
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            with open(path, encoding="utf8") as f:
+                town[key] = json.load(f)
     lots.add(town)                # building plots as houses still to be built
     return world, town

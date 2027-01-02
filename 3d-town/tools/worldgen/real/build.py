@@ -14,6 +14,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 
 import numpy as np
@@ -40,7 +41,22 @@ USE = dict(cafe='cafe', restaurant='cafe', fast_food='cafe', bar='cafe', pub='ca
            supermarket='grocery', bakery='bakery', clothes='clothes', hairdresser='salon', beauty='salon', florist='flowers', furniture='furniture', interior_decoration='furniture', copyshop='workshop', car_repair='workshop', tyres='workshop', library='books', cinema='cinema', general='grocery', mall='clothes', department_store='clothes', second_hand='clothes', coffee='cafe', stationery='books')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from parts import ROUND, cover, measure, num          # noqa: E402
+RULES = [('льськ', 'льск'), (r'\bвулиця\b', 'улица'), (r'\bВулиця\b', 'Улица'), (r'\bмайдан\b', 'площадь'), (r'\bМайдан\b', 'Площадь'), (r'\bпровулок\b', 'переулок'), (r'\bпроїзд\b', 'проезд'), (r'\bузвіз\b', 'спуск'), (r'\bнабережна\b', 'набережная'), (r'\bв[’\']їзд\b', 'въезд'),
+         ('івськ', 'овск'), ('ївськ', 'евск'), (r'ський\b', 'ский'), (r'ська\b', 'ская'), (r'ське\b', 'ское'), (r'цька\b', 'цкая'), (r'цький\b', 'цкий'), (r'ний\b', 'ный'), (r'на\b(?= (улица|набережная))', 'ная'), ('ї', 'и'), ('і', 'и'), ('є', 'е'), ('ґ', 'г'), ("[’']", 'ъ')]
+WORDS = {'Панасівка': 'Панасовка', 'Привокзальний майдан': 'Вокзал', 'Театр для дітей та юнацтва': 'Театр для детей и юношества', 'Сергіївський майдан': 'Сергиевская площадь', 'Рибний майдан': 'Рыбная площадь', 'вулиця Трінклера': 'Улица Тринклера',
+         'Пантелеймонівський храм': 'Пантелеймоновский храм', 'Лосівський провулок': 'Лосевский переулок', 'Різниківський провулок': 'Резниковский переулок', 'вулиця Сотника Костюченка': 'Улица Сотника Костюченко', 'Чоботарська вулиця': 'Чеботарская улица'}      # stops of the trams
+TIDY = {'Севастопольськая улица': 'Севастопольская улица', 'Сквер Вогню': 'Сквер Огня', 'Сквер Героив Небеснои Сотни': 'Сквер Героев Небесной Сотни', 'Сквер Палацу культури зализничникив': 'Сквер Дворца железнодорожников', 'Сквер Владислави Черних': 'Сквер Владиславы Черных', 'Алея дружби': 'Аллея дружбы',
+        'Музичный фонтан': 'Музыкальный фонтан', 'Сквер по вул. Клочковский, 1': 'Сквер на Клочковской', 'Бегемот': 'Пруд бегемота', 'Пеликан розовый и Баклан большой': 'Пруд с пеликанами', 'McДрайв': 'Автокафе',
+        'улица Гостинный Двор': 'улица Гостиный Двор', 'улица Квиткы-Основьяненко': 'улица Квитки-Основьяненко', 'переулок Воробйова': 'переулок Воробьёва', 'улица Воробйова': 'улица Воробьёва', 'Сквер "Стрелка"': 'Сквер «Стрелка»', 'Мост "Стрелка"': 'Мост «Стрелка»',
+        'улица Полтавский шлях': 'Полтавский Шлях', 'Проспект Аэрокосмический': 'Аэрокосмический проспект', 'улица Багалия': 'улица Багалея', 'улица Скрыпника': 'улица Скрипника'}      # the last touch: what the rules leave mixed
+LINES = [('3', '#c8402f'), ('27', '#2f6fb0'), ('5', '#3f8f4f'), ('7', '#8a4fb5'), ('1', '#d08a1f'), ('16', '#2b8f8f')]      # numbers of trams of the city that the small one does not have
+SERVES = dict(bank='Банк', post='Почта', clinic='Клиника')        # no goods: a deposit, letters, a doctor
+WORK = [('konst', 'Площадь Конституции', 3640, 450), ('svobody', 'Площадь Свободы', 3440, -1110), ('vokzal', 'Привокзальная площадь', 1765, 752), ('opera', 'Театральный сквер у оперы', 3720, -330), ('serg', 'Сергиевская площадь', 3417, 860),
+        ('rybna', 'Рыбная площадь', 3530, 1225), ('shevch', 'Сад Шевченко', 3640, -520), ('strelka', 'Сквер «Стрелка»', 3320, 1030), ('pokrov', 'Покровский сквер', 3478, 590), ('arch', 'Площадь Архитекторов', 4255, -226), ('puhkin', 'Пушкинская улица', 4050, 100), ('poltav', 'Полтавский Шлях', 2978, 901)]
+LINKS = [((1188, 312), (1492, -93), 'Озерянская улица'), ((1188, 532), (1487, 1082), 'Полтавский Шлях')]
+STANDS = [(3650, 470), (3340, -1130), (1800, 740), (2780, 90), (3800, -330), (4050, 100), (3580, 1090), (3130, 700), (2978, 901), (3900, 1100), (2300, 200), (4300, -700)]
 SELLS = dict(cafe=('pub_cafe', 'Кафе'), bakery=('pub_bakery', 'Пекарня'), flowers=('pub_flowers', 'Цветы'), grocery=('pub_shop', 'Продукты'))     # shops of the economy that the doors of the centre belong to
+SELLS.update(pharmacy=('pub_clinic', 'Аптека'), clothes=('pub_shop', 'Одежда'), furniture=('pub_shop', 'Мебель'), workshop=('pub_garage', 'Мастерская'))
 COLOR = dict(white='#e9e6de', yellow='#e2c978', red='#a8503e', brown='#8d6a50', beige='#dccba6', grey='#a9a8a2', gray='#a9a8a2', orange='#d09a5e', pink='#d9aaa0', green='#9db08c', blue='#8fa6ba', black='#4b4a48', silver='#b6bac0', cream='#e9dfc4')
 
 
@@ -104,6 +120,26 @@ class Real:
 
     def pts(self, ids):
         return [self.nodes[i][:2] for i in ids if i in self.nodes]
+
+    def ru(self, t, key='name'):
+        n = self._say(t, key)
+        return TIDY.get(n) or ('Пруд с птицами' if len(n) > 60 and n.startswith('Лебедь') else n)
+
+    def _say(self, t, key):
+        """The Russian name of a street or a stop: from the map, from another piece of the same street, or by the usual rules."""
+        n = (t.get(key) or '').strip()
+        if key == 'name' and t.get('name:ru'):
+            return t['name:ru'].strip()
+        if not hasattr(self, '_ru'):
+            self._ru = {t['name'].strip(): t['name:ru'].strip() for L in (self.ways.values(), ((0, r.get('tags') or {}) for r in self.rels.values()), ((0, q[2]) for q in self.nodes.values())) for _, t in L if t.get('name') and t.get('name:ru')}
+            self._ru.update(WORDS)
+        if n in self._ru or not n:
+            return self._ru.get(n, n)
+        if re.search('[ыэё]', n) or not re.search('[а-яіїєґ]', n):
+            return n
+        for a, b in RULES:
+            n = re.sub(a, b, n)
+        return n
 
     def into(self, p, m=0):
         return self.box[0] - m <= p[0] < self.box[2] + m and self.box[1] - m <= p[1] < self.box[3] + m
@@ -241,12 +277,12 @@ class Real:
                     continue
                 soft = lambda r: [r[0]] + [tuple((r[i - 1][c] + 2 * r[i][c] + r[i + 1][c]) / 4 for c in (0, 1)) for i in range(1, len(r) - 1)] + [r[-1]]
                 a, b = soft(soft(a)), soft(soft(b))
-                self.bodies.append(dict(id=f'riv_real{len(self.bodies) + 1}', name=t.get('name:ru') or t.get('name') or 'Река', kind='river', poly=[[R2(x), R2(z)] for x, z in a + b[::-1]], flow=[R2((a[-1][0] - a[0][0]) / (math.dist(a[0], a[-1]) or 1)), R2((a[-1][1] - a[0][1]) / (math.dist(a[0], a[-1]) or 1))]))
+                self.bodies.append(dict(id=f'riv_real{len(self.bodies) + 1}', name=self.ru(t) or 'Река', kind='river', poly=[[R2(x), R2(z)] for x, z in a + b[::-1]], flow=[R2((a[-1][0] - a[0][0]) / (math.dist(a[0], a[-1]) or 1)), R2((a[-1][1] - a[0][1]) / (math.dist(a[0], a[-1]) or 1))]))
         for p, t, i in pools:
             if p not in flow and all(self.into(q, -6) for q in p):
                 p = thin(p, .5, True)
                 if len(p) > 4:
-                    self.bodies.append(dict(id=f'pond_real{len(self.bodies) + 1}', name=t.get('name:ru') or t.get('name') or 'Пруд', kind='pond', poly=[[R2(x), R2(z)] for x, z in p], flow=[0, 0]))
+                    self.bodies.append(dict(id=f'pond_real{len(self.bodies) + 1}', name=self.ru(t) or 'Пруд', kind='pond', poly=[[R2(x), R2(z)] for x, z in p], flow=[0, 0]))
         self.water = [b['poly'] for b in self.bodies]
         self.n['water'] = len(self.bodies)
 
@@ -297,7 +333,7 @@ class Real:
     # ------------------------------------------------------------------ streets
     def streets(self):
         self.roads = []
-        name = lambda t: (t.get('name:ru') or t.get('name') or '').strip()
+        name = lambda t: self.ru(t)
         lanes = lambda t: int(t['lanes']) if (t.get('lanes') or '').isdigit() else 0
         cars = [(self.pts(n), t) for n, t in self.ways.values() if t.get('highway') in ROADS and t.get('area') != 'yes' and not (t['highway'] == 'service' and (t.get('service') in ('parking_aisle', 'drive-through') or t.get('tunnel'))) and t.get('tunnel') != 'yes']
         for p, t in self.join(cars, lambda t: (t['highway'], name(t), t.get('oneway') == 'yes', lanes(t))):
@@ -542,10 +578,10 @@ class Real:
                 o['holes'] = [[[R2(x), R2(z)] for x, z in h] for h in holes]
             if uses:
                 o['use'] = uses
-            street, no = t.get('addr:street'), t.get('addr:housenumber')
+            street, no = self.ru(t, 'addr:street'), t.get('addr:housenumber')
             if street and no:
                 o['address'], o['number'] = f'{street}, {no}', no
-            nm = t.get('name:ru') or t.get('name')
+            nm = self.ru(t)
             if nm:
                 o['name'] = nm
             x0, x1, z0, z1 = min(q[0] for q in p), max(q[0] for q in p), min(q[1] for q in p), max(q[1] for q in p)
@@ -603,7 +639,7 @@ class Real:
             if abs(area(p)) > 800:
                 p = [(min(max(x, self.box[0] + 2), self.box[2] - 2), min(max(z, self.box[1] + 2), self.box[3] - 2)) for x, z in thin(p, .8, True)]
                 if abs(area(p)) > 400:
-                    self.zones.append(dict(id=f'g_r{len(self.zones) + 1}', type='park', name=t.get('name:ru') or t.get('name') or 'Сквер', poly=[[R2(x), R2(z)] for x, z in p]))
+                    self.zones.append(dict(id=f'g_r{len(self.zones) + 1}', type='park', name=self.ru(t) or 'Сквер', poly=[[R2(x), R2(z)] for x, z in p]))
         busy = np.asarray(self.walk, dtype=bool) | np.asarray(self.solid, dtype=bool)
         wet = Image.new('L', self.size)
         d = ImageDraw.Draw(wet)
@@ -647,17 +683,20 @@ class Real:
         sample, use = {}, {}
         for d in self.ch.values():
             acts = {i['ref']: i for i in d.get('interact', ()) if i.get('ref')}
-            cols = {c.get('ref'): c for c in d.get('colliders', ()) if c.get('ref')}
+            cols = collections.defaultdict(list)
+            for c in d.get('colliders', ()):
+                if c.get('ref'):
+                    cols[c['ref']].append(c)
             for p in d.get('props', ()):
-                if p['kind'] in ('lamp_street', 'bench', 'kiosk_city', 'bin') and p['id'] in cols and p['kind'] not in sample and not p.get('b'):
+                if p['kind'] in ('lamp_street', 'bench', 'kiosk_city', 'bin', 'tram_stop') and p['id'] in cols and p['kind'] not in sample and not p.get('b'):
                     sample[p['kind']] = (p, cols[p['id']])
                     use[p['kind']] = acts.get(p['id'])
         road = np.asarray(self.solid, dtype=bool)
 
-        def prop(kind, x, z, r):
+        def prop(kind, x, z, r, params=None):
             i, j = int(x - self.box[0]), int(z - self.box[1])
             if kind not in sample or not (3 < i < self.size[0] - 3 and 3 < j < self.size[1] - 3) or road[j, i] or not self.clear(x, z, .3):
-                return
+                return None
             p0, c0 = sample[kind]
             self.n['props'] += 1
             self.n[kind] += 1
@@ -665,12 +704,11 @@ class Real:
             o = {**{k: v for k, v in p0.items() if k in ('kind',)}, 'id': f'rp{self.n["props"]}', 'x': R2(x), 'z': R2(z), 'rotY': round(r, 3)}
             if abs(y) > .01:
                 o['y'] = R2(y)
-            if p0.get('params') and kind != 'bench':
-                o['params'] = p0['params']
+            if params or p0.get('params') and kind != 'bench':
+                o['params'] = params or p0['params']
             self.put('props', o)
             b0 = p0.get('y') or 0
-            self.put('colliders', {**c0, 'id': 'c' + o['id'], 'x': o['x'], 'z': o['z'], **({'rotY': o['rotY']} if 'rotY' in c0 else {}), 'y0': R2(c0['y0'] - b0 + y), 'y1': R2(c0['y1'] - b0 + y), 'ref': o['id']})
-            if use[kind]:                                               # sitting down, buying: the same places around the thing
+            if c0 or use[kind]:                                         # sitting down, buying, walls of glass: the same around the thing
                 da = o['rotY'] - (p0.get('rotY') or 0)
                 C, D = math.cos(da), math.sin(da)
 
@@ -685,8 +723,13 @@ class Real:
                         if q.get('ay') is not None:
                             n['ay'] = R2(q['ay'] - b0 + y)
                     return n
-                i = moved(use[kind])
-                self.put('interact', {**i, 'id': 'w/' + o['id'], 'ref': o['id'], 'slots': [moved(q) for q in use[kind].get('slots', ())]}, o['x'], o['z'])
+                for m, c in enumerate(c0):
+                    self.put('colliders', {**moved({**c, 'y': b0}), 'id': f'c{o["id"]}' + (f'_{m}' if m else ''), 'y0': R2(c['y0'] - b0 + y), 'y1': R2(c['y1'] - b0 + y), 'ref': o['id']}, o['x'], o['z'])
+                i = use[kind] and moved(use[kind])
+                if i:
+                    self.put('interact', {**i, 'id': 'w/' + o['id'], 'ref': o['id'], 'slots': [moved(q) for q in use[kind].get('slots', ())]}, o['x'], o['z'])
+            return o
+        self.prop = prop
         for r in self.roads[:self.cars]:
             if r['cls'] == 'drive':
                 continue
@@ -722,6 +765,159 @@ class Real:
         self.w['tracks'] = [dict(points=[[R2(x), R2(z)] for x, z in q]) for p, t in self.join([(self.pts(n), t) for n, t in self.ways.values() if t.get('railway') == 'tram'], lambda t: 1) for q in self.cut(p)]
         rail = [q for p, t in self.join([(self.pts(n), t) for n, t in self.ways.values() if t.get('railway') == 'rail'], lambda t: 1) for q in self.cut(p)]
         self.w['railways'] += [dict(id=f'rail_r{i}', kind='rail', name='Железная дорога', width=3.4, tracks=1, points=[[R2(x), R2(z)] for x, z in q]) for i, q in enumerate(rail) if sum(map(math.dist, q, q[1:])) > 20]
+
+    def trams(self):
+        """Lines on the rails of the map: the middle of a double track, with the real stops. The trams of the game run 1.5 m to both sides of it."""
+        T = [self.even([tuple(p) for p in t['points']], 3) for t in self.w['tracks']]
+        L = [sum(map(math.dist, t, t[1:])) for t in T]
+        g = collections.defaultdict(list)
+        for i, t in enumerate(T):
+            for k, p in enumerate(t):
+                a, b = t[max(0, k - 1)], t[min(len(t) - 1, k + 1)]
+                d = math.dist(a, b) or 1
+                g[int(p[0] // 8), int(p[1] // 8)].append((i, p, (b[0] - a[0]) / d, (b[1] - a[1]) / d))
+        stops, lines, done = [], [], collections.defaultdict(list)
+        for x, z, t in self.nodes.values():
+            if t.get('railway') == 'tram_stop' and self.into((x, z), -20):
+                stops.append((x, z, self.ru(t)))
+        for i in sorted(range(len(T)), key=lambda i: -L[i]):
+            if L[i] < 1000:
+                break
+            off = []
+            for k, p in enumerate(T[i]):
+                a, b = T[i][max(0, k - 1)], T[i][min(len(T[i]) - 1, k + 1)]
+                d = math.dist(a, b) or 1
+                ux, uz, best = (b[0] - a[0]) / d, (b[1] - a[1]) / d, None
+                for u in (-1, 0, 1):
+                    for v in (-1, 0, 1):
+                        for j, q, vx, vz in g.get((int(p[0] // 8) + u, int(p[1] // 8) + v), ()):
+                            if j != i and abs(ux * vx + uz * vz) > .9:
+                                s = (q[1] - p[1]) * ux - (q[0] - p[0]) * uz           # metres to the right
+                                if 2 < abs(s) < 6.5 and abs((q[0] - p[0]) * ux + (q[1] - p[1]) * uz) < 3 and (best is None or abs(s) < abs(best)):
+                                    best = s
+                off.append(best)
+            have = sorted(o for o in off if o is not None)
+            if len(have) < .6 * len(off):
+                continue
+            side, last = math.copysign(1, have[len(have) // 2]), 3.0
+            O = []
+            for o in off:
+                last = abs(o) if o is not None and o * side > 0 else last
+                O.append(side * last / 2)
+            O = [sum(O[max(0, k - 4):k + 5]) / len(O[max(0, k - 4):k + 5]) for k in range(len(O))]
+            M = []
+            for k, p in enumerate(T[i]):
+                a, b = T[i][max(0, k - 2)], T[i][min(len(T[i]) - 1, k + 2)]
+                d = math.dist(a, b) or 1
+                M.append((p[0] - (b[1] - a[1]) / d * O[k], p[1] + (b[0] - a[0]) / d * O[k]))
+            if sum(any(math.dist(p, q) < 5 for q in done.get((int(p[0] // 64), int(p[1] // 64)), ())) for p in M) > .5 * len(M):
+                continue
+            # the stops beside it; the two sides of a street are one stop
+            S, at = [0.0], []
+            for a, b in zip(M, M[1:]):
+                S.append(S[-1] + math.dist(a, b))
+            for x, z, name in stops:
+                k = min(range(len(M)), key=lambda k: math.dist(M[k], (x, z)))
+                if math.dist(M[k], (x, z)) < 7:
+                    at.append((S[k], name))
+            group = []
+            for s, name in sorted(at):
+                if group and s - group[-1][0][0] < 90:
+                    group[-1].append((s, name))
+                else:
+                    group.append([(s, name)])
+            halt = [(sum(s for s, _ in q) / len(q), next((n for _, n in q if n), '')) for q in group]
+            if len(halt) < 4:
+                continue
+            a, b = max(0, halt[0][0] - 13), min(S[-1], halt[-1][0] + 13)
+            path = [p for p, s in zip(M, S) if a <= s <= b]
+            number, color, start, end = LINES[len(lines) % len(LINES)][0], LINES[len(lines) % len(LINES)][1], halt[0][1], halt[-1][1]
+            line = dict(id=f'r{number}', kind='tram', name=f'Трамвай {number}', to=f'{start or "Центр"} — {end or "Центр"}', color=color, wait=40, real=True, path=[[R2(x), R2(z)] for x, z in thin(path, .1)], stops=[], legs=[])
+            for n, (s, name) in enumerate(halt):
+                k = min(range(len(M)), key=lambda k: abs(S[k] - s))
+                u, v = M[max(0, k - 2)], M[min(len(M) - 1, k + 2)]
+                d = math.dist(u, v) or 1
+                nx, nz = -(v[1] - u[1]) / d, (v[0] - u[0]) / d
+                if not name:
+                    q = self.near(*M[k])[2]
+                    name = q['name'] if q and q['name'] != 'Проезд' else 'Остановка'
+                put = -1 if n == 0 else 1
+                for w in ((-1,) if n == 0 else (1,) if n == len(halt) - 1 else (1, -1)):        # a shelter where the doors open
+                    spots = sorted(((o / 2, g * 2) for o in range(7, 29) for g in range(-8, 9)), key=lambda q: q[0] + abs(q[1]) * .6)
+                    for o, g1 in spots:                                                       # beside the doors, else a little further along
+                        x, z = M[k][0] + nx * w * o + nz * g1, M[k][1] + nz * w * o - nx * g1
+                        if all(self.clear(x + h * nz + e * nx, z - h * nx + e * nz, .2) and not self.solid.getpixel((min(max(int(x + h * nz + e * nx - self.box[0]), 0), self.size[0] - 1), min(max(int(z - h * nx + e * nz - self.box[1]), 0), self.size[1] - 1))) for h in (-2.4, 0, 2.4) for e in (-1, 1)):
+                            if self.prop('tram_stop', x, z, math.atan2(-nx * w, -nz * w), dict(text=name, lines=number)):
+                                break
+                    else:
+                        print('   no room for a shelter:', name, w)
+                line['stops'].append(dict(id=f'stop_{line["id"]}_{n + 1}', name=name, x=R2(M[k][0] + nx * put * 4), y=R2(self.at(*M[k])), z=R2(M[k][1] + nz * put * 4)))
+            lines.append(line)
+            for p in M:
+                for u in (-5, 5):
+                    for v in (-5, 5):
+                        done[int((p[0] + u) // 64), int((p[1] + v) // 64)].append(p)
+            print('  tram', number, line['to'], round(b - a), 'm,', [q['name'] for q in line['stops']])
+        self.w['transit'] += lines
+        # their rails are drawn with the lines; nothing stands on any rails
+        mid = lambda x, z, m: any(math.hypot(p[0] - x, p[1] - z) < m for p in done.get((int(x // 64), int(z // 64)), ()))
+        left = []
+        for t in T:
+            run = []
+            for p in [*t, None]:
+                if p is not None and not mid(*p, 3.6):
+                    run.append(p)
+                elif len(run) > 4:
+                    left.append(dict(points=[[R2(x), R2(z)] for x, z in thin(run, .05)]))
+                    run = []
+                else:
+                    run = []
+        self.w['tracks'] = left
+        on = lambda x, z: any(math.hypot(q[1][0] - x, q[1][1] - z) < 2.7 for u in (-1, 0, 1) for v in (-1, 0, 1) for q in g.get((int(x // 8) + u, int(z // 8) + v), ()))
+        for d in self.out.values():
+            gone = {o['id'] for k in ('trees', 'props', 'bushes') for o in d.get(k, ()) if isinstance(o, dict) and 'x' in o and o.get('id') and on(o['x'], o['z'])}
+            self.n['off_rails'] += len(gone)
+            for k in ('trees', 'props', 'bushes', 'colliders', 'interact'):
+                if d.get(k):
+                    d[k] = [o for o in d[k] if o.get('id') not in gone and o.get('ref') not in gone]
+
+    def links(self):
+        """Roads from the small city to the real one, and the places where its taxis wait."""
+        ends = lambda L: [(r, tuple(r['points'][k]), tuple(r['points'][1 if k == 0 else -2])) for r in L for k in (0, -1)]
+        old = ends([r for r in self.w['roads'] if r['kind'] == 'road'])
+        new = ends([r for r in self.roads[:self.cars] if r['cls'] != 'drive'])
+        gone, n = set(), 0
+        for a, b, name in LINKS:
+            (r, p, p1), (q, e, e1) = min(old, key=lambda o: math.dist(o[1], a)), min(new, key=lambda o: math.dist(o[1], b))
+            d, u, v = math.dist(p, e) * .42, math.dist(p, p1) or 1, math.dist(e, e1) or 1
+            c0, c1 = (p[0] + (p[0] - p1[0]) / u * d, p[1] + (p[1] - p1[1]) / u * d), (e[0] + (e[0] - e1[0]) / v * d, e[1] + (e[1] - e1[1]) / v * d)
+            L = []
+            for k in range(41):
+                t = k / 40
+                w = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+                L.append(tuple(sum(g * h[i] for g, h in zip(w, (p, c0, c1, e))) for i in (0, 1)))
+            o = dict(id=f'st_link{n + 1}', kind='road', surface='asphalt', width=max(8.0, min(r['width'], q['width'])), points=[[R2(x), R2(z)] for x, z in thin(L, .1)], closed=False, name=name, cls='street', sidewalk=2.6)
+            o['points'][0], o['points'][-1] = list(p), list(e)
+            self.w['roads'].append(o)
+            n += 1
+            H = [self.at(*s) for s in self.even(L, 4)]
+            print('  road', name, r['name'], '-', q['name'], round(sum(map(math.dist, L, L[1:]))), 'm, steepest', round(max(abs(a - b) / 4 for a, b in zip(H, H[1:])) * 100, 1), '%')
+            line, m = self.even(L, 2), o['width'] / 2 + 3.2
+            for c in self.ch.values():
+                x0, z0, x1, z1 = c['rect']
+                near = [s for s in line if x0 - 9 < s[0] < x1 + 9 and z0 - 9 < s[1] < z1 + 9]
+                if near:
+                    off = {t['id'] for k in ('trees', 'props', 'bushes') for t in c.get(k, ()) if isinstance(t, dict) and 'x' in t and t.get('id') and any(math.dist(s, (t['x'], t['z'])) < m for s in near)}
+                    gone |= off
+                    for k in ('trees', 'props', 'bushes', 'colliders', 'interact'):
+                        if c.get(k):
+                            c[k] = [t for t in c[k] if t.get('id') not in off and t.get('ref') not in off]
+        print('  cleared', len(gone))
+        for i, name, x, z in WORK:                                     # work outdoors: sweeping, pictures, music, lamps
+            if self.into((x, z), 20):
+                self.w['pois'].append(dict(id=f'poi_r_{i}', kind='square', name=name, x=R2(x), z=R2(z), r=6, capacity=16, jobs=['street_cleaner', 'photographer', 'musician', 'lamplighter', 'bus_guide']))
+        self.w['traffic'] = list(self.box)                             # cars of the town drive here
+        self.w['taxis'] = [list(p) for p in STANDS if self.into(p, 20)]
 
     def bridges(self):
         """where a street crosses a river"""
@@ -760,20 +956,20 @@ class Real:
                     n = math.floor((W - .7) / bay['works' if o.get('kind') == 'works' else o['style']['family']])
                     if (i and i not in edges) or n < 3 or i in o.get('blind', ()) or i in o.get('gone', ()) or i in o.get('hid', {}):
                         continue
-                    step, first, door = W / n, (edges.index(i) if i in edges else -1) + (1 if i else 0), n - 1
+                    step, first, door = W / n, [0, *filter(None, edges)].index(i), n - 1
                     for s in range(4):
                         if s * 3 + 2 >= n or s * 3 + 2 >= door:
                             break
                         kind = o['use'][s + first * 4] if s + first * 4 < len(o['use']) else None      # every shop of the map once
-                        if kind not in SELLS:
+                        if kind not in SELLS and kind not in SERVES:
                             continue
                         c, ux, uz = (s * 3 + 1.5) * step, (b[0] - a[0]) / W, (b[1] - a[1]) / W
                         x, z = a[0] + ux * c - uz * 1.15, a[1] + uz * c + ux * 1.15
-                        shop, label = SELLS[kind]
+                        shop, label = SELLS.get(kind) or (None, SERVES[kind])
                         self.n['shops'] += 1
                         r = round(math.atan2(uz, -ux), 3)                          # the buyer looks at the door
                         q = dict(x=R2(x), y=R2(self.at(x, z)), z=R2(z), rotY=r)
-                        self.put('interact', dict(id=f'w/shop_r{self.n["shops"]}', kind='kiosk', label=label, **q, shop=shop, slots=[dict(**q, pose='stand')], tags=['shop', 'buy']))
+                        self.put('interact', dict(id=f'w/shop_r{self.n["shops"]}', kind='kiosk', label=label, **q, **(dict(shop=shop, trade=kind) if shop else dict(serve=kind)), slots=[dict(**q, pose='stand')], tags=['shop', 'buy']))
 
     def boxed(self, p):
         if not hasattr(self, '_wb'):
@@ -847,7 +1043,7 @@ if __name__ == '__main__':
     import time
     t0 = time.time()
     c = Real()
-    for step in ('rivers', 'ground', 'streets', 'houses', 'trim', 'green', 'things', 'bridges'):
+    for step in ('rivers', 'ground', 'streets', 'houses', 'trim', 'green', 'things', 'trams', 'links', 'bridges'):
         t = time.time()
         getattr(c, step)()
         print(step, round(time.time() - t, 1), 's')

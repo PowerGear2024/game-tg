@@ -59,7 +59,7 @@ export class QualityManager {
     const e = ECO[this.eco], m = this.app.mod;
     try {
       m.characters?.setQuality?.(this.level); if (m.characters?.d && e.k < 1) m.characters.d = m.characters.d.map((v) => v * e.k);
-      const env = m.env; if (env?.q?.every) { env.q0 = env.q0?.of === this.level ? env.q0 : { of: this.level, every: env.q.every }; if (e.shadow || env.q.every !== env.q0.every) env.q = { ...env.q, every: env.q0.every + e.shadow }; }
+      const env = m.env; if (env?.mirror) env.mirror.eco = this.eco; if (env?.q?.every) { env.q0 = env.q0?.of === this.level ? env.q0 : { of: this.level, every: env.q.every }; if (e.shadow || env.q.every !== env.q0.every) env.q = { ...env.q, every: env.q0.every + e.shadow }; }
     } catch (x) { console.error('[perf] tune:', x); }
   }
   _px(v) { this.dpr = Math.min(this.cap(), Math.max(this.floor(), v)); this.app.resize(); this.hold = 2; }

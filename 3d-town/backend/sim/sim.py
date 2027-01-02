@@ -494,6 +494,9 @@ class Sim:
         return best
 
     def on_road(self, x: float, z: float) -> bool:
+        streets = getattr(self.nav, "streets", None)         # a real-scale district
+        if streets is not None and streets.covers(x, z):
+            return streets.on_road(x, z)
         la = self.nav.layers[0] if getattr(self.nav, "layers", None) else None
         if la is None:
             return False

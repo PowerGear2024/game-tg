@@ -22,7 +22,7 @@ from friends import Friends
 from database import OUTFIT_KEYS, clean_text, sanitize_look
 from i18n import t_sys, tr_toast
 from .homes import VIEW_HOURS
-from .ledger import money_text
+from .ledger import TABLE, money_text
 from .objects import OPENING_HOURS, PREMISE_HOURS
 from world.physics import JUMP_COST, JUMP_G, JUMP_REST, JUMP_V
 
@@ -1490,7 +1490,25 @@ class Actions:
         """This thing stands in a shop, of the city or of a player."""
         return it["b"] in self.economy.shops or self.economy.business.counter(it) is not None or self.economy.branch(it["b"], it["id"]) is not None
 
+    def _serve(self, s: Any, ctl: Ctl, b: Any, it: dict) -> None:
+        """The door of a bank, a post office or a clinic in the street: what is done there is done at the door."""
+        what = it["serve"]
+        if what == "post":
+            self._mail(s, it)
+            return self._emit_used(s.who, it, "mail")
+        if what == "bank":
+            s.send({"type": "fun", "view": "bank"})
+            return self._emit_used(s.who, it, "shop")
+
+        def done() -> None:
+            r = self.vitals.clinic(s.pid)
+            self.toast(s.pid, r["text"], "good" if r["ok"] else "info")
+            self._emit_used(s.who, it, "treat")
+        self.start(s.pid, ctl, b, "treat", "talk", 4.0, done, label="Лечение")
+
     def use_shop(self, s: Any, ctl: Ctl, b: Any, it: dict, slot: int) -> None:
+        if it.get("serve") in ("post", "bank", "clinic"):
+            return self._serve(s, ctl, b, it)
         if self.fun is not None and self.fun.use(s.pid, it):       # tickets and haircuts; the goods of such a shop are one tap further
             return self._emit_used(s.who, it, "shop")
         shop = it["shop"] if it.get("shop") in self.economy.shops else it["b"] if it["b"] in self.economy.shops else {"stall": "market", "kiosk": "pub_shop"}.get(it["kind"])
@@ -1512,9 +1530,14 @@ class Actions:
             return self.use_work(s, ctl, b, it, slot) if job else self.use_simple(s, ctl, b, it, slot, "examine")
         if not self.economy.is_open(shop) and shop == "market":
             return self.toast(s.pid, "Прилавок пуст. Ярмарка бывает по особым дням")
+        if it.get("shop") and "event" not in self.economy.shops[shop] and not self.economy.is_open(shop):
+            a, z = self.economy.shops[shop]["open"]
+            return self.toast(s.pid, f"Сейчас закрыто. Открыто с {a} до {z} часов")
         if it.get("shop") and not self.economy.is_open(shop):
             return self.toast(s.pid, "За прилавком сейчас никого. Ярмарка торгует с 9 до 23 часов, а продавцом можете стать и вы")
         m = self.economy.shop_view(shop)
+        if it.get("trade"):                              # a door in the street: its own name, and only the goods of its trade
+            m = self.economy.branch_view((shop, it["label"], TABLE["business"]["assort"].get(it["trade"]) if it["trade"] in ("clothes", "furniture") else None))
         m["job"] = {"id": it["id"], "title": job["title"], "wage": job["wage"]} if job else None
         s.send(m)
         self._emit_used(s.who, it, "shop")
@@ -1558,8 +1581,8 @@ class Actions:
     def _near_shop(self, b: Any, shop: str) -> bool:
         if b.location and (b.location[0] == shop or (self.economy.branch(b.location[0], b.location[2]) or ("",))[0] == shop):
             return True
-        kind = {"market": "stall", "pub_shop": "kiosk"}.get(shop, "stall")
-        return any(self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.find(kind) if i.get("shop", shop if kind == "kiosk" or shop == "market" else None) == shop)
+        usual = {"stall": "market", "kiosk": "pub_shop"}   # a stall of the fair or a shop at its door says itself whose goods it has
+        return any((i.get("shop") or usual[i["kind"]]) == shop and self._dist(b, i["x"], i["z"]) <= REACH + 1.2 for i in self.slots.find(usual))
 
     def on_economy(self, s: Any, ctl: Ctl, b: Any, d: dict) -> None:
         """Property, taxes, businesses and services check everything themselves (economy.py)."""

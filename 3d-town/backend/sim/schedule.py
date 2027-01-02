@@ -455,7 +455,7 @@ class Planner:
         """A place this person likes; curiosity adds unusual ones."""
         sim = self.sim
         known = [p for p in npc.fav_places if p in sim.places.pois]
-        every = [p for p in sim.places.pois if p.startswith("poi_") and p not in ("poi_parking", "poi_site", "poi_field", "poi_memorial") and "busstop" not in p]
+        every = [p for p in sim.places.pois if p.startswith("poi_") and not p.startswith("poi_r_") and p not in ("poi_parking", "poi_site", "poi_field", "poi_memorial") and "busstop" not in p]
         if not every:
             return None
         if known and npc.rng.random() > 0.3 * npc.eff.get("novelty", 1.0):

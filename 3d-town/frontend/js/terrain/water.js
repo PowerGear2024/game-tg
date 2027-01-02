@@ -1,6 +1,6 @@
 /** Lakes, rivers, waterfalls, water lilies and reeds. */
 import * as THREE from 'three';
-import { G, rng, clamp, toWorld, weatherize } from '../lib/shared.js';
+import { G, rng, clamp, toWorld, weatherize, MIRROR_GLSL, MIRROR_OFF, mirrorUniforms } from '../lib/shared.js';
 import { waveTexture } from './waves.js';
 import { take } from '../perf/bake.js';
 import { SHORE_RANGE, inPoly, noise2, smooth, walkLine, smoothLine } from './fields.js';
@@ -27,12 +27,14 @@ function* flowField(F, world) {
 }
 
 /** city: ribbons without a depth map, the depth follows from the distance to the bank (aEdge.x) and its kind (aEdge.y = walled). */
-export function waterMaterial(uni, surf, waves, map, city = false) {
+export function waterMaterial(uni, surf, waves, map, city = false, low = false) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.07, metalness: 0, transparent: true, envMapIntensity: 0.42 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uDep: { value: map }, uWav: { value: waves }, uRect: uni.uRect, uHole: uni.uHole || { value: null }, uAlb: surf.uniforms.uAlb, gTime: G.time, gSnow: G.snow, gWind: G.wind, gWindDir: G.windDir, uRain: uni.uRain, uSky: uni.uSky, uReflK: uni.uReflK, uSeason: uni.uSeason, gNight: G.night });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec3 aFlow; varying vec3 vP; varying vec3 vF;' + (city ? '\n attribute vec2 aEdge; varying vec2 vE;' : '')).replace('#include <begin_vertex>', '#include <begin_vertex>\n vP=(modelMatrix*vec4(position,1.)).xyz; vF=aFlow;' + (city ? ' vE=aEdge;' : ''));
+    if (!low) Object.assign(sh.uniforms, mirrorUniforms());
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      ${low ? MIRROR_OFF : MIRROR_GLSL}
       precision highp sampler2DArray; uniform sampler2DArray uAlb; uniform sampler2D uDep,uWav; uniform vec4 uRect; uniform float gTime,gSnow,gWind,uRain,uReflK,gNight; uniform vec2 gWindDir; uniform vec3 uSky; uniform vec4 uSeason; varying vec3 vP; varying vec3 vF; ${city ? 'varying vec2 vE; uniform vec4 uHole;' : ''}
       float hh(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
       vec2 rings(vec2 p){ vec2 n=vec2(0.); for(int k=0;k<3;k++){ vec2 q=p*(2.2+float(k)*1.3)+float(k)*7.3; vec2 c=floor(q); float t=gTime*1.1+hh(c+float(k)*3.)*9.; vec2 o=fract(q)-.5-(vec2(hh(c+floor(t)),hh(c+floor(t)+5.))-.5)*.4; float f=fract(t), r=length(o); n+=o/max(r,.02)*sin((r-f*.45)*44.)*smoothstep(.12,.0,abs(r-f*.45))*(1.-f); } return n; }
@@ -61,9 +63,9 @@ export function waterMaterial(uni, surf, waves, map, city = false) {
       wN=normalize(vec3(n.x,1.,n.y)); wRough=mix(mix(.07,.55,wFoam),mix(.16,.5,smoothstep(.4,.7,w3.a)),wIce); vec3 V=normalize(cameraPosition-vP); wFr=.02+.98*pow(1.-max(dot(wN,V),0.),5.); diffuseColor.a=mix(diffuseColor.a,1.,wFr*.8*step(.01,dep));`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=wRough;')
       .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*wN);')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=uSky*wFr*uReflK*(1.-wFoam)*(1.-.6*wIce);');
+      .replace('#include <emissivemap_fragment>', 'vec4 mr=mirr(vP,wN.xz,.3); totalEmissiveRadiance+=mix(uSky*uReflK*wFr,mr.rgb*min(1.,wFr*1.15+.10),mr.a)*(1.-wFoam)*(1.-.6*wIce);');
   };
-  m.customProgramCacheKey = () => `terrain-water${city ? 'c' : ''}`;
+  m.customProgramCacheKey = () => `terrain-water${city ? 'c' : ''}${low ? 'l' : ''}`;
   return m;
 }
 
@@ -92,7 +94,7 @@ export class Water {
       for (let k = 2; k < o.length; k++) idx.push(o[0], o[k - 1], o[k]);
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(fl, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx);
-    const m = this.material = waterMaterial(uni, surf, this.waves, map);
+    const m = this.material = waterMaterial(uni, surf, this.waves, map, false, q === 'low');
     const mesh = this.mesh = new THREE.Mesh(g, m); mesh.name = 'water'; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.matrixAutoUpdate = false; this.group.add(mesh);
     this.tris = idx.length / 3;
     yield* this._plants(F, world, level, q); yield* this._falls(F, level, uni); return this;

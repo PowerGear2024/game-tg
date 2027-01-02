@@ -12,7 +12,15 @@ export const G = {
   night: { value: 0 },       // 0 day .. 1 night (smooth)
   lamps: { value: 0 },       // 0..1 street lamps / lit windows level
   spring: { value: 0 }, summer: { value: 1 }, autumn: { value: 0 }, winter: { value: 0 }, // blend weights, sum = 1
+  mirror: { value: null }, mirrorM: { value: new THREE.Matrix4() }, mirrorK: { value: 0 }, mirrorY: { value: -1e3 }, // planar reflection (env/reflect.js): picture, world -> picture, strength, height
 };
+G.mirrorNone = G.mirror.value = new THREE.DataTexture(new Uint8Array(4), 1, 1); G.mirrorNone.needsUpdate = true;
+/** mirr(world position, ripple) = colour seen in the level surface and how much of it there is */
+export const MIRROR_GLSL = `uniform sampler2D uMir; uniform mat4 uMirM; uniform float uMirK,uMirY;
+  vec4 mirr(vec3 p,vec2 n,float tol){ float k=uMirK*smoothstep(tol,tol*.4,abs(p.y-uMirY)); if(k<.004) return vec4(0.); vec4 q=uMirM*vec4(p,1.); vec2 u=q.xy/max(q.w,1e-3)+n*vec2(.05,.11); vec2 e=smoothstep(vec2(0.),vec2(.04),u)*smoothstep(vec2(1.),vec2(.96),u); return vec4(min(texture2D(uMir,clamp(u,.003,.997)).rgb,vec3(4.)),k*e.x*e.y); }`;
+/** low level (phones): the same call without the picture, its texture unit stays free */
+export const MIRROR_OFF = 'vec4 mirr(vec3 p,vec2 n,float tol){ return vec4(0.); }';
+export const mirrorUniforms = () => ({ uMir: G.mirror, uMirM: G.mirrorM, uMirK: G.mirrorK, uMirY: G.mirrorY });
 
 /** Clock of the traffic lights, seconds: app.js sets it to the clock of the server. */
 export const signalClock = { now: () => Date.now() / 1000 };

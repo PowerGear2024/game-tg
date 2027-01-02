@@ -18,6 +18,7 @@ import json
 import logging
 import math
 import random
+import time
 from collections import Counter, OrderedDict, deque
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -33,7 +34,8 @@ PER_PLAYER, ACTIVE = 40, 150
 CROWDED, FEWEST = 100, 60                  # more players than this online: fewer bodies, down to FEWEST with 500
 SLICES = 10                                # everybody is looked at once a second, a tenth in every tick
 NEW = 4                                    # bodies made in one step: a player who comes by metro meets a whole street at once
-PLANS = 4                                  # timetables written in one step
+PLANS = 4                                  # timetables written in one step, and more of them while it has not taken longer than
+HURRY = 0.002                              # s: who comes to a street by taxi finds its people there
 DAWN = 4.0                                 # hour at which the new plan starts, everybody is at home then
 ROUTES = 6000
 TREE = (512.0, -92.0)                      # the New Year tree of the city (Площадь Свободы); in the evenings of the holidays people gather around it
@@ -43,10 +45,10 @@ SKIP = {"toilet", "sink", "shop", "sit", "stove", "bed", "bath", "wardrobe", "li
 STAND = {"sell": ("gesture", "talk", "idle", "pickup", "idle", "talk"), "wait": ("idle", "phone", "stretch", "idle"), "phone": ("phone", "phone", "talk"), "study": ("read", "phone", "idle", "talk"), "photo": ("phone", "gesture", "idle"),
          "feed": ("gesture", "idle", "pickup"), "music": ("guitar",), "chat": ("idle", "phone", "stretch"),
          "guide": ("gesture", "talk", "idle", "cheer", "talk"), "tree": ("idle", "cheer", "phone", "gesture", "idle", "laugh")}
-LABEL = {"wait": "Ждёт транспорт", "phone": "Говорит по телефону", "study": "Готовится к занятиям", "photo": "Фотографирует", "feed": "Кормит птиц", "music": "Играет музыку", "chat": "Болтает со знакомыми", "sit": "Отдыхает",
+LABEL = {"in": "Идёт по делам", "wait": "Ждёт транспорт", "phone": "Говорит по телефону", "study": "Готовится к занятиям", "photo": "Фотографирует", "feed": "Кормит птиц", "music": "Играет музыку", "chat": "Болтает со знакомыми", "sit": "Отдыхает",
          "stroll": "Гуляет", "jog": "Бегает", "play": "Играет", "shop": "Выбирает покупки", "cafe": "Сидит в кафе", "work": "Работает", "tree": "Гуляет у ёлки", "sweep": "Подметает"}
 POST = {"street_cleaner": "sweep", "musician": "music", "photographer": "photo", "bus_guide": "guide", "vet_helper": "stroll", "fair_seller": "sell"}      # work on a square -> what it looks like
-KIND = {"guide": "work", "work": "work", "sweep": "work_out", "shop": "shop", "cafe": "eat_cafe", "sit": "bench", "jog": "jog", "play": "play", "chat": "walk"}
+KIND = {"in": "walk", "guide": "work", "work": "work", "sweep": "work_out", "shop": "shop", "cafe": "eat_cafe", "sit": "bench", "jog": "jog", "play": "play", "chat": "walk"}
 
 
 class Stay:
@@ -61,7 +63,7 @@ class Stay:
 
 class Person:
     """The timetable of one townsperson."""
-    __slots__ = ("id", "eid", "name", "age", "g", "work", "data", "day", "stays", "i", "dep", "home", "v", "job", "post", "body", "off")
+    __slots__ = ("cells", "id", "eid", "name", "age", "g", "work", "data", "day", "stays", "i", "dep", "home", "v", "job", "post", "body", "off")
 
     def __init__(self, data: dict, home: tuple) -> None:
         self.id, self.eid, self.data, self.home = data["id"], "n:" + data["id"], data, home
@@ -73,6 +75,7 @@ class Person:
         self.post = data.get("post")                      # key of the trade in careers.json for work on a square
         self.off = False                                  # a player does the work today
         self.body: Optional[Folk] = None
+        self.cells: Optional[frozenset] = None           # a resident of a real-scale district: the squares of 256 m he ever comes to
 
     # what the systems of jobs and money read, with or without a body
     @property
@@ -224,6 +227,10 @@ class Folk(Npc):
     def _stay(self, s: Stay) -> Act:
         sim, rng = self.sim, self.rng
         act = s.act
+        if act == "in":
+            while not self._due(s):                          # gone in a second (_home): somebody still talks to him at the door
+                yield
+            return
         if act == "work" and s.place in sim.places.pois:
             act = "sell" if s.place.startswith("poi_fair") else POST.get(self.person.post, "chat")
             yield from (self._around(s, act) if act in ("sweep", "stroll") else self._idle(s, act))
@@ -439,6 +446,7 @@ class Townsfolk:
         self._k = 0
         self._grid: dict = {}                              # players by squares of 144 m
         self._close: dict = {}
+        self._cells: set = set()                           # squares of 256 m with players
         self._spots: dict = {}
         self._tree: Optional[dict] = None                  # id -> (number, metres from home to the tree)
         self._changed: dict[str, list] = {}                # id -> job by assign (saved)
@@ -459,8 +467,23 @@ class Townsfolk:
             if d.get("work"):
                 self._staff.setdefault(d["work"], []).append(d["id"])
         self._reserve()
+        self._settle(sim.world.get("settlers") if isinstance(getattr(sim, "world", None), dict) else None)
         sim.bus.on("bot_shift", self._on_shift)
         sim.bus.on("event_started", self._on_event)
+
+    def _settle(self, doc: Optional[dict]) -> None:
+        """Residents of the real-scale districts (tools/worldgen/real/people.py). Nobody thinks about those who are far from every player."""
+        self._spotted = (doc or {}).get("places") or {}
+        self._settlers: list[Person] = []
+        for d in (doc or {}).get("people", ()):
+            m = self.people[d["id"]] = Person(d, tuple(d["door"]))
+            x, z, r = d["round"]
+            r += OUT
+            m.cells = frozenset((a, b) for a in range(int((x - r) // 256), int((x + r) // 256) + 1) for b in range(int((z - r) // 256), int((z + r) // 256) + 1))
+            self._settlers.append(m)
+
+    def _poi(self, place: str) -> Optional[dict]:
+        return self.sim.places.pois.get(place) or self._spotted.get(place)
 
     def _reserve(self) -> None:
         """Their flats are not for sale. A flat a player owns already stays his."""
@@ -545,7 +568,7 @@ class Townsfolk:
     def _place_for(self, rng: random.Random, act: str, place: str) -> Optional[tuple]:
         """-> (point, seat | None). The choice is small, so that the ways between the places are found once."""
         sim = self.sim
-        poi = sim.places.pois.get(place)
+        poi = self._poi(place)
         if poi is None:
             p = self._shop_door(place)
             return (p, None) if p else None
@@ -557,6 +580,8 @@ class Townsfolk:
                 it, n = rng.choice(seats)
                 s = it["slots"][n]
                 return (s["ax"], s["ay"], s["az"]), (it["id"], n)
+        if act == "in":
+            return (poi["x"], poi["y"], poi["z"]), None
         if float(poi.get("r") or 6) < 1.0:                    # a post of one person: exactly there
             q = sim.nav.nearest_free(poi["x"], self.ground(poi["x"], poi["z"]), poi["z"], 2.0)
             return (tuple(q[:3]), None) if q else None
@@ -618,7 +643,7 @@ class Townsfolk:
             place, r2 = rng.choice(places), random.Random(rng.random())
             if not go or act == "work" and m.off:
                 continue
-            if place not in self.sim.places.pois and act not in ("work", "shop", "cafe"):
+            if self._poi(place) is None and act not in ("work", "shop", "cafe"):
                 act = "cafe" if "cafe" in str(self._use(place)) else "shop"
             if act == "tree":
                 q = self._ring(self._tree[m.id][0], *TREE)
@@ -690,7 +715,7 @@ class Townsfolk:
                 return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, d
             m.i, m.dep = m.i + 1, None
         s = m.stays[m.i]
-        return None if s.act == "home" else (*s.p, None)
+        return None if s.act in ("home", "in") else (*s.p, None)
 
     def where(self, id_: str) -> Optional[tuple]:
         m = self.people.get(str(id_).removeprefix("n:"))
@@ -773,6 +798,7 @@ class Townsfolk:
         for k, (x, z) in enumerate(self.sim.observers):
             g.setdefault((int(x // 8) // 18, int(z // 8) // 18), []).append((x, z, "o%d" % k))
         self._grid, self._close = g, {}
+        self._cells = {(int(x // 256), int(z // 256)) for L in g.values() for x, z, _ in L}
 
     def _enter(self, m: Person, p: tuple, near: tuple) -> None:
         n = m.body = self.active[m.id] = Folk(self.sim, m, self.sim.traits)
@@ -833,11 +859,11 @@ class Townsfolk:
 
     def _home(self, n: Folk) -> bool:
         m = n.person
-        return n.task is None and m.dep is None and m.stays[m.i].act == "home" and n.dialog_pid is None and getattr(n, "tramcar", None) is None      # the driver of a tram is at work
+        return n.task is None and m.dep is None and m.stays[m.i].act in ("home", "in") and n.dialog_pid is None and getattr(n, "tramcar", None) is None      # the driver of a tram is at work
 
     def tick(self, dt: float) -> None:
         sim = self.sim
-        if not self._list or dt > 5.0:                       # the town catches up after a pause: the timetable needs no ticks
+        if not (self._list or self._settlers) or dt > 5.0:                       # the town catches up after a pause: the timetable needs no ticks
             return
         self._k += 1
         k = self._k
@@ -883,14 +909,13 @@ class Townsfolk:
             far = max((n for n in self.active.values() if n.dialog_pid is None and n.task is None), key=lambda n: n.near_d, default=None)
             if far is not None and far.near_d > 45:
                 self._leave(far)
+        hurry = time.perf_counter() + HURRY
         new, plans, day = 0, PLANS, int((self.sim.clock.abs_hours - DAWN) // 24)
-        L = self._list
-        for j in range(k % SLICES, len(L), SLICES):
-            m = L[j]
+        for m in self._turn(k % SLICES):
             if m.body is not None:
                 continue
             if m.day != day:                                  # at dawn everybody gets a new plan: a few in every step
-                if plans <= 0:
+                if plans <= 0 and time.perf_counter() > hurry:
                     continue
                 plans -= 1
             p = self._follow(m)
@@ -912,6 +937,14 @@ class Townsfolk:
             m.body.near_pid = near[1]
             self.crowd[near[1]] += 1
             new += 1
+
+    def _turn(self, k: int) -> Iterable[Person]:
+        """Who is looked at in this step: a tenth of the townspeople and of the settlers near players."""
+        yield from self._list[k::SLICES]
+        if self._cells:
+            for m in self._settlers[k::SLICES]:
+                if not m.cells.isdisjoint(self._cells):
+                    yield m
 
     def _standing(self, n: Any, x: float, y: float, z: float, r: float) -> list[tuple[float, Any]]:
         """(metres, body) of everybody on his feet within r. Those who got a body in this very tick are not in the hash yet."""

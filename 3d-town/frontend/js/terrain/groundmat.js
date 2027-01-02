@@ -5,7 +5,7 @@
  * and one tiling noise (32 m). At run time a pixel costs the masks plus the one or two layers it really shows.
  */
 import * as THREE from 'three';
-import { G, rng } from '../lib/shared.js';
+import { G, rng, MIRROR_GLSL, MIRROR_OFF, mirrorUniforms } from '../lib/shared.js';
 import { RANGE, SHORE_RANGE } from './fields.js';
 import { L, T, TILE } from './surfaces.js';
 import { compiled, gpuDone, offscreen } from './slice.js';
@@ -104,6 +104,7 @@ uniform highp sampler2D uM0; uniform sampler2D uMac, uCls;
 #define MU(q) (((q)-uRect.xy)*uRect.zw)
 #endif
  uniform highp vec3 uCirc[3]; uniform highp float uPR;
+
 uniform float gSnow, gWet, uRain, uReflK; uniform highp float gTime; uniform vec4 uSeason; uniform vec3 uSky;
 varying highp vec3 vP; varying mediump vec3 vWN; varying highp vec2 vKS;
 highp float hh(highp vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
@@ -244,20 +245,20 @@ void surface(inout vec3 diffuse){
 const SKY = 'eSkyLight';
 /**
  * cls: 0 turf and bare ground, 1 with paths and roads, 2 with a round plaza, 3 raised walks, curbs and bridge roadway. wx: 0 dry, 1 wet, 2 wet snow, 3 deep snow.
- * high: physically based. medium/low: Lambert with its own wet highlight and the analytic sky as ambient light.
+ * high and medium: physically based. low (phones): Lambert with its own wet highlight and the analytic sky as ambient light.
  */
 export function groundMaterial(quality, uniforms, cls = 2, wx = 2, city = false) {
-  const wet = wx === 1 || wx === 2, pbr = quality === 'high', m = pbr ? new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }) : new THREE.MeshLambertMaterial();
+  const wet = wx === 1 || wx === 2, pbr = quality !== 'low', m = pbr ? new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }) : new THREE.MeshLambertMaterial();
   m.defines = { ...m.defines, CLS: cls, WX: wx, N_BAND: { low: '14.', medium: '26.', high: '70.' }[quality], E_BAND: { low: '28.', medium: '34.', high: '70.' }[quality], R_BAND: quality === 'low' ? '12.' : '25.' };
   if (city) { m.defines.CITY = 1; if (cls === 3) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2; } }
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uniforms, { gSnow: G.snow, gWet: G.wet, gTime: G.time });
+    Object.assign(sh.uniforms, uniforms, pbr ? mirrorUniforms() : null, { gSnow: G.snow, gWet: G.wet, gTime: G.time });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec2 aKS; varying highp vec3 vP; varying mediump vec3 vWN; varying highp vec2 vKS;\n#ifdef CITY\n attribute vec3 aCh; varying highp vec3 vCh;\n#endif').replace('#include <begin_vertex>', '#include <begin_vertex>\n vP=(modelMatrix*vec4(position,1.)).xyz; vWN=normal; vKS=aKS;\n#ifdef CITY\n vCh=aCh;\n#endif');
-    let f = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG)
+    let f = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + (pbr ? MIRROR_GLSL : MIRROR_OFF) + '\n' + FRAG)
       .replace('#include <color_fragment>', 'surface(diffuseColor.rgb);')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=sRough;')
       .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*sWN);')
-      .replace('#include <emissivemap_fragment>', !wet ? '' : 'if(sRefl>.003){ vec3 V=normalize(cameraPosition-vP); float fr=.03+.97*pow(1.-max(dot(sWN,V),0.),5.); totalEmissiveRadiance+=uSky*fr*sRefl*uReflK; }');
+      .replace('#include <emissivemap_fragment>', !wet ? '' : 'if(sRefl>.003){ vec3 V=normalize(cameraPosition-vP); float fr=.03+.97*pow(1.-max(dot(sWN,V),0.),5.); vec4 mr=mirr(vP,sWN.xz*1.6,.5); totalEmissiveRadiance+=mix(uSky*uReflK*fr,mr.rgb*min(1.,fr*1.2+.06),mr.a)*sRefl; }');
     if (!pbr) {
       f = f.replace('#include <lights_lambert_pars_fragment>', `#include <lights_lambert_pars_fragment>
         void RE_Direct_Ground(const in IncidentLight dl, const in vec3 gp, const in vec3 gn, const in vec3 gv, const in vec3 gc, const in LambertMaterial mt, inout ReflectedLight rl){

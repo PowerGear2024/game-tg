@@ -99,6 +99,11 @@ class RoadNet:
         roads = [r for r in world.get("roads") or () if r["kind"] in ("road", "street") and len(r["points"]) > 1]
         rails = [(q["path"], _sums([tuple(p) for p in q["path"]])) for q in world.get("transit") or () if q.get("kind") == "tram" and q.get("path")]
         boxes = [(q, [0.0, math.dist(*q)], min(q[0][0], q[1][0]), max(q[0][0], q[1][0]), min(q[0][1], q[1][1]), max(q[0][1], q[1][1])) for p, _ in rails for q in ([tuple(a), tuple(b)] for a, b in zip(p, p[1:])) if q[0] != q[1]]
+        by: dict[tuple, list] = {}
+        for q in boxes:
+            for u in range(int((q[2] - 5) // 16), int((q[3] + 5) // 16) + 1):
+                for v in range(int((q[4] - 5) // 16), int((q[5] + 5) // 16) + 1):
+                    by.setdefault((u, v), []).append(q)
         P = []
         for r in roads:
             p = [(float(a), float(b)) for a, b in r["points"]]
@@ -107,15 +112,28 @@ class RoadNet:
             p = [q for i, q in enumerate(p) if not i or math.dist(q, p[i - 1]) > 0.01]
             P.append((r, p, _sums(p)))
         self.nodes: list[Pt] = []
+        self._grid: dict[tuple, list[int]] = {}
+        B = [(min(q[0] for q in p), max(q[0] for q in p), min(q[1] for q in p), max(q[1] for q in p)) for _, p, _ in P]
+        cells: dict[tuple, list[int]] = {}
+        for i, (x0, x1, z0, z1) in enumerate(B):            # streets that can meet at all, in their old order
+            for u in range(int(x0 // 64), int(x1 // 64) + 1):
+                for v in range(int(z0 // 64), int(z1 // 64) + 1):
+                    cells.setdefault((u, v), []).append(i)
+
+        def close(i: int) -> list[int]:
+            x0, x1, z0, z1 = B[i]
+            L = {j for u in range(int((x0 - 9) // 64), int((x1 + 9) // 64) + 1) for v in range(int((z0 - 9) // 64), int((z1 + 9) // 64) + 1) for j in cells.get((u, v), ())}
+            return sorted(j for j in L if B[j][0] < x1 + 9 and B[j][1] > x0 - 9 and B[j][2] < z1 + 9 and B[j][3] > z0 - 9)
         cuts: list[dict[float, int]] = [{} for _ in P]
         for i, (_, p, s) in enumerate(P):
             for v in (0.0, s[-1]):
                 cuts[i][v] = self._node(p[0] if v == 0 else p[-1])
         for i, (ri, p, s) in enumerate(P):
-            box = (min(q[0] for q in p), max(q[0] for q in p), min(q[1] for q in p), max(q[1] for q in p))
-            for j, (rj, q, t) in enumerate(P):
+            box = B[i]
+            for j in close(i):
                 if i == j:
                     continue
+                _, q, t = P[j]
                 for e, v in ((q[0], 0.0), (q[-1], t[-1])):  # the end of a street at the side of another one
                     if box[0] - 9 < e[0] < box[1] + 9 and box[2] - 9 < e[1] < box[3] + 9:
                         u, d = _foot(p, s, e)
@@ -148,7 +166,7 @@ class RoadNet:
                     continue
                 mid = _cut(p, s, u, v)
                 m = _at(p, s, (u + v) / 2)
-                tram = any(_foot(q, t, m)[1] < 2.5 for q, t in rails)
+                tram = any(x0 - 3 < m[0] < x1 + 3 and z0 - 3 < m[1] < z1 + 3 and _foot(q, t, m)[1] < 2.5 for q, t, x0, x1, z0, z1 in by.get((int(m[0] // 16), int(m[1] // 16)), ()))
                 off = min(w / 2 - 1.1, max(w / 4, 3.75 if tram else 0.0))
                 vmax = 12.5 if w >= 9 else 11.0 if r["kind"] == "road" else 8.5 if w >= 6 else 7.0
                 e, f = Edge(len(self.edges), a, b, r.get("name", ""), w, off, mid, vmax), Edge(len(self.edges) + 1, b, a, r.get("name", ""), w, off, mid[::-1], vmax)
@@ -159,7 +177,7 @@ class RoadNet:
                         u2, v2 = g.pts[max(0, k2 - 1)], g.pts[min(len(g.pts) - 1, k2 + 1)]
                         l2 = math.dist(u2, v2) or 1.0
                         q3 = (q2[0] - (v2[1] - u2[1]) / l2 * kerb, q2[1] + (v2[0] - u2[0]) / l2 * kerb)
-                        g.rails.append(any(x0 - 5 < q3[0] < x1 + 5 and z0 - 5 < q3[1] < z1 + 5 and _foot(q, t, q3)[1] < 3.75 for q, t, x0, x1, z0, z1 in boxes))
+                        g.rails.append(any(x0 - 5 < q3[0] < x1 + 5 and z0 - 5 < q3[1] < z1 + 5 and _foot(q, t, q3)[1] < 3.75 for q, t, x0, x1, z0, z1 in by.get((int(q3[0] // 16), int(q3[1] // 16)), ())))
                 self.edges += (e, f)
                 self.out[a].append(e.id)
                 self.out[b].append(f.id)
@@ -194,10 +212,12 @@ class RoadNet:
                 self._lights.setdefault(e.id, []).append((min(best[2], len(e.pts) - 1 - e.trim[1]), rot))
 
     def _node(self, p: Pt, r: float = 1.5) -> int:
-        for i, q in enumerate(self.nodes):
-            if abs(q[0] - p[0]) < r and math.dist(p, q) < r:
-                return i
+        c, k = (int(p[0] // 8), int(p[1] // 8)), 1 + int(r // 8)
+        near = [i for u in range(-k, k + 1) for v in range(-k, k + 1) for i in self._grid.get((c[0] + u, c[1] + v), ()) if math.dist(p, self.nodes[i]) < r]
+        if near:
+            return min(near)
         self.nodes.append(p)
+        self._grid.setdefault(c, []).append(len(self.nodes) - 1)
         return len(self.nodes) - 1
 
     def _close(self, free: Callable[[float, float], bool]) -> None:
@@ -320,7 +340,10 @@ class RoadNet:
         way = self.find(edge, k, goals)
         if way is None:
             return None
-        ids, last = way
+        return self.lay(way[0], k, way[1])
+
+    def lay(self, ids: list[int], k: int, last: int) -> Route:
+        """The way along these edges, from point k of the first to point `last` of the last one."""
         pts: list[Pt] = []
         v: list[float] = []
         marks, lights, names = [], [], []

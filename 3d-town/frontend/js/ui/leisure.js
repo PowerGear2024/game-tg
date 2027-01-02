@@ -15,6 +15,7 @@ export class Leisure {
     if (m.view === 'cinema') { this.c = m; this.t0 = performance.now(); if (this.ui.win.name === 'cinema') this.ui.win.refresh('cinema'); else this.ui.open('cinema'); }
     else if (m.view === 'salon') this.salon(m);
     else if (m.view === 'cut') this.cut(m);
+    else if (m.view === 'bank') this.ui.open('money', 'bank'); // the door of a bank
     else if (m.view === 'mail') { const c = this.ui.chatUI; c.toggle(true); c.show('dm'); } // post office and letter boxes
   }
   send(cmd, d) { this.ui.send('fun', { cmd, ...d }); }

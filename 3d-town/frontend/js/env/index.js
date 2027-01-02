@@ -19,6 +19,7 @@ import { Sky, SkyProbe, bakeCloudTexture } from './sky.js';
 import { Lights } from './lights.js';
 import { Weather, Smoke, insideOBB } from './weather.js';
 import { Post } from './post.js';
+import { Mirror } from './reflect.js';
 
 // cover: overcast amount, cl: cloud coverage, dark: gloom, dens: fog density, gf: ground fog, haze: sky haze
 const KINDS = {
@@ -32,8 +33,8 @@ const KINDS = {
 const WKEYS = Object.keys(KINDS.sunny);
 const Q = {
   low: { shadow: 1024, range: 26, radius: 0, every: 2, dpr: 1, post: false, env: false },
-  medium: { shadow: 2048, range: 38, radius: 1, every: 2, dpr: 1.25, post: true, samples: 0, ssao: false, levels: 4, env: false },
-  high: { shadow: 3072, range: 50, every: 1, dpr: 2, post: true, samples: 4, ssao: true, levels: 5, env: true },
+  medium: { shadow: 2048, range: 38, radius: 1, every: 2, dpr: 1.25, post: true, samples: 0, ssao: false, levels: 4, env: false, air: 8, mirror: { size: 0.3, every: 3, far: 150 } },
+  high: { shadow: 3072, range: 50, every: 1, dpr: 2, post: true, samples: 4, ssao: true, levels: 5, env: true, air: 14, mirror: { size: 0.45, every: 2, far: 260 } },
 };
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -57,7 +58,7 @@ export class Environment {
     this.weather = new Weather(this.group); this.smoke = new Smoke(this.group);
     this.weather.onStrike = (k, d) => { const id = setTimeout(() => { this._thunder?.delete(id); this.onThunder?.(k, d); }, d / 0.34 * 1.5); (this._thunder ||= new Set()).add(id); };
     this.onThunder = null;
-    this.post = new Post(r);
+    this.post = new Post(r); this.mirror = new Mirror(r); this.seeT = 0; this.seeY = null;
 
     this.look = makeLook(); this.sol = { x: 0.5, evening: 1, sunDir: new THREE.Vector3(0, 1, 0), moonDir: new THREE.Vector3(0, 1, 0) };
     this.hour = 15; this.hourTarget = 15; this.absHours = 15; this.hourSeconds = 120; this.day = 0; this.clockInit = false;
@@ -113,8 +114,8 @@ export class Environment {
     const type = c.radius === undefined ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     if (this.renderer.shadowMap.type !== type) { this.renderer.shadowMap.type = type; this.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; }); }
     if (s.mapSize.x !== c.shadow) { s.mapSize.set(c.shadow, c.shadow); s.map?.dispose(); s.map = null; }
-    this.lights.setQuality(this.quality); this.weather.setQuality(this.quality); this.lights.fx.uStreak.value = c.post ? 1 : 0.6;
-    this.post.configure({ samples: c.samples || 0, ssao: !!c.ssao, levels: c.levels || 4 });
+    this.lights.setQuality(this.quality); this.weather.setQuality(this.quality); this.lights.fx.uStreak.value = c.post ? 1 : 0.6; this.lights.fx.uCone.value = c.post && c.air ? 0 : 1;
+    this.post.configure({ samples: c.samples || 0, ssao: !!c.ssao, levels: c.levels || 4, air: !!(c.post && c.air) }); this.mirror.configure(c.mirror || null);
     if (!c.post) this.post.free(), (this.post.w = 0);
     if (c.env) { this.probe ||= new SkyProbe(this.renderer, this.sky); this.probeT = 0; } else this.scene.environment = null;
     if (globalThis.devicePixelRatio) this.renderer.setPixelRatio(Math.min(devicePixelRatio, c.dpr) * this.scale);
@@ -188,7 +189,29 @@ export class Environment {
       const key = x * 9 + w.cover * 5 + w.dark * 2;
       if (this.probeT <= 0 || Math.abs(key - this.probeKey) > 0.9) if (!(this.probeKey !== -99 && this.probeT > 17)) { this.probeT = 20; this.probeKey = key; this.probeDirty = true; }
     }
-    this.frame++;
+    this._air(dt, x, night); this.frame++;
+  }
+
+  /** How much light the air catches (low sun, mist, snow, dust indoors), and which level surface is near enough to mirror the town. */
+  _air(dt, x, night) {
+    if (this.post.air) {
+      const w = this.w, low = 1 - sstep(0.12, 0.62, x), mist = clamp((w.dens - 0.003) / 0.016, 0, 1), day = 1 - night, k = (0.0005 + 0.0010 * low + 0.0036 * mist + 0.0015 * w.snow) * (1 - 0.75 * w.cover * (1 - mist)) * (0.35 + 0.65 * day) * (1 + 1.6 * this.indoorK);
+      this.post.volume.set(this.camera, this.sun, this.lightDir, k, this.lights.pool, 0.0042 * (1 + 2.2 * mist + w.snow + w.rain * 0.8) * Math.max(G.lamps.value, this.indoorK * 0.3) * (1 - 0.6 * this.indoorK), this.focus.y, this.q.air);
+    }
+    if (!this.q.mirror) return;
+    if ((this.seeT -= dt) <= 0) {
+      this.seeT = 0.3; this.seeY = null; this.seeTol = 0.02; const wet = G.wet.value > 0.25 && G.snow.value < 0.6, c = this.camera.position;
+      if (this.indoorK < 0.5) {
+        this.camera.getWorldDirection(this._v); const a = Math.atan2(this._v.x, this._v.z);
+        find: for (const r of wet ? [4, 10, 20] : [4, 10, 20, 34, 52, 74]) for (const o of [0, -0.25, 0.25, -0.5, 0.5, -0.8, 0.8]) { const y = this._waterAt(c.x + Math.sin(a + o) * r, c.z + Math.cos(a + o) * r); if (y !== null) { this.seeY = y; break find; } }
+        if (this.seeY === null && wet) { const g = this.groundAt(this.focus.x, this.focus.z, this.focus.y); if (g !== null && g !== undefined) { this.seeY = g + 0.01; this.seeTol = 0.35; } }
+      }
+    }
+    this.mirror.want(this.seeY, dt, this.seeTol);
+  }
+  _waterAt(x, z) {
+    const L = this._pools ||= (this.world.water?.bodies || []).map((b) => { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [a, c] of b.poly || []) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, c); z1 = Math.max(z1, c); } return [x0, x1, z0, z1]; });
+    return L.some((b) => x > b[0] && x < b[1] && z > b[2] && z < b[3]) ? this.waterAt(x, z) : null;
   }
 
   findBuilding(dt) {
@@ -219,7 +242,7 @@ export class Environment {
     this.lights.renderMap();
     if (this.frame % this.q.every === 0 || !this.sun.shadow.map) { this.fitShadow(); r.shadowMap.needsUpdate = true; }
     if (!this.q.post) { r.setRenderTarget(null); r.render(this.scene, this.camera); return; }
-    r.getDrawingBufferSize(this._s); this.post.resize(Math.max(2, Math.round(this._s.x * this.inner)), Math.max(2, Math.round(this._s.y * this.inner)));
+    r.getDrawingBufferSize(this._s); this.mirror.render(this.scene, this.camera, this._s.x, this._s.y); this.post.resize(Math.max(2, Math.round(this._s.x * this.inner)), Math.max(2, Math.round(this._s.y * this.inner)));
     r.setRenderTarget(this.post.scene); r.render(this.scene, this.camera); this.post.finish(this.camera);
   }
 
@@ -228,5 +251,5 @@ export class Environment {
   /** Values other modules or previews may want to read. */
   get state() { return { hour: this.hour, night: G.night.value, lamps: G.lamps.value, sun: this.sun.intensity, building: this.building?.id ?? null, sunHeight: this.sol.x, pool: this.lights.pool.filter((p) => p.e).length, lampMap: this.lights.lit }; }
 
-  dispose() { this._thunder?.forEach(clearTimeout); this.lights.dispose(); this.post.dispose(); this.probe?.dispose(); this.cloudRT.dispose(); this.group.removeFromParent(); this.scene.environment = null; this.scene.fog = null; }
+  dispose() { this._thunder?.forEach(clearTimeout); this.lights.dispose(); this.post.dispose(); this.mirror.dispose(); this.probe?.dispose(); this.cloudRT.dispose(); this.group.removeFromParent(); this.scene.environment = null; this.scene.fog = null; }
 }

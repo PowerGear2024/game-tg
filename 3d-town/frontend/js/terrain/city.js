@@ -51,7 +51,7 @@ export class City {
     const { ctx, city, uni } = this, { world, quality } = ctx, level = world.water.level; this.water = new Water(); this.hole = new THREE.Vector4(0, 0, -1, -1);
     if (quarter.length) { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const [x, z] of quarter) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); } this.oldBox = [x0, z0, x1, z1]; }
     if (this.oldBox && this._toOld(ctx.focus || _c.set(0, 0, 0)) < AHEAD) yield* this._oldWater(); else yield* this.water.ripples(ctx.renderer);
-    const g = yield* riverStrips(city, level, quality === 'low' ? 2 : 1), m = this.riverMat = waterMaterial({ ...uni, uRect: { value: null }, uHole: { value: this.hole } }, this.surfaces, this.water.waves, null, true);
+    const g = yield* riverStrips(city, level, quality === 'low' ? 2 : 1), m = this.riverMat = waterMaterial({ ...uni, uRect: { value: null }, uHole: { value: this.hole } }, this.surfaces, this.water.waves, null, true, quality === 'low');
     const mesh = this.rivers = new THREE.Mesh(g, m); mesh.name = 'rivers'; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; this.group.add(mesh);
   }
   _toOld(p) { const b = this.oldBox; return Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.z, 0, p.z - b[3])); }

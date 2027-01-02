@@ -43,19 +43,19 @@ export class Lights {
     this.footprints(world?.buildings || []);
     // --- halos and wet streaks share instance buffers
     this.hPos = dyn(4); this.hCol = dyn(4);
-    this.fx = { uWet: G.wet, uMist: { value: 0 }, uFog: { value: 0.003 }, uTime: G.time, uNoise: { value: cloudTex }, uStreak: { value: 1 } };
+    this.fx = { uWet: G.wet, uMist: { value: 0 }, uFog: { value: 0.003 }, uTime: G.time, uNoise: { value: cloudTex }, uStreak: { value: 1 }, uCone: { value: 0 } }; // uCone: a drawn cone of light where the air is not walked through (env/volume.js)
     const glow = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, uniforms: this.fx };
     this.halo = new THREE.Mesh(inst(quad, { iPos: this.hPos, iCol: this.hCol }), new THREE.ShaderMaterial({ ...glow,
       vertexShader: `attribute vec4 iPos, iCol; uniform float uMist, uFog; varying vec2 q; varying vec3 vC;
         void main(){ q = position.xy; vec4 mv = viewMatrix * vec4(iPos.xyz, 1.0); float d = -mv.z;
           float s = iPos.w * (1.0 + 1.15 * uMist) * (1.0 + d * 0.0065); mv.xyz *= 1.0 - min(0.4, d * 0.1) / max(d, 0.1); mv.xy += position.xy * s;
           float f = exp(-d * d * uFog * uFog * 0.42) * smoothstep(0.5, 2.6, d); vC = iCol.rgb * f * (0.52 + 0.46 * uMist); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `varying vec2 q; varying vec3 vC; uniform float uMist;
+      fragmentShader: `varying vec2 q; varying vec3 vC; uniform float uMist, uCone;
         void main(){ float r = length(q); if (r > 1.0) discard; float e = 1.0 - r;
           float corona = e * e * (0.14 + 0.17 * uMist) + pow(e, 4.0) * 0.16;
           float core = pow(e, 7.5) * 0.88;
           vec3 tint = mix(vC, vC * vec3(1.04, 1.0, 0.92), smoothstep(0.35, 1.0, e));
-          gl_FragColor = vec4(tint * (corona + core), 1.0);
+          gl_FragColor = vec4(tint * (corona + core + uCone * (0.10 + 0.16 * uMist) * smoothstep(0.0, 0.12, -q.y) * (1.0 - smoothstep(0.2, 1.0, -q.y)) * smoothstep(0.10 - 0.55 * q.y, 0.0, abs(q.x))), 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }` }));

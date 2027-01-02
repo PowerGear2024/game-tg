@@ -21,7 +21,7 @@ const TILE = 256, len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), area2 = 
 /** Openings of one wall: bays of equal width, doors and shop fronts on the ground floor of street sides. */
 function bays(r, C, i, W, ring) {
   const low = r.kind === 'low', fam = low ? 'low' : r.kind === 'works' ? 'works' : C.fam, n = Math.floor((W - 0.7) / BAY[fam]), blind = !ring && r.blind?.includes(i), street = !ring && (i === 0 || r.edges?.includes(i)); if (n < 1 || blind) return () => [];
-  const step = W / n, w = Math.min(WIN[fam], step - 0.7), shops = street && !low ? r.use || [] : [], first = (r.edges?.indexOf(i) ?? 0) + (i ? 1 : 0), cache = [];
+  const step = W / n, w = Math.min(WIN[fam], step - 0.7), shops = street && !low ? r.use || [] : [], first = i ? (r.edges || []).filter(Boolean).indexOf(i) + 1 : 0, /* wall 0, then the other street sides: four shops each */ cache = [];
   return (f) => {
     const hit = cache[f ? 1 : 0]; if (hit) return hit; const out = [], g = f === 0; let k = 0;
     const win = (c, ww, y0, y1, o) => out.push({ x0: c - ww / 2, x1: c + ww / 2, y0, y1, kind: 'window', id: `${i}/${f}/${k}`, room: 0, part: 'w', stair: false, shop: null, ...o });
@@ -113,20 +113,21 @@ export function* buildReal(m, r, tpl, D, o) {
 }
 const inside = (p, c) => { let r = false; p.forEach((a, i) => { const b = p[(i + p.length - 1) % p.length]; if ((a[1] > c[1]) !== (b[1] > c[1]) && c[0] < (b[0] - a[0]) * (c[1] - a[1]) / (b[1] - a[1]) + a[0]) r = !r; }); return r; };
 
-const farMat = () => {
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true }); m.onBeforeCompile = (sh) => {
+const farMat = (pbr) => {
+  const m = pbr ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }) : new THREE.MeshLambertMaterial({ vertexColors: true }); m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { gSnow: G.snow, gLamps: G.lamps, uHide: m.userData.hide });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute vec4 aW; attribute float aId; uniform highp sampler2D uHide; varying vec4 vW; varying vec3 vN2; varying float vS;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n vW=aW; vN2=normal; vS=fract(aId*.137); { int i=int(aId+.5), w=textureSize(uHide,0).x; if(texelFetch(uHide,ivec2(i%w,i/w),0).r>.5) gl_Position=vec4(2.,2.,2.,1.); }');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      uniform float gSnow,gLamps; varying vec4 vW; varying vec3 vN2; varying float vS; float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)+vS); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*7.3); } vec3 glowW;`)
+      uniform float gSnow,gLamps; varying vec4 vW; varying vec3 vN2; varying float vS; float fRo=.9; float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)+vS); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*7.3); } vec3 glowW;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       glowW=vec3(0.); if(vN2.y>.3) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.89,.97),smoothstep(.1,.6,gSnow)*.95);
       else if(vW.z>.5&&vW.y>0.){ vec2 q=vec2(vW.x/vW.z,vW.y/3.), id=floor(q), f=fract(q), aa=clamp(fwidth(q)*.75,vec2(.002),vec2(.5)); float w=.24;
         vec2 e=smoothstep(vec2(.5-w,.3)-aa,vec2(.5-w,.3)+aa,f)*(1.-smoothstep(vec2(.5+w,.77)-aa,vec2(.5+w,.77)+aa,f)); float k=mix(e.x*e.y,w*2.*.47,smoothstep(.35,.9,max(aa.x,aa.y)*2.)); if(vW.y>vW.w) k=0.; float on=step(.55,h21(id+.5))*gLamps;
-        diffuseColor.rgb*=.94+.06*step(.12,f.y); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.075,.095,.12),k*.9); glowW=vec3(1.,.62,.26)*k*on*.75; }`)
+        diffuseColor.rgb*=.94+.06*step(.12,f.y); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.075,.095,.12),k*.9); glowW=vec3(1.,.62,.26)*k*on*.75; fRo=mix(.9,.14,k); }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=fRo;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=glowW;');
-  }; m.customProgramCacheKey = () => 'real-far'; return m;
+  }; m.customProgramCacheKey = () => `real-far${pbr ? 'p' : ''}`; return m;
 };
 
 export class RealHouses {
@@ -135,7 +136,7 @@ export class RealHouses {
   get q() { return LOD[this.B.quality] || LOD.medium; }
 
   setFar(rows) {
-    const n = rows.length, S = Math.ceil(Math.sqrt(n + 1)), tex = this.hide = new THREE.DataTexture(new Uint8Array(S * S), S, S, THREE.RedFormat); tex.unpackAlignment = 1; tex.needsUpdate = true; const mat = this.farM = farMat(); mat.userData.hide = { value: tex }; const T = new Map(), c = new THREE.Color();
+    const n = rows.length, S = Math.ceil(Math.sqrt(n + 1)), tex = this.hide = new THREE.DataTexture(new Uint8Array(S * S), S, S, THREE.RedFormat); tex.unpackAlignment = 1; tex.needsUpdate = true; const mat = this.farM = farMat(this.B.quality !== 'low'); mat.userData.hide = { value: tex }; const T = new Map(), c = new THREE.Color();
     let next = 0; rows.forEach(([id, flat, y, low, floors, wallC, roofC, roof, shop, holes, rh, mute]) => {
       if (!this.at.has(id)) this.at.set(id, next++); const k = this.at.get(id); const P = (f) => Array.from({ length: f.length / 2 }, (_, i) => [f[i * 2], f[i * 2 + 1]]), p = P(flat), hs = (holes || []).map(P), key = `${Math.floor(p[0][0] / TILE)}:${Math.floor(p[0][1] / TILE)}`; let t = T.get(key); if (!t) T.set(key, t = { pos: [], nor: [], col: [], w: [], id: [], idx: [] });
       const top = y + BASE + STO * floors + 0.3, V = (x, yy, z, nx, ny, nz, a, b2, s, h) => { t.pos.push(x, yy, z); t.nor.push(nx, ny, nz); t.col.push(c.r, c.g, c.b); t.w.push(a, b2, s, h); t.id.push(k); return t.pos.length / 3 - 1; };

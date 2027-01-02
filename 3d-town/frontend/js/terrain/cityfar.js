@@ -50,7 +50,7 @@ export class Far {
       for (let i = 1; i < rows.length; i++) for (let k = 0; k < M; k++) { const o = (k + 1) % M; idx.push(rows[i][k], rows[i - 1][k], rows[i - 1][o], rows[i][k], rows[i - 1][o], rows[i][o]); } }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aTile', new THREE.Float32BufferAttribute(tile, 1)); g.setIndex(idx); g.computeVertexNormals(); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5); this.tris = idx.length / 3; yield;
     this.on = new THREE.DataTexture(new Uint8Array(nx * nz), nx, nz, THREE.RedFormat); this.on.unpackAlignment = 1; this.on.needsUpdate = true;
-    const m = this.material = new THREE.MeshLambertMaterial(), u = this.uniforms = { ...surf.uniforms, uNz: { value: noise }, uMap: { value: this.map.texture }, uOn: { value: this.on }, uBox: { value: new THREE.Vector4(city.x0, city.z0, 1 / (city.x1 - city.x0), 1 / (city.z1 - city.z0)) }, uSeason: uni.uSeason, uSky: uni.uSky };
+    const m = this.material = q === 'low' ? new THREE.MeshLambertMaterial() : new THREE.MeshStandardMaterial({ roughness: 0.95 }), u = this.uniforms = { ...surf.uniforms, uNz: { value: noise }, uMap: { value: this.map.texture }, uOn: { value: this.on }, uBox: { value: new THREE.Vector4(city.x0, city.z0, 1 / (city.x1 - city.x0), 1 / (city.z1 - city.z0)) }, uSeason: uni.uSeason, uSky: uni.uSky };
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u, { gSnow: G.snow, gWet: G.wet });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n attribute float aTile; uniform sampler2D uOn; varying vec3 vP; varying vec3 vWN; varying float vRim;')
@@ -66,10 +66,10 @@ export class Far {
           vec3 pc=kd<.25?mean(${L.dirt}.):kd<.75?mean(${L.gravel}.):vec3(dot(mean(${L.slab}.),vec3(.34)))*vec3(1.03,1.01,.98); g=mix(g,pc*.95,pv); float as=smoothstep(.3,.7,c.r); g=mix(g,mean(${L.asphalt}.)*.98,as); float hard=max(pv,as); g*=1.-gWet*(.2+.2*hard)*(1.-gSnow);
           float sn=smoothstep(.0,.5,smoothstep(0.,.9,gSnow*1.35-n2.r*.3)-hard*.5)*mix(1.,.55,fo); g=mix(g,vec3(.83,.88,.97)*(.94+.1*n2.g),sn*mix(.97,.8,hard)); fN=normalize(vWN+vec3(n2.r-.5,0.,n2.g-.5)*fo*1.4); { float fr=pow(1.-clamp(normalize(cameraPosition-vP).y,0.,1.),4.); wfr=wat*(.05+.6*fr)*(1.-sn); g=mix(g,vec3(.02,.09,.10),wat*(1.-.6*sn)); } diffuseColor.rgb=g;`)
         .replace('#include <normal_fragment_maps>', 'normal=normalize(mat3(viewMatrix)*fN);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=uSky*wfr;');
-      if (THREE.ShaderChunk.lights_pars_begin.includes('eSkyLight')) f = f.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>\n { vec3 sk=eSkyLight(fN,1.); irradiance+=PI*sk; totalEmissiveRadiance+=sk*.018; }');
+      if (q === 'low' && THREE.ShaderChunk.lights_pars_begin.includes('eSkyLight')) f = f.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>\n { vec3 sk=eSkyLight(fN,1.); irradiance+=PI*sk; totalEmissiveRadiance+=sk*.018; }');
       sh.fragmentShader = f;
     };
-    m.customProgramCacheKey = () => 'terrain-far' + nx;
+    m.customProgramCacheKey = () => `terrain-far${nx}${q === 'low' ? '' : 'p'}`;
     this.mesh = new THREE.Mesh(g, m); this.mesh.name = 'far-ground'; this.mesh.frustumCulled = false; this.mesh.matrixAutoUpdate = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 3; return this;
   }
   /** Tile ix:iz (world chunk numbers) gives way to its detailed chunk, or returns. */

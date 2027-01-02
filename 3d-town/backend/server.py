@@ -42,7 +42,7 @@ from sim.actions import Actions, Bucket
 from sim.realweather import LiveWeatherService, city_now
 from sim.sim import SYSTEMS, Sim
 from stars import StarsService
-from world.nav import Nav
+from world.streets import CityNav
 from wire import Frames
 from world.physics import Physics
 from worldfiles import WorldFiles
@@ -347,7 +347,7 @@ class TownServer:
         saved = self.saved = self.db.load_world()
         t0 = time.perf_counter()
         self.physics = Physics(self.solid)
-        self.nav = Nav(walked(self.solid), self.physics)
+        self.nav = CityNav(walked(self.solid), self.physics, self.solid, self.world.get("streets"))
         state = saved["sim"]
         try:
             self.sim = Sim(self.world, self.physics, self.nav, self.residents, state, WORLD_SEED)
