@@ -18,6 +18,8 @@ export const seedOf = (id) => Math.floor(rng(id + '/lit')() * 97);
 const tileRank = (side, k) => 0.06 + fract(k * 0.381 + side * 0.17) * 0.92;
 
 const SHOP = { grocery: ['Продукти', '#2f6b3c', '#fff3d6'], clothes: ['Одяг', '#5b2f45', '#f7e3d8'], cafe: ['Кав’ярня', '#5a3a26', '#f6dfb4'], salon: ['Перукарня', '#8a3f5e', '#fdeef2'], bakery: ['Пекарня', '#a2622a', '#fff1d2'], flowers: ['Квіти', '#3f6b58', '#fbe9ef'], furniture: ['Меблі', '#3c4654', '#f1e7d2'], workshop: ['Ремонт взуття', '#4a4238', '#f4dfb0'], cinema: ['Кінотеатр', '#6e2230', '#ffe9b8'] };
+/** Kinds that only the real map knows; their signs are painted when first needed. */
+const SHOP_REAL = { pharmacy: ['Аптека', '#1f7a4d', '#ffffff'], bank: ['Банк', '#23456b', '#f2ead8'], post: ['Пошта', '#a8402f', '#fff3d6'], clinic: ['Клініка', '#2f6f86', '#ffffff'], books: ['Книгарня', '#4a3a5c', '#f6ead0'] };
 const reddish = (c) => { const n = parseInt(c.slice(1), 16); return (n >> 16) > (n & 255) * 1.42 && (n >> 8 & 255) < 160; };
 
 /** Everything the painters need to know about one house. bake = draw the house wall white (colour comes from the instance). */
@@ -30,8 +32,10 @@ export function context(b, tpl, D, o = {}) {
   C.accent = fam === 'panel' ? ['#7492a6', '#b8936a', '#8a9f84', '#a8736a'][v] : fam === 'khru' ? ['#7f97a5', '#ad9270', '#8a9a84', '#a07a6c'][v] : mixc(C.trim, '#8a7a60', 0.2);
   C.doorColor = r.pick(['#5a2f26', '#3b4a42', '#4a3a30', '#2f3f52', '#5c5a54']); return C;
 }
+const NONE = [];
 /** Openings of a face of one section, x in the frame of the face, sorted. side 0 front, 1 back. */
 export function openings(C, e, f, side) {
+  if (C.ops) return C.ops(e, f, side);           // walls of the real map bring their own
   const names = [`core${C.b.type}_${f === 0 ? 'ground' : 'mid'}`, ...C.at.get(e * 100 + f).map((q) => q.name)], key = names.join() + side, hit = C.cache.get(key); if (hit) return hit; const out = [], want = side ? 'back' : 'front';
   for (const nm of names) for (const w of C.tpl[nm]?.walls || []) if (w.side === want) for (const p of w.openings) { const c = w.ax + p.t, x = side ? C.w / 2 - c : c + C.w / 2; out.push({ x0: x - p.w / 2, x1: x + p.w / 2, y0: p.sill || 0, y1: (p.sill || 0) + p.h, kind: p.kind, id: p.id, door: p.door, room: w.room, part: nm, stair: nm.startsWith('core'), shop: nm[0] === 'U' ? nm.split('_')[1] : null }); }
   out.sort((a, b) => a.x0 - b.x0); out.forEach((o, k) => { o.k = k; }); C.cache.set(key, out); return out;
@@ -39,9 +43,9 @@ export function openings(C, e, f, side) {
 
 /** Go to a face of the house: 0 front, 1 back, 2 left, 3 right. */
 export function toFace(m, C, side) { m.push(); const W = C.W / 2; if (side === 0) m.move(-W, BASE, HD); else if (side === 1) m.move(W, BASE, -HD).rot('y', Math.PI); else if (side === 2) m.move(-W, BASE, -HD).rot('y', -Math.PI / 2); else m.move(W, BASE, HD).rot('y', Math.PI / 2); return m; }
-const paint = (m, C, k = 1, pat = C.pat, lay = C.lay) => { m.mat(lay, k === 1 ? C.wall : shade(C.wall, k)); m.aux = pat; if (C.bake) m.group = WALLG; return m; };
-const plain = (m, C, lay, col, pat = 0, j = 0) => { m.mat(lay, col, C.bake ? 0 : j); m.aux = pat; if (C.bake) m.group = 0; return m; };
-const Q = (m, x0, y0, x1, y1, z, ou = 0, ov = 0, a = 1, b = a) => m.quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0 + ou, y0 + ov, x1 + ou, y1 + ov], a, b);
+export const paint = (m, C, k = 1, pat = C.pat, lay = C.lay) => { m.mat(lay, k === 1 ? C.wall : shade(C.wall, k)); m.aux = pat; if (C.bake) m.group = WALLG; return m; };
+export const plain = (m, C, lay, col, pat = 0, j = 0) => { m.mat(lay, col, C.bake ? 0 : j); m.aux = pat; if (C.bake) m.group = 0; return m; };
+export const Q = (m, x0, y0, x1, y1, z, ou = 0, ov = 0, a = 1, b = a) => m.quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0 + ou, y0 + ov, x1 + ou, y1 + ov], a, b);
 
 export function pane(m, x0, y0, x1, y1, z, code, rank, kind = 0, sub = [0, 0, 1, 1]) {
   const f = m.flags, a = m.aux; m.flags = F.PANE; m.aux = kind; m.layer = L.PLAIN; m.grow(4, 6); const s = m.n, n = m.D(0, 0, 1); m.b = code;
@@ -73,10 +77,10 @@ function dress(m, C, o, f, side) {
   else if (fam === 'stalin' && w > 0.55 && !base) { if (f === 2 || f === n - 1) hood(y1 + 0.2, 0.18); if (f === 3 && v % 2 === 0 && w > 1.2) m.prism([[o.x0 - s - 0.1, y1 + 0.2], [o.x1 + s + 0.1, y1 + 0.2], [c, y1 + 0.55]], 0, 0.16, { noBack: true }); if (D > 1 && y0 > 0.5) { plain(m, C, L.PLAIN, shade(C.trim, 0.96)); m.box(o.x0, y0 - 0.62, 0, o.x1, y0 - 0.2, 0.03, { skip: 'k' }); } }
 }
 /** Lies on sills and ledges only while snow lies. */
-function snowPad(m, C, x0, x1, y, d) { if (C.D < 2 || C.bake) return; const f = m.flags, a = m.aux; m.flags = F.SNOW; m.aux = 0; m.mat(L.PLAIN, '#f3f7ff'); m.box(x0, y - 0.01, 0.01, x1, y + 0.05, d, { skip: 'kblr' }); m.flags = f; m.aux = a; }
+export function snowPad(m, C, x0, x1, y, d) { if (C.D < 2 || C.bake) return; const f = m.flags, a = m.aux; m.flags = F.SNOW; m.aux = 0; m.mat(L.PLAIN, '#f3f7ff'); m.box(x0, y - 0.01, 0.01, x1, y + 0.05, d, { skip: 'kblr' }); m.flags = f; m.aux = a; }
 
 /** Balconies and loggias of a storey: [{x0, x1, d, kind, k}] in the frame of the face. */
-export function balconies(C, ops, side, e, f) {
+export function balconies(C, ops, side, e, f) { if (C.office) return NONE;
   const { fam, v, n } = C, out = []; if (f < 1) return out;
   for (const o of ops) {
     if (o.stair || o.kind !== 'window') continue; const w = o.x1 - o.x0, c = (o.x0 + o.x1) / 2, big = w >= 1.45, h = bh1(o.k + e * 9 + f * 31 + side * 53, C.seed);
@@ -160,7 +164,7 @@ export function reserveSigns(signs) { for (const [use, [text, bg, fg]] of Object
 
 /** Ground floor premises: big windows, glass door, fascia with the kind of the shop, awning. */
 function shopFront(m, C, o, ops, e, unit, rank, off) {
-  const { D } = C, z = D ? -0.1 : 0.035, g = m.group, mine = ops.filter((q) => q.part === o.part && q.kind === 'window'), inFront = mine.length > 1, [text, bg, fg] = SHOP[o.shop] || SHOP.grocery, dark = '#2e3336';
+  const { D } = C, z = D ? -0.1 : 0.035, g = m.group, mine = ops.filter((q) => q.part === o.part && q.kind === 'window'), inFront = mine.length > 1, [text, bg, fg] = SHOP[o.shop] || SHOP_REAL[o.shop] || SHOP.grocery, dark = '#2e3336';
   if (!unit) { if (!C.bake) m.group = e + 1; const door = o.kind === 'door'; pane(m, o.x0, o.y0 + (door ? 0.02 : 0), o.x1, o.y1, z, code(o.y1 - o.y0 < 1 ? FRAME.PLAIN : door ? FRAME.CROSS : FRAME.SHOP, TINT.DARK), C.bake ? rank : 0.3 + rank * 0.6, inFront ? 2 : 0); m.group = g; if (door && D) { plain(m, C, L.PLAIN, '#c9ccd0'); if (!C.bake) m.group = e + 1; m.box(o.x1 - 0.2, 0.8, z, o.x1 - 0.16, 1.5, z + 0.06, { skip: 'k' }); m.group = g; m.mat(L.PLAIN, '#8f8c86'); m.box(o.x0 - 0.2, -0.2, 0, o.x1 + 0.2, -0.02, 0.6, { skip: 'kb' }); } }
   if (D) { plain(m, C, L.PLAIN, inFront ? shade(bg, 0.9) : '#cfcac0'); for (const [a, b, s] of [[o.x0, 0, 1], [o.x1, 0, -1]]) { void b; s > 0 ? m.quad([a, o.y0, 0], [a, o.y0, z], [a, o.y1, z], [a, o.y1, 0], undefined, 0.8, 0.8) : m.quad([a, o.y0, z], [a, o.y0, 0], [a, o.y1, 0], [a, o.y1, z], undefined, 0.8, 0.8); } m.quad([o.x0, o.y1, z], [o.x1, o.y1, z], [o.x1, o.y1, 0], [o.x0, o.y1, 0], undefined, 0.6, 0.6); if (o.kind === 'window') { m.quad([o.x0, o.y0, 0], [o.x1, o.y0, 0], [o.x1, o.y0, z], [o.x0, o.y0, z]); } }
   if (!inFront || o.kind !== 'door') return; const x0 = mine[0].x0 - 0.16, x1 = mine[mine.length - 1].x1 + 0.16, h = bh1(o.k + e * 5, C.seed + 3); plain(m, C, L.PLAIN, bg);

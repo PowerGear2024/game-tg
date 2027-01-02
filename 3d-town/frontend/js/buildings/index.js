@@ -25,7 +25,8 @@ import { buildInterior, doorPose } from './interior.js';
 import { tiles } from './roof.js';
 import { Signs } from './signs.js';
 import { tText } from '../i18n.js';
-import { Blocks } from './blocks.js';
+import { Blocks, Page } from './blocks.js';
+import { RealHouses } from './real.js';
 import { expand } from './expand.js';
 import { FarHouses } from './farhouses.js';
 
@@ -79,6 +80,10 @@ export class Buildings {
     this.job(h, 'warm', (function* () { for (let i = 0; i < 600 && !self.furniture; i++) yield 'heavy'; const seen = new Set(), F = self.furniture; if (!F?.templateSliced) return; for (const t of Object.values(parts.templates)) for (const f of t.furniture || []) { if (seen.has(f.kind)) continue; seen.add(f.kind); yield* F.templateSliced(...F._tplArgs(f, 0)); yield; } })());
   }
   setFar(list) { this.blocks.setFar(list); }
+  /** Houses of the real map (real.js): all for the distance, and those of the loaded pieces. */
+  setRealFar(rows) { (this.real ||= new RealHouses(this, Page)).setFar(rows); }
+  addReal(key, list) { if (list?.length) (this.real ||= new RealHouses(this, Page)).add(key, list); }
+  removeReal(key) { this.real?.remove(key); }
   setFarHouses(rows) { this.distant.setRows(rows); }
   setFarHome(m) { this.distant.setHome(m); }
   setStorey(id, rec) { void id; if (rec?.parts && !this.parts) this.setParts(rec.parts); }
@@ -304,7 +309,7 @@ export class Buildings {
       if (busy(h)) { if (h.prog !== h.goal) h.prog = Math.abs(h.goal - h.prog) < dt * 0.05 ? h.goal : h.prog + (h.goal - h.prog) * Math.min(1, dt * 1.6); if (h.prog !== h.siteP) this.applySite(h); h.open = 1; h.st.uOpen.value = h.inner ? 1 : 0; continue; }
       this.live1(h, this.focus?.buildingId === h.b.id && h.inner ? Math.min(this.focus.level, h.b.levels.length - 1) : -1, dt, lamps);
     }
-    this.blocks.update(dtNow); this.blocks.late(); this.distant.update(dtNow);
+    this.blocks.update(dtNow); this.blocks.late(); this.real?.update(dtNow); this.distant.update(dtNow);
     this.furniture?.update?.(dt);
   }
   /** Cutaway, open panes, doors and lights of one house; f = storey in view or -1. */
@@ -316,5 +321,5 @@ export class Buildings {
     let attic = 0; for (const r of h.plan.roomList) { const q = this.rooms.get(r.id), on = q.set !== undefined ? q.set : lamps > 0.5 && (r.hash ??= rng(r.id)()) < 0.62, v = q.on + ((on ? 1 : 0) - q.on) * Math.min(1, dt * 7); if (Math.abs(v - q.on) > 1e-4 || q.on !== h.st.rooms[r.i * 4 + 3]) { q.on = Math.abs(v - (on ? 1 : 0)) < 0.004 ? (on ? 1 : 0) : v; h.st.rooms[r.i * 4 + 3] = q.on; for (const d of r.doors) h.st.doors[d.i * 4 + 3] = q.on; } if (r.level) attic = Math.max(attic, q.on); } h.st.rooms[27 * 4 + 3] = attic * 0.8; if (h.cell) { let k = 0; for (const r of h.plan.roomList) k += h.st.rooms[r.i * 4 + 3]; h.cell.st.rooms[h.slot * 4 + 3] = k / Math.max(1, h.plan.roomList.length); }
   }
   stats() { const o = { draws: 0, tris: 0, shells: 0, tiles: 0, inner: 0, jobs: this.jobs.length }; for (const h of this.list) { if (h.shell) o.shells++; if (h.tilesMesh) o.tiles++; if (h.inner) o.inner++; h.g.traverse((m) => { if (m.isMesh && m.visible && m.geometry.index) { o.draws++; o.tris += m.geometry.index.count / 3; } }); } if (this.blocks.mat) o.blocks = this.blocks.stats(); return o; }
-  dispose() { this.blocks.dispose(); this.distant.dispose(); this.unwarm(); for (const m of this.warmMats || []) if (m !== shadowOnly) m.dispose(); for (const c of this.cells.values()) if (c.mesh) { c.mesh.geometry.dispose(); c.mat.dispose(); } for (const h of this.list) { if (h.next) this.retire(h.next); this.retire(h); } this.tex.albedo.dispose(); this.tex.normal.dispose(); this.signs.dispose(); this.group.removeFromParent(); }
+  dispose() { this.blocks.dispose(); this.real?.dispose(); this.distant.dispose(); this.unwarm(); for (const m of this.warmMats || []) if (m !== shadowOnly) m.dispose(); for (const c of this.cells.values()) if (c.mesh) { c.mesh.geometry.dispose(); c.mat.dispose(); } for (const h of this.list) { if (h.next) this.retire(h.next); this.retire(h); } this.tex.albedo.dispose(); this.tex.normal.dispose(); this.signs.dispose(); this.group.removeFromParent(); }
 }

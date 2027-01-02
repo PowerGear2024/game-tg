@@ -26,7 +26,7 @@ const COST = { center: [980, 510, 285], center2: [680, 390, 176], stalin: [700, 
 const HOUSES = 160, ROWS = 6, NONE = 1e4, _m = new THREE.Matrix4(), _f = new THREE.Frustum(), _s = new THREE.Sphere(), _c = new THREE.Color(), ATT = [['position', 'pos', 3], ['normal', 'nor', 4], ['aUv', 'uv', 2], ['aCol', 'col', 4], ['aMeta', 'meta', 4]];
 
 /** One buffer for many houses, drawn with a single multi-draw call and culled house by house. Space is given back and used again; three's own BatchedMesh can only append. */
-class Page extends THREE.BatchedMesh {
+export class Page extends THREE.BatchedMesh {
   constructor(verts, mat) {
     super(HOUSES, verts, verts * 2, mat); this.sortObjects = false; this.frustumCulled = false; this.castShadow = this.receiveShadow = true; this.name = 'blocks'; this.matrixAutoUpdate = false;
     const m = new Mesher(8); m.quad([0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 1, 1]); this.dummy = this.addGeometry(m.build()); this.ids = []; this.freeV = [[4, verts - 4]]; this.freeI = [[6, verts * 2 - 6]]; this.used = 0;

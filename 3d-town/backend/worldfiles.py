@@ -19,7 +19,7 @@ from typing import Dict, Tuple
 from aiohttp import web
 
 log = logging.getLogger("3d-town")
-NAME = re.compile(r"index\.json|templates\.json|c_-?\d{1,4}_-?\d{1,4}\.json|arch/[a-z0-9_]{1,40}\.json")
+NAME = re.compile(r"index\.json|real_far\.json|templates\.json|c_-?\d{1,4}_-?\d{1,4}\.json|arch/[a-z0-9_]{1,40}\.json")
 FOREVER, ASK = "public, max-age=31536000, immutable", "public, no-cache"
 
 

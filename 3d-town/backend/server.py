@@ -35,7 +35,7 @@ import clientfiles
 from accounts import Creation, Names, parse_message
 from auth import DEV_MODE, make_dev_identity, verify_telegram_init_data
 from database import TIDY, TownDatabase
-from cityworld import load as load_city
+from cityworld import load as load_city, walked
 from i18n import get_city_config, normalize_lang, t_sys
 from interest import Interest, View
 from sim.actions import Actions, Bucket
@@ -55,7 +55,7 @@ FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 SHARED_DIR = os.path.join(BASE_DIR, "shared")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 DEV_DIR = os.path.join(BASE_DIR, "dev")
-WORLD_DIR = os.path.join(SHARED_DIR, "world")
+WORLD_DIR = os.environ.get("TOWN_WORLD_DIR") or os.path.join(SHARED_DIR, "world")      # another folder: trial of the real-scale city
 SERVER_ONLY = {"townspeople.json"}             # of shared/, read by the simulation, never sent to a client
 TOWN_WORLD = os.environ.get("TOWN_WORLD", "city").strip().lower()      # city = shared/world/, quarter = shared/world.json, the small one for tests (CONTRACT §24)
 if TOWN_WORLD not in ("quarter", "city"):
@@ -347,7 +347,7 @@ class TownServer:
         saved = self.saved = self.db.load_world()
         t0 = time.perf_counter()
         self.physics = Physics(self.solid)
-        self.nav = Nav(self.solid, self.physics)
+        self.nav = Nav(walked(self.solid), self.physics)
         state = saved["sim"]
         try:
             self.sim = Sim(self.world, self.physics, self.nav, self.residents, state, WORLD_SEED)

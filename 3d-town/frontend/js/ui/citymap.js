@@ -234,7 +234,7 @@ export class CityMap {
       wait.sort((p, q) => p[0] - q[0]); // the middle first; the rest in the next frames
       for (const [, i, j] of wait) { if (performance.now() - t0 > 7) { more = true; const up = L && this._tile(L - 1, i >> 1, j >> 1, false); if (up) { const h2 = TILE / 2; g.drawImage(up, (i & 1) * h2, (j & 1) * h2, h2, h2, X(i * m), Y(j * m), m * s + 0.6, m * s + 0.6); } continue; } put(this._tile(L, i, j, true), i, j, m); }
     }
-    this._over(g, X, Y, s, W, H); if (more) this.draw();
+    this._over(g, X, Y, s, W, H); const by = this.P.w.credit; if (by) { g.font = `11px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.lineWidth = 3; g.strokeStyle = 'rgba(255,250,236,.9)'; g.fillStyle = COL.ink; g.strokeText(by, 104, H - 8); g.fillText(by, 104, H - 8); } if (more) this.draw();
   }
   /** Everything that stands on the map: who comes first gets the room, the others become dots or wait for a closer look. */
   _over(g, X, Y, s, W, H) {
